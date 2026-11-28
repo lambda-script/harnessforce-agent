@@ -82,39 +82,48 @@ describe("fixedCliDir (correlation.md「CLIの固定の場所」)", () => {
 });
 
 describe("fixedCommand", () => {
-	it("is the launcher path once the launcher points at an existing entry", async () => {
-		const homeDir = await tempHome();
-		const entry = join(homeDir, "bin.js");
-		await writeFile(entry, "");
-		const context = { platform: "linux" as const, env: {}, homeDir };
-		expect(await fixedCommand(context)).toBeUndefined();
+	it.skipIf(process.platform === "win32")(
+		"is the launcher path once the launcher points at an existing entry",
+		async () => {
+			const homeDir = await tempHome();
+			const entry = join(homeDir, "bin.js");
+			await writeFile(entry, "");
+			const context = { platform: "linux" as const, env: {}, homeDir };
+			expect(await fixedCommand(context)).toBeUndefined();
 
-		await pointFixedCliAt(entry, context);
+			await pointFixedCliAt(entry, context);
 
-		expect(await fixedCommand(context)).toBe(launcherPath(context));
-	});
+			expect(await fixedCommand(context)).toBe(launcherPath(context));
+		},
+	);
 
-	it("is undefined when the launcher path needs quoting", async () => {
-		const homeDir = join(await tempHome(), "John Doe");
-		const entry = join(homeDir, "bin.js");
-		await mkdir(homeDir);
-		await writeFile(entry, "");
-		const context = { platform: "linux" as const, env: {}, homeDir };
-		await pointFixedCliAt(entry, context);
+	it.skipIf(process.platform === "win32")(
+		"is undefined when the launcher path needs quoting",
+		async () => {
+			const homeDir = join(await tempHome(), "John Doe");
+			const entry = join(homeDir, "bin.js");
+			await mkdir(homeDir);
+			await writeFile(entry, "");
+			const context = { platform: "linux" as const, env: {}, homeDir };
+			await pointFixedCliAt(entry, context);
 
-		expect(await fixedCommand(context)).toBeUndefined();
-	});
+			expect(await fixedCommand(context)).toBeUndefined();
+		},
+	);
 
-	it("is undefined when the launcher points at another entry", async () => {
-		const homeDir = await tempHome();
-		const entry = join(homeDir, "bin.js");
-		await writeFile(entry, "");
-		const context = { platform: "linux" as const, env: {}, homeDir };
-		await pointFixedCliAt(entry, context);
-		await writeFile(launcherPath(context), '#!/bin/sh\nexec node /x "$@"\n');
+	it.skipIf(process.platform === "win32")(
+		"is undefined when the launcher points at another entry",
+		async () => {
+			const homeDir = await tempHome();
+			const entry = join(homeDir, "bin.js");
+			await writeFile(entry, "");
+			const context = { platform: "linux" as const, env: {}, homeDir };
+			await pointFixedCliAt(entry, context);
+			await writeFile(launcherPath(context), '#!/bin/sh\nexec node /x "$@"\n');
 
-		expect(await fixedCommand(context)).toBeUndefined();
-	});
+			expect(await fixedCommand(context)).toBeUndefined();
+		},
+	);
 });
 
 describe("launcherScript", () => {

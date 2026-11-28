@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fixedCliDir } from "@harnessforce/agent-core/cli-location";
 import type { LookupFileSystem } from "@harnessforce/agent-core/process/lookup";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -475,13 +476,9 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 			mkdirSync(dirname(entry), { recursive: true });
 			writeFileSync(entry, "");
 		}
-		mkdirSync(join(homeDir, ".local", "share", "harnessforce", "bin"), {
-			recursive: true,
-		});
-		writeFileSync(
-			join(homeDir, ".local", "share", "harnessforce", "bin", "cli.json"),
-			JSON.stringify({ entry }),
-		);
+		const dir = fixedCliDir({ platform: process.platform, env: {}, homeDir });
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "cli.json"), JSON.stringify({ entry }));
 		return { homeDir, entry };
 	}
 
@@ -489,8 +486,8 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 		const { homeDir, entry } = await homeWithFixedCli();
 		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
 		const read = createUserKeyReader({
-			platform: "linux",
-			env: { PATH: "/nonexistent-bin" },
+			platform: process.platform,
+			env: { PATH: join(homeDir, "nonexistent-bin") },
 			exec,
 			processCwd: "/claude-cwd",
 			homeDir,
@@ -507,8 +504,8 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 		const { homeDir } = await homeWithFixedCli(false);
 		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
 		const read = createUserKeyReader({
-			platform: "linux",
-			env: { PATH: "/nonexistent-bin" },
+			platform: process.platform,
+			env: { PATH: join(homeDir, "nonexistent-bin") },
 			exec,
 			processCwd: "/claude-cwd",
 			homeDir,
