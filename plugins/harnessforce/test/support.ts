@@ -56,6 +56,7 @@ export type HarnessOptions = {
 	userKey?: UserKeyRead;
 	// `harnessforce login`が書いたテレメトリの設定があるか。既定はある。
 	telemetryConfigured?: boolean;
+	otelHeadersHelperRunnable?: boolean;
 	// managed-settings.jsonのenv。既定のWorkspace用のkeyと送信先に重ね、undefinedの値は除く。nullならfileを置かない。
 	managed?: Env | null;
 	// 応答の`Harnessforce-Client-Update`（client-updates.md「応答のheader」）。
@@ -133,6 +134,8 @@ export function harness(options: HarnessOptions = {}) {
 		stdout: (text) => out.push(text),
 		stderr: (text) => err.push(text),
 		isTelemetryConfigured: async () => options.telemetryConfigured ?? true,
+		isOtelHeadersHelperRunnable: async () =>
+			options.otelHeadersHelperRunnable ?? true,
 		readUserKey: async () => {
 			userKeyReads += 1;
 			return options.userKey ?? { kind: "missing" };

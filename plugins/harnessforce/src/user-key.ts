@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFixedEntry } from "@harnessforce/agent-core/cli-location";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
 	commandLineFor,
@@ -8,7 +9,7 @@ import {
 import type { Env } from "@harnessforce/agent-core/types";
 
 // `harnessforce otel-headers`でkeychainの利用者用IngestKeyを読んだ結果（correlation.md「実行環境」）。
-// missingは`harnessforce`がPATHに無い場合。absent、withheld、unreadableは`harnessforce otel-headers`の
+// missingはhookがCLIを見つけられない場合（PATHにも、CLIの固定の場所にも無い）。absent、withheld、unreadableは`harnessforce otel-headers`の
 // 終了コード3、4、それ以外の失敗で、hookが表示する文言を分ける（correlation.md「送信の健全性」）。
 // cliUnsupportedは終了コード5で、CLIの版が対応外のためkeyを出さなかった場合（client-updates.md「送信の停止」）。
 export type UserKeyRead =
@@ -55,6 +56,9 @@ type ReaderOptions = {
 	exec: ExecHf;
 	// hookのprocessの現在のdirectory。入力のcwdと並べて除外の基点にする（correlation.md「commandの解決」）。
 	processCwd: string;
+	// CLIの固定の場所を求めるhome directoryと、そのCLIを起動するhook自身のNode.js（correlation.md「実行環境」）。
+	homeDir: string;
+	execPath: string;
 	fs?: LookupFileSystem;
 };
 
@@ -67,10 +71,19 @@ function createHfRunner({
 	exec,
 	processCwd,
 	fs,
+	homeDir,
+	execPath,
 }: ReaderOptions): (
 	cwd: string,
 	args: readonly string[],
 ) => Promise<ExecResult | undefined> {
+	// PATHに無ければ、CLIの固定の場所のCLIをhook自身のNode.jsで起動する。PATHの`node`に依らない。
+	const fixedCommandLine = async (args: readonly string[]) => {
+		const entry = await readFixedEntry({ platform, env, homeDir });
+		return entry === undefined
+			? undefined
+			: { file: execPath, args: [entry, ...args], verbatim: false };
+	};
 	return async (cwd, args) => {
 		const context = {
 			platform,
@@ -80,10 +93,11 @@ function createHfRunner({
 		};
 		const file = await findCommand("harnessforce", context);
 		// 起動できない`.cmd`（pathが%や!を含む、nodeやcmd.exeが無い）は、harnessforceがPATHに無い場合と同じに扱う。
-		const command =
+		const fromPath =
 			file === undefined
 				? undefined
 				: await commandLineFor(file, args, context, { quoteArgs: false });
+		const command = fromPath ?? (await fixedCommandLine(args));
 		if (!command) return undefined;
 		// hookの上限時間を、kernelのkeyringからSecret Serviceへ移す処理で使わせない（correlation.md「CLI」）。
 		return exec(command.file, command.args, {

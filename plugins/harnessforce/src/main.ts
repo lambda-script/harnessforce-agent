@@ -13,7 +13,10 @@ import {
 	relaunchWithoutRuntimeVariables,
 	spawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
-import { isTelemetryConfigured } from "@harnessforce/agent-core/telemetry-settings";
+import {
+	isTelemetryConfigured,
+	otelHeadersHelperState,
+} from "@harnessforce/agent-core/telemetry-settings";
 import { runHook } from "./hook.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
@@ -61,6 +64,8 @@ async function main(): Promise<void> {
 		env: process.env,
 		exec: execHf,
 		processCwd: process.cwd(),
+		homeDir: homedir(),
+		execPath: process.execPath,
 	};
 	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
 	const userSettingsPath = join(
@@ -88,6 +93,20 @@ async function main(): Promise<void> {
 		readCliVersion: createCliVersionReader(hfOptions),
 		isTelemetryConfigured: () =>
 			isTelemetryConfigured({ userSettingsPath, managedDir }),
+		isOtelHeadersHelperRunnable: async (cwd) =>
+			(await otelHeadersHelperState({
+				userSettingsPath,
+				context: {
+					platform: process.platform,
+					env: process.env,
+					homeDir: homedir(),
+				},
+				lookup: {
+					platform: process.platform,
+					env: process.env,
+					bases: [process.cwd(), cwd],
+				},
+			})) !== "unresolved",
 		client: {
 			component: "claude-code-plugin",
 			version: __HF_PLUGIN_VERSION__,

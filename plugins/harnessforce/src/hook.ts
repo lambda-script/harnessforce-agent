@@ -16,11 +16,13 @@ import {
 } from "@harnessforce/agent-core/config/collect";
 import type { ConfigComponent } from "@harnessforce/agent-core/config/component";
 import {
+	CLI_NOT_FOUND_WARNING,
 	DESTINATION_MISMATCH_WARNING,
 	INVALID_ENDPOINT_WARNING,
 	keyMissingWarning,
 	keyUnreadableWarning,
 	notConfiguredWarning,
+	OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING,
 	REGISTRATION_FAILED_WARNING,
 	TELEMETRY_NOT_CONFIGURED_WARNING,
 } from "@harnessforce/agent-core/hook-warning";
@@ -91,6 +93,9 @@ export type HookDeps = {
 	readUserKey: (cwd: string) => Promise<UserKeyRead>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
+	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
+	// `harnessforce login`の書く形でなければtrueとする。
+	isOtelHeadersHelperRunnable: (cwd: string) => Promise<boolean>;
 	// このpluginの版。Harnessforceへの要求の`User-Agent`に載せる（client-updates.md「版の申告」）。
 	client: ClientIdentity;
 	// Claude Codeがpluginを自動更新するとみなせるか。sessionのcwdのrepositoryの設定も見る。
@@ -133,8 +138,9 @@ type Subject = "session registration" | "config snapshot" | "session usage";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
-// keyを得られなかった理由ごとの警告（correlation.md「送信の健全性」）。harnessforceを起動しなかった場合は示さない。
+// keyを得られなかった理由ごとの警告（correlation.md「送信の健全性」）。
 const KEY_WARNINGS: Partial<Record<UserKeyRead["kind"], string>> = {
+	missing: CLI_NOT_FOUND_WARNING,
 	absent: keyMissingWarning("claude_code"),
 	withheld: DESTINATION_MISMATCH_WARNING.claude_code,
 	unreadable: keyUnreadableWarning("claude_code"),
@@ -432,26 +438,31 @@ async function sendSessionStart(
 		? collectComponents(input, deps)
 		: Promise.resolve(undefined);
 	// Workspace用のkeyを配る組織は、テレメトリの設定をhookが読めない経路で配りうるため判定しない。
-	const isConfigured =
-		registers && destination.keyKind === "user"
-			? deps.isTelemetryConfigured()
-			: Promise.resolve(true);
-	const [registration, snapshot, unsent, configured] = await Promise.all([
-		registers
-			? registerSession(input, destination, deps).catch(logError(deps))
-			: undefined,
-		registers
-			? collected
-					.then((components) =>
-						components
-							? sendConfigSnapshot(input, components, destination, deps)
-							: undefined,
-					)
-					.catch(logError(deps))
-			: undefined,
-		usage ? startUsage(usage, destination, collected, deps) : undefined,
-		isConfigured,
-	]);
+	const checksSettings = registers && destination.keyKind === "user";
+	const isConfigured = checksSettings
+		? deps.isTelemetryConfigured()
+		: Promise.resolve(true);
+	const isHelperRunnable = checksSettings
+		? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true)
+		: Promise.resolve(true);
+	const [registration, snapshot, unsent, configured, helperRunnable] =
+		await Promise.all([
+			registers
+				? registerSession(input, destination, deps).catch(logError(deps))
+				: undefined,
+			registers
+				? collected
+						.then((components) =>
+							components
+								? sendConfigSnapshot(input, components, destination, deps)
+								: undefined,
+						)
+						.catch(logError(deps))
+				: undefined,
+			usage ? startUsage(usage, destination, collected, deps) : undefined,
+			isConfigured,
+			isHelperRunnable,
+		]);
 	if (
 		[registration, snapshot, unsent].some(
 			(outcome) => outcome?.kind === "unauthorized",
@@ -462,6 +473,8 @@ async function sendSessionStart(
 			message: await reportRevokedKey(destination, input.scratchpad, deps),
 		};
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
+	if (!helperRunnable)
+		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
 	return sendingNotice(
 		registration?.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined,
 	);

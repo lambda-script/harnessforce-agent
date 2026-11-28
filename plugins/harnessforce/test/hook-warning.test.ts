@@ -23,6 +23,10 @@ const KEY_UNREADABLE =
 	"Harnessforce could not read your ingest key from the OS keychain, so telemetry may not be sent. Unlock the keychain or run `harnessforce login`";
 const DESTINATION_MISMATCH =
 	"Telemetry is not being sent because the Harnessforce destination differs from the one saved by `harnessforce login`. Check this repository's settings or run `harnessforce login` again";
+const CLI_NOT_FOUND =
+	"Harnessforce cannot find its CLI (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
+const HELPER_UNRUNNABLE =
+	"Claude Code cannot run the Harnessforce otelHeadersHelper (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
 const TELEMETRY_NOT_CONFIGURED =
 	"Claude Code telemetry for Harnessforce is not configured. Run `harnessforce login`";
 
@@ -85,13 +89,49 @@ describe("SessionStart hook warning", () => {
 		},
 	);
 
-	// harnessforceを起動できない端末では、Claude Codeのhelperも起動できずに通知し、導入はsetupが確かめる。
-	it("does not warn when harnessforce is not on PATH", async () => {
+	// Node.jsの版を切り替えてCLIがPATHから消え、固定の場所にも無い端末（correlation.md「送信の健全性」）。
+	it("warns when the hook cannot find the CLI", async () => {
 		const h = harness({
 			managed: null,
 			env: USER_ENV,
 			userKey: { kind: "missing" },
 		});
+		await start(h);
+		expect(warned(h)).toEqual(warning(CLI_NOT_FOUND));
+	});
+
+	it("does not look for the CLI with the workspace key", async () => {
+		const h = harness({ userKey: { kind: "missing" } });
+		await start(h);
+		expect(warned(h)).toEqual(sessionContext());
+	});
+
+	it("warns when Claude Code cannot run the otelHeadersHelper login wrote", async () => {
+		const h = harness({
+			managed: null,
+			env: USER_ENV,
+			userKey: { kind: "found", key: "hf_ik_ws1_user" },
+			otelHeadersHelperRunnable: false,
+		});
+		await start(h);
+		expect(warned(h)).toEqual(warning(HELPER_UNRUNNABLE));
+		expect(h.requests.length).toBeGreaterThan(0);
+	});
+
+	it("prefers missing telemetry settings over an unrunnable otelHeadersHelper", async () => {
+		const h = harness({
+			managed: null,
+			env: USER_ENV,
+			userKey: { kind: "found", key: "hf_ik_ws1_user" },
+			telemetryConfigured: false,
+			otelHeadersHelperRunnable: false,
+		});
+		await start(h);
+		expect(warned(h)).toEqual(warning(TELEMETRY_NOT_CONFIGURED));
+	});
+
+	it("does not judge the otelHeadersHelper for the workspace key", async () => {
+		const h = harness({ otelHeadersHelperRunnable: false });
 		await start(h);
 		expect(warned(h)).toEqual(sessionContext());
 	});

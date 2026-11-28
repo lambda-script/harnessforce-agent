@@ -11,6 +11,7 @@ import {
 	type OnboardingStep,
 	type ReadOutcome,
 } from "../import/read-api.js";
+import { fixedCliContext } from "../shared/fixed-cli.js";
 import {
 	DESTINATION_MISMATCH_MESSAGE,
 	LOGIN_MESSAGES,
@@ -23,6 +24,7 @@ import {
 	outdatedAgentLine,
 	readOutdatedAgents,
 } from "./agent-versions.js";
+import { checkHookCli, type HookCliReader } from "./hook-cli.js";
 
 export type StatusDeps = {
 	env: Env;
@@ -37,6 +39,9 @@ export type StatusDeps = {
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
 	agentVersion: AgentVersionReader;
+	platform: NodeJS.Platform;
+	// pluginのhookと同じ規則で見つけるCLI（onboarding.md「harnessforce status」の「hookが使うCLI」）。
+	hookCli: HookCliReader;
 };
 
 // onboarding.md「harnessforce status」の文言。ログインの期限切れはharnessforce importと同じ文言。
@@ -117,9 +122,22 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 					).has(name),
 				};
 	const outdated_agents = await outdatedAgents;
+	const hook = await checkHookCli({
+		context: fixedCliContext(deps),
+		cwd: deps.cwd,
+		readHookCli: deps.hookCli,
+	});
 	if (json) {
+		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
+		if (hook.rewritten) deps.stderr(`${hook.rewritten}\n`);
 		deps.stdout(
-			`${JSON.stringify({ ...onboarding, repository, outdated_agents })}\n`,
+			`${JSON.stringify({
+				...onboarding,
+				repository,
+				outdated_agents,
+				hook_cli: hook.hookCli,
+				otel_headers_helper: hook.otelHeadersHelper,
+			})}\n`,
 		);
 		return 0;
 	}
@@ -136,6 +154,8 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...lines,
 			...(repositoryLine ? [repositoryLine] : []),
 			...outdated_agents.map(outdatedAgentLine),
+			...(hook.rewritten ? [hook.rewritten] : []),
+			...hook.lines,
 		].join("\n")}\n`,
 	);
 	return 0;
@@ -153,7 +173,8 @@ export function parseStatusArgs(args: readonly string[]): StatusArgs | string {
 	return { json: true };
 }
 
-// onboarding.md「harnessforce status」。読み取りだけで、終了コードは手順の完了によらず0。
+// onboarding.md「harnessforce status」。Harnessforceへは読み取りだけで、端末へはhookが使うCLIの修復だけを書く。
+// 終了コードは手順の完了によらず0。
 export function statusCommand(
 	{ json }: StatusArgs,
 	deps: StatusDeps,

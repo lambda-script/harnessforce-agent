@@ -63,10 +63,12 @@ describe("user settings", () => {
 					enabledPlugins: { "other@market": false },
 				},
 				{ HARNESSFORCE_WORKSPACE_ID: "ws1" },
+				"/home/u/.local/share/harnessforce/bin/harnessforce otel-headers",
 			),
 		).toEqual({
 			model: "opus",
-			otelHeadersHelper: "harnessforce otel-headers",
+			otelHeadersHelper:
+				"/home/u/.local/share/harnessforce/bin/harnessforce otel-headers",
 			env: { EDITOR: "vim", HARNESSFORCE_WORKSPACE_ID: "ws1" },
 			enabledPlugins: {
 				"other@market": false,

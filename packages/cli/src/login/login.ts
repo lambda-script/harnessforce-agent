@@ -1,3 +1,4 @@
+import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { readSendContent } from "../config/device-settings.js";
@@ -22,6 +23,11 @@ import {
 	readCodexConfig,
 	writeCodexConfig,
 } from "../shared/codex-config.js";
+import {
+	fixedCliContext,
+	loginCommands,
+	recognizers,
+} from "../shared/fixed-cli.js";
 import {
 	type ContentSettings,
 	contentEnv,
@@ -71,6 +77,7 @@ import {
 
 export type LoginDeps = {
 	env: Env;
+	platform: NodeJS.Platform;
 	keychain: Keychain;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
@@ -208,9 +215,13 @@ async function runLogin(
 		if (!saved.hasRetiredStatusLine)
 			await removeRetiredUsageLimitsFiles(deps.homeDir);
 		const codexPath = codexConfigPath(deps.env, deps.homeDir);
-		await saveCodexConfig(issued, recordedUrl, codexPath, sendContent).catch(
-			() => stop("codexSaveFailed"),
-		);
+		await saveCodexConfig(
+			issued,
+			recordedUrl,
+			codexPath,
+			sendContent,
+			fixedCliContext(deps),
+		).catch(() => stop("codexSaveFailed"));
 		completion = "connected";
 		loopback.finish({ status: completion, workspaceId: issued.workspaceId });
 		if (sendContentSetting === "unreadable")
@@ -362,7 +373,7 @@ async function save(
 	settingsPath: string,
 	args: { sendContent: boolean; noPluginAutoUpdate: boolean },
 	store: LoginKeychain,
-	deps: Pick<LoginDeps, "homeDir" | "now">,
+	deps: Pick<LoginDeps, "homeDir" | "now" | "platform" | "env">,
 ): Promise<{
 	isPluginAutoUpdateOn: boolean;
 	statusLineNotice: string | undefined;
@@ -402,8 +413,9 @@ async function save(
 		deps.homeDir,
 		deps.now(),
 	);
+	const { otelHeadersHelper } = await loginCommands(fixedCliContext(deps));
 	const { settings, isOn } = withPluginAutoUpdate(
-		mergeUserSettings(repair.settings, env),
+		mergeUserSettings(repair.settings, env, otelHeadersHelper),
 		args.noPluginAutoUpdate,
 	);
 	await writeUserSettings(settingsPath, settings);
@@ -431,8 +443,12 @@ async function saveCodexConfig(
 	connection: string,
 	path: string,
 	sendContent: boolean,
+	context: FixedCliContext,
 ): Promise<void> {
+	const { codexHeads } = await loginCommands(context);
 	const merged = mergeCodexConfig(await readCodexConfig(path), {
+		heads: codexHeads,
+		isOurHead: recognizers(context).isOurHead,
 		connection,
 		ingestEndpoint: issued.ingestEndpoint,
 		ingestKey: issued.ingestKey,

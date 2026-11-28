@@ -1,5 +1,6 @@
-import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fixedCliDir } from "@harnessforce/agent-core/cli-location";
 import type { LookupFileSystem } from "@harnessforce/agent-core/process/lookup";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -47,10 +48,16 @@ function memoryFs(
 	};
 }
 
+// CLIの固定の場所に何も無い端末。
+const NO_FIXED_CLI = { homeDir: "/nonexistent-home", execPath: "/hook/node" };
+
 const reader = (
-	options: Omit<Parameters<typeof createUserKeyReader>[0], "processCwd">,
+	options: Omit<
+		Parameters<typeof createUserKeyReader>[0],
+		"processCwd" | "homeDir" | "execPath"
+	>,
 	processCwd = "/claude-cwd",
-) => createUserKeyReader({ processCwd, ...options });
+) => createUserKeyReader({ processCwd, ...NO_FIXED_CLI, ...options });
 
 describe("resolving harnessforce on PATH", () => {
 	it("starts npm's harnessforce with the hook's node instead of env searching PATH", async () => {
@@ -348,6 +355,7 @@ describe("reading the harnessforce --version output", () => {
 			}),
 			exec,
 			processCwd: "/claude-cwd",
+			...NO_FIXED_CLI,
 		});
 	};
 
@@ -414,6 +422,7 @@ describe.skipIf(process.platform === "win32")(
 				env: { PATH: dir, HARNESSFORCE_WORKSPACE_ID: "ws1" },
 				exec: execHf,
 				processCwd: "/nonexistent-cwd",
+				...NO_FIXED_CLI,
 			});
 			return () => read("/nonexistent-session");
 		};
@@ -458,3 +467,69 @@ describe.skipIf(process.platform === "win32")(
 		});
 	},
 );
+
+describe("falling back to the fixed location (correlation.md「実行環境」)", () => {
+	async function homeWithFixedCli(entryExists = true) {
+		const homeDir = await tempDir("hf-fixed-cli-");
+		const entry = join(homeDir, "node-22.21.1", "bin.js");
+		if (entryExists) {
+			mkdirSync(dirname(entry), { recursive: true });
+			writeFileSync(entry, "");
+		}
+		const dir = fixedCliDir({ platform: process.platform, env: {}, homeDir });
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "cli.json"), JSON.stringify({ entry }));
+		return { homeDir, entry };
+	}
+
+	it("runs the CLI in cli.json with the hook's node when PATH has no harnessforce", async () => {
+		const { homeDir, entry } = await homeWithFixedCli();
+		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
+		const read = createUserKeyReader({
+			platform: process.platform,
+			env: { PATH: join(homeDir, "nonexistent-bin") },
+			exec,
+			processCwd: "/claude-cwd",
+			homeDir,
+			execPath: "/hook/node",
+		});
+
+		expect(await read("/work")).toEqual({ kind: "found", key: "k" });
+		expect(calls).toEqual([
+			{ file: "/hook/node", args: [entry, "otel-headers"], verbatim: false },
+		]);
+	});
+
+	it("does not find the CLI when cli.json points at a removed Node.js version", async () => {
+		const { homeDir } = await homeWithFixedCli(false);
+		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
+		const read = createUserKeyReader({
+			platform: process.platform,
+			env: { PATH: join(homeDir, "nonexistent-bin") },
+			exec,
+			processCwd: "/claude-cwd",
+			homeDir,
+			execPath: "/hook/node",
+		});
+
+		expect(await read("/work")).toEqual({ kind: "missing" });
+		expect(calls).toEqual([]);
+	});
+
+	it("prefers the CLI on PATH over the fixed location", async () => {
+		const { homeDir } = await homeWithFixedCli();
+		const { exec, calls } = fakeExec({ ok: true, stdout: "0.8.0\n" });
+		const read = createCliVersionReader({
+			platform: "linux",
+			env: { PATH: "/bin" },
+			fs: memoryFs({ "/bin/harnessforce": "" }),
+			exec,
+			processCwd: "/claude-cwd",
+			homeDir,
+			execPath: "/hook/node",
+		});
+
+		expect(await read("/work")).toBe("0.8.0\n");
+		expect(calls[0]?.file).toBe("/bin/harnessforce");
+	});
+});

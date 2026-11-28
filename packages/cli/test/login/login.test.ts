@@ -6,8 +6,12 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
+import {
+	launcherPath,
+	pointFixedCliAt,
+} from "@harnessforce/agent-core/cli-location";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -1338,6 +1342,58 @@ describe("harnessforce login", () => {
 			});
 			expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toContain(
 				"harnessforce hook session-start",
+			);
+		});
+
+		// correlation.md「CLIの固定の場所」: 起動用のscriptが今のCLIを指していれば、Node.jsの版に依らない絶対pathで書く。
+		it.skipIf(process.platform === "win32")(
+			"writes the launcher path into otelHeadersHelper and the Codex hooks when the fixed location points at a CLI",
+			async () => {
+				const server = await startCredentialsServer();
+				const home = makeHome();
+				const context = {
+					platform: "linux" as const,
+					env: {},
+					homeDir: home.home,
+				};
+				const entry = join(home.home, "node-22.23.5", "bin.js");
+				mkdirSync(dirname(entry));
+				writeFileSync(entry, "");
+				await pointFixedCliAt(entry, context);
+				const launcher = launcherPath(context);
+
+				await runLogin([], {
+					homeDir: home.home,
+					defaultUrl: server.base,
+					openBrowser: fakeBrowser().open,
+				});
+
+				expect(JSON.parse(home.read() ?? "{}").otelHeadersHelper).toBe(
+					`${launcher} otel-headers`,
+				);
+				const text = readFileSync(codexPath(home.home), "utf8");
+				expect(text).toContain(`command = "${launcher} hook session-start"`);
+				expect(text).toContain(
+					'commandWindows = "harnessforce.cmd hook session-start"',
+				);
+			},
+		);
+
+		it("writes the names when the fixed location does not point at a CLI", async () => {
+			const server = await startCredentialsServer();
+			const home = makeHome();
+
+			await runLogin([], {
+				homeDir: home.home,
+				defaultUrl: server.base,
+				openBrowser: fakeBrowser().open,
+			});
+
+			expect(JSON.parse(home.read() ?? "{}").otelHeadersHelper).toBe(
+				"harnessforce otel-headers",
+			);
+			expect(readFileSync(codexPath(home.home), "utf8")).toContain(
+				'command = "harnessforce hook session-start"',
 			);
 		});
 

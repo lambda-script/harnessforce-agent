@@ -187,6 +187,15 @@ export async function findCommand(
 	return findIn(name, context, await excludedDirectories(context));
 }
 
+// fileが除外するdirectoryの中にあるか（correlation.md「CLIの固定の場所」の向ける先）。
+export async function isInExcludedDirectory(
+	file: string,
+	context: LookupContext,
+): Promise<boolean> {
+	const excluded = await excludedDirectories(context);
+	return excluded(pathFor(context.platform).dirname(file));
+}
+
 // git、ブラウザを開くcommand、nodeは.cmdと.batに解決されたら見つからないものとする。
 export async function findProgram(
 	name: string,
@@ -244,7 +253,7 @@ async function isEnvNodeScript(
 }
 
 // correlation.md「commandの解決」のNode.jsのscript。scriptの絶対path、Node.jsのscriptでなければundefined。
-async function nodeScriptFor(
+export async function nodeScriptFor(
 	file: string,
 	context: LookupContext,
 ): Promise<string | undefined> {

@@ -40,6 +40,7 @@ import {
 import { CONFIG_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
+import type { HookCliReader } from "./status/hook-cli.js";
 import { topCommand } from "./top/command.js";
 import type { TopIo } from "./top/io.js";
 
@@ -64,6 +65,8 @@ export type CliDeps = LoginDeps &
 		devBuild: boolean;
 		// `harnessforce status`が端末のclaudeとcodexの版を読む。
 		agentVersion: AgentVersionReader;
+		// `harnessforce status`が、pluginのhookと同じ規則でCLIを探して版を読む。
+		hookCli: HookCliReader;
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。

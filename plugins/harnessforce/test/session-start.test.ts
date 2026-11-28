@@ -13,6 +13,9 @@ import {
 	sessionContextLine,
 } from "./support.js";
 
+const CLI_NOT_FOUND =
+	"Harnessforce cannot find its CLI (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
+
 // correlation.md「hook」の共通の規則が定める文言。
 const WORKSPACE_KEY_REVOKED =
 	"The Workspace's ingest key has been revoked. Contact a Workspace administrator";
@@ -214,7 +217,8 @@ describe("SessionStart hook", () => {
 		const dir = scratchpad();
 		await start(h, { scratchpad_dir: dir });
 		expect(h.requests).toEqual([]);
-		expect(h.out()).toBe(sessionContextLine());
+		// keyを選べず、利用者用のkeyを読むCLIも見つからない（support.tsの既定）。
+		expect(h.out()).toBe(sessionContextLine({ systemMessage: CLI_NOT_FOUND }));
 		expect(h.err()).toBe(
 			"harnessforce: session registration skipped (no ingest key)\n",
 		);

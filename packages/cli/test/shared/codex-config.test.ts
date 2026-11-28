@@ -14,6 +14,7 @@ import {
 	mergeCodexConfig,
 	readCodexConfig,
 	sendsToHarnessforce,
+	withoutHarnessforce,
 	writeCodexConfig,
 } from "../../src/shared/codex-config.js";
 
@@ -21,12 +22,18 @@ import {
 // biome-ignore lint/suspicious/noExplicitAny: parserが返す任意の形のtableを深く辿る。
 type Config = Record<string, any>;
 
+// CLIの固定の場所の起動用のscript（correlation.md「CLIの固定の場所」）。
+const FIXED = "/home/u/.local/share/harnessforce/bin/harnessforce";
+
 const input = {
 	connection: "https://hf.example.test",
 	ingestEndpoint: "https://ingest.example.test/base",
 	ingestKey: "hf_ik_ws1_new",
 	logUserPrompt: false,
 	logAgentResponses: false,
+	heads: { command: "harnessforce", commandWindows: "harnessforce.cmd" },
+	isOurHead: (head: string) =>
+		head === "harnessforce" || head === "harnessforce.cmd" || head === FIXED,
 };
 
 const EXPORTER = {
@@ -333,5 +340,41 @@ describe("whether config.toml sends to Harnessforce", () => {
 		["a file it cannot parse", "[otel"],
 	])("is false for %s", (_, text) => {
 		expect(sendsToHarnessforce(text)).toBe(false);
+	});
+});
+
+// correlation.md「Codex」: 固定の場所のcommandがあれば、hookのcommandの先頭をその絶対pathにする。
+describe("hook commands from the fixed location", () => {
+	const fixedInput = {
+		...input,
+		heads: { command: FIXED, commandWindows: "harnessforce.cmd" },
+	};
+
+	it("starts each hook command with the launcher path", () => {
+		const config = parse(mergeCodexConfig("", fixedInput)) as Config;
+		expect(config.hooks.SessionStart[0].hooks[0].command).toBe(
+			`${FIXED} hook session-start`,
+		);
+		expect(config.hooks.Stop[0].hooks[0].command).toBe(`${FIXED} hook stop`);
+	});
+
+	it("replaces the name form written by an earlier login instead of adding a second handler", () => {
+		const earlier = mergeCodexConfig("", input);
+		const config = parse(mergeCodexConfig(earlier, fixedInput)) as Config;
+		expect(config.hooks.SessionStart).toHaveLength(1);
+		expect(config.hooks.SessionStart[0].hooks).toEqual([
+			expect.objectContaining({ command: `${FIXED} hook session-start` }),
+		]);
+	});
+
+	it("removes the launcher form on logout", () => {
+		const text = mergeCodexConfig('model = "gpt-5"\n', fixedInput);
+		const config = parse(withoutHarnessforce(text, input.isOurHead)) as Config;
+		expect(config).toEqual({
+			model: "gpt-5",
+			otel: {},
+			mcp_servers: {},
+			hooks: {},
+		});
 	});
 });

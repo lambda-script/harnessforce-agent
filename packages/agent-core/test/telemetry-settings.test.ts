@@ -1,9 +1,13 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { afterEach, describe, expect, it } from "vitest";
-import { isTelemetryConfigured } from "../src/telemetry-settings.js";
+import { pointFixedCliAt } from "../src/cli-location.js";
+import {
+	isTelemetryConfigured,
+	otelHeadersHelperState,
+} from "../src/telemetry-settings.js";
 
 // `harnessforce login`の手順6が書くテレメトリの設定（correlation.md「CLI」）。送信間隔の3つは除く。
 // 無くてもテレメトリは届き、送信の健全性の判定に含めないため（correlation.md「CLI」の手順6の送信間隔）。
@@ -104,5 +108,92 @@ describe("telemetry settings (correlation.md「送信の健全性」)", () => {
 			otelHeadersHelper: "harnessforce otel-headers",
 		});
 		expect(await check(partial, LOGIN_ENV)).toBe(true);
+	});
+});
+
+// correlation.md「送信の健全性」の`otelHeadersHelper`の起動。
+describe("otelHeadersHelperState", () => {
+	const LAUNCHER = ".local/share/harnessforce/bin/harnessforce";
+	async function stateFor(
+		home: string,
+		path = "",
+	): Promise<string | undefined> {
+		return otelHeadersHelperState({
+			userSettingsPath: join(home, "settings.json"),
+			context: { platform: "linux", env: {}, homeDir: home },
+			lookup: { platform: "linux", env: { PATH: path }, bases: [home] },
+		});
+	}
+	async function pointAtEntry(home: string): Promise<string> {
+		const entry = join(home, "bin.js");
+		await writeFile(entry, "");
+		await pointFixedCliAt(entry, { platform: "linux", env: {}, homeDir: home });
+		return entry;
+	}
+
+	it.skipIf(process.platform === "win32")(
+		"is fixed while the launcher points at an existing entry",
+		async () => {
+			const home = await homeWith({});
+			await writeFile(
+				join(home, "settings.json"),
+				JSON.stringify({
+					otelHeadersHelper: `${join(home, LAUNCHER)} otel-headers`,
+				}),
+			);
+			await pointAtEntry(home);
+			expect(await stateFor(home)).toBe("fixed");
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"is unresolved once the entry is removed",
+		async () => {
+			const home = await homeWith({});
+			await writeFile(
+				join(home, "settings.json"),
+				JSON.stringify({
+					otelHeadersHelper: `${join(home, LAUNCHER)} otel-headers`,
+				}),
+			);
+			await rm(await pointAtEntry(home));
+			expect(await stateFor(home)).toBe("unresolved");
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"is unresolved when the launcher points at another entry than cli.json",
+		async () => {
+			const home = await homeWith({});
+			await writeFile(
+				join(home, "settings.json"),
+				JSON.stringify({
+					otelHeadersHelper: `${join(home, LAUNCHER)} otel-headers`,
+				}),
+			);
+			await pointAtEntry(home);
+			await writeFile(join(home, LAUNCHER), '#!/bin/sh\nexec node /x "$@"\n');
+			expect(await stateFor(home)).toBe("unresolved");
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"is name while harnessforce is on PATH, and unresolved without it",
+		async () => {
+			const home = await homeWith({
+				otelHeadersHelper: "harnessforce otel-headers",
+			});
+			const bin = join(home, "bin");
+			await mkdir(bin);
+			await writeFile(join(bin, "harnessforce"), "");
+			await chmod(join(bin, "harnessforce"), 0o755);
+			expect(await stateFor(home, bin)).toBe("name");
+			expect(await stateFor(home)).toBe("unresolved");
+		},
+	);
+
+	it("is undefined for a helper login did not write", async () => {
+		const home = await homeWith({ otelHeadersHelper: "/usr/bin/my-helper" });
+		expect(await stateFor(home)).toBeUndefined();
 	});
 });

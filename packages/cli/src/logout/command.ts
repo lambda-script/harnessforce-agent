@@ -21,6 +21,7 @@ import {
 	withoutHarnessforce,
 	writeCodexConfig,
 } from "../shared/codex-config.js";
+import { fixedCliContext, recognizers } from "../shared/fixed-cli.js";
 import { REQUEST_TIMEOUT_MS } from "../shared/http.js";
 import { sha256Hex } from "../shared/login-settings.js";
 import {
@@ -41,6 +42,7 @@ import { runUntilStop, stopWith } from "../shared/stop.js";
 
 export type LogoutDeps = {
 	env: Env;
+	platform: NodeJS.Platform;
 	keychain: Keychain;
 	homeDir: string;
 	stdout: (text: string) => void;
@@ -87,10 +89,11 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 			.catch(() => stopWith(LOGIN_MESSAGES.keychainUnavailable))) ??
 		stopWith(keychainUnavailableMessage(keychain));
 	const workspaces = byWorkspace(store.items);
+	const recognize = recognizers(fixedCliContext(deps));
 	if (
 		workspaces.size === 0 &&
-		!hasLoginSettings(settings.settings) &&
-		!hasCodexSettings(codexText)
+		!hasLoginSettings(settings.settings, recognize.isLoginHelper) &&
+		!hasCodexSettings(codexText, recognize.isOurHead)
 	) {
 		deps.stdout(`${LOGOUT_MESSAGES.nothing}\n`);
 		return 0;
@@ -113,7 +116,7 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	await removeFromKeychain(store, done);
 
 	// 手順5: 再実行は、残った設定の項目を手順2で見つけてここを行う。
-	await removeSettings(settingsPath, codexPath).catch(() =>
+	await removeSettings(settingsPath, codexPath, recognize).catch(() =>
 		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
 	);
 
@@ -142,10 +145,13 @@ function byWorkspace(
 }
 
 // 書き換えられないfileは、手順5で消せない項目を持つものとして扱い、失敗の文言で知らせる。
-function hasCodexSettings(text: string | undefined): boolean {
+function hasCodexSettings(
+	text: string | undefined,
+	isOurHead: (head: string) => boolean,
+): boolean {
 	if (text === undefined) return false;
 	try {
-		return withoutHarnessforce(text) !== text;
+		return withoutHarnessforce(text, isOurHead) !== text;
 	} catch {
 		return true;
 	}
@@ -245,16 +251,17 @@ const exists = (path: string) =>
 async function removeSettings(
 	settingsPath: string,
 	codexPath: string,
+	{ isLoginHelper, isOurHead }: ReturnType<typeof recognizers>,
 ): Promise<void> {
 	if (await exists(settingsPath)) {
 		const current = await readUserSettings(settingsPath);
 		if (current.kind === "invalid") throw new Error("user settings");
-		const next = withoutLoginSettings(current.settings);
+		const next = withoutLoginSettings(current.settings, isLoginHelper);
 		if (!isDeepStrictEqual(next, current.settings))
 			await writeUserSettings(settingsPath, next);
 	}
 	const text = await readExistingCodexConfig(codexPath);
 	if (text === undefined) return;
-	const next = withoutHarnessforce(text);
+	const next = withoutHarnessforce(text, isOurHead);
 	if (next !== text) await writeCodexConfig(codexPath, next);
 }

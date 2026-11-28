@@ -20,8 +20,6 @@ export type UserSettingsRead =
 	| { kind: "ok"; settings: Settings }
 	| { kind: "invalid" };
 
-// correlation.md「CLI」の手順6。keychainからheaderを作るhelperで、keyを設定ファイルに書かない。
-const OTEL_HEADERS_HELPER = "harnessforce otel-headers";
 const PLUGIN_ID = "harnessforce@harnessforce-agent";
 // user settingsは他のsecret（apiKeyHelperなど）を持ちうるため、新しいfileは所有者だけが読めるようにする。
 const NEW_FILE_MODE = 0o600;
@@ -110,14 +108,16 @@ export function withPluginAutoUpdate(
 }
 
 // 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
+// otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
 export function mergeUserSettings(
 	settings: Settings,
 	env: Readonly<Record<string, string>>,
+	otelHeadersHelper: string,
 ): Settings {
 	return {
 		...settings,
 		env: { ...(settings.env as Settings | undefined), ...env },
-		otelHeadersHelper: OTEL_HEADERS_HELPER,
+		otelHeadersHelper,
 		enabledPlugins: {
 			...(settings.enabledPlugins as Settings | undefined),
 			[PLUGIN_ID]: true,
@@ -132,23 +132,29 @@ const LOGOUT_ENV_NAMES: readonly string[] = [
 ];
 
 // `harnessforce login`が書いた項目のうち、logoutが消すものがあるか。
-export function hasLoginSettings(settings: Settings): boolean {
+// isLoginHelperは`otelHeadersHelper`の値が`harnessforce login`の書く形か（名前の形と、CLIの固定の場所の形）。
+export function hasLoginSettings(
+	settings: Settings,
+	isLoginHelper: (value: unknown) => boolean,
+): boolean {
 	const env = (settings.env as Settings | undefined) ?? {};
 	return (
 		LOGOUT_ENV_NAMES.some((name) => Object.hasOwn(env, name)) ||
-		settings.otelHeadersHelper === OTEL_HEADERS_HELPER
+		isLoginHelper(settings.otelHeadersHelper)
 	);
 }
 
 // correlation.md「harnessforce logout」の手順5。他の鍵は残す。
 // pluginを無効にし、keyの無い端末でhookがsessionのたびに警告を出すことを避ける。marketplaceの登録は、再びloginするときにpluginの導入をやり直さずに済むよう残す。
 // 利用者が別のhelperを設定していれば、それは`harnessforce login`が書いたものではないため残す。
-export function withoutLoginSettings(settings: Settings): Settings {
+export function withoutLoginSettings(
+	settings: Settings,
+	isLoginHelper: (value: unknown) => boolean,
+): Settings {
 	const { otelHeadersHelper, env, ...rest } = settings;
 	return {
 		...rest,
-		...(otelHeadersHelper !== OTEL_HEADERS_HELPER &&
-		otelHeadersHelper !== undefined
+		...(!isLoginHelper(otelHeadersHelper) && otelHeadersHelper !== undefined
 			? { otelHeadersHelper }
 			: {}),
 		...(env !== undefined && {

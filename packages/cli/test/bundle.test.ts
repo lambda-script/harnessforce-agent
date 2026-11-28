@@ -25,6 +25,14 @@ const importedSpecifiers = (source: string) =>
 		([, specifier]) => specifier as string,
 	);
 
+// 利用者のhome directoryとXDG_DATA_HOMEを使わない環境。
+const isolatedEnv = (home: string, path: string) => ({
+	PATH: path,
+	HOME: home,
+	USERPROFILE: home,
+	LOCALAPPDATA: join(home, "AppData", "Local"),
+});
+
 describe("built harnessforce", () => {
 	it("ships only the bin bundle and the build input, without declarations", () =>
 		expect(readdirSync(dist, { recursive: true }).sort()).toEqual([
@@ -84,12 +92,27 @@ describe("built harnessforce", () => {
 		const { version } = JSON.parse(
 			readFileSync(join(packageDir, "package.json"), "utf8"),
 		);
+		// 起動のたびにCLIの固定の場所を書くため、利用者のhome directoryへ書かせない。
+		const home = tempDir("hf-cli-bundle-home-");
 		expect(
-			execFileSync(process.execPath, [
-				join(installed, "dist/bin.js"),
-				"--version",
-			]).toString(),
+			execFileSync(
+				process.execPath,
+				[join(installed, "dist/bin.js"), "--version"],
+				{ cwd: home, env: isolatedEnv(home, "") },
+			).toString(),
 		).toBe(`${version}\n`);
+		// correlation.md「CLIの固定の場所」: PATHにCLIが無ければ、起動したCLI自身を指す。
+		expect(
+			JSON.parse(
+				readFileSync(
+					process.platform === "win32"
+						? join(home, "AppData", "Local", "harnessforce", "bin", "cli.json")
+						: join(home, ".local", "share", "harnessforce", "bin", "cli.json"),
+					"utf8",
+				),
+			),
+			// CLIはfs/promisesのrealpath（OSの解決）を使う。WindowsではrealpathSyncと違い8.3形式の短い名前を長い名前に戻す。
+		).toEqual({ entry: realpathSync.native(join(installed, "dist/bin.js")) });
 	});
 
 	// correlation.md「using-harnessforce」: buildしたbundleが、実行時にfileを読まずに本文を注入する。
@@ -104,7 +127,7 @@ describe("built harnessforce", () => {
 					cwd: home,
 					source: "resume",
 				}),
-				env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home },
+				env: isolatedEnv(home, process.env.PATH ?? ""),
 			},
 		).toString();
 		expect(JSON.parse(out).hookSpecificOutput.additionalContext).toBe(

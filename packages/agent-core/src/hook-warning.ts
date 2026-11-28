@@ -43,6 +43,13 @@ export const DESTINATION_MISMATCH_WARNING: Record<Agent, string> = {
 export const CODEX_EVERY_SECOND_WARNING =
 	"Codex is sending telemetry to Harnessforce every second. Start Codex with `harnessforce run -- codex` to send it every minute";
 
+// correlation.md「CLIの固定の場所」: Node.jsの版を切り替えると、版ごとに導入したCLIがPATHから消える。
+export const CLI_NOT_FOUND_WARNING =
+	"Harnessforce cannot find its CLI (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
+
+export const OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING =
+	"Claude Code cannot run the Harnessforce otelHeadersHelper (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
+
 export const TELEMETRY_NOT_CONFIGURED_WARNING =
 	"Claude Code telemetry for Harnessforce is not configured. Run `harnessforce login`";
 
