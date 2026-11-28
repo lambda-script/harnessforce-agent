@@ -111,7 +111,8 @@ describe("built harnessforce", () => {
 					"utf8",
 				),
 			),
-		).toEqual({ entry: realpathSync(join(installed, "dist/bin.js")) });
+			// CLIはfs/promisesのrealpath（OSの解決）を使う。WindowsではrealpathSyncと違い8.3形式の短い名前を長い名前に戻す。
+		).toEqual({ entry: realpathSync.native(join(installed, "dist/bin.js")) });
 	});
 
 	// correlation.md「using-harnessforce」: buildしたbundleが、実行時にfileを読まずに本文を注入する。
