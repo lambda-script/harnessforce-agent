@@ -8,6 +8,11 @@
 	],
 	"packageRules": [
 		{
+			"description": "pnpm refuses versions younger than its minimumReleaseAge (default 1440 minutes) even on frozen installs, so propose only npm versions at least that old",
+			"matchDatasources": ["npm"],
+			"minimumReleaseAge": "1 day"
+		},
+		{
 			"description": "The node18-runtime job pins Node.js 18 on purpose: the plugin hook requires Node.js 18 or later",
 			"matchManagers": ["github-actions"],
 			"matchDepNames": ["node"],
