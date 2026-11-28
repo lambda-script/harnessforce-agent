@@ -40,7 +40,7 @@
 		"build": "tsdown && node scripts/build-config.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.8",
+		"@biomejs/biome": "2.6.9",
 		"@decimalturn/toml-patch": "3.3.3",
 		"@harnessforce/agent-core": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",
