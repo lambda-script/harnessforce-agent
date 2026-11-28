@@ -1,3 +1,9 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	launcherPath,
+	pointFixedCliAt,
+} from "@harnessforce/agent-core/cli-location";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { describe, expect, it } from "vitest";
 import { createImportGit } from "../../src/import/repository.js";
@@ -60,7 +66,7 @@ async function setup(
 			importGit: createImportGit(process.platform, process.env, process.cwd()),
 			...deps,
 		});
-	return { hf, run };
+	return { hf, run, home: home.home };
 }
 
 // onboarding.md「harnessforce status」。
@@ -77,6 +83,7 @@ describe("harnessforce status", () => {
 				"? Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
 		);
@@ -115,6 +122,8 @@ describe("harnessforce status", () => {
 			...OWNER,
 			repository: { name: "github.com/acme/web", connected: false },
 			outdated_agents: [],
+			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
+			otel_headers_helper: null,
 		});
 	});
 
@@ -162,6 +171,7 @@ describe("harnessforce status", () => {
 				"✓ Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
 		);
@@ -250,9 +260,10 @@ describe("harnessforce status", () => {
 				}),
 			});
 			expect(result.code).toBe(0);
-			expect(result.out.split("\n").slice(-3)).toEqual([
+			expect(result.out.split("\n").slice(-4)).toEqual([
 				CLAUDE_OLD,
 				CODEX_OLD,
+				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			]);
 		});
@@ -378,5 +389,97 @@ describe("harnessforce status", () => {
 				"",
 			].join("\n"),
 		});
+	});
+});
+
+// onboarding.md「harnessforce status」の「hookが使うCLI」。
+describe("harnessforce status: the CLI the hooks use", () => {
+	const settingsOf = (home: string) =>
+		JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+	const writeHelper = (home: string, otelHeadersHelper: string) =>
+		writeFileSync(
+			join(home, ".claude", "settings.json"),
+			JSON.stringify({ ...settingsOf(home), otelHeadersHelper }),
+		);
+	const fixedContext = (home: string) => ({
+		platform: "linux" as const,
+		env: {},
+		homeDir: home,
+	});
+	// 前のNode.jsの版の導入先に残ったCLIを、固定の場所が指している端末。
+	async function pointAtCli(home: string): Promise<void> {
+		const entry = join(home, "node-22.21.1", "bin.js");
+		mkdirSync(join(home, "node-22.21.1"));
+		writeFileSync(entry, "");
+		await pointFixedCliAt(entry, fixedContext(home));
+	}
+
+	it("says when the hooks cannot find the CLI", async () => {
+		const { run } = await setup();
+		const noCli = { hookCli: async () => undefined };
+		expect((await run([], noCli)).out).toContain(
+			"Harnessforce hooks cannot find the CLI\n",
+		);
+		expect(JSON.parse((await run(["--json"], noCli)).out).hook_cli).toBeNull();
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"rewrites the name form of otelHeadersHelper to the launcher once it points at a CLI",
+		async () => {
+			const { run, home } = await setup();
+			writeHelper(home, "harnessforce otel-headers");
+			await pointAtCli(home);
+			const launcher = launcherPath(fixedContext(home));
+
+			const result = await run();
+
+			expect(settingsOf(home).otelHeadersHelper).toBe(
+				`${launcher} otel-headers`,
+			);
+			expect(result.out).toContain(
+				`Claude Code now runs Harnessforce from ${launcher}, so it keeps working when you change your Node.js version. Restart Claude Code to apply\n`,
+			);
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"writes the rewrite line to stderr for --json and reports the helper",
+		async () => {
+			const { run, home } = await setup();
+			writeHelper(home, "harnessforce otel-headers");
+			await pointAtCli(home);
+
+			const result = await run(["--json"]);
+
+			expect(result.err).toContain("Claude Code now runs Harnessforce from");
+			expect(JSON.parse(result.out).otel_headers_helper).toBe("fixed");
+		},
+	);
+
+	it("leaves the name form when the fixed location does not point at a CLI", async () => {
+		const { run, home } = await setup();
+		writeHelper(home, "harnessforce otel-headers");
+
+		const result = await run(["--json"]);
+
+		expect(settingsOf(home).otelHeadersHelper).toBe(
+			"harnessforce otel-headers",
+		);
+		// PATH（envが空）にharnessforceが無く、Claude Codeはhelperを起動できない。
+		expect(JSON.parse(result.out).otel_headers_helper).toBe("unresolved");
+		expect((await run()).out).toContain(
+			"Claude Code cannot run the otelHeadersHelper `harnessforce otel-headers` (command not found). Run `harnessforce login` again\n",
+		);
+	});
+
+	it("does not touch an otelHeadersHelper that login did not write", async () => {
+		const { run, home } = await setup();
+		writeHelper(home, "/usr/bin/my-helper");
+		await pointAtCli(home);
+
+		const result = await run(["--json"]);
+
+		expect(settingsOf(home).otelHeadersHelper).toBe("/usr/bin/my-helper");
+		expect(JSON.parse(result.out).otel_headers_helper).toBeNull();
 	});
 });

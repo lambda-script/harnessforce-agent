@@ -56,8 +56,10 @@ destination that differs from the one `harnessforce login` saved, the Claude Cod
 `harnessforce login` wrote missing from the user settings, a keychain that could not be read, and a session
 registration that failed with anything other than 401. The line appears only at a session start that
 registers (`startup`, `clear`, `fork`), except for the two startup failures, which appear at every session
-start. Nothing is shown while sending works, and nothing is checked again later in the session. When
-`harnessforce` is not on `PATH`, the hook shows nothing: Claude Code reports that `otelHeadersHelper` failed.
+start. Nothing is shown while sending works, and nothing is checked again later in the session. The hook also
+warns when it cannot find the CLI, and when Claude Code cannot run the `otelHeadersHelper` that
+`harnessforce login` wrote. Both happen after switching Node.js versions with nvm or mise once the old version
+is removed; the line asks you to run `/harnessforce:setup` again.
 
 ## Updates
 
@@ -92,7 +94,11 @@ managed settings set them.
   Hooks do not receive `OTEL_*` variables, so these are separate.
 - Without a managed Workspace key, the hook sends to `HARNESSFORCE_ENDPOINT` from the environment with
   the user ingest key that `harnessforce login` stored for
-  `HARNESSFORCE_WORKSPACE_ID`, reading it by running `harnessforce otel-headers` from `PATH` (1 second limit).
+  `HARNESSFORCE_WORKSPACE_ID`, reading it by running `harnessforce otel-headers` (1 second limit). It runs the
+  `harnessforce` on `PATH`, or, when there is none, the CLI that `cli.json` in the CLI's fixed location
+  (`~/.local/share/harnessforce/bin`, or `%LOCALAPPDATA%\harnessforce\bin` on Windows) points at, with the
+  hook's own Node.js. The CLI keeps that file current, so the hooks keep working after you switch Node.js
+  versions.
   With a user key and `HARNESSFORCE_ISSUE` (set by `harnessforce run`), the registration claims `source=cli`
   with that issue identifier. A Workspace key never claims `source=cli`.
 - Requires Node.js 18 or later on `PATH`. The hook always exits 0: outside a git repository, without

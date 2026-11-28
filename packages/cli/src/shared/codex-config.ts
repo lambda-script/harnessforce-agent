@@ -29,12 +29,32 @@ export type CodexConfigInput = {
 	// 端末の本文の送信の設定が`on`で、かつ応答の`content`でその区分が`true`のときだけ`true`。送らないときも`false`で書く。
 	logUserPrompt: boolean;
 	logAgentResponses: boolean;
+	// hookのcommandの先頭（correlation.md「Codex」）。CLIの固定の場所のcommandがあればそれ、無ければ名前。
+	heads: CommandHeads;
+	// 前に書いたhandlerを見分ける。名前の形と、CLIの固定の場所の起動用のscriptの絶対pathの形。
+	isOurHead: (head: string) => boolean;
 };
+
+export type CommandHeads = { command: string; commandWindows: string };
 
 const HOOK_TIMEOUT_SECONDS = 10;
 
-const hookCommand = (spec: CodexHookSpec) =>
-	`harnessforce hook ${spec.subcommand}`;
+const hookCommand = (head: string, spec: CodexHookSpec) =>
+	`${head} hook ${spec.subcommand}`;
+
+// `<先頭> hook <subcommand>`の形で、先頭が`harnessforce login`の書いたものか。
+const isOurCommand = (
+	value: unknown,
+	spec: CodexHookSpec,
+	isOurHead: (head: string) => boolean,
+) => {
+	const suffix = ` hook ${spec.subcommand}`;
+	return (
+		typeof value === "string" &&
+		value.endsWith(suffix) &&
+		isOurHead(value.slice(0, -suffix.length))
+	);
+};
 // keyを平文で持つfileであり、利用者のumaskに任せない（correlation.md「Codex」）。
 const FILE_MODE = 0o600;
 
@@ -152,7 +172,10 @@ export function withContentLogging(
 
 // correlation.md「harnessforce logout」の手順5: `harnessforce login`が書いた項目だけを消す。
 // `[otel].exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
-export function withoutHarnessforce(text: string): string {
+export function withoutHarnessforce(
+	text: string,
+	isOurHead: (head: string) => boolean,
+): string {
 	return editCodexConfig(text, (config) => {
 		if (isObject(config.otel)) {
 			delete config.otel.exporter;
@@ -164,7 +187,7 @@ export function withoutHarnessforce(text: string): string {
 			for (const spec of CODEX_HOOKS) {
 				const groups = hooks[spec.event];
 				if (!Array.isArray(groups)) continue;
-				const kept = withoutHandler(groups, spec);
+				const kept = withoutHandler(groups, spec, isOurHead);
 				if (kept.length > 0) hooks[spec.event] = kept;
 				else delete hooks[spec.event];
 			}
@@ -176,12 +199,16 @@ export function withoutHarnessforce(text: string): string {
 
 // harnessforceのhandlerを除き、他のhandlerが残らないgroupは消す。groupのmatcherと他のhandlerは残す。
 // parserが入れ子のtableを落とした場合は、editCodexConfigの読み直しの照合で書き換えの失敗になる。
-function withoutHandler(groups: unknown[], spec: CodexHookSpec): unknown[] {
-	const command = hookCommand(spec);
+function withoutHandler(
+	groups: unknown[],
+	spec: CodexHookSpec,
+	isOurHead: (head: string) => boolean,
+): unknown[] {
 	return groups.flatMap((group) => {
 		if (!isObject(group) || !Array.isArray(group.hooks)) return [group];
 		const hooks = group.hooks.filter(
-			(entry) => !(isObject(entry) && entry.command === command),
+			(entry) =>
+				!(isObject(entry) && isOurCommand(entry.command, spec, isOurHead)),
 		);
 		if (hooks.length === group.hooks.length) return [group];
 		return hooks.length > 0 ? [{ ...group, hooks }] : [];
@@ -215,7 +242,7 @@ function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 	for (const spec of CODEX_HOOKS) {
 		const groups = hooks[spec.event] ?? [];
 		if (!Array.isArray(groups)) throw new Error(spec.event);
-		hooks[spec.event] = withHandler(groups, spec);
+		hooks[spec.event] = withHandler(groups, spec, input);
 	}
 
 	const servers = tableAt(config, "mcp_servers");
@@ -234,16 +261,19 @@ function tableAt(parent: Table, key: string): Table {
 
 // 前に書いたhandlerを新しい値で置き換える。groupのmatcherと他のhandlerは残す。無ければ新しいgroupを加える。
 // 要素を取り除く編集は、parserが入れ子のtableを落とすことがあるため行わない。
-function withHandler(groups: unknown[], spec: CodexHookSpec): unknown[] {
-	const command = hookCommand(spec);
+function withHandler(
+	groups: unknown[],
+	spec: CodexHookSpec,
+	{ heads, isOurHead }: Pick<CodexConfigInput, "heads" | "isOurHead">,
+): unknown[] {
 	const isOurs = (entry: unknown) =>
-		isObject(entry) && entry.command === command;
+		isObject(entry) && isOurCommand(entry.command, spec, isOurHead);
 	const hasOurs = (group: unknown) =>
 		isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
 	const handler = {
 		type: "command",
-		command,
-		commandWindows: `harnessforce.cmd hook ${spec.subcommand}`,
+		command: hookCommand(heads.command, spec),
+		commandWindows: hookCommand(heads.commandWindows, spec),
 		timeout: HOOK_TIMEOUT_SECONDS,
 		...(spec.isAsync ? { async: true } : {}),
 	};

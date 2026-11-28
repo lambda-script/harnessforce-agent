@@ -34,7 +34,7 @@ harnessforce login
 | `harnessforce otel-headers` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
-| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, and each of `claude` and `codex` that is older than the oldest version the Harnessforce hooks support. Reads only; the remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
+| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, each of `claude` and `codex` that is older than the oldest version the Harnessforce hooks support, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
 | `harnessforce insights schedule` | Prints one cron line that runs `harnessforce insights --quiet` every Monday at 9:00 local time. Changes nothing and makes no network request |
@@ -117,6 +117,25 @@ still exits 0. `harnessforce import` never sends content. `harnessforce run`
 never puts the user key or the API token in the agent's environment, arguments or settings. Keys and
 tokens are sent only to the origins pinned by `harnessforce login`.
 
+## The fixed location of the CLI
+
+With nvm or mise, `npm install -g` puts the CLI under the current Node.js version, so switching versions removes
+`harnessforce` from `PATH` even though the old install stays on disk. Every `harnessforce` command therefore keeps
+two files in a directory that does not depend on the Node.js version: `${XDG_DATA_HOME:-~/.local/share}/harnessforce/bin/`
+on macOS and Linux, `%LOCALAPPDATA%\harnessforce\bin\` on Windows.
+
+- `cli.json` holds `{"entry": "<path of the CLI's dist/bin.js>"}`. The plugin hooks run that entry with their own
+  Node.js when `harnessforce` is not on `PATH`.
+- The launcher (`harnessforce`, or `harnessforce.cmd` on Windows) runs the entry with the `node` on `PATH`.
+  `harnessforce login` writes its absolute path into `otelHeadersHelper` and the Codex hook commands. On Windows it
+  sets `NoDefaultCurrentDirectoryInExePath` so that `cmd.exe` does not run a `node.exe` from the repository.
+
+Each command points the files at the `@harnessforce/cli` found on `PATH`; when there is none, it keeps the CLI the
+files point at while that file exists, and otherwise uses itself. It never points them at an `npx` copy or at a
+copy inside the repository of the current directory. Removing the old Node.js version (`mise prune`,
+`nvm uninstall`) also removes that CLI; the plugin then warns at session start, and running `/harnessforce:setup`
+again installs the CLI and rewrites the files.
+
 ## CLI credentials (`harnessforce login`, `harnessforce otel-headers`)
 
 `harnessforce login [--port <port>] [--no-plugin-auto-update]` connects this machine to a Harnessforce Workspace. Before
@@ -166,7 +185,9 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      within its exit wait (`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`, 2 seconds by default) can be lost, and so can the
      last minute when it stops without exiting normally. Codex's `config.toml` has no key for this; see
      `harnessforce run` below.
-   - `otelHeadersHelper`: `harnessforce otel-headers`
+   - `otelHeadersHelper`: `<launcher> otel-headers`, where `<launcher>` is the launcher in the fixed location
+     below, or `harnessforce otel-headers` when the launcher does not point at this CLI or its path needs quoting
+     (a space, as in `C:\Users\John Doe`)
    - `enabledPlugins["harnessforce@harnessforce-agent"]`
    - `extraKnownMarketplaces["harnessforce-agent"]` (or `additionalMarketplaces` when only that alias is
      present): the GitHub source and `autoUpdate: true`, so Claude Code updates the plugin in the

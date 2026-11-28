@@ -1,6 +1,13 @@
+import {
+	type FixedCliContext,
+	type HelperForm,
+	helperFormOf,
+	isFixedLauncherRunnable,
+} from "./cli-location.js";
 import { readJsonObjectFile } from "./config/files.js";
 import { readManagedEnv } from "./managed.js";
 import { isObject } from "./object.js";
+import { findCommand, type LookupContext } from "./process/lookup.js";
 
 // `harnessforce login`の手順6が書く値（correlation.md「CLI」）。exporterは一覧の形でotlpを含めばよい。
 const EXPECTED = {
@@ -35,4 +42,25 @@ export async function isTelemetryConfigured(options: {
 		return typeof value === "string" && EXPECTED[name](value);
 	});
 	return isEachSet && typeof settings?.otelHeadersHelper === "string";
+}
+
+export type HelperState = HelperForm | "unresolved";
+
+// correlation.md「送信の健全性」の`otelHeadersHelper`の起動。user settingsの値が`harnessforce login`の書く形でなければundefined。
+export async function otelHeadersHelperState(options: {
+	userSettingsPath: string;
+	context: FixedCliContext;
+	lookup: LookupContext;
+}): Promise<HelperState | undefined> {
+	const settings = await readJsonObjectFile(
+		options.userSettingsPath,
+		noGuard,
+	).catch(() => undefined);
+	const form = helperFormOf(settings?.otelHeadersHelper, options.context);
+	if (form === undefined) return undefined;
+	const isRunnable =
+		form === "fixed"
+			? await isFixedLauncherRunnable(options.context)
+			: (await findCommand("harnessforce", options.lookup)) !== undefined;
+	return isRunnable ? form : "unresolved";
 }

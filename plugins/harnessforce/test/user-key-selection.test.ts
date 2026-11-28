@@ -11,6 +11,9 @@ import {
 	sessionContextLine,
 } from "./support.js";
 
+const CLI_NOT_FOUND =
+	"Harnessforce cannot find its CLI (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";
+
 // correlation.md「hook」の共通の規則が、選んだkeyの種類ごとに定める文言。
 const USER_KEY_REVOKED =
 	"Your ingest key has been revoked. Run `harnessforce login`";
@@ -93,7 +96,7 @@ describe("hook key selection", () => {
 		);
 	});
 
-	it("treats harnessforce missing from PATH as no key without a read failure line", async () => {
+	it("treats a CLI the hook cannot find as no key and warns without a read failure line", async () => {
 		const h = harness({
 			...noManaged,
 			env: userEnv,
@@ -101,7 +104,7 @@ describe("hook key selection", () => {
 		});
 		await start(h);
 		expect(h.requests).toEqual([]);
-		expect(h.out()).toBe(sessionContextLine());
+		expect(h.out()).toBe(sessionContextLine({ systemMessage: CLI_NOT_FOUND }));
 		expect(h.err()).toBe(
 			"harnessforce: session registration skipped (no ingest key)\n",
 		);

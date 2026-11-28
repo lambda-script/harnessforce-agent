@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { syncFixedCli } from "@harnessforce/agent-core/cli-location";
 import { managedDirFor } from "@harnessforce/agent-core/managed";
 import { createGitRunner } from "@harnessforce/agent-core/process/git";
 import {
@@ -22,6 +24,7 @@ import { run } from "./main.js";
 import { relaunchHf } from "./relaunch.js";
 import { launchAgent } from "./run/process.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
+import { createHookCliReader } from "./status/hook-cli.js";
 import { createProcessIo } from "./top/process-io.js";
 
 // buildが書く既定の接続先（scripts/build-config.mjs）。distのbin.jsと同じdirectoryにある。
@@ -43,6 +46,20 @@ const relaunched = await relaunchHf(argv, {
 	stdout: (text) => process.stdout.write(text),
 	stderr: (text) => process.stderr.write(text),
 });
+
+const fixedCli = {
+	platform: process.platform,
+	env: process.env,
+	homeDir: homedir(),
+};
+// correlation.md「CLIの固定の場所」: どのcommandでも起動の直後に、固定の場所をPATHのCLI（無ければ自身）へ向ける。
+// 失敗にせず、終了コードと出力を変えない。起動し直す場合は、起動し直したprocessが行う。
+if (relaunched === undefined)
+	await syncFixedCli({
+		context: fixedCli,
+		selfEntry: await realpath(fileURLToPath(import.meta.url)),
+		processCwd: process.cwd(),
+	}).catch(() => undefined);
 
 process.exitCode =
 	relaunched ??
@@ -110,6 +127,11 @@ process.exitCode =
 		sleep: (ms) => delay(ms),
 		top: createProcessIo(),
 		// 版を読むだけなので、agentを動かすためのrestoredEnv（NODE_OPTIONSなど）は戻さない。
+		hookCli: createHookCliReader({
+			context: fixedCli,
+			cwd: process.cwd(),
+			execPath: process.execPath,
+		}),
 		agentVersion: createAgentVersionReader({
 			platform: process.platform,
 			env: process.env,
