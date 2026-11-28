@@ -22,7 +22,13 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
    npm then accepts only an OIDC token from `release.yml` running in the `release` environment, and GitHub runs
    that environment only from `main`, so a `release.yml` pushed to any other branch cannot publish. Do not attach
    a trusted publisher without `--environment release`, and do not widen the environment's branch rule.
-5. In repository Settings → Actions → General, allow GitHub Actions to create pull requests.
+5. The `Release` job opens the version pull request with a token of the org App `lambdascript-github-auth`
+   (org secrets `GITHUBAPP_AUTH_APP_ID` and `GITHUBAPP_AUTH_APP_PRIVATE_KEY`), scoped to this repository's
+   Contents and Pull requests. A pull request opened with `GITHUB_TOKEN` gets CI runs that wait for approval.
+   An org owner gives the App Contents: Read and write and Pull requests: Read and write
+   (Organization settings → Developer settings → GitHub Apps → `lambdascript-github-auth` → Permissions & events),
+   then accepts the new permissions on the installation (Organization settings → GitHub Apps → Configure).
+   The installation's repository access and both secrets must include this repository.
 6. Do not set `HARNESSFORCE_BUILD_URL`. The `Release` workflow does not pass it, so the build bakes the
    production default `https://harnessforce.dev` into `@harnessforce/cli` and the plugin
    (`packages/cli/scripts/build-config.mjs`); a staging or local URL is for development builds only.
