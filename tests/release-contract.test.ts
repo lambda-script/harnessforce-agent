@@ -178,6 +178,28 @@ describe("release workflow", () => {
 		expect(yml).toContain(RUNBOOK);
 		expect(yml).not.toContain("README");
 	});
+	// GITHUB_TOKENが開いたpull requestのCIは承認待ちになるため、version PRはorgのApp tokenで開く。
+	const gha = (expression: string) => `\${{ ${expression} }}`;
+	it("opens the version pull request with the org App token scoped to this repository", () => {
+		const token = steps.find((step) => step.id === "app-token");
+		expect(token?.uses).toMatch(
+			/^actions\/create-github-app-token@[0-9a-f]{40}$/,
+		);
+		expect(token?.with).toEqual({
+			"app-id": gha("secrets.GITHUBAPP_AUTH_APP_ID"),
+			"private-key": gha("secrets.GITHUBAPP_AUTH_APP_PRIVATE_KEY"),
+			owner: gha("github.repository_owner"),
+			repositories: gha("github.event.repository.name"),
+			"permission-contents": "write",
+			"permission-pull-requests": "write",
+		});
+		const changesets = steps.find((step) => step.id === "changesets");
+		expect(changesets?.with?.["github-token"]).toBe(
+			gha("steps.app-token.outputs.token"),
+		);
+		expect(yml).not.toContain("secrets.GITHUB_TOKEN");
+		expect(readRunbook()).toContain("lambdascript-github-auth");
+	});
 	it("verifies the registry after publishing", () =>
 		expect(yml).toContain("node scripts/verify-published.mjs"));
 	// semantic-conventions.md「目的」: 最初の公開を0.1.0にするため、version PRを作る前に確かめる。

@@ -42,15 +42,26 @@ jobs:
       - run: npm install -g npm@11.20.0
       # 最初の公開を0.1.0にする。0.1.0がnpmに無いpackageへのchangesetがあると、version PRが0.1.0を飛ばすため止める。手順はdocs/runbooks/releasing.mdを参照。
       - run: node scripts/check-first-release.mjs
+      # GITHUB_TOKENで開いたversion PRのCIは承認待ちになるため、orgのApp tokenで開く。設定はdocs/runbooks/releasing.mdを参照。
+      # このAppは他のrepositoryのためにAdministrationなども持つため、このrepositoryのContentsとPull requestsだけに絞る。
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.GITHUBAPP_AUTH_APP_ID }}
+          private-key: ${{ secrets.GITHUBAPP_AUTH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
       - id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
+          github-token: ${{ steps.app-token.outputs.token }}
           version-script: pnpm run version-packages
           publish-script: pnpm run release
           commit-message: "chore: version packages"
           pr-title: "chore: version packages"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # npmへの認証はtrusted publishing（id-token: writeで得るOIDC token）だけで行い、長期のtokenを渡さない。
           NPM_CONFIG_PROVENANCE: "true"
       - name: Verify registry versions
