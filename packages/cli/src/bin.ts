@@ -52,14 +52,16 @@ const fixedCli = {
 	env: process.env,
 	homeDir: homedir(),
 };
-// correlation.md「CLIの固定の場所」: どのcommandでも起動の直後に、固定の場所をPATHのCLI（無ければ自身）へ向ける。
-// 失敗にせず、終了コードと出力を変えない。起動し直す場合は、起動し直したprocessが行う。
+// correlation.md「CLIの固定の場所」: どのcommandでも起動の直後に、固定の場所を、PATHのCLI、残っている固定の場所のCLI、
+// 自身のうち向けない条件に当たらない最初のものへ向ける。失敗にせず、終了コードと出力を変えない。
+// 起動し直す場合は、起動し直したprocessが行う。
 if (relaunched === undefined)
-	await syncFixedCli({
-		context: fixedCli,
-		selfEntry: await realpath(fileURLToPath(import.meta.url)),
-		processCwd: process.cwd(),
-	}).catch(() => undefined);
+	await (async () =>
+		syncFixedCli({
+			context: fixedCli,
+			selfEntry: await realpath(fileURLToPath(import.meta.url)),
+			processCwd: process.cwd(),
+		}))().catch(() => undefined);
 
 process.exitCode =
 	relaunched ??

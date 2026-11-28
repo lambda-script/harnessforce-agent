@@ -50,8 +50,8 @@ const VERSION = /\d+\.\d+\.\d+/;
 // 名前の形の`otelHeadersHelper`を、起動用のscriptが今のCLIを指していれば固定の場所の形へ書き換える。
 async function rewriteNameHelper(
 	context: FixedCliContext,
+	path: string,
 ): Promise<string | undefined> {
-	const path = userSettingsPath(context.env, context.homeDir);
 	const current = await readUserSettings(path);
 	if (current.kind !== "ok") return undefined;
 	if (helperFormOf(current.settings.otelHeadersHelper, context) !== "name")
@@ -70,14 +70,12 @@ async function rewriteNameHelper(
 }
 
 export async function checkHookCli(deps: Deps): Promise<HookCliReport> {
-	const rewritten = await rewriteNameHelper(deps.context);
+	const settingsPath = userSettingsPath(deps.context.env, deps.context.homeDir);
+	const rewritten = await rewriteNameHelper(deps.context, settingsPath);
 	const hookCli = (await deps.readHookCli()) ?? null;
 	const helper =
 		(await otelHeadersHelperState({
-			userSettingsPath: userSettingsPath(
-				deps.context.env,
-				deps.context.homeDir,
-			),
+			userSettingsPath: settingsPath,
 			context: deps.context,
 			lookup: {
 				platform: deps.context.platform,
@@ -91,8 +89,8 @@ export async function checkHookCli(deps: Deps): Promise<HookCliReport> {
 			: "Harnessforce hooks cannot find the CLI",
 	];
 	if (helper === "unresolved") {
-		const path = userSettingsPath(deps.context.env, deps.context.homeDir);
-		const current = await readUserSettings(path);
+		// unresolvedはsettingsを読めて`harnessforce login`の書く形の文字列を持つ場合だけ返る。
+		const current = await readUserSettings(settingsPath);
 		const value =
 			current.kind === "ok" ? String(current.settings.otelHeadersHelper) : "";
 		lines.push(
@@ -124,6 +122,19 @@ const runVersion: RunVersion = (file, args) =>
 		);
 	});
 
+async function fixedCli(options: {
+	context: FixedCliContext;
+	execPath: string;
+}) {
+	const entry = await readFixedEntry(options.context);
+	return entry === undefined
+		? undefined
+		: {
+				path: entry,
+				command: { file: options.execPath, args: [entry, "--version"] },
+			};
+}
+
 // correlation.md「実行環境」: PATHで見つけたCLI、無ければCLIの固定の場所の`cli.json`のCLIを、自身のNode.jsで起動する。
 export function createHookCliReader(options: {
 	context: FixedCliContext;
@@ -144,16 +155,15 @@ export function createHookCliReader(options: {
 			file === undefined
 				? undefined
 				: await commandLineFor(file, ["--version"], lookup);
-		const entry = fromPath ? undefined : await readFixedEntry(options.context);
-		const command =
-			fromPath ??
-			(entry === undefined
-				? undefined
-				: { file: options.execPath, args: [entry, "--version"] });
-		if (!command) return undefined;
-		const stdout = await run(command.file, command.args);
+		// 起動したCLIのpathを示す。PATHのfileを起動できない（Windowsの`%`や`!`を含む.cmd）ときは`cli.json`へ落ちる。
+		const found =
+			file !== undefined && fromPath
+				? { path: file, command: fromPath }
+				: await fixedCli(options);
+		if (!found) return undefined;
+		const stdout = await run(found.command.file, found.command.args);
 		return {
-			path: (file ?? entry) as string,
+			path: found.path,
 			version: stdout.match(VERSION)?.[0] ?? null,
 		};
 	};

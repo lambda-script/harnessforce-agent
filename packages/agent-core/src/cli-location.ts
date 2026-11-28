@@ -28,7 +28,7 @@ export type FixedCliContext = {
 	homeDir: string;
 };
 
-export const CLI_JSON = "cli.json";
+const CLI_JSON = "cli.json";
 const NAME_HELPER = "harnessforce otel-headers";
 const OTEL_HEADERS = "otel-headers";
 // 引用符とbackslashの扱いはshellごとに異なるため、どちらも要しない文字だけのpathを書く。
@@ -194,7 +194,6 @@ type SyncOptions = {
 	selfEntry: string;
 	// commandの解決の除外の基点（processの現在のdirectory）。
 	processCwd: string;
-	lookup?: Pick<LookupContext, "fs">;
 };
 
 async function realEntry(path: string): Promise<string | undefined> {
@@ -210,13 +209,11 @@ export async function fixedEntryTarget({
 	context,
 	selfEntry,
 	processCwd,
-	lookup,
 }: SyncOptions): Promise<string | undefined> {
 	const lookupContext: LookupContext = {
 		platform: context.platform,
 		env: context.env,
 		bases: [processCwd],
-		...lookup,
 	};
 	const file = await findCommand("harnessforce", lookupContext);
 	const script =
@@ -238,7 +235,7 @@ export async function fixedEntryTarget({
 }
 
 const CLI_PACKAGE = "@harnessforce/cli";
-// entryからpackage.jsonを探す深さ。`dist/bin.js`の2つ上で足りる。
+// package.jsonを探すdirectoryの数。entryのdirectoryから3つ（dist、package root、その親）を見る。`dist/bin.js`はpackage rootで見つかる。
 const PACKAGE_SEARCH_DEPTH = 3;
 
 // 同じbin名`harnessforce`を持つ別のpackage（correlation.md「コマンド名」）を、固定の場所に向けない。

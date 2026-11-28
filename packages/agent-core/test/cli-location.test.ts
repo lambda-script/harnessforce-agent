@@ -13,10 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	codexCommandHeads,
 	fixedCliDir,
 	fixedCommand,
 	helperFormOf,
 	isFixedLauncherRunnable,
+	isLoginCommandHead,
 	launcherPath,
 	launcherScript,
 	otelHeadersHelperFor,
@@ -348,6 +350,101 @@ describe("syncFixedCli (the target of correlation.md「CLIの固定の場所」)
 				}),
 			).toBe("unchanged");
 			expect(await readFixedEntry(contextOf(homeDir))).toBeUndefined();
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"skips an npx copy on PATH and keeps the CLI the fixed location points at",
+		async () => {
+			const homeDir = await tempHome();
+			const kept = await installCli(join(homeDir, "node-22.21.1"));
+			const npx = await installCli(join(homeDir, ".npm", "_npx", "abc"));
+			const self = await installCli(join(homeDir, "self"));
+			await pointFixedCliAt(kept.entry, contextOf(homeDir));
+
+			await sync(homeDir, self.entry, npx.binDir);
+
+			expect(await readFixedEntry(contextOf(homeDir))).toBe(kept.entry);
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"keeps the CLI the fixed location points at when harnessforce on PATH is not a Node.js script",
+		async () => {
+			const homeDir = await tempHome();
+			const kept = await installCli(join(homeDir, "node-22.21.1"));
+			const self = await installCli(join(homeDir, "self"));
+			const binDir = join(homeDir, "native-bin");
+			await mkdir(binDir);
+			await writeFile(join(binDir, "harnessforce"), "#!/bin/sh\n");
+			await chmod(join(binDir, "harnessforce"), 0o755);
+			await pointFixedCliAt(kept.entry, contextOf(homeDir));
+
+			await sync(homeDir, self.entry, binDir);
+
+			expect(await readFixedEntry(contextOf(homeDir))).toBe(kept.entry);
+		},
+	);
+});
+
+describe("Windows commands (correlation.md「CLIの固定の場所」と「Codex」)", () => {
+	const windows = {
+		platform: "win32" as const,
+		env: {},
+		homeDir: "C:\\Users\\u",
+	};
+	const launcher = "C:/Users/u/AppData/Local/harnessforce/bin/harnessforce.cmd";
+
+	it("puts the launcher in commandWindows and keeps the name in command", () => {
+		expect(codexCommandHeads(launcher, "win32")).toEqual({
+			command: "harnessforce",
+			commandWindows: launcher,
+		});
+		expect(codexCommandHeads(undefined, "win32")).toEqual({
+			command: "harnessforce",
+			commandWindows: "harnessforce.cmd",
+		});
+	});
+
+	it("puts the launcher in command on macOS and Linux", () => {
+		expect(codexCommandHeads("/l/harnessforce", "darwin")).toEqual({
+			command: "/l/harnessforce",
+			commandWindows: "harnessforce.cmd",
+		});
+	});
+
+	it("recognizes the heads login writes on Windows, so logout removes them", () => {
+		for (const head of ["harnessforce", "harnessforce.cmd", launcher])
+			expect(isLoginCommandHead(head, windows)).toBe(true);
+		expect(isLoginCommandHead("C:/tools/other.cmd", windows)).toBe(false);
+	});
+
+	it("does not recognize a launcher path with a space, which login never writes", () => {
+		const spaced = { ...windows, homeDir: "C:\\Users\\John Doe" };
+		expect(
+			helperFormOf(
+				"C:/Users/John Doe/AppData/Local/harnessforce/bin/harnessforce.cmd otel-headers",
+				spaced,
+			),
+		).toBeUndefined();
+	});
+
+	it.runIf(process.platform === "win32")(
+		"removes the launcher when the entry cannot be written into a .cmd and keeps cli.json",
+		async () => {
+			const homeDir = await tempHome();
+			const context = { platform: "win32" as const, env: {}, homeDir };
+			const safe = join(homeDir, "bin.js");
+			const unsafe = join(homeDir, "a%b", "bin.js");
+			await mkdir(join(homeDir, "a%b"));
+			await writeFile(safe, "");
+			await writeFile(unsafe, "");
+			await pointFixedCliAt(safe, context);
+
+			expect(await pointFixedCliAt(unsafe, context)).toBe("written");
+
+			expect(await readFixedEntry(context)).toBe(unsafe);
+			await expect(stat(launcherPath(context))).rejects.toThrow();
 		},
 	);
 });
