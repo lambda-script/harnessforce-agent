@@ -36,9 +36,10 @@ const input = {
 		head === "harnessforce" || head === "harnessforce.cmd" || head === FIXED,
 };
 
+// Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない（correlation.md「Codex」）。
 const EXPORTER = {
 	"otlp-http": {
-		endpoint: "https://ingest.example.test/base",
+		endpoint: "https://ingest.example.test/base/v1/logs",
 		headers: { Authorization: "Bearer hf_ik_ws1_new" },
 		protocol: "binary",
 	},
@@ -151,6 +152,31 @@ theme = "dark"
 		});
 	});
 
+	it.each([
+		["https://ingest.example.test", "https://ingest.example.test/v1/logs"],
+		["https://ingest.example.test/", "https://ingest.example.test/v1/logs"],
+		[
+			"https://ingest.example.test/base//",
+			"https://ingest.example.test/base/v1/logs",
+		],
+		[
+			"https://u:p@ingest.example.test/base/?q=1#f",
+			"https://ingest.example.test/base/v1/logs",
+		],
+	])("sends the logs of %s to %s", (ingestEndpoint, endpoint) => {
+		const config = parse(
+			mergeCodexConfig("", { ...input, ingestEndpoint }),
+		) as Config;
+		expect(config.otel.exporter["otlp-http"].endpoint).toBe(endpoint);
+	});
+
+	it("replaces an endpoint written without the logs path by an earlier login", () => {
+		const earlier =
+			'[otel.exporter.otlp-http]\nendpoint = "https://ingest.example.test/base"\nprotocol = "binary"\n';
+		const config = parse(mergeCodexConfig(earlier, input)) as Config;
+		expect(config.otel.exporter).toEqual(EXPORTER);
+	});
+
 	it("replaces only the previously written items on a re-run", () => {
 		const first = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input);
 		const second = mergeCodexConfig(first, {
@@ -166,7 +192,7 @@ theme = "dark"
 			log_agent_responses: false,
 			exporter: {
 				"otlp-http": {
-					endpoint: "https://ingest2.example.test",
+					endpoint: "https://ingest2.example.test/v1/logs",
 					headers: { Authorization: "Bearer hf_ik_ws1_newer" },
 					protocol: "binary",
 				},

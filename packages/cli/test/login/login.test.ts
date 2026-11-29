@@ -1252,7 +1252,7 @@ describe("harnessforce login", () => {
 				otel: {
 					exporter: {
 						"otlp-http": {
-							endpoint: issued.ingest_endpoint,
+							endpoint: `${issued.ingest_endpoint}/v1/logs`,
 							headers: { Authorization: `Bearer ${issued.ingest_key}` },
 							protocol: "binary",
 						},

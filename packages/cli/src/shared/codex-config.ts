@@ -18,6 +18,7 @@ import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import { workspaceIdOf } from "@harnessforce/agent-core/ingest";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
+import { underBase } from "@harnessforce/agent-core/url";
 
 type Table = Record<string, unknown>;
 
@@ -225,11 +226,16 @@ function plain(value: unknown): unknown {
 	return value;
 }
 
+// Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない。base URLのままではingestの`/`へ送られて
+// 拒否される（correlation.md「Codex」）。hookの送信先と同じ`underBase`で連結する。
+const codexLogsEndpoint = (ingestEndpoint: string): string =>
+	underBase(new URL(ingestEndpoint), "v1/logs").href;
+
 function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 	const otel = tableAt(config, "otel");
 	otel.exporter = {
 		"otlp-http": {
-			endpoint: input.ingestEndpoint,
+			endpoint: codexLogsEndpoint(input.ingestEndpoint),
 			headers: { Authorization: `Bearer ${input.ingestKey}` },
 			protocol: "binary",
 		},
