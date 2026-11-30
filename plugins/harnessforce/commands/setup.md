@@ -88,7 +88,7 @@ If `has_seat` is `false`, first show "You don't have a developer seat, so the te
 
 ## 8. Ask for a restart
 
-If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them.
+If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them. Also tell them to install the Harnessforce plugin for Codex with `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`, and to log in to the Harnessforce MCP server once with `codex mcp login harnessforce`. Codex shows no Harnessforce tools until then.
 
 Then end with the following.
 

@@ -127,7 +127,9 @@ describe("session recording skill", () => {
 		));
 
 	it("says Codex users log in with codex mcp login", () =>
-		expect(body).toMatch(/In Codex, the user logs in once with `codex mcp login harnessforce`/));
+		expect(body).toMatch(
+			/In Codex, the user logs in once with `codex mcp login harnessforce`/,
+		));
 
 	it("does not guess a session id missing from the context", () =>
 		expect(body).toMatch(
@@ -192,6 +194,17 @@ describe("setup command", () => {
 
 	it("describes itself for the command list", () =>
 		expect(frontmatter.description).toEqual(expect.any(String)));
+
+	// onboarding.md「setupの手順」の手順8: Codexの端末には、pluginの2つのcommandとMCP serverへのログインも案内する。
+	it("points Codex users to the plugin and the MCP login before restarting", () => {
+		expect(body).toContain(
+			"`codex plugin marketplace add lambda-script/harnessforce-agent`",
+		);
+		expect(body).toContain(
+			"`codex plugin add harnessforce@harnessforce-agent`",
+		);
+		expect(body).toContain("`codex mcp login harnessforce`");
+	});
 
 	it("checks Node.js 18 first and stops with the onboarding message", () => {
 		expect(body).toContain("`node --version`");
