@@ -15,11 +15,11 @@ export const notConfiguredWarning = (agent: Agent): string =>
 
 type Agent = "claude_code" | "codex";
 
-// correlation.md「送信の健全性」: Codexのテレメトリはconfig.tomlのkeyで送られ続け、止まるのは登録だけである。
+// correlation.md「hookの警告」: Codexもheaders helperが同じkeychainからkeyを読むため、keyが無ければ登録とテレメトリの両方が止まる。
 const stopped = (agent: Agent) =>
 	agent === "claude_code"
 		? "telemetry is not being sent"
-		: "sessions are not being registered";
+		: "sessions are not being registered and telemetry is not being sent";
 
 export const keyMissingWarning = (agent: Agent): string =>
 	`Harnessforce cannot find your ingest key, so ${stopped(agent)}. Run \`harnessforce login\``;
@@ -28,7 +28,7 @@ export const keyUnreadableWarning = (agent: Agent): string =>
 	`Harnessforce could not read your ingest key from the OS keychain, so ${
 		agent === "claude_code"
 			? "telemetry may not be sent"
-			: "sessions may not be registered"
+			: "sessions may not be registered and telemetry may not be sent"
 	}. Unlock the keychain or run \`harnessforce login\``;
 
 // Codexの送信先はrepositoryの.claude/settings.jsonに左右されないため、repositoryの設定を確かめる案内を含めない。

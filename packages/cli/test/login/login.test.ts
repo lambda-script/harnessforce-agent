@@ -1239,7 +1239,7 @@ describe("harnessforce login", () => {
 	describe("Codex config.toml", () => {
 		const codexPath = (home: string) => join(home, ".codex", "config.toml");
 
-		it("writes the exporter, the SessionStart hook and the MCP server with the new key", async () => {
+		it("writes the exporters, the headers helper, the hooks and the MCP server without the key", async () => {
 			const server = await startCredentialsServer();
 			const home = makeHome();
 			await runLogin([], {
@@ -1253,17 +1253,16 @@ describe("harnessforce login", () => {
 					exporter: {
 						"otlp-http": {
 							endpoint: `${issued.ingest_endpoint}/v1/logs`,
-							headers: { Authorization: `Bearer ${issued.ingest_key}` },
 							protocol: "binary",
 						},
 					},
 					trace_exporter: {
 						"otlp-http": {
 							endpoint: `${issued.ingest_endpoint}/v1/traces`,
-							headers: { Authorization: `Bearer ${issued.ingest_key}` },
 							protocol: "binary",
 						},
 					},
+					headers_helper: "harnessforce otel-headers --agent codex",
 					log_user_prompt: false,
 					log_agent_responses: false,
 				},
@@ -1310,8 +1309,68 @@ describe("harnessforce login", () => {
 				},
 				mcp_servers: { harnessforce: { url: `${server.base}/mcp` } },
 			});
+			expect(readFileSync(codexPath(home.home), "utf8")).not.toContain(
+				issued.ingest_key,
+			);
 			if (process.platform !== "win32")
 				expect(statSync(codexPath(home.home)).mode & 0o777).toBe(0o600);
+		});
+
+		// correlation.md「Codex」: Codexはhelperを`cmd.exe`で起動するため、Windowsでは`commandWindows`と同じ先頭を書く。
+		it("writes the Windows form of the headers helper on Windows", async () => {
+			const server = await startCredentialsServer();
+			const home = makeHome();
+			await runLogin([], {
+				homeDir: home.home,
+				platform: "win32",
+				defaultUrl: server.base,
+				openBrowser: fakeBrowser().open,
+			});
+			expect(readFileSync(codexPath(home.home), "utf8")).toContain(
+				'headers_helper = "harnessforce.cmd otel-headers --agent codex"',
+			);
+		});
+
+		// correlation.md「Codexのheaders helper」: headers_helperを持たない版のCodexはテレメトリを送れない。
+		describe("a Codex version without the headers helper", () => {
+			const CODEX_TOO_OLD =
+				"Codex 0.169.0 cannot send telemetry to Harnessforce. Update Codex to 0.170.0 or later";
+			const loginWith = async (codex: string | undefined) => {
+				const server = await startCredentialsServer();
+				const home = makeHome();
+				const asked: string[] = [];
+				const result = await runLogin([], {
+					homeDir: home.home,
+					defaultUrl: server.base,
+					openBrowser: fakeBrowser().open,
+					agentVersion: async (agent) => {
+						asked.push(agent);
+						return agent === "codex" ? codex : undefined;
+					},
+				});
+				return { result, asked };
+			};
+
+			it("tells the user before the last line and still succeeds", async () => {
+				const { result, asked } = await loginWith("codex-cli 0.169.0\n");
+				expect(result.code).toBe(0);
+				expect(result.out.split("\n").slice(-3)).toEqual([
+					CODEX_TOO_OLD,
+					M.next,
+					"",
+				]);
+				expect(asked).toEqual(["codex"]);
+			});
+
+			it.each([
+				["0.170.0", "codex-cli 0.170.0"],
+				["a version it cannot read", "codex-cli"],
+				["no codex", undefined],
+			])("says nothing for %s", async (_, codex) => {
+				const { result } = await loginWith(codex);
+				expect(result.code).toBe(0);
+				expect(result.out).not.toContain("cannot send telemetry");
+			});
 		});
 
 		it("keeps the other settings and does not add the ApiToken", async () => {
@@ -1381,6 +1440,9 @@ describe("harnessforce login", () => {
 				const text = readFileSync(codexPath(home.home), "utf8");
 				expect(text).toContain(`command = "${launcher} hook session-start"`);
 				expect(text).toContain(
+					`headers_helper = "${launcher} otel-headers --agent codex"`,
+				);
+				expect(text).toContain(
 					'commandWindows = "harnessforce.cmd hook session-start"',
 				);
 			},
@@ -1399,8 +1461,10 @@ describe("harnessforce login", () => {
 			expect(JSON.parse(home.read() ?? "{}").otelHeadersHelper).toBe(
 				"harnessforce otel-headers",
 			);
-			expect(readFileSync(codexPath(home.home), "utf8")).toContain(
-				'command = "harnessforce hook session-start"',
+			const text = readFileSync(codexPath(home.home), "utf8");
+			expect(text).toContain('command = "harnessforce hook session-start"');
+			expect(text).toContain(
+				'headers_helper = "harnessforce otel-headers --agent codex"',
 			);
 		});
 

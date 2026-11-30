@@ -12,8 +12,9 @@ it. It is published on npm. To connect to a staging or local Harnessforce instea
 
 - Node.js 18 or later (the same Node.js the plugin hook uses).
 - An OS keychain: macOS Keychain, the Windows Credential Manager, or on Linux the Secret Service or the
-  kernel keyring (keyutils). Keys and tokens are never written to a plain file, except the user ingest key
-  in the Codex `config.toml` (step 6 of [CLI credentials](#cli-credentials-harnessforce-login-harnessforce-otel-headers)).
+  kernel keyring (keyutils). Keys and tokens are never written to a plain file.
+- Codex 0.170.0 or later to send Codex telemetry: earlier versions ignore `[otel].headers_helper` and send
+  without the key, so Harnessforce rejects it.
 
 ## Install
 
@@ -31,10 +32,10 @@ harnessforce login
 | `harnessforce login [--port <port>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
 | `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
 | `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. The choice stays when you log in again; `off` takes effect without the network |
-| `harnessforce otel-headers` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
+| `harnessforce otel-headers [--agent codex]` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`, or with `--agent codex` for Codex's `[otel].headers_helper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
-| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, each of `claude` and `codex` that is older than the oldest version the Harnessforce hooks support, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
+| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
 | `harnessforce insights schedule` | Prints one cron line that runs `harnessforce insights --quiet` every Monday at 9:00 local time. Changes nothing and makes no network request |
@@ -151,7 +152,7 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    unanswered window behind other windows keeps the new one from appearing. Otherwise, as on a machine
    reached only over SSH, it saves to the kernel's persistent keyring, which lives in memory and is
    cleared on reboot or after a period of disuse; run `harnessforce login` again then. Without either
-   store it stops. Apart from the Codex `config.toml` (step 6), keys are never written to a plain file.
+   store it stops. Keys are never written to a plain file.
 2. It logs in with the browser: OAuth 2.0 authorization code with PKCE, a `127.0.0.1:8080` loopback
    redirect (`--port <port>` changes the port), the endpoint discovered from
    `/.well-known/oauth-authorization-server`, and a 5 minute wait. When the port is already in use it
@@ -200,12 +201,14 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
 6. It updates the Codex `config.toml` (`$CODEX_HOME` when it is an absolute path, otherwise `~/.codex`),
    changing only these items and keeping every other key and comment:
    - `[otel].exporter` and `[otel].trace_exporter`: OTLP/HTTP (`protocol = "binary"`) to the ingest endpoint's
-     `/v1/logs` and `/v1/traces` with `Authorization = "Bearer <user ingest key>"`, so Codex sessions and
-     traces reach Harnessforce. Codex sends no traces unless `trace_exporter` is set. Codex cannot take the header from a command or expand
-     `${VAR}`, so this is the one place a key is written to a plain file. It is the user ingest key only
-     (never the API token), and you can revoke it in My ingest keys on your account page. `log_user_prompt` and
-     `log_agent_responses` are set to `true` for a category the send-content setting turns on and the
-     Workspace stores, and `false` otherwise
+     `/v1/logs` and `/v1/traces`, without `headers`, so Codex sessions and traces reach Harnessforce. Codex
+     sends no traces unless `trace_exporter` is set. A `headers` table with the key that an earlier version
+     of `harnessforce login` wrote is removed. `log_user_prompt` and `log_agent_responses` are set to `true`
+     for a category the send-content setting turns on and the Workspace stores, and `false` otherwise
+   - `[otel].headers_helper`: `<launcher> otel-headers --agent codex`, or `harnessforce otel-headers --agent codex`
+     when the launcher is not used (on Windows, the `harnessforce.cmd` forms). Codex runs it at start and every
+     29 minutes and adds its `Authorization` header to every OTLP/HTTP exporter, including an OTLP/HTTP
+     `metrics_exporter` of your own
    - `[[hooks.SessionStart]]`: a handler that runs `harnessforce hook session-start`
    - `[[hooks.PostToolUse]]`: a handler with `matcher = "^apply_patch$"` that runs `harnessforce hook post-tool-use`
      asynchronously
@@ -215,7 +218,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
    trust the three hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
-   `codex mcp login harnessforce` to use the MCP server.
+   `codex mcp login harnessforce` to use the MCP server. When `codex --version` is older than 0.170.0,
+   it prints one line asking you to update Codex before the last line, and still exits 0.
 
 `harnessforce otel-headers` prints `{"Authorization":"Bearer <key>"}`. The key is `HARNESSFORCE_INGEST_KEY` from
 the managed settings file when that is set, and otherwise the user key for
@@ -227,6 +231,16 @@ variable that is set (`HARNESSFORCE_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` and
 writes `harnessforce: user key withheld (destination not verified)` to stderr and exits 4. Run
 `harnessforce login` again to re-pin. While the CLI version is unsupported it exits 5 without reading
 the keychain, and any other failure (such as an unavailable keychain) exits 1.
+
+`harnessforce otel-headers --agent codex` uses the same exit codes and the same move from the kernel keyring,
+with these differences. It reads only the user key, for `HARNESSFORCE_WORKSPACE_ID` from the environment or
+else from the `env` of the Claude Code user settings. It reads `config.toml` in the current directory, which
+is `CODEX_HOME` when Codex runs it, and prints the key only when every OTLP/HTTP exporter there (`exporter`,
+`trace_exporter` and `metrics_exporter`) sends to the pinned origin. For an exporter with an empty
+`endpoint`, Codex uses `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` or else `OTEL_EXPORTER_OTLP_ENDPOINT`, so that
+value is checked instead. A missing or unreadable `config.toml`, no OTLP/HTTP exporter, or an empty
+`endpoint` with neither variable exits 4. While it fails, Codex stops sending OTLP telemetry and writes one
+warning to its stderr.
 
 ### Refreshing the API token
 
@@ -248,7 +262,8 @@ the machine. The server answers with the update status, which is kept in
 - A newer version is shown once a day after a command (not with `NO_UPDATE_NOTIFIER` or `CI`).
 - After a security fix, the date this version stops sending is shown after every command.
 - An unsupported version sends nothing: sending commands exit 1, `harnessforce run` starts the agent
-  without the Harnessforce environment, `harnessforce otel-headers` exits 5 without a key, and the Codex
+  without the Harnessforce environment, `harnessforce otel-headers` (with or without `--agent codex`) exits 5
+  without a key, and the Codex
   hook registers nothing. After 24 hours it checks again with `GET /v1/client-status`, without
   credentials.
 

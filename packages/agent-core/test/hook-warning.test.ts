@@ -35,19 +35,19 @@ describe("hook warnings", () => {
 		);
 	});
 
-	// correlation.md「送信の健全性」: keyと送信先とテレメトリの設定の状態。Codexは止まるのが登録だけなので文言が異なる。
+	// correlation.md「送信の健全性」: keyと送信先とテレメトリの設定の状態。Codexは登録とテレメトリの両方が止まる。
 	it("states the sending health conditions in the specified words", () => {
 		expect(keyMissingWarning("claude_code")).toBe(
 			"Harnessforce cannot find your ingest key, so telemetry is not being sent. Run `harnessforce login`",
 		);
 		expect(keyMissingWarning("codex")).toBe(
-			"Harnessforce cannot find your ingest key, so sessions are not being registered. Run `harnessforce login`",
+			"Harnessforce cannot find your ingest key, so sessions are not being registered and telemetry is not being sent. Run `harnessforce login`",
 		);
 		expect(keyUnreadableWarning("claude_code")).toBe(
 			"Harnessforce could not read your ingest key from the OS keychain, so telemetry may not be sent. Unlock the keychain or run `harnessforce login`",
 		);
 		expect(keyUnreadableWarning("codex")).toBe(
-			"Harnessforce could not read your ingest key from the OS keychain, so sessions may not be registered. Unlock the keychain or run `harnessforce login`",
+			"Harnessforce could not read your ingest key from the OS keychain, so sessions may not be registered and telemetry may not be sent. Unlock the keychain or run `harnessforce login`",
 		);
 		expect(DESTINATION_MISMATCH_WARNING.claude_code).toBe(
 			"Telemetry is not being sent because the Harnessforce destination differs from the one saved by `harnessforce login`. Check this repository's settings or run `harnessforce login` again",

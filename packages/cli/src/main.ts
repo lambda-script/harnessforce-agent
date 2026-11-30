@@ -30,7 +30,7 @@ import {
 } from "./insights/insights.js";
 import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
-import { otelHeaders } from "./otel-headers.js";
+import { codexOtelHeaders, otelHeaders } from "./otel-headers.js";
 import {
 	type RunArgs,
 	type RunDeps,
@@ -88,6 +88,20 @@ const twice = (flag: string): ArgError => ({ error: givenTwice(flag) });
 const needsValue = (flag: string): ArgError => ({
 	error: `"${flag}" needs a value`,
 });
+
+// `harnessforce otel-headers`の引数。`--agent codex`はCodexの`headers_helper`（correlation.md「Codexのheaders helper」）。
+function parseOtelHeadersArgs(
+	args: readonly string[],
+): { agent: "claude_code" | "codex" } | ArgError {
+	const [first, value, extra] = args;
+	if (first === undefined) return { agent: "claude_code" };
+	if (first !== "--agent") return { error: unexpectedArgument(first) };
+	if (value === undefined) return needsValue(first);
+	if (value !== "codex") return { error: unexpectedArgument(value) };
+	if (extra === "--agent") return twice(extra);
+	if (extra !== undefined) return { error: unexpectedArgument(extra) };
+	return { agent: "codex" };
+}
 
 // `harnessforce login`の引数。--portの値は1〜65535の整数（correlation.md「CLI」）。
 // --urlは検証者と開発者の接続先の上書きで、利用者向けのUSAGEには載せない。
@@ -216,19 +230,15 @@ export async function run(
 	};
 	// 引数を取らないcommandに余分な引数がある。
 	const [extra] = rest;
-	if (
-		(command === "otel-headers" ||
-			command === "import" ||
-			command === "logout") &&
-		extra !== undefined
-	)
-		return fail(
-			usageError(command, unexpectedArgument(extra)),
-			command === "otel-headers" ? EXIT_OTEL_HEADERS_OTHER : EXIT_USAGE,
-		);
+	if ((command === "import" || command === "logout") && extra !== undefined)
+		return fail(usageError(command, unexpectedArgument(extra)));
 	if (command === "otel-headers") {
-		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをClaude CodeのOTLPへ渡し続けないためである。
+		const otelArgs = parseOtelHeadersArgs(rest);
+		if ("error" in otelArgs)
+			return fail(usageError(command, otelArgs.error), EXIT_OTEL_HEADERS_OTHER);
+		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをClaude CodeとCodexのOTLPへ渡し続けないためである。
 		if (await unsupported()) return EXIT_CLIENT_UNSUPPORTED;
+		if (otelArgs.agent === "codex") return codexOtelHeaders(cli);
 		return otelHeaders(
 			cli.env,
 			cli.managedDir,

@@ -27,7 +27,7 @@ const FIXED = "/home/u/.local/share/harnessforce/bin/harnessforce";
 const input = {
 	connection: "https://hf.example.test",
 	ingestEndpoint: "https://ingest.example.test/base",
-	ingestKey: "hf_ik_ws1_new",
+	headersHelper: "harnessforce otel-headers --agent codex",
 	logUserPrompt: false,
 	logAgentResponses: false,
 	heads: { command: "harnessforce", commandWindows: "harnessforce.cmd" },
@@ -36,21 +36,21 @@ const input = {
 };
 
 // Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない（correlation.md「Codex」）。
+// keyは書かず、Authorizationは`headers_helper`が付ける。
 const EXPORTER = {
 	"otlp-http": {
 		endpoint: "https://ingest.example.test/base/v1/logs",
-		headers: { Authorization: "Bearer hf_ik_ws1_new" },
 		protocol: "binary",
 	},
 };
-// Codexのtraceも同じkeyで`v1/traces`へ送る（correlation.md「Codex」）。
+// Codexのtraceも`v1/traces`へ送る（correlation.md「Codex」）。
 const TRACE_EXPORTER = {
 	"otlp-http": {
 		endpoint: "https://ingest.example.test/base/v1/traces",
-		headers: { Authorization: "Bearer hf_ik_ws1_new" },
 		protocol: "binary",
 	},
 };
+const HEADERS_HELPER = "harnessforce otel-headers --agent codex";
 const HANDLER = {
 	type: "command",
 	command: "harnessforce hook session-start",
@@ -96,11 +96,12 @@ describe("Codex config.toml path", () => {
 });
 
 describe("merging the harnessforce items into config.toml", () => {
-	it("writes the six items into an empty file", () => {
+	it("writes the seven items into an empty file", () => {
 		expect(merged("")).toEqual({
 			otel: {
 				exporter: EXPORTER,
 				trace_exporter: TRACE_EXPORTER,
+				headers_helper: HEADERS_HELPER,
 				log_user_prompt: false,
 				log_agent_responses: false,
 			},
@@ -147,6 +148,7 @@ theme = "dark"
 			metrics_exporter: "none",
 			exporter: EXPORTER,
 			trace_exporter: TRACE_EXPORTER,
+			headers_helper: HEADERS_HELPER,
 		});
 		expect(config.hooks.SessionStart).toEqual([
 			{
@@ -190,13 +192,37 @@ theme = "dark"
 		expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
 	});
 
+	// correlation.md「Codexのheaders helper」: 前の版のloginが平文で書いたkeyは、再実行で消える。
+	it("removes the plaintext key an earlier login wrote into the exporters", () => {
+		const earlier = `[otel.exporter.otlp-http]
+endpoint = "https://ingest.example.test/base/v1/logs"
+protocol = "binary"
+
+[otel.exporter.otlp-http.headers]
+Authorization = "Bearer hf_ik_ws1_old"
+
+[otel.trace_exporter.otlp-http]
+endpoint = "https://ingest.example.test/base/v1/traces"
+protocol = "binary"
+
+[otel.trace_exporter.otlp-http.headers]
+Authorization = "Bearer hf_ik_ws1_old"
+`;
+		const result = mergeCodexConfig(earlier, input);
+		expect(result).not.toContain("hf_ik_ws1_old");
+		const config = parse(result) as Config;
+		expect(config.otel.exporter).toEqual(EXPORTER);
+		expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
+		expect(config.otel.headers_helper).toBe(HEADERS_HELPER);
+	});
+
 	it("replaces only the previously written items on a re-run", () => {
 		const first = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input);
 		const second = mergeCodexConfig(first, {
 			...input,
 			connection: "https://other.example.test",
 			ingestEndpoint: "https://ingest2.example.test",
-			ingestKey: "hf_ik_ws1_newer",
+			headersHelper: `${FIXED} otel-headers --agent codex`,
 		});
 		const config = parse(second) as Config;
 		expect(config.otel).toEqual({
@@ -206,23 +232,21 @@ theme = "dark"
 			exporter: {
 				"otlp-http": {
 					endpoint: "https://ingest2.example.test/v1/logs",
-					headers: { Authorization: "Bearer hf_ik_ws1_newer" },
 					protocol: "binary",
 				},
 			},
 			trace_exporter: {
 				"otlp-http": {
 					endpoint: "https://ingest2.example.test/v1/traces",
-					headers: { Authorization: "Bearer hf_ik_ws1_newer" },
 					protocol: "binary",
 				},
 			},
+			headers_helper: `${FIXED} otel-headers --agent codex`,
 		});
 		expect(config.hooks.SessionStart).toEqual([{ hooks: [HANDLER] }]);
 		expect(config.mcp_servers).toEqual({
 			harnessforce: { url: "https://other.example.test/mcp" },
 		});
-		expect(second).not.toContain('hf_ik_ws1_new"');
 		expect(
 			second.match(/hooks\.SessionStart/g)?.length ?? 0,
 		).toBeLessThanOrEqual(2);
@@ -376,7 +400,10 @@ describe("hook commands from the fixed location", () => {
 	});
 
 	it("removes the launcher form on logout", () => {
-		const text = mergeCodexConfig('model = "gpt-5"\n', fixedInput);
+		const text = mergeCodexConfig('model = "gpt-5"\n', {
+			...fixedInput,
+			headersHelper: `${FIXED} otel-headers --agent codex`,
+		});
 		const config = parse(withoutHarnessforce(text, input.isOurHead)) as Config;
 		expect(config).toEqual({
 			model: "gpt-5",
@@ -385,4 +412,29 @@ describe("hook commands from the fixed location", () => {
 			hooks: {},
 		});
 	});
+});
+
+// correlation.md「harnessforce logout」: `headers_helper`は`harnessforce login`の書く形だけを消す。
+describe("removing the headers helper on logout", () => {
+	const helperOf = (helper: string) =>
+		(
+			parse(
+				withoutHarnessforce(
+					`[otel]\nheaders_helper = ${JSON.stringify(helper)}\n`,
+					input.isOurHead,
+				),
+			) as Config
+		).otel.headers_helper;
+
+	it.each([
+		HEADERS_HELPER,
+		"harnessforce.cmd otel-headers --agent codex",
+		`${FIXED} otel-headers --agent codex`,
+	])("removes %s", (helper) => expect(helperOf(helper)).toBeUndefined());
+
+	it.each([
+		"/usr/local/bin/my-helper",
+		"harnessforce otel-headers",
+		"/opt/other/harnessforce otel-headers --agent codex",
+	])("keeps %s", (helper) => expect(helperOf(helper)).toBe(helper));
 });

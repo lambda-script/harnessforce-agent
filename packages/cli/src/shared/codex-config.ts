@@ -25,7 +25,8 @@ export type CodexConfigInput = {
 	// `<接続先>/mcp`の基になる接続先。
 	connection: string;
 	ingestEndpoint: string;
-	ingestKey: string;
+	// `[otel].headers_helper`のcommand。keyは`config.toml`へ書かず、helperがkeychainから読む（correlation.md「Codex」）。
+	headersHelper: string;
 	// 端末の本文の送信の設定が`on`で、かつ応答の`content`でその区分が`true`のときだけ`true`。送らないときも`false`で書く。
 	logUserPrompt: boolean;
 	logAgentResponses: boolean;
@@ -55,7 +56,16 @@ const isOurCommand = (
 		isOurHead(value.slice(0, -suffix.length))
 	);
 };
-// keyを平文で持つfileであり、利用者のumaskに任せない（correlation.md「Codex」）。
+// `headers_helper`のcommandの、先頭に続く部分（correlation.md「Codex」）。
+export const CODEX_HELPER_ARGS = "otel-headers --agent codex";
+const HELPER_SUFFIX = ` ${CODEX_HELPER_ARGS}`;
+
+const isOurHelper = (value: unknown, isOurHead: (head: string) => boolean) =>
+	typeof value === "string" &&
+	value.endsWith(HELPER_SUFFIX) &&
+	isOurHead(value.slice(0, -HELPER_SUFFIX.length));
+
+// 前の版のloginがkeyを平文で書いたfileを置き換え、hookとMCPの設定を他の利用者に読ませないため、利用者のumaskに任せない（correlation.md「Codex」）。
 const FILE_MODE = 0o600;
 
 // correlation.md「Codex」: CODEX_HOMEが絶対pathならその下、無ければhome directoryの.codexの下。
@@ -87,8 +97,44 @@ export async function readExistingCodexConfig(
 	}
 }
 
-// 他のkeyと値、commentを残し、`[otel].exporter`と`trace_exporter`、harnessforceのSessionStart、PostToolUse、Stopのhandler、
-// `[mcp_servers].harnessforce`の6つだけを置き換える。書き込む内容は、読み直して期待どおりか確かめる。
+// helperのheaderが付くexporterと、`endpoint`が空のときにCodexが代わりに読む変数のsignal（agent-telemetry.md「設定」）。
+const HELPER_EXPORTERS = [
+	["exporter", "LOGS"],
+	["trace_exporter", "TRACES"],
+	["metrics_exporter", "METRICS"],
+] as const;
+
+// correlation.md「Codexのheaders helper」の送信先の固定: helperのheaderが付くOTLP/HTTPのexporterごとの送信先。
+// `endpoint`が空ならsignal別の変数、無ければ汎用の変数とし、どちらも無ければundefined。読めないfileは確かめられない送信先1つとする。
+export function helperDestinations(
+	text: string,
+	env: Env,
+): (string | undefined)[] {
+	let config: unknown;
+	try {
+		config = parse(text);
+	} catch {
+		return [undefined];
+	}
+	const otel = isObject(config) && isObject(config.otel) ? config.otel : {};
+	return HELPER_EXPORTERS.flatMap(([key, signal]) => {
+		const value = otel[key];
+		const otlp = isObject(value) && value["otlp-http"];
+		if (!isObject(otlp)) return [];
+		const endpoint = otlp.endpoint;
+		if (endpoint !== undefined && typeof endpoint !== "string")
+			return [undefined];
+		if (endpoint) return [endpoint];
+		return [
+			env[`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`] ||
+				env.OTEL_EXPORTER_OTLP_ENDPOINT ||
+				undefined,
+		];
+	});
+}
+
+// 他のkeyと値、commentを残し、`[otel].exporter`、`trace_exporter`、`headers_helper`、harnessforceのSessionStart、PostToolUse、
+// Stopのhandler、`[mcp_servers].harnessforce`の7つだけを置き換える。書き込む内容は、読み直して期待どおりか確かめる。
 // parserのerrorはfileの内容（以前のkeyなど）を含みうるため、内容を持たないerrorに置き換える。
 export function mergeCodexConfig(
 	text: string,
@@ -148,7 +194,7 @@ export function withContentLogging(
 }
 
 // correlation.md「harnessforce logout」の手順5: `harnessforce login`が書いた項目だけを消す。
-// `[otel].exporter`と`trace_exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
+// 前の版のloginが書いた`[otel].exporter`と`trace_exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
 export function withoutHarnessforce(
 	text: string,
 	isOurHead: (head: string) => boolean,
@@ -157,6 +203,8 @@ export function withoutHarnessforce(
 		if (isObject(config.otel)) {
 			delete config.otel.exporter;
 			delete config.otel.trace_exporter;
+			if (isOurHelper(config.otel.headers_helper, isOurHead))
+				delete config.otel.headers_helper;
 			delete config.otel.log_user_prompt;
 			delete config.otel.log_agent_responses;
 		}
@@ -213,13 +261,13 @@ function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 	const otlpHttp = (path: string) => ({
 		"otlp-http": {
 			endpoint: codexEndpoint(input.ingestEndpoint, path),
-			headers: { Authorization: `Bearer ${input.ingestKey}` },
 			protocol: "binary",
 		},
 	});
 	otel.exporter = otlpHttp("v1/logs");
-	// Codexは既定でtracesを送らない。Claude Codeと同じくTracingに示すため、同じkeyで送らせる。
+	// Codexは既定でtracesを送らない。Claude Codeと同じくTracingに示すため送らせる。
 	otel.trace_exporter = otlpHttp("v1/traces");
+	otel.headers_helper = input.headersHelper;
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
 	otel.log_user_prompt = input.logUserPrompt;
 	otel.log_agent_responses = input.logAgentResponses;
@@ -284,7 +332,7 @@ function withHandler(
 }
 
 // Codexも同じfileを読むため、途中まで書かれたfileを読ませないよう同じdirectoryの一時fileからrenameで置き換える。
-// 一時fileの時点でmodeを絞り、keyを他のユーザーが読める窓を作らない。
+// 一時fileの時点でmodeを絞り、hookとMCPの設定を他のユーザーが読める窓を作らない。
 export async function writeCodexConfig(
 	path: string,
 	text: string,

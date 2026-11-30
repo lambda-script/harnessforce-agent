@@ -57,6 +57,11 @@ import {
 } from "../shared/settings.js";
 import { isStop, runUntilStop, stopWith } from "../shared/stop.js";
 import {
+	type AgentVersionReader,
+	codexTooOldLine,
+	outdatedCodexVersion,
+} from "../status/agent-versions.js";
+import {
 	type CredentialOutcome,
 	type Issued,
 	requestCredentials,
@@ -91,6 +96,8 @@ export type LoginDeps = {
 	defaultUrl: string;
 	callbackTimeoutMs: number;
 	now: () => Date;
+	// `harnessforce status`と同じ規則で`codex --version`を読む。
+	agentVersion: AgentVersionReader;
 };
 
 // `harnessforce login`の引数。portが無ければloopbackのcallback portの既定を使う。
@@ -123,12 +130,15 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 		// 既定の本番以外へ向けた端末で、利用者が接続先に気づけるようにする。既定のときは何も足さない。
 		if (connection !== withoutExtras(new URL(deps.defaultUrl)))
 			deps.stdout(`${nonDefaultConnectionMessage(connection)}\n`);
+		// headers_helperを持たない版のCodexはAuthorizationを付けずに送り、ingestに拒否される。
+		const oldCodex = await outdatedCodexVersion(deps.agentVersion);
 		// 保存先がdiskに残らないことを知らないと、再起動の後にテレメトリが届かない理由を見つけられない。
 		const lines = [
 			LOGIN_MESSAGES.success,
 			...(isKernelKeyring ? [LOGIN_MESSAGES.savedToKernelKeyring] : []),
 			...(isPluginAutoUpdateOn ? [LOGIN_MESSAGES.pluginAutoUpdateOn] : []),
 			codexNotes(codexPath),
+			...(oldCodex === undefined ? [] : [codexTooOldLine(oldCodex)]),
 			await nextStepLine(new URL(connection), accessToken, deps.fetch),
 		];
 		deps.stdout(`${lines.join("\n")}\n`);
@@ -437,7 +447,7 @@ function contentNotice(content: ContentSettings, sendContent: boolean): string {
 		: LOGIN_MESSAGES.contentNotSent;
 }
 
-// correlation.md「Codex」: 利用者用のIngestKeyだけを書く。ApiTokenは書かない。
+// correlation.md「Codex」: keyもApiTokenも書かず、keyはheaders helperがkeychainから読む。
 async function saveCodexConfig(
 	issued: Issued,
 	connection: string,
@@ -445,13 +455,13 @@ async function saveCodexConfig(
 	sendContent: boolean,
 	context: FixedCliContext,
 ): Promise<void> {
-	const { codexHeads } = await loginCommands(context);
+	const { codexHeads, codexHeadersHelper } = await loginCommands(context);
 	const merged = mergeCodexConfig(await readCodexConfig(path), {
 		heads: codexHeads,
+		headersHelper: codexHeadersHelper,
 		isOurHead: recognizers(context).isOurHead,
 		connection,
 		ingestEndpoint: issued.ingestEndpoint,
-		ingestKey: issued.ingestKey,
 		logUserPrompt: sendContent && issued.content.isPromptsStored,
 		logAgentResponses: sendContent && issued.content.isModelAndToolsStored,
 	});

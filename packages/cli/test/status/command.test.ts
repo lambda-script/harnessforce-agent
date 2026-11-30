@@ -249,14 +249,14 @@ describe("harnessforce status", () => {
 		const CLAUDE_OLD =
 			"Claude Code 2.1.100 is older than 2.1.214, the oldest version the Harnessforce hooks support. Update Claude Code.";
 		const CODEX_OLD =
-			"Codex 0.147.3 is older than 0.148.0, the oldest version the Harnessforce hooks support. Update Codex.";
+			"Codex 0.169.0 is older than 0.170.0, the oldest version Harnessforce supports. Update Codex.";
 
 		it("adds a line for each agent older than the oldest version the hooks support, Claude Code first", async () => {
 			const { run } = await setup();
 			const result = await run([], {
 				agentVersion: versions({
 					claude: "2.1.100 (Claude Code)\n",
-					codex: "codex-cli 0.147.3\n",
+					codex: "codex-cli 0.169.0\n",
 				}),
 			});
 			expect(result.code).toBe(0);
@@ -273,22 +273,22 @@ describe("harnessforce status", () => {
 			const result = await run(["--json"], {
 				agentVersion: versions({
 					claude: "2.1.100 (Claude Code)",
-					codex: "codex-cli 0.147.3",
+					codex: "codex-cli 0.169.0",
 				}),
 			});
 			expect(JSON.parse(result.out).outdated_agents).toEqual([
 				{ agent: "claude_code", version: "2.1.100", minimum: "2.1.214" },
-				{ agent: "codex", version: "0.147.3", minimum: "0.148.0" },
+				{ agent: "codex", version: "0.169.0", minimum: "0.170.0" },
 			]);
 		});
 
 		it.each([
-			["the minimum version", "2.1.214 (Claude Code)", "codex-cli 0.148.0"],
+			["the minimum version", "2.1.214 (Claude Code)", "codex-cli 0.170.0"],
 			["newer versions", "2.2.0 (Claude Code)", "codex-cli 0.200.1"],
 			[
 				"a pre-release of the minimum version",
 				"2.1.214-alpha.1 (Claude Code)",
-				"codex-cli 0.148.0-alpha.2",
+				"codex-cli 0.170.0-alpha.2",
 			],
 			["versions it cannot read", undefined, "codex-cli"],
 		])("says nothing about %s", async (_, claude, codex) => {
@@ -310,7 +310,7 @@ describe("harnessforce status", () => {
 			});
 			expect(JSON.parse(result.out).outdated_agents).toEqual([
 				{ agent: "claude_code", version: "2.1.99", minimum: "2.1.214" },
-				{ agent: "codex", version: "0.99.10", minimum: "0.148.0" },
+				{ agent: "codex", version: "0.99.10", minimum: "0.170.0" },
 			]);
 		});
 
@@ -319,12 +319,12 @@ describe("harnessforce status", () => {
 			const result = await run(["--json"], {
 				agentVersion: async (agent) => {
 					if (agent === "claude") throw new Error("spawn failed");
-					return "codex-cli 0.147.3";
+					return "codex-cli 0.169.0";
 				},
 			});
 			expect(result.code).toBe(0);
 			expect(JSON.parse(result.out).outdated_agents).toEqual([
-				{ agent: "codex", version: "0.147.3", minimum: "0.148.0" },
+				{ agent: "codex", version: "0.169.0", minimum: "0.170.0" },
 			]);
 		});
 
