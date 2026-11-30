@@ -199,8 +199,9 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      and `usage-limits-state.json`.
 6. It updates the Codex `config.toml` (`$CODEX_HOME` when it is an absolute path, otherwise `~/.codex`),
    changing only these items and keeping every other key and comment:
-   - `[otel].exporter`: OTLP/HTTP (`protocol = "binary"`) to the ingest endpoint with
-     `Authorization = "Bearer <user ingest key>"`. Codex cannot take the header from a command or expand
+   - `[otel].exporter` and `[otel].trace_exporter`: OTLP/HTTP (`protocol = "binary"`) to the ingest endpoint's
+     `/v1/logs` and `/v1/traces` with `Authorization = "Bearer <user ingest key>"`, so Codex sessions and
+     traces reach Harnessforce. Codex sends no traces unless `trace_exporter` is set. Codex cannot take the header from a command or expand
      `${VAR}`, so this is the one place a key is written to a plain file. It is the user ingest key only
      (never the API token), and you can revoke it in My ingest keys on your account page. `log_user_prompt` and
      `log_agent_responses` are set to `true` for a category the send-content setting turns on and the

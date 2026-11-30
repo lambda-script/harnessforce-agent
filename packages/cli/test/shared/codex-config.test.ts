@@ -43,6 +43,14 @@ const EXPORTER = {
 		protocol: "binary",
 	},
 };
+// Codexのtraceも同じkeyで`v1/traces`へ送る（correlation.md「Codex」）。
+const TRACE_EXPORTER = {
+	"otlp-http": {
+		endpoint: "https://ingest.example.test/base/v1/traces",
+		headers: { Authorization: "Bearer hf_ik_ws1_new" },
+		protocol: "binary",
+	},
+};
 const HANDLER = {
 	type: "command",
 	command: "harnessforce hook session-start",
@@ -88,10 +96,11 @@ describe("Codex config.toml path", () => {
 });
 
 describe("merging the harnessforce items into config.toml", () => {
-	it("writes the five items into an empty file", () => {
+	it("writes the six items into an empty file", () => {
 		expect(merged("")).toEqual({
 			otel: {
 				exporter: EXPORTER,
+				trace_exporter: TRACE_EXPORTER,
 				log_user_prompt: false,
 				log_agent_responses: false,
 			},
@@ -137,6 +146,7 @@ theme = "dark"
 			log_agent_responses: false,
 			metrics_exporter: "none",
 			exporter: EXPORTER,
+			trace_exporter: TRACE_EXPORTER,
 		});
 		expect(config.hooks.SessionStart).toEqual([
 			{
@@ -167,6 +177,9 @@ theme = "dark"
 			mergeCodexConfig("", { ...input, ingestEndpoint }),
 		) as Config;
 		expect(config.otel.exporter["otlp-http"].endpoint).toBe(endpoint);
+		expect(config.otel.trace_exporter["otlp-http"].endpoint).toBe(
+			endpoint.replace(/v1\/logs$/, "v1/traces"),
+		);
 	});
 
 	it("replaces an endpoint written without the logs path by an earlier login", () => {
@@ -174,6 +187,7 @@ theme = "dark"
 			'[otel.exporter.otlp-http]\nendpoint = "https://ingest.example.test/base"\nprotocol = "binary"\n';
 		const config = parse(mergeCodexConfig(earlier, input)) as Config;
 		expect(config.otel.exporter).toEqual(EXPORTER);
+		expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
 	});
 
 	it("replaces only the previously written items on a re-run", () => {
@@ -192,6 +206,13 @@ theme = "dark"
 			exporter: {
 				"otlp-http": {
 					endpoint: "https://ingest2.example.test/v1/logs",
+					headers: { Authorization: "Bearer hf_ik_ws1_newer" },
+					protocol: "binary",
+				},
+			},
+			trace_exporter: {
+				"otlp-http": {
+					endpoint: "https://ingest2.example.test/v1/traces",
 					headers: { Authorization: "Bearer hf_ik_ws1_newer" },
 					protocol: "binary",
 				},

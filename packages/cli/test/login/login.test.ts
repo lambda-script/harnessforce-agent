@@ -1257,6 +1257,13 @@ describe("harnessforce login", () => {
 							protocol: "binary",
 						},
 					},
+					trace_exporter: {
+						"otlp-http": {
+							endpoint: `${issued.ingest_endpoint}/v1/traces`,
+							headers: { Authorization: `Bearer ${issued.ingest_key}` },
+							protocol: "binary",
+						},
+					},
 					log_user_prompt: false,
 					log_agent_responses: false,
 				},
