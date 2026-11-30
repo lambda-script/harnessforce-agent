@@ -119,7 +119,7 @@ describe("harnessforce <command> --help", () => {
 		const r = await runCli(["hook", "--help"]);
 		expect(r.code).toBe(0);
 		expect(r.out).toContain(
-			"Usage: harnessforce hook session-start|post-tool-use|stop",
+			"Usage: harnessforce hook session-start|user-prompt-submit|post-tool-use|stop",
 		);
 	});
 });

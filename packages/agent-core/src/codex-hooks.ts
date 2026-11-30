@@ -1,15 +1,21 @@
 // correlation.md「Codex」: harnessforce loginが`config.toml`の`[hooks]`へ書くhandler。
 // using-harnessforceの「What is sent, and when」の表と照合するため、pluginのtestからも読む。
 export type CodexHookSpec = Readonly<{
-	event: "SessionStart" | "PostToolUse" | "Stop";
+	event: "SessionStart" | "UserPromptSubmit" | "PostToolUse" | "Stop";
 	subcommand: string;
 	matcher?: string;
-	// correlation.md「sessionの作業位置」: 作業位置のhookはagentを待たせない。
+	// 作業位置と登録の再送のhookはagentを待たせない（correlation.md「Codex」「sessionの作業位置」）。
 	isAsync?: boolean;
 }>;
 
 export const CODEX_HOOKS: readonly CodexHookSpec[] = [
 	{ event: "SessionStart", subcommand: "session-start" },
+	// correlation.md「Codex」: 登録の再送はpromptの処理を待たせない。
+	{
+		event: "UserPromptSubmit",
+		subcommand: "user-prompt-submit",
+		isAsync: true,
+	},
 	{
 		event: "PostToolUse",
 		subcommand: "post-tool-use",

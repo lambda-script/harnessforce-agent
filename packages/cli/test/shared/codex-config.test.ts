@@ -58,6 +58,15 @@ const HANDLER = {
 	timeout: 10,
 };
 
+// correlation.md「Codexのhook」: 最初のpromptで登録を再送するhandler。
+const USER_PROMPT_SUBMIT_HANDLER = {
+	type: "command",
+	command: "harnessforce hook user-prompt-submit",
+	commandWindows: "harnessforce.cmd hook user-prompt-submit",
+	timeout: 10,
+	async: true,
+};
+
 const POST_TOOL_USE_HANDLER = {
 	type: "command",
 	command: "harnessforce hook post-tool-use",
@@ -98,7 +107,7 @@ describe("Codex config.toml path", () => {
 });
 
 describe("merging the harnessforce items into config.toml", () => {
-	it("writes the seven items into an empty file", () => {
+	it("writes the eight items into an empty file", () => {
 		expect(merged("")).toEqual({
 			otel: {
 				exporter: EXPORTER,
@@ -107,7 +116,11 @@ describe("merging the harnessforce items into config.toml", () => {
 				log_user_prompt: false,
 				log_agent_responses: false,
 			},
-			hooks: { SessionStart: [{ hooks: [HANDLER] }], ...WORK_LOCATION_HOOKS },
+			hooks: {
+				SessionStart: [{ hooks: [HANDLER] }],
+				UserPromptSubmit: [{ hooks: [USER_PROMPT_SUBMIT_HANDLER] }],
+				...WORK_LOCATION_HOOKS,
+			},
 			mcp_servers: { harnessforce: { url: "https://hf.example.test/mcp" } },
 		});
 	});
@@ -121,7 +134,7 @@ environment = "prod" # keep
 log_user_prompt = false
 metrics_exporter = "none"
 
-[hooks.UserPromptSubmit]
+[hooks.PreCompact]
 x = 1
 
 [[hooks.SessionStart]]
@@ -142,7 +155,7 @@ theme = "dark"
 		const config = parse(result) as Config;
 		expect(config.model).toBe("gpt-5");
 		expect(config.tui).toEqual({ theme: "dark" });
-		expect(config.hooks.UserPromptSubmit).toEqual({ x: 1 });
+		expect(config.hooks.PreCompact).toEqual({ x: 1 });
 		expect(config.otel).toEqual({
 			environment: "prod",
 			log_user_prompt: false,
@@ -163,6 +176,18 @@ theme = "dark"
 			other: { url: "https://o.example.test" },
 			harnessforce: { url: "https://hf.example.test/mcp" },
 		});
+	});
+
+	it("adds its UserPromptSubmit group next to the user's own", () => {
+		const config = merged(`[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "my-prompt-hook"
+`);
+		expect(config.hooks.UserPromptSubmit).toEqual([
+			{ hooks: [{ type: "command", command: "my-prompt-hook" }] },
+			{ hooks: [USER_PROMPT_SUBMIT_HANDLER] },
+		]);
 	});
 
 	it.each([

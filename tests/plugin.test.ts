@@ -313,9 +313,9 @@ describe("setup command", () => {
 	});
 
 	// onboarding.md「setupの手順」の手順8: Codexを使う端末には再起動と`/hooks`のtrustを案内する。
-	it("asks Codex users to restart Codex and trust the three hooks in /hooks", () =>
+	it("asks Codex users to restart Codex and trust the four hooks in /hooks", () =>
 		expect(body).toMatch(
-			/restart Codex[^\n]*`\/hooks`[^\n]*`SessionStart`, `PostToolUse`, and `Stop`/,
+			/restart Codex[^\n]*`\/hooks`[^\n]*`SessionStart`, `UserPromptSubmit`, `PostToolUse`, and `Stop`/,
 		));
 
 	it("relays what harnessforce login prints when the workspace stores no content", () => {

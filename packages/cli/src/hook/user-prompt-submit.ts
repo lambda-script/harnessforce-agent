@@ -1,0 +1,91 @@
+import { isAbsolute } from "node:path";
+import { REVOKED_KEY_MESSAGES } from "@harnessforce/agent-core/hook-warning";
+import { isObject } from "@harnessforce/agent-core/object";
+import { isToken } from "@harnessforce/semconv";
+import { isSendingBlocked } from "../client-update.js";
+import {
+	claimMark,
+	codexRegistrationState,
+	hasMark,
+	loadRegistration,
+} from "./codex-registration-state.js";
+import {
+	buildRegistration,
+	MAX_INPUT_BYTES,
+	resolveDestination,
+	type SessionStartDeps,
+	sendRegistration,
+} from "./session-start.js";
+
+type Input = { sessionId: string; cwd: string };
+
+function parseInput(raw: string): Input | undefined {
+	let fields: unknown;
+	try {
+		fields = JSON.parse(raw);
+	} catch {
+		return undefined;
+	}
+	if (!isObject(fields)) return undefined;
+	const { session_id: sessionId, cwd } = fields;
+	// 空のcwdで`git -C ""`を呼ぶと現在のdirectoryが対象になるため、絶対pathだけを受け付ける。
+	if (
+		typeof sessionId !== "string" ||
+		!isToken(sessionId) ||
+		typeof cwd !== "string" ||
+		!isAbsolute(cwd)
+	)
+		return undefined;
+	return { sessionId, cwd };
+}
+
+async function resend(input: Input, deps: SessionStartDeps): Promise<void> {
+	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
+	if (!state) return;
+	if ((await hasMark(state.registered)) || (await hasMark(state.unauthorized)))
+		return;
+	if (!(await claimMark(state.firstPromptSent))) return;
+	if (await isSendingBlocked(deps)) return;
+	// 送信先が無い理由は、SessionStartのhookが警告する。
+	const { destination } = await resolveDestination({
+		...deps,
+		stderr: () => {},
+	});
+	if (!destination) return;
+	const registration =
+		(await loadRegistration(state)) ??
+		(await buildRegistration(input.sessionId, input.cwd, destination, deps));
+	if (!registration) return;
+	const outcome = await sendRegistration(
+		registration,
+		destination,
+		state,
+		deps,
+	);
+	// `async`のhookの`systemMessage`も警告として示される（agent-telemetry.md「UserPromptSubmitの入力」）。
+	if (outcome.kind === "unauthorized")
+		deps.stdout(
+			`${JSON.stringify({ systemMessage: REVOKED_KEY_MESSAGES[destination.keyKind] })}\n`,
+		);
+}
+
+/**
+ * correlation.md「Codexのhook」。Codexの`UserPromptSubmit`のhookが起動する。最初のpromptで、SessionStartの送信が失敗して
+ * いれば保存した登録を再送し、保存が無ければ代わりの登録を送る。どの失敗でもsessionを止めず、常にexit 0で終える。
+ */
+export async function userPromptSubmit(
+	deps: SessionStartDeps,
+): Promise<number> {
+	const raw = await deps
+		.readStdin(MAX_INPUT_BYTES)
+		.then((buffer) => buffer.toString("utf8"))
+		.catch(() => "");
+	const input = parseInput(raw);
+	if (input)
+		await resend(input, deps).catch((error) =>
+			deps.stderr(
+				`harnessforce: session registration failed (${error instanceof Error ? error.name : "unknown"})\n`,
+			),
+		);
+	return 0;
+}

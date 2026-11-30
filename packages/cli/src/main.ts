@@ -22,6 +22,7 @@ import {
 	usageError,
 } from "./help.js";
 import { sessionStart } from "./hook/session-start.js";
+import { userPromptSubmit } from "./hook/user-prompt-submit.js";
 import { workLocationHook } from "./hook/work-location.js";
 import { type ImportDeps, importCommand } from "./import/command.js";
 import {
@@ -312,12 +313,14 @@ export async function run(
 			stderr: cli.stderr,
 			client,
 			defaultUrl: cli.defaultUrl,
+			hookTmpDir: cli.hookTmpDir,
 		};
 		const hookUsage = (reason: string) =>
 			fail(usageError("hook", reason), EXIT_HOOK_USAGE);
 		if (event === undefined) return hookUsage("missing the hook event");
 		if (
 			event !== "session-start" &&
+			event !== "user-prompt-submit" &&
 			event !== "post-tool-use" &&
 			event !== "stop"
 		)
@@ -326,10 +329,8 @@ export async function run(
 		if (unexpected !== undefined)
 			return hookUsage(unexpectedArgument(unexpected));
 		if (event === "session-start") return sessionStart(hookDeps);
-		return workLocationHook(event, {
-			...hookDeps,
-			hookTmpDir: cli.hookTmpDir,
-		});
+		if (event === "user-prompt-submit") return userPromptSubmit(hookDeps);
+		return workLocationHook(event, hookDeps);
 	}
 	if (command === "top")
 		return topCommand(rest, {

@@ -50,7 +50,7 @@ append_system_prompt: "# Using Harnessforce
 
   | SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Claude Code also sends the config snapshot (the structure of the configuration in use) and the usage summaries other sessions have not sent yet. Adds this text to the context |
 
-  | UserPromptSubmit | Claude Code only: resends the registration with the first prompt ID |
+  | UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |
 
   | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
 

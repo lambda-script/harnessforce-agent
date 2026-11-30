@@ -16,11 +16,6 @@ import {
 	type SessionStartDeps,
 } from "./session-start.js";
 
-export type WorkLocationDeps = SessionStartDeps & {
-	// OSの一時directory。Codexのhookは`scratchpad_dir`を受け取らないため、作業位置の記録をここに置く。
-	hookTmpDir: string;
-};
-
 type Input = {
 	sessionId: string;
 	cwd: string;
@@ -47,13 +42,13 @@ function parseInput(raw: string): Input | undefined {
 	return { sessionId, cwd, fields };
 }
 
-const report = (deps: WorkLocationDeps, detail: string) =>
+const report = (deps: SessionStartDeps, detail: string) =>
 	deps.stderr(`harnessforce: session location ${detail}\n`);
 
 async function observe(
 	event: LocationEvent,
 	input: Input,
-	deps: WorkLocationDeps,
+	deps: SessionStartDeps,
 ): Promise<void> {
 	const statePath = await codexLocationStatePath(
 		deps.hookTmpDir,
@@ -97,7 +92,7 @@ async function observe(
  */
 export async function workLocationHook(
 	event: "post-tool-use" | "stop",
-	deps: WorkLocationDeps,
+	deps: SessionStartDeps,
 ): Promise<number> {
 	const raw = await deps
 		.readStdin(MAX_INPUT_BYTES)

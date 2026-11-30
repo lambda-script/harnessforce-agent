@@ -363,10 +363,11 @@ Examples:
 	},
 	hook: {
 		summary: "Session hooks (used by Codex)",
-		text: `Usage: harnessforce hook session-start|post-tool-use|stop
+		text: `Usage: harnessforce hook session-start|user-prompt-submit|post-tool-use|stop
 
 When to use:
   You normally never run it. Codex runs session-start when a session starts,
+  user-prompt-submit when you send a prompt,
   post-tool-use after it edits files with apply_patch or runs a Bash command,
   and stop at the end of each turn.
 
@@ -374,6 +375,9 @@ What it does:
   session-start reads the hook input from stdin, registers the session with the
   Workspace, and prints context for the agent (the session ID, plus a one-line
   warning if registration failed).
+  user-prompt-submit, on the first prompt only, sends the registration again
+  when session-start could not send it, or registers the session when
+  session-start did not run.
   post-tool-use and stop record the repository and branch of the Git working
   trees the session worked in, and stop sends them when they changed.
 
