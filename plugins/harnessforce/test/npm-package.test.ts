@@ -92,12 +92,11 @@ describe("@harnessforce/claude-code-plugin", () => {
 		// propose-improvementsは`/harnessforce:insights`とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
 		it("points Codex at every skill except propose-improvements, and at no commands", () => {
 			const manifest = codexManifest();
-			const skills = readdirSync(resolve("skills"))
-				.filter((name) => name !== "propose-improvements")
-				.map((name) => `./skills/${name}`)
-				.sort();
-			expect(manifest.skills).toEqual(skills);
-			expect(manifest.skills).toContain("./skills/record-session");
+			expect(manifest.skills).toEqual([
+				"./skills/diagram",
+				"./skills/record-session",
+				"./skills/using-harnessforce",
+			]);
 			for (const skill of manifest.skills)
 				expect(existsSync(join(resolve(skill), "SKILL.md"))).toBe(true);
 			expect(manifest.commands).toEqual([]);
@@ -105,9 +104,9 @@ describe("@harnessforce/claude-code-plugin", () => {
 
 		it("points Codex at a hook file without hooks and an MCP file without servers", () => {
 			const manifest = codexManifest();
-			expect(manifest.hooks).not.toBe("./hooks/hooks.json");
+			expect(manifest.hooks).toBe("./codex/hooks.json");
 			expect(readJson(resolve(manifest.hooks))).toEqual({ hooks: {} });
-			expect(manifest.mcpServers).not.toBe("./.mcp.json");
+			expect(manifest.mcpServers).toBe("./codex/mcp.json");
 			expect(readJson(resolve(manifest.mcpServers))).toEqual({
 				mcpServers: {},
 			});

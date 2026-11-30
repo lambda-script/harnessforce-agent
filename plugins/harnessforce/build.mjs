@@ -189,7 +189,6 @@ function writeCodexManifest(plugin, version) {
 	writeJson(".codex-plugin/plugin.json", {
 		name,
 		version,
-		description: "Harnessforce skills for Codex",
 		skills,
 		hooks: `./${CODEX_DIR}/hooks.json`,
 		mcpServers: `./${CODEX_DIR}/mcp.json`,
