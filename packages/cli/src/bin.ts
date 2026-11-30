@@ -17,6 +17,7 @@ import {
 	sessionBusAddress,
 } from "./credentials/secret-service-lock.js";
 import { createSecretServiceProcess } from "./credentials/secret-service-process.js";
+import { codexManagedDirFor } from "./hook/codex-config.js";
 import { createImportGit } from "./import/repository.js";
 import { openBrowser } from "./login/browser.js";
 import { startLoopback } from "./login/loopback.js";
@@ -126,6 +127,7 @@ process.exitCode =
 			excludeTarget: true,
 		}),
 		hookTmpDir: tmpdir(),
+		codexManagedDir: codexManagedDirFor(process.platform, process.env),
 		sleep: (ms) => delay(ms),
 		top: createProcessIo(),
 		// 版を読むだけなので、agentを動かすためのrestoredEnv（NODE_OPTIONSなど）は戻さない。

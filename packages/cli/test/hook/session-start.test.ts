@@ -565,3 +565,70 @@ describe("harnessforce hook session-start", () => {
 		}
 	});
 });
+
+// correlation.md「Codexのhook」: SessionStartは登録と並行して、Codexの構成のconfig snapshotを送る。
+describe("harnessforce hook session-start config snapshot", () => {
+	const MODEL = { kind: "model", source: "user", id: "gpt-5.5" };
+	const warned = (message: string) => ({
+		...context("sess-1"),
+		systemMessage: message,
+	});
+	const snapshotsOf = (sent: Sent[]) =>
+		sent.filter((s) => s.url === `${ENDPOINT}/v1/config-snapshots`);
+
+	it("sends the codex config snapshot with the registration", async () => {
+		const { run, sent } = setup({ codexConfig: 'model = "gpt-5.5"\n' });
+		const result = await run();
+		expect(result.code).toBe(0);
+		expect(sent.map((s) => s.url).sort()).toEqual([
+			`${ENDPOINT}/v1/config-snapshots`,
+			`${ENDPOINT}/v1/sessions`,
+		]);
+		const body = snapshotsOf(sent)[0]?.body as Record<string, unknown>[];
+		const [snapshot] = body;
+		expect(snapshot).toMatchObject({
+			agent: "codex",
+			agent_session_id: "sess-1",
+			components: [expect.objectContaining(MODEL)],
+		});
+		expect(JSON.parse(result.out)).toEqual(context("sess-1"));
+	});
+
+	it("sends the snapshot outside a git repository and not on resume", async () => {
+		const outside = setup({
+			codexConfig: 'model = "gpt-5.5"\n',
+			git: async () => undefined,
+		});
+		await outside.run();
+		expect(outside.sent.map((s) => s.url)).toEqual([
+			`${ENDPOINT}/v1/config-snapshots`,
+		]);
+
+		const resumed = setup({
+			codexConfig: 'model = "gpt-5.5"\n',
+			input: { session_id: "sess-1", cwd: "/work/web", source: "resume" },
+		});
+		await resumed.run();
+		expect(resumed.sent).toEqual([]);
+	});
+
+	it("sends no snapshot when nothing is configured", async () => {
+		const { run, sent } = setup();
+		await run();
+		expect(snapshotsOf(sent)).toEqual([]);
+	});
+
+	it("marks the session unauthorized when the snapshot gets 401 and then skips it", async () => {
+		const tmp = tempDir("hf-hook-tmp-");
+		const first = setup({ codexConfig: 'model = "gpt-5.5"\n', status: 401 });
+		const result = await first.run(undefined, { hookTmpDir: tmp });
+		expect(JSON.parse(result.out)).toEqual(warned(REVOKED));
+
+		const again = setup({
+			codexConfig: 'model = "gpt-5.5"\n',
+			git: async () => undefined,
+		});
+		await again.run(undefined, { hookTmpDir: tmp });
+		expect(snapshotsOf(again.sent)).toEqual([]);
+	});
+});
