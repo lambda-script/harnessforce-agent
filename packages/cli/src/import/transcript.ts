@@ -26,7 +26,15 @@ export type TranscriptSession = {
 export type TranscriptEvent =
 	| { type: "prompt"; ms: number; text: string }
 	| { type: "response"; ms: number }
-	| { type: "tool_use"; ms: number; id: string; name: string; command?: string }
+	| {
+			type: "tool_use";
+			ms: number;
+			id: string;
+			name: string;
+			command?: string;
+			// CodexのMCPの呼び出しのserver（構成の`mcp_servers`の鍵）。tool名から読み替えずに識別子と照合する。
+			mcpServer?: string;
+	  }
 	| {
 			type: "tool_result";
 			ms: number;
@@ -81,7 +89,7 @@ const MAX_MODEL = 128;
 // API errorなどでClaude Codeが自分で作る応答。modelの呼び出しではない。
 const SYNTHETIC_MODEL = "<synthetic>";
 // tool_resultの本文は、CIの失敗の判定に使う先頭だけを持つ。
-const MAX_OUTPUT_LENGTH = 8192;
+export const MAX_OUTPUT_LENGTH = 8192;
 // Claude Codeがpromptの形で記録する、人が入力していない行の先頭。
 const NON_HUMAN_PREFIXES = [
 	"<local-command-stdout>",

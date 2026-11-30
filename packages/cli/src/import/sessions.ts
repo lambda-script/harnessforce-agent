@@ -103,7 +103,7 @@ const sortedSessions = (sessions: ReadonlyMap<string, SessionImport>) =>
 					: 0),
 	);
 
-const cachedRepositoryOf = (git: RunGit) => {
+export const cachedRepositoryOf = (git: RunGit) => {
 	const repositories = new Map<string, Promise<string | undefined>>();
 	return (cwd: string) => {
 		const cached = repositories.get(cwd) ?? resolveRepository(cwd, git);
@@ -185,7 +185,7 @@ const subdirectories = async (dir: string) =>
 	(await readDir(dir)).filter((entry) => entry.isDirectory());
 
 // correlation.md「Codexのrollout」: `sessions/YYYY/MM/DD/rollout-*.jsonl`だけを読み、圧縮されたfileは数えるだけにする。
-async function listRollouts(sessionsDir: string, sinceDay: number) {
+export async function listRollouts(sessionsDir: string, sinceDay: number) {
 	const files: string[] = [];
 	let compressed = 0;
 	for (const year of await subdirectories(sessionsDir)) {
@@ -225,7 +225,7 @@ const localDayKey = (ms: number) => {
 	);
 };
 
-function toCodexSessionImport(
+export function toCodexSessionImport(
 	session: RolloutSession,
 	repository: string,
 ): SessionImport {

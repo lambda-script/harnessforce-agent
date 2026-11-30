@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { SCHEMAS } from "@harnessforce/semconv";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
+import { codexRollout, writeRollout } from "./codex-rollout.js";
 import {
 	insightsTranscript,
 	MARKER,
@@ -70,7 +71,7 @@ describe("harnessforce insights", () => {
 		const result = await t.run();
 		expect(result.code).toBe(0);
 		expect(result.err).toContain(
-			"Not enough data: 7 session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
+			"Not enough data: 7 Claude Code session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
 		);
 	});
 
@@ -321,12 +322,13 @@ describe("harnessforce insights", () => {
 		const result = await t.run(["--json", "--show-report"]);
 		const output = JSON.parse(result.out);
 		expect(output).toMatchObject({
-			analyzer_version: "1.1.0",
+			analyzer_version: "1.2.0",
 			parser_version: "1.1.0",
 			session_count: 10,
 			sufficient: true,
 		});
 		expect(output.sessions[0]).toMatchObject({
+			agent: "claude_code",
 			agent_session_id: "s000",
 			repository: "github.com/acme/web",
 			sendable: true,
@@ -357,6 +359,7 @@ describe("harnessforce insights", () => {
 		expect(output.sessions[0].usage).toEqual({
 			compactions_auto: 2,
 			compactions_manual: 0,
+			compactions: 2,
 			responses: 2,
 			// 記録のusageにcacheの項目が無く、割合を読めない。
 			cache_reuse_ratio: null,
@@ -629,6 +632,232 @@ describe("harnessforce insights", () => {
 		expect(await servers()).toEqual([
 			expect.objectContaining({ server: "slack", configured: true, calls: 0 }),
 			expect.objectContaining({ server: "unlisted", calls: 3 }),
+		]);
+	});
+});
+
+// improvement-loop.md「Codexのsession」: Codexのrolloutも分析して送るが、提案はClaude Codeのsessionからだけ作る。
+describe("harnessforce insights with Codex rollouts", () => {
+	const DAY_MS = 86_400_000;
+	const codexId = (n: number) =>
+		`01a22c94-0000-7000-8000-${String(n).padStart(12, "0")}`;
+
+	function writeCodexSession(
+		home: string,
+		cwd: string,
+		id: string,
+		extraRows: Record<string, unknown>[] = [],
+		meta: Record<string, unknown> = { history_mode: "paginated" },
+	) {
+		const r = codexRollout(NOW - 2 * DAY_MS);
+		writeRollout(join(home, ".codex"), id, [
+			r.meta(id, cwd, meta),
+			r.turn(0),
+			r.userMessage(1, `fix ${MARKER}`),
+			r.agentMessage(2, 5),
+			r.userMessage(35, "continue"),
+			...extraRows,
+			r.tokenCount(60),
+		]);
+	}
+
+	it("analyzes Codex sessions, sends their reports without a first prompt ID and imports them with their subagent threads", async () => {
+		const t = await setupInsights();
+		for (const n of [1, 2]) writeCodexSession(t.home.home, t.cwd, codexId(n));
+		// history_modeを持たないrolloutは、item_completedの行を持たない形式でありうる。
+		writeCodexSession(t.home.home, t.cwd, codexId(3), [], {});
+		writeCodexSession(t.home.home, t.cwd, codexId(4), [], {
+			history_mode: "paginated",
+			source: { subagent: { thread_spawn: { parent_thread_id: codexId(1) } } },
+		});
+		const result = await t.run(["--json"]);
+		expect(result.code).toBe(0);
+		expect(result.err).toContain(
+			"Analyzed 3 Codex session(s). Suggestions are made from Claude Code sessions only\n",
+		);
+		const output = JSON.parse(result.out);
+		expect(output).toMatchObject({ session_count: 13, sufficient: true });
+		const agents = output.sessions.map((s: { agent: string }) => s.agent);
+		expect(agents.filter((a: string) => a === "claude_code")).toHaveLength(10);
+		expect(agents.filter((a: string) => a === "codex")).toHaveLength(3);
+		const codexReports = (t.reportBodies()[0] ?? []).filter(
+			(r) => r.agent === "codex",
+		);
+		expect(codexReports.map((r) => r.agent_session_id).sort()).toEqual([
+			codexId(1),
+			codexId(2),
+			codexId(3),
+		]);
+		for (const report of codexReports) {
+			expect(isValidReport(report)).toBe(true);
+			expect(report).not.toHaveProperty("first_prompt_id");
+		}
+		const measurements = (id: string) => {
+			const report = codexReports.find((r) => r.agent_session_id === id) as {
+				interventions: Record<string, { measurement: string }>;
+				loops: Record<string, { measurement: string }>;
+			};
+			return new Set(
+				[
+					...Object.values(report.interventions),
+					...Object.values(report.loops),
+				].map((v) => v.measurement),
+			);
+		};
+		expect(measurements(codexId(3))).toEqual(new Set(["not_measured"]));
+		expect(measurements(codexId(1))).toContain("measured");
+		const imported = t.hf.requests
+			.filter((r) => r.path === "POST /ingest/v1/imports/sessions")
+			.flatMap((r) => r.body as { agent: string; agent_session_id: string }[])
+			.filter((s) => s.agent === "codex")
+			.map((s) => s.agent_session_id)
+			.sort();
+		expect(imported).toEqual([codexId(1), codexId(2), codexId(3), codexId(4)]);
+		for (const request of t.hf.requests)
+			expect(JSON.stringify(request.body ?? "")).not.toContain(MARKER);
+	});
+
+	it("makes no suggestion from Codex sessions alone", async () => {
+		const t = await setupInsights({ sessions: 0 });
+		for (let n = 1; n <= 12; n += 1)
+			writeCodexSession(t.home.home, t.cwd, codexId(n));
+		const result = await t.run(["--json"]);
+		expect(JSON.parse(result.out)).toMatchObject({
+			session_count: 12,
+			sufficient: false,
+		});
+		expect(result.err).toContain(
+			"Not enough data: 0 Claude Code session(s) analyzed. Suggestions need at least 10 (10 more needed)\n",
+		);
+	});
+
+	it("takes the listed MCP servers of a Codex session from ~/.codex/config.toml", async () => {
+		const t = await setupInsights({ sessions: 0 });
+		writeFile(
+			join(t.home.home, ".codex", "config.toml"),
+			'[mcp_servers.github]\ncommand = "x"\n',
+		);
+		const r = codexRollout(NOW - 2 * DAY_MS);
+		writeCodexSession(t.home.home, t.cwd, codexId(1), [
+			r.mcpCall(10, "github", "get_issue", "completed"),
+			r.mcpCall(12, "github", "search", "failed"),
+			r.mcpCall(14, "playwright", "click", "completed"),
+		]);
+		const result = await t.run(["--json", "--no-send"]);
+		expect(JSON.parse(result.out).sessions[0].report.mcp_servers).toEqual([
+			expect.objectContaining({
+				server: "github",
+				configured: true,
+				calls: 2,
+				failures_measurement: "measured",
+				failures: 1,
+			}),
+			expect.objectContaining({
+				server: "unlisted",
+				configured: false,
+				calls: 1,
+			}),
+		]);
+	});
+
+	it("rejects a Codex session as the evidence of a suggestion", async () => {
+		const t = await setupInsights();
+		writeCodexSession(t.home.home, t.cwd, codexId(1));
+		await t.run();
+		const result = await t.run(["record"], {
+			readStdin: async () =>
+				Buffer.from(
+					JSON.stringify({
+						category: "intervention.kind=continue",
+						change_type: "skill",
+						scope: "user",
+						path: join(t.home.home, ".claude", "skills", "x", "SKILL.md"),
+						component: { kind: "skill", source: "user", id: "x" },
+						content: "a",
+						evidence_agent_session_ids: [codexId(1)],
+						body: "b",
+					}),
+				),
+		});
+		expect(result).toMatchObject({
+			code: 2,
+			err: "The suggestion record input is invalid: evidence_agent_session_ids\n",
+		});
+		expect(t.readInsights("proposals.json").proposals).toEqual([]);
+	});
+
+	// correlation.md「Codexのrollout」: 記録の基点は`~/.codex`に固定し、processの環境変数のCODEX_HOMEを読まない。
+	it("reads the rollouts and config.toml in ~/.codex even when CODEX_HOME points elsewhere", async () => {
+		const t = await setupInsights({ sessions: 0 });
+		writeFile(
+			join(t.home.home, ".codex", "config.toml"),
+			'[mcp_servers.github]\ncommand = "x"\n',
+		);
+		writeCodexSession(t.home.home, t.cwd, codexId(1));
+		const otherHome = join(t.home.home, "other-codex-home");
+		writeFile(
+			join(otherHome, "config.toml"),
+			'[mcp_servers.slack]\ncommand = "y"\n',
+		);
+		const r = codexRollout(NOW - 2 * DAY_MS);
+		writeRollout(otherHome, codexId(2), [
+			r.meta(codexId(2), t.cwd),
+			r.turn(0),
+			r.tokenCount(60),
+		]);
+		const result = await t.run(["--json", "--no-send"], {
+			env: { CODEX_HOME: otherHome },
+		});
+		const output = JSON.parse(result.out);
+		expect(
+			output.sessions.map(
+				(s: { agent_session_id: string }) => s.agent_session_id,
+			),
+		).toEqual([codexId(1)]);
+		expect(output.sessions[0].report.mcp_servers).toEqual([
+			expect.objectContaining({ server: "github", configured: true }),
+		]);
+	});
+
+	// improvement-loop.md「前回の提案の前後」: 比べるのは分析した範囲のClaude Codeのsessionだけである。
+	it("leaves Codex sessions out of the before and after of a proposal", async () => {
+		const t = await setupInsights({
+			sessions: 11,
+			startedDaysAgo: (i) => (i < 6 ? 20 : 10),
+		});
+		for (const n of [1, 2, 3])
+			writeCodexSession(t.home.home, t.cwd, codexId(n));
+		writeFile(
+			join(t.insightsDir, "proposals.json"),
+			JSON.stringify({
+				version: 1,
+				proposals: [
+					{
+						proposal_id: "p1",
+						category: "intervention.kind=continue",
+						change_type: "skill",
+						scope: "user",
+						path: join(t.home.home, ".claude", "skills", "go", "SKILL.md"),
+						project_root: null,
+						component: { kind: "skill", source: "user", id: "go" },
+						expected_hash: "h",
+						detects_applied: true,
+						recorded_at: new Date(NOW - 16 * DAY_MS).toISOString(),
+						evidence_agent_session_ids: ["s000"],
+						attribution: "decided",
+						attributed_agent_session_id: null,
+						applied_detected_at: new Date(NOW - 15 * DAY_MS).toISOString(),
+					},
+				],
+			}),
+		);
+		const output = JSON.parse((await t.run(["--json", "--no-send"])).out);
+		expect(output.followups).toEqual([
+			expect.objectContaining({
+				proposal_id: "p1",
+				before: expect.objectContaining({ sessions: 6 }),
+				after: expect.objectContaining({ sessions: 5 }),
+			}),
 		]);
 	});
 });

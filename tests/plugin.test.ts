@@ -416,7 +416,7 @@ describe("propose improvements skill", () => {
 
 	it("keeps the minimum condition of each target", () => {
 		for (const row of [
-			"| All | The analyzed range has at least 10 sessions |",
+			"| All | The analyzed range has at least 10 Claude Code sessions. Codex sessions are not used as evidence |",
 			"| Human interventions | That `intervention.kind` appears in at least 3 sessions and at least 10 times in total |",
 			"| Repeatable loops | That `loop.kind` appears at least 3 times in total |",
 			"| MCP servers | At least 10 sessions have `configured` |",

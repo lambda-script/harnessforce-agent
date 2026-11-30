@@ -2,11 +2,11 @@ import type { AnalysisReport } from "@harnessforce/semconv";
 import { median } from "./analyze.js";
 import type { ProposalRecord } from "./proposals.js";
 import {
+	type ClaudeSessionUsage,
 	countsModels,
 	LOW_CACHE_REUSE_MIN_RESPONSES,
 	type ModelShares,
 	modelShares,
-	type SessionUsage,
 } from "./usage.js";
 
 // improvement-loop.md「前回の提案の前後」: 起点の前後14×24時間で比べる。
@@ -17,7 +17,8 @@ const MIN_SESSIONS = 5;
 export type FollowupSession = {
 	startedAt: string;
 	report: AnalysisReport;
-	usage: SessionUsage;
+	// 前後を比べるのはClaude Codeのsessionだけである（improvement-loop.md「前回の提案の前後」）。
+	usage: ClaudeSessionUsage;
 };
 
 type Value = number | ModelShares | null;

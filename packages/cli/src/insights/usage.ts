@@ -1,4 +1,5 @@
 import type { ResponseUsage, TranscriptUsage } from "../import/transcript.js";
+import type { RolloutResponse, RolloutUsage } from "./codex-rollout.js";
 
 // improvement-loop.md「端末だけの値」: 端末で数えて表示し、提案の根拠にするが、送らない値。
 export const USAGE_KINDS = [
@@ -9,7 +10,8 @@ export const USAGE_KINDS = [
 type UsageKind = (typeof USAGE_KINDS)[number];
 
 // 規則と閾値はanalyzer_versionに含める。効果を測った根拠ではなく、使い方を見直す目安として決めた値である。
-const FREQUENT_COMPACTION_MIN_AUTO = 2;
+// Claude Codeは自動の圧縮、Codexは自動と手動を区別できないため圧縮の回数で数える。
+const FREQUENT_COMPACTION_MIN = 2;
 export const LOW_CACHE_REUSE_MIN_RESPONSES = 20;
 const LOW_CACHE_REUSE_MAX_RATIO = 0.5;
 
@@ -20,8 +22,10 @@ type ModelUsage = {
 };
 
 export type SessionUsage = {
-	compactions_auto: number;
-	compactions_manual: number;
+	// Codexの`compacted`の行は自動か手動かを示さないため、Codexではnull。
+	compactions_auto: number | null;
+	compactions_manual: number | null;
+	compactions: number;
 	responses: number;
 	cache_reuse_ratio: number | null;
 	models: ModelUsage[] | null;
@@ -44,10 +48,23 @@ function cacheReuseRatio(responses: readonly ResponseUsage[]): number | null {
 	return total === 0 ? null : read / total;
 }
 
-function modelsOf(responses: readonly ResponseUsage[]): ModelUsage[] | null {
+// Claude Codeの記録は圧縮の契機を持つため、自動と手動の回数を必ず数えられる。
+export type ClaudeSessionUsage = SessionUsage & {
+	compactions_auto: number;
+	compactions_manual: number;
+};
+
+type ModelOutput = {
+	model: string | undefined;
+	outputTokens: number | undefined;
+};
+
+// modelかoutput_tokensを読めない応答が1つでもあればnull。
+function modelsOf(responses: readonly ModelOutput[]): ModelUsage[] | null {
 	const byModel = new Map<string, ModelUsage>();
 	for (const response of responses) {
-		if (response.outputTokens === undefined) return null;
+		if (response.model === undefined || response.outputTokens === undefined)
+			return null;
 		const current = byModel.get(response.model) ?? {
 			model: response.model,
 			responses: 0,
@@ -64,25 +81,33 @@ function modelsOf(responses: readonly ResponseUsage[]): ModelUsage[] | null {
 	);
 }
 
-// `subagents`は`<session>/subagents/*.jsonl`ごとのusage。1つでも読めなければnull。
-export function summarizeUsage(
-	main: TranscriptUsage,
-	subagents: readonly TranscriptUsage[] | null,
-): SessionUsage {
-	const responses = main.responses.length;
-	const ratio = cacheReuseRatio(main.responses);
+function kindsOf(
+	compactions: number,
+	responses: number,
+	ratio: number | null,
+): UsageKind[] {
 	const kinds: UsageKind[] = [];
-	if (main.compactionsAuto >= FREQUENT_COMPACTION_MIN_AUTO)
-		kinds.push("frequent_compaction");
+	if (compactions >= FREQUENT_COMPACTION_MIN) kinds.push("frequent_compaction");
 	if (
 		responses >= LOW_CACHE_REUSE_MIN_RESPONSES &&
 		ratio !== null &&
 		ratio < LOW_CACHE_REUSE_MAX_RATIO
 	)
 		kinds.push("low_cache_reuse");
+	return kinds;
+}
+
+// `subagents`は`<session>/subagents/*.jsonl`ごとのusage。1つでも読めなければnull。
+export function summarizeUsage(
+	main: TranscriptUsage,
+	subagents: readonly TranscriptUsage[] | null,
+): ClaudeSessionUsage {
+	const responses = main.responses.length;
+	const ratio = cacheReuseRatio(main.responses);
 	return {
 		compactions_auto: main.compactionsAuto,
 		compactions_manual: main.compactionsManual,
+		compactions: main.compactionsAuto + main.compactionsManual,
 		responses,
 		cache_reuse_ratio: ratio,
 		models: modelsOf(main.responses),
@@ -90,7 +115,52 @@ export function summarizeUsage(
 			subagents === null
 				? null
 				: modelsOf(subagents.flatMap((s) => s.responses)),
-		kinds,
+		kinds: kindsOf(main.compactionsAuto, responses, ratio),
+	};
+}
+
+// improvement-loop.md「端末だけの値」のCodexでの定義。圧縮の要求の応答は作業の応答ではないため数えない。
+const codexResponses = (usage: RolloutUsage) =>
+	usage.responses.filter(
+		(r) =>
+			r.responseId === undefined ||
+			!usage.compactionResponseIds.has(r.responseId),
+	);
+
+// Codexの`input_tokens`はcacheから読んだ入力を含み、cache writeは含まないものとして足す。
+function codexCacheReuseRatio(
+	responses: readonly RolloutResponse[],
+): number | null {
+	const cached = sum(responses.map((r) => r.cachedInputTokens));
+	const input = sum(responses.map((r) => r.inputTokens));
+	const written = sum(responses.map((r) => r.cacheWriteInputTokens));
+	if (cached === null || input === null || written === null) return null;
+	const total = input + written;
+	return total === 0 ? null : cached / total;
+}
+
+const codexModelsOf = (usage: RolloutUsage) =>
+	codexResponses(usage).map((r) => ({
+		model: r.turnId === undefined ? undefined : usage.turnModels.get(r.turnId),
+		outputTokens: r.outputTokens,
+	}));
+
+// `subagents`は、そのsessionを親とするsubagentのthreadのrolloutごとのusage。
+export function summarizeCodexUsage(
+	main: RolloutUsage,
+	subagents: readonly RolloutUsage[],
+): SessionUsage {
+	const responses = codexResponses(main);
+	const ratio = codexCacheReuseRatio(responses);
+	return {
+		compactions_auto: null,
+		compactions_manual: null,
+		compactions: main.compactions,
+		responses: responses.length,
+		cache_reuse_ratio: ratio,
+		models: modelsOf(codexModelsOf(main)),
+		subagent_models: modelsOf(subagents.flatMap(codexModelsOf)),
+		kinds: kindsOf(main.compactions, responses.length, ratio),
 	};
 }
 

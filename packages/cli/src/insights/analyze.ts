@@ -4,12 +4,10 @@ import {
 	LOOP_KINDS,
 	PROPOSAL_KINDS,
 } from "@harnessforce/semconv";
-import {
-	PARSER_VERSION,
-	type TranscriptEvent,
-	type TranscriptSession,
-} from "../import/transcript.js";
+import { CODEX_PARSER_VERSION } from "../import/rollout.js";
+import { PARSER_VERSION, type TranscriptEvent } from "../import/transcript.js";
 import { isMcpTool, type McpConfig, UNLISTED } from "./mcp-config.js";
+import type { InsightsSession } from "./sessions.js";
 import {
 	CI_FAILURE_OUTPUT,
 	CI_RELAY_PATTERNS,
@@ -20,12 +18,18 @@ import {
 	REVIEW_RELAY_PATTERNS,
 } from "./vocabulary.js";
 
-// 分析の規則（このfile、vocabulary.ts、mcp-config.ts、usage.tsの対応）のversion。規則を変えたら上げる。
-export const ANALYZER_VERSION = "1.1.0";
+// 分析の規則（このfile、vocabulary.ts、mcp-config.ts、usage.ts、codex-rollout.tsの対応）のversion。規則を変えたら上げる。
+export const ANALYZER_VERSION = "1.2.0";
 
 type InterventionKind = (typeof INTERVENTION_KINDS)[number];
 type LoopKind = (typeof LOOP_KINDS)[number];
 type ProposalCounts = AnalysisReport["proposals"];
+
+const NOT_MEASURED_COUNTS = {
+	measurement: "not_measured",
+	count: null,
+	wait_seconds_median: null,
+} as const;
 
 // improvement-loop.md「受入時に実測する事項」: 記録は権限の確認への許可を残さず（拒否だけが残る）、
 // agentの質問への回答を他のpromptと区別できない。この2つは判定しない。
@@ -89,20 +93,14 @@ function findInterventions(events: readonly TranscriptEvent[]): Intervention[] {
 	return interventions;
 }
 
+// `interventions`がnullなら、記録から介入を判定できない。
 function summarizeInterventions(
-	interventions: readonly Intervention[],
+	interventions: readonly Intervention[] | null,
 ): AnalysisReport["interventions"] {
 	return Object.fromEntries(
 		INTERVENTION_KINDS.map((kind) => {
-			if (NOT_MEASURED_INTERVENTIONS.has(kind))
-				return [
-					kind,
-					{
-						measurement: "not_measured",
-						count: null,
-						wait_seconds_median: null,
-					},
-				];
+			if (interventions === null || NOT_MEASURED_INTERVENTIONS.has(kind))
+				return [kind, NOT_MEASURED_COUNTS];
 			const waits = interventions
 				.filter((i) => i.kind === kind)
 				.map((i) => i.waitSeconds);
@@ -243,9 +241,21 @@ function toSteps(events: readonly TranscriptEvent[]): Step[] {
 }
 
 function summarizeLoops(
-	events: readonly TranscriptEvent[],
-	interventions: readonly Intervention[],
+	events: readonly TranscriptEvent[] | null,
+	interventions: readonly Intervention[] | null,
 ): AnalysisReport["loops"] {
+	if (events === null || interventions === null)
+		return Object.fromEntries(
+			LOOP_KINDS.map((kind) => [
+				kind,
+				{
+					measurement: "not_measured",
+					occurrences: null,
+					interventions: null,
+					duration_seconds_median: null,
+				},
+			]),
+		) as AnalysisReport["loops"];
 	const steps = toSteps(events);
 	return Object.fromEntries(
 		LOOP_KINDS.map((kind) => {
@@ -266,9 +276,19 @@ function summarizeLoops(
 }
 
 function summarizeMcp(
-	events: readonly TranscriptEvent[],
+	events: readonly TranscriptEvent[] | null,
 	mcp: McpConfig,
 ): AnalysisReport["mcp_servers"] {
+	// 呼び出しを判定できない記録では、一覧の識別子を未計測として送り、0と区別する。
+	if (events === null)
+		return mcp.servers.map((server) => ({
+			server,
+			configured: true,
+			measurement: "not_measured" as const,
+			calls: null,
+			failures_measurement: "not_measured" as const,
+			failures: null,
+		}));
 	const serverOf = new Map<string, string>();
 	const counts = new Map<string, { calls: number; failures: number }>(
 		mcp.servers.map((server) => [server, { calls: 0, failures: 0 }]),
@@ -280,7 +300,10 @@ function summarizeMcp(
 	for (const event of events) {
 		if (event.type === "tool_use") {
 			if (!isMcpTool(event.name)) continue;
-			const server = mcp.serverOf(event.name);
+			const server =
+				event.mcpServer === undefined
+					? mcp.serverOf(event.name)
+					: mcp.serverNamed(event.mcpServer);
 			serverOf.set(event.id, server);
 			bump(server, "calls");
 		}
@@ -303,8 +326,11 @@ function summarizeMcp(
 }
 
 export type AnalyzeInput = {
-	session: TranscriptSession;
-	events: readonly TranscriptEvent[];
+	agent: AnalysisReport["agent"];
+	session: { sessionId: string; firstPromptId?: string; startedAt: string };
+	parserVersion: string;
+	// 記録から介入、ループ、MCP serverの呼び出しを判定できなければnull。
+	events: readonly TranscriptEvent[] | null;
 	skippedLines: number;
 	mcp: McpConfig;
 	proposals: ProposalCounts;
@@ -312,20 +338,38 @@ export type AnalyzeInput = {
 
 // improvement-loop.md「送る値（固定語彙）」: 1つのsessionのanalysis report。本文を含めない。
 export function analyzeSession(input: AnalyzeInput): AnalysisReport {
-	const interventions = findInterventions(input.events);
+	const interventions = input.events && findInterventions(input.events);
 	return {
-		agent: "claude_code",
+		agent: input.agent,
 		agent_session_id: input.session.sessionId,
 		...(input.session.firstPromptId
 			? { first_prompt_id: input.session.firstPromptId }
 			: {}),
 		started_at: input.session.startedAt,
 		analyzer_version: ANALYZER_VERSION,
-		parser_version: PARSER_VERSION,
+		parser_version: input.parserVersion,
 		interventions: summarizeInterventions(interventions),
 		loops: summarizeLoops(input.events, interventions),
 		mcp_servers: summarizeMcp(input.events, input.mcp),
 		proposals: input.proposals,
 		records_skipped: input.skippedLines,
 	};
+}
+
+// Codexのsessionは最初のprompt IDを持たない（correlation.md「Codexのrollout」）。
+export function analyzeInsights(
+	insights: InsightsSession,
+	mcp: McpConfig,
+	proposals: ProposalCounts,
+): AnalysisReport {
+	return analyzeSession({
+		agent: insights.agent,
+		session: insights.session,
+		parserVersion:
+			insights.agent === "codex" ? CODEX_PARSER_VERSION : PARSER_VERSION,
+		events: insights.events,
+		skippedLines: insights.skippedLines,
+		mcp,
+		proposals,
+	});
 }

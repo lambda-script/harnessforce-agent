@@ -8,6 +8,9 @@ export type McpConfig = {
 	servers: readonly string[];
 	// tool名の呼び出しの識別子。どの識別子にもちょうど1つに対応しなければ`unlisted`。
 	serverOf: (toolName: string) => string;
+	// Codexの呼び出しのserver（構成の`mcp_servers`の鍵）の識別子。一致する識別子が無ければ`unlisted`。
+	// pluginのserverの識別子（`<name>@<marketplace>:<server>`）とは照合しない（improvement-loop.md「Codexのsession」）。
+	serverNamed: (server: string) => string;
 };
 
 // pluginのserverの識別子（correlation.md「構成の収集」の`<name>@<marketplace>:<server>`）。
@@ -38,5 +41,6 @@ export function mcpConfigOf(identifiers: readonly string[]): McpConfig {
 			);
 			return matches.length === 1 ? (matches[0]?.[0] as string) : UNLISTED;
 		},
+		serverNamed: (server) => (servers.includes(server) ? server : UNLISTED),
 	};
 }
