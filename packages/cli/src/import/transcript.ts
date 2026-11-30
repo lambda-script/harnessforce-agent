@@ -89,7 +89,7 @@ const MAX_MODEL = 128;
 // API errorなどでClaude Codeが自分で作る応答。modelの呼び出しではない。
 const SYNTHETIC_MODEL = "<synthetic>";
 // tool_resultの本文は、CIの失敗の判定に使う先頭だけを持つ。
-const MAX_OUTPUT_LENGTH = 8192;
+export const MAX_OUTPUT_LENGTH = 8192;
 // Claude Codeがpromptの形で記録する、人が入力していない行の先頭。
 const NON_HUMAN_PREFIXES = [
 	"<local-command-stdout>",

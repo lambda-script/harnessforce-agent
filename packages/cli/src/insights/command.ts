@@ -290,9 +290,14 @@ async function importBeforeSending(
 				return importable(s.session, s.repository)
 					? [toSessionImport(s.session, s.repository)]
 					: [];
-			return [{ session: s.session, repository: s.repository }, ...s.subagents]
-				.filter((t) => importable(t.session, t.repository))
-				.map((t) => toCodexSessionImport(t.session, t.repository as string));
+			return [
+				{ session: s.session, repository: s.repository },
+				...s.subagents,
+			].flatMap((t) =>
+				importable(t.session, t.repository)
+					? [toCodexSessionImport(t.session, t.repository)]
+					: [],
+			);
 		})
 		.filter((s) => !sent.has(sessionStateKey(s)));
 	try {
@@ -531,13 +536,17 @@ async function analyzeUnderLock(
 	// 「前回の提案の前後」: 比べるのはClaude Codeのsessionだけである。
 	const { followups, ended } = computeFollowups(
 		detected,
-		analyzed
-			.filter((a) => a.insights.agent === "claude_code")
-			.map((a) => ({
-				startedAt: a.insights.session.startedAt,
-				report: a.report,
-				usage: a.insights.usage,
-			})),
+		analyzed.flatMap(({ insights, report }) =>
+			insights.agent === "claude_code"
+				? [
+						{
+							startedAt: insights.session.startedAt,
+							report,
+							usage: insights.usage,
+						},
+					]
+				: [],
+		),
 		nowMs,
 		isLimited ? rangeSinceMs : undefined,
 	);

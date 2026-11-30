@@ -285,7 +285,8 @@ When to use:
 
 What it does:
   Imports sessions that were not sent yet, analyzes the local Claude Code
-  session records and Codex rollouts, and prints the result. Files it writes live under ~/.harnessforce/insights/.
+  session records and Codex rollouts, and prints the result. Files it writes
+  live under ~/.harnessforce/insights/.
 
 Options:
   --all           Analyze sessions of repositories not assigned to a project

@@ -663,8 +663,9 @@ describe("harnessforce insights with Codex rollouts", () => {
 
 	it("analyzes Codex sessions, sends their reports without a first prompt ID and imports them with their subagent threads", async () => {
 		const t = await setupInsights();
-		for (const n of [1, 2, 3])
-			writeCodexSession(t.home.home, t.cwd, codexId(n));
+		for (const n of [1, 2]) writeCodexSession(t.home.home, t.cwd, codexId(n));
+		// history_modeを持たないrolloutは、item_completedの行を持たない形式でありうる。
+		writeCodexSession(t.home.home, t.cwd, codexId(3), [], {});
 		writeCodexSession(t.home.home, t.cwd, codexId(4), [], {
 			history_mode: "paginated",
 			source: { subagent: { thread_spawn: { parent_thread_id: codexId(1) } } },
@@ -691,6 +692,20 @@ describe("harnessforce insights with Codex rollouts", () => {
 			expect(isValidReport(report)).toBe(true);
 			expect(report).not.toHaveProperty("first_prompt_id");
 		}
+		const measurements = (id: string) => {
+			const report = codexReports.find((r) => r.agent_session_id === id) as {
+				interventions: Record<string, { measurement: string }>;
+				loops: Record<string, { measurement: string }>;
+			};
+			return new Set(
+				[
+					...Object.values(report.interventions),
+					...Object.values(report.loops),
+				].map((v) => v.measurement),
+			);
+		};
+		expect(measurements(codexId(3))).toEqual(new Set(["not_measured"]));
+		expect(measurements(codexId(1))).toContain("measured");
 		const imported = t.hf.requests
 			.filter((r) => r.path === "POST /ingest/v1/imports/sessions")
 			.flatMap((r) => r.body as { agent: string; agent_session_id: string }[])
@@ -769,5 +784,80 @@ describe("harnessforce insights with Codex rollouts", () => {
 			err: "The suggestion record input is invalid: evidence_agent_session_ids\n",
 		});
 		expect(t.readInsights("proposals.json").proposals).toEqual([]);
+	});
+
+	// correlation.md「Codexのrollout」: 記録の基点は`~/.codex`に固定し、processの環境変数のCODEX_HOMEを読まない。
+	it("reads the rollouts and config.toml in ~/.codex even when CODEX_HOME points elsewhere", async () => {
+		const t = await setupInsights({ sessions: 0 });
+		writeFile(
+			join(t.home.home, ".codex", "config.toml"),
+			'[mcp_servers.github]\ncommand = "x"\n',
+		);
+		writeCodexSession(t.home.home, t.cwd, codexId(1));
+		const otherHome = join(t.home.home, "other-codex-home");
+		writeFile(
+			join(otherHome, "config.toml"),
+			'[mcp_servers.slack]\ncommand = "y"\n',
+		);
+		const r = codexRollout(NOW - 2 * DAY_MS);
+		writeRollout(otherHome, codexId(2), [
+			r.meta(codexId(2), t.cwd),
+			r.turn(0),
+			r.tokenCount(60),
+		]);
+		const result = await t.run(["--json", "--no-send"], {
+			env: { CODEX_HOME: otherHome },
+		});
+		const output = JSON.parse(result.out);
+		expect(
+			output.sessions.map(
+				(s: { agent_session_id: string }) => s.agent_session_id,
+			),
+		).toEqual([codexId(1)]);
+		expect(output.sessions[0].report.mcp_servers).toEqual([
+			expect.objectContaining({ server: "github", configured: true }),
+		]);
+	});
+
+	// improvement-loop.md「前回の提案の前後」: 比べるのは分析した範囲のClaude Codeのsessionだけである。
+	it("leaves Codex sessions out of the before and after of a proposal", async () => {
+		const t = await setupInsights({
+			sessions: 11,
+			startedDaysAgo: (i) => (i < 6 ? 20 : 10),
+		});
+		for (const n of [1, 2, 3])
+			writeCodexSession(t.home.home, t.cwd, codexId(n));
+		writeFile(
+			join(t.insightsDir, "proposals.json"),
+			JSON.stringify({
+				version: 1,
+				proposals: [
+					{
+						proposal_id: "p1",
+						category: "intervention.kind=continue",
+						change_type: "skill",
+						scope: "user",
+						path: join(t.home.home, ".claude", "skills", "go", "SKILL.md"),
+						project_root: null,
+						component: { kind: "skill", source: "user", id: "go" },
+						expected_hash: "h",
+						detects_applied: true,
+						recorded_at: new Date(NOW - 16 * DAY_MS).toISOString(),
+						evidence_agent_session_ids: ["s000"],
+						attribution: "decided",
+						attributed_agent_session_id: null,
+						applied_detected_at: new Date(NOW - 15 * DAY_MS).toISOString(),
+					},
+				],
+			}),
+		);
+		const output = JSON.parse((await t.run(["--json", "--no-send"])).out);
+		expect(output.followups).toEqual([
+			expect.objectContaining({
+				proposal_id: "p1",
+				before: expect.objectContaining({ sessions: 6 }),
+				after: expect.objectContaining({ sessions: 5 }),
+			}),
+		]);
 	});
 });

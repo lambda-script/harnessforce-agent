@@ -1,9 +1,12 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import type { RolloutSession } from "../import/rollout.js";
-import { listRollouts, listTranscripts } from "../import/sessions.js";
+import {
+	cachedRepositoryOf,
+	listRollouts,
+	listTranscripts,
+} from "../import/sessions.js";
 import {
 	parseTranscriptEvents,
 	parseTranscriptUsage,
@@ -13,6 +16,7 @@ import {
 } from "../import/transcript.js";
 import { parseRolloutEvents, type RolloutUsage } from "./codex-rollout.js";
 import {
+	type ClaudeSessionUsage,
 	type SessionUsage,
 	summarizeCodexUsage,
 	summarizeUsage,
@@ -32,6 +36,7 @@ export type ClaudeInsightsSession = CommonSession & {
 	agent: "claude_code";
 	session: TranscriptSession;
 	events: TranscriptEvent[];
+	usage: ClaudeSessionUsage;
 };
 
 // subagentのthreadは分析せず、親のsessionのsubagent_modelsと送信の前の取り込みにだけ使う。
@@ -59,14 +64,11 @@ type ReadOptions = {
 
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const cachedRepositoryOf = (git: RunGit) => {
-	const repositories = new Map<string, Promise<string | undefined>>();
-	return async (cwd: string | undefined) => {
-		if (!cwd) return null;
-		const cached = repositories.get(cwd) ?? resolveRepository(cwd, git);
-		repositories.set(cwd, cached);
-		return (await cached) ?? null;
-	};
+// cwdの無いsessionと、gitのrepositoryの外やremoteの無いcwdはnull。
+const repositoryResolver = (git: RunGit) => {
+	const repositoryOf = cachedRepositoryOf(git);
+	return async (cwd: string | undefined) =>
+		cwd ? ((await repositoryOf(cwd)) ?? null) : null;
 };
 
 // 開始時刻の順。同時刻はsession IDの順。
@@ -113,7 +115,7 @@ async function readSubagentUsages(
 export async function readInsightsSessions(
 	options: ReadOptions,
 ): Promise<ClaudeInsightsSession[]> {
-	const repositoryOf = cachedRepositoryOf(options.git);
+	const repositoryOf = repositoryResolver(options.git);
 	const sessions = new Map<string, ClaudeInsightsSession>();
 	const files = (await listTranscripts(options.projectsDir)).sort(byCodeUnit);
 	for (const file of files) {
@@ -153,29 +155,37 @@ type ReadRollout = Awaited<ReturnType<typeof parseRolloutEvents>> & {
 export async function readCodexInsightsSessions(
 	options: CodexReadOptions,
 ): Promise<CodexInsightsSession[]> {
-	const repositoryOf = cachedRepositoryOf(options.git);
+	const repositoryOf = repositoryResolver(options.git);
 	const { files } = await listRollouts(join(options.codexDir, "sessions"), 0);
 	const mains = new Map<string, ReadRollout & { session: RolloutSession }>();
-	const subagentUsages = new Map<string, RolloutUsage[]>();
-	const subagentThreads = new Map<string, CodexSubagentThread[]>();
+	// 親のthread IDごとの、subagentのthreadのusageと、取り込めるthread。
+	const subagents = new Map<
+		string,
+		{ usages: RolloutUsage[]; threads: CodexSubagentThread[] }
+	>();
 	for (const path of files.sort(byCodeUnit)) {
 		if (await isModifiedBefore(path, options.modifiedSinceMs)) continue;
 		const read = { ...(await parseRolloutEvents(path)), path };
 		const { result, parentThreadId } = read;
 		if (parentThreadId !== undefined) {
 			if (result.kind === "unreadable") continue;
-			subagentUsages.set(parentThreadId, [
-				...(subagentUsages.get(parentThreadId) ?? []),
-				read.usage,
-			]);
-			if (result.kind === "session")
-				subagentThreads.set(parentThreadId, [
-					...(subagentThreads.get(parentThreadId) ?? []),
-					{
-						session: result.session,
-						repository: await repositoryOf(result.session.cwd),
-					},
-				]);
+			const known = subagents.get(parentThreadId) ?? {
+				usages: [],
+				threads: [],
+			};
+			subagents.set(parentThreadId, {
+				usages: [...known.usages, read.usage],
+				threads:
+					result.kind === "session"
+						? [
+								...known.threads,
+								{
+									session: result.session,
+									repository: await repositoryOf(result.session.cwd),
+								},
+							]
+						: known.threads,
+			});
 			continue;
 		}
 		if (result.kind !== "session" || mains.has(result.session.sessionId))
@@ -188,10 +198,10 @@ export async function readCodexInsightsSessions(
 			agent: "codex",
 			session: main.session,
 			events: main.events,
-			subagents: subagentThreads.get(id) ?? [],
+			subagents: subagents.get(id)?.threads ?? [],
 			transcriptPath: main.path,
 			repository: await repositoryOf(main.session.cwd),
-			usage: summarizeCodexUsage(main.usage, subagentUsages.get(id) ?? []),
+			usage: summarizeCodexUsage(main.usage, subagents.get(id)?.usages ?? []),
 			lines: main.lines,
 			skippedLines: main.result.skippedLines,
 		});

@@ -48,6 +48,12 @@ function cacheReuseRatio(responses: readonly ResponseUsage[]): number | null {
 	return total === 0 ? null : read / total;
 }
 
+// Claude Codeの記録は圧縮の契機を持つため、自動と手動の回数を必ず数えられる。
+export type ClaudeSessionUsage = SessionUsage & {
+	compactions_auto: number;
+	compactions_manual: number;
+};
+
 type ModelOutput = {
 	model: string | undefined;
 	outputTokens: number | undefined;
@@ -95,7 +101,7 @@ function kindsOf(
 export function summarizeUsage(
 	main: TranscriptUsage,
 	subagents: readonly TranscriptUsage[] | null,
-): SessionUsage {
+): ClaudeSessionUsage {
 	const responses = main.responses.length;
 	const ratio = cacheReuseRatio(main.responses);
 	return {

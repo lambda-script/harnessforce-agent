@@ -103,7 +103,7 @@ const sortedSessions = (sessions: ReadonlyMap<string, SessionImport>) =>
 					: 0),
 	);
 
-const cachedRepositoryOf = (git: RunGit) => {
+export const cachedRepositoryOf = (git: RunGit) => {
 	const repositories = new Map<string, Promise<string | undefined>>();
 	return (cwd: string) => {
 		const cached = repositories.get(cwd) ?? resolveRepository(cwd, git);

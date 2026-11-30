@@ -4,15 +4,16 @@ import {
 	type RolloutResult,
 	type Row,
 } from "../import/rollout.js";
-import type { TranscriptEvent } from "../import/transcript.js";
+import {
+	MAX_OUTPUT_LENGTH,
+	type TranscriptEvent,
+} from "../import/transcript.js";
 
 // improvement-loop.md「Codexのsession」: rolloutの行をClaude Codeの記録の要素に読み替える。
 // 読み替えた要素には、分析の規則（analyze.ts、vocabulary.ts）が読むClaude Codeのtool名を付ける。
 // これらの名前はanalyzer_versionの一部である。
 const COMMAND_TOOL = "Bash";
 const FILE_CHANGE_TOOL = "Edit";
-// Bash toolの結果と同じく、CIの失敗の判定に使う先頭だけを持つ。
-const MAX_OUTPUT_LENGTH = 8192;
 
 // 応答ごとのtoken数（`token_usage_record`）。読めない値はundefinedとし、0と区別する。
 export type RolloutResponse = {
@@ -43,11 +44,11 @@ export type RolloutEvents = {
 	lines: number;
 };
 
-const tokens = (value: unknown) =>
+// token数とepochのmillisecondに使う。満たさない値はundefinedとし、0と区別する。
+const nonNegativeInteger = (value: unknown) =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 		? value
 		: undefined;
-const epochMs = tokens;
 const stringOf = (value: unknown) =>
 	typeof value === "string" ? value : undefined;
 
@@ -123,14 +124,14 @@ class Collector {
 		this.responses.push({
 			responseId: stringOf(payload.response_id),
 			turnId: stringOf(payload.turn_id),
-			inputTokens: tokens(usage.input_tokens),
-			cachedInputTokens: tokens(usage.cached_input_tokens),
+			inputTokens: nonNegativeInteger(usage.input_tokens),
+			cachedInputTokens: nonNegativeInteger(usage.cached_input_tokens),
 			// Codexの`TokenUsage`は既定0で持つ（codex-rollout.md）。
 			cacheWriteInputTokens:
 				usage.cache_write_input_tokens === undefined
 					? 0
-					: tokens(usage.cache_write_input_tokens),
-			outputTokens: tokens(usage.output_tokens),
+					: nonNegativeInteger(usage.cache_write_input_tokens),
+			outputTokens: nonNegativeInteger(usage.output_tokens),
 		});
 	}
 
@@ -141,8 +142,8 @@ class Collector {
 
 	private addItem(payload: Row): void {
 		const item = isObject(payload.item) ? payload.item : undefined;
-		const startedMs = epochMs(payload.started_at_ms);
-		const completedMs = epochMs(payload.completed_at_ms);
+		const startedMs = nonNegativeInteger(payload.started_at_ms);
+		const completedMs = nonNegativeInteger(payload.completed_at_ms);
 		if (!item) return;
 		const failed = item.status === "failed";
 		switch (item.type) {
@@ -197,24 +198,24 @@ class Collector {
 				const tool = stringOf(item.tool);
 				if (startedMs === undefined || server === undefined || !tool) return;
 				const id = this.nextCallId();
-				this.events.push(
-					{
-						type: "tool_use",
-						ms: startedMs,
-						id,
-						// Issueを取得するtool（vocabulary.tsのISSUE_TOOL）の判定に使う。
-						name: `mcp__${server}__${tool}`,
-						mcpServer: server,
-					},
-					{
+				this.events.push({
+					type: "tool_use",
+					ms: startedMs,
+					id,
+					// Issueを取得するtool（vocabulary.tsのISSUE_TOOL）の判定に使う。
+					name: `mcp__${server}__${tool}`,
+					mcpServer: server,
+				});
+				// 終わりの時刻の無い呼び出しは、結果を読めないものとして失敗に数えない。
+				if (completedMs !== undefined)
+					this.events.push({
 						type: "tool_result",
-						ms: completedMs ?? startedMs,
+						ms: completedMs,
 						toolUseId: id,
 						isError: failed,
 						isDenied: false,
 						output: "",
-					},
-				);
+					});
 				return;
 			}
 		}

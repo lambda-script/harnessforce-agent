@@ -6,7 +6,7 @@ import {
 	type FollowupSession,
 } from "../../src/insights/followups.js";
 import type { ProposalRecord } from "../../src/insights/proposals.js";
-import type { SessionUsage } from "../../src/insights/usage.js";
+import type { ClaudeSessionUsage } from "../../src/insights/usage.js";
 
 // improvement-loop.md「before and after the previous suggestion」
 const DAY_MS = 86_400_000;
@@ -35,7 +35,7 @@ const proposal = (
 	...fields,
 });
 
-const USAGE: SessionUsage = {
+const USAGE: ClaudeSessionUsage = {
 	compactions_auto: 0,
 	compactions_manual: 0,
 	compactions: 0,
