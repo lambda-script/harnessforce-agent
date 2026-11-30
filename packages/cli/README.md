@@ -240,7 +240,13 @@ is `CODEX_HOME` when Codex runs it, and prints the key only when every OTLP/HTTP
 `endpoint`, Codex uses `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` or else `OTEL_EXPORTER_OTLP_ENDPOINT`, so that
 value is checked instead. A missing or unreadable `config.toml`, no OTLP/HTTP exporter, or an empty
 `endpoint` with neither variable exits 4. While it fails, Codex stops sending OTLP telemetry and writes one
-warning to its stderr.
+warning to its stderr. Its output also has `"Harnessforce-Send-Content"`, `"on"` or `"off"` as
+`harnessforce config get send-content` reads it (`on` when `~/.harnessforce/config.json` or its
+`send_content` is missing). When that file cannot be read, is not a JSON object, or `send_content` is not
+`true` or `false`, the header is `off` and the key is still printed with exit 0. Codex sends tool arguments
+and output whatever `log_user_prompt` and `log_agent_responses` say, so Harnessforce does not store content
+from a request whose header is `off`. Codex runs the helper at start and every 29 minutes, so a changed
+setting reaches it at the next run.
 
 ### Refreshing the API token
 

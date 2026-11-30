@@ -203,7 +203,10 @@ What it does:
   Workspace in HARNESSFORCE_WORKSPACE_ID or else in the Claude Code user
   settings. It reads config.toml in the current directory (Codex runs it in
   CODEX_HOME) and prints the key only when every OTLP/HTTP exporter there sends
-  to the origin login pinned.
+  to the origin login pinned. It also prints "Harnessforce-Send-Content": "on"
+  or "off" as "harnessforce config get send-content" reads it, and "off" when
+  that setting cannot be read, so Harnessforce does not store the content Codex
+  sends while it is off.
 
 Options:
   --agent codex   Print the header for Codex.

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import type { Env } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl } from "@harnessforce/agent-core/url";
+import { readSendContent } from "./config/device-settings.js";
 import {
 	ingestKeyAccount,
 	ingestOriginAccount,
@@ -71,7 +72,15 @@ export type CodexOtelHeadersDeps = {
 // correlation.md「Codexのheaders helper」の`harnessforce otel-headers --agent codex`。Codexの`[otel].headers_helper`が起動する。
 // Codexはhelperが失敗すると成功するまでそのexporterの送信を止めるため、終了コードは`harnessforce otel-headers`と同じとする。
 export function codexOtelHeaders(deps: CodexOtelHeadersDeps): Promise<number> {
-	return respond(selectCodexKey(deps), deps.env, deps);
+	return respond(selectCodexKey(deps), deps.env, deps, async () => ({
+		"Harnessforce-Send-Content": await sendContentHeader(deps.homeDir),
+	}));
+}
+
+// `harnessforce config get send-content`と同じ規則で読む。読めない設定は、`harnessforce login`と同じく送らない指示とし、
+// keyは出力する。helperが失敗するとCodexはlogsとtracesの送信をすべて止めるためである。
+async function sendContentHeader(homeDir: string): Promise<"on" | "off"> {
+	return (await readSendContent(homeDir)) === true ? "on" : "off";
 }
 
 type Output = Pick<CodexOtelHeadersDeps, "stdout" | "stderr" | "endStdout">;
@@ -80,6 +89,7 @@ async function respond(
 	selecting: Promise<KeySelection>,
 	env: Env,
 	{ stdout, stderr, endStdout }: Output,
+	extraHeaders: () => Promise<Record<string, string>> = async () => ({}),
 ): Promise<number> {
 	const selection = await selecting.catch(
 		(): KeySelection => ({ kind: "failed" }),
@@ -90,7 +100,12 @@ async function respond(
 	}
 	if (selection.kind === "missing") return EXIT_KEY_MISSING;
 	if (selection.kind === "failed") return EXIT_FAILED;
-	stdout(`${JSON.stringify({ Authorization: `Bearer ${selection.key}` })}\n`);
+	stdout(
+		`${JSON.stringify({
+			Authorization: `Bearer ${selection.key}`,
+			...(await extraHeaders()),
+		})}\n`,
+	);
 	const { user } = selection;
 	if (user && !env.HARNESSFORCE_NO_MIGRATE) {
 		await endStdout();
