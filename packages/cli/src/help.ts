@@ -37,8 +37,8 @@ Sends:
 Does not send:
   Prompt text, model responses and tool input or output (unless send-content is
   on and the Workspace stores that category), code diffs, and secrets. The keys
-  stay in the OS keychain, except that Codex reads the user ingest key from
-  its config.toml, so that file holds it in plain text.
+  stay in the OS keychain; Codex reads the user ingest key through
+  "harnessforce otel-headers --agent codex".
 
 Exit codes:
   0  Connected and configured.
@@ -163,7 +163,7 @@ What it does:
   do with its URL, or "?" when it cannot be read), and whether the repository of
   the current directory (its origin remote) is assigned to a project. It also
   runs "claude --version" and "codex --version" and names each agent older than
-  the oldest version the Harnessforce hooks support.
+  the oldest version Harnessforce supports.
 
 Options:
   --json   Print the checklist, the repository and the outdated agents as one
@@ -187,16 +187,26 @@ Examples:
 `,
 	},
 	"otel-headers": {
-		summary: "Print the telemetry auth header (used by Claude Code)",
-		text: `Usage: harnessforce otel-headers
+		summary: "Print the telemetry auth header (used by Claude Code and Codex)",
+		text: `Usage: harnessforce otel-headers [--agent codex]
 
 When to use:
-  You normally never run it. Claude Code calls it as its otelHeadersHelper.
+  You normally never run it. Claude Code calls it as its otelHeadersHelper,
+  and Codex calls it with --agent codex as its [otel].headers_helper.
 
 What it does:
   Prints {"Authorization": "Bearer <key>"} as JSON on stdout. The key is the
   Workspace key from the managed settings file if it has one, otherwise the
   ingest key from the keychain.
+
+  With --agent codex, the key is the ingest key from the keychain, for the
+  Workspace in HARNESSFORCE_WORKSPACE_ID or else in the Claude Code user
+  settings. It reads config.toml in the current directory (Codex runs it in
+  CODEX_HOME) and prints the key only when every OTLP/HTTP exporter there sends
+  to the origin login pinned.
+
+Options:
+  --agent codex   Print the header for Codex.
 
 Sends:
   ${SENDS_NOTHING_LOCAL}
@@ -210,6 +220,9 @@ Exit codes:
      example after a reboot cleared the kernel keyring).
   4  The destination was not verified: it differs from the origin login pinned,
      or, for the Workspace key, from every origin the managed settings file sets.
+     With --agent codex, also when config.toml is missing or unreadable, has no
+     OTLP/HTTP exporter, or an empty endpoint has no OTEL_EXPORTER_OTLP_*
+     variable to fall back on.
   5  This CLI version is unsupported. The keychain is not read.
   1  Any other failure (keychain unavailable, read failed, timed out, or bad
      arguments).
@@ -217,6 +230,7 @@ Exit codes:
 
 Examples:
   harnessforce otel-headers
+  harnessforce otel-headers --agent codex
 `,
 	},
 	run: {

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import type { Env } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl } from "@harnessforce/agent-core/url";
@@ -6,6 +8,9 @@ import {
 	ingestOriginAccount,
 	type Keychain,
 } from "./credentials/keychain.js";
+import { readSettingsEnv } from "./destinations.js";
+import { helperDestinations } from "./shared/codex-config.js";
+import { userSettingsPath } from "./shared/settings.js";
 
 // keyを付けて送られうる送信先（correlation.md「CLI」の送信先の固定）。
 const DESTINATION_VARIABLES = [
@@ -45,7 +50,38 @@ export async function otelHeaders(
 	stderr: (text: string) => void,
 	endStdout: () => Promise<void>,
 ): Promise<number> {
-	const selection = await selectKey(env, managedDir, keychain).catch(
+	return respond(selectKey(env, managedDir, keychain), env, {
+		stdout,
+		stderr,
+		endStdout,
+	});
+}
+
+export type CodexOtelHeadersDeps = {
+	env: Env;
+	homeDir: string;
+	// Codexはuser層のhelperを`CODEX_HOME`を現在のdirectoryとして起動する。
+	cwd: string;
+	keychain: Keychain;
+	stdout: (text: string) => void;
+	stderr: (text: string) => void;
+	endStdout: () => Promise<void>;
+};
+
+// correlation.md「Codexのheaders helper」の`harnessforce otel-headers --agent codex`。Codexの`[otel].headers_helper`が起動する。
+// Codexはhelperが失敗すると成功するまでそのexporterの送信を止めるため、終了コードは`harnessforce otel-headers`と同じとする。
+export function codexOtelHeaders(deps: CodexOtelHeadersDeps): Promise<number> {
+	return respond(selectCodexKey(deps), deps.env, deps);
+}
+
+type Output = Pick<CodexOtelHeadersDeps, "stdout" | "stderr" | "endStdout">;
+
+async function respond(
+	selecting: Promise<KeySelection>,
+	env: Env,
+	{ stdout, stderr, endStdout }: Output,
+): Promise<number> {
+	const selection = await selecting.catch(
 		(): KeySelection => ({ kind: "failed" }),
 	);
 	if (selection.kind === "withheld") {
@@ -63,7 +99,7 @@ export async function otelHeaders(
 	return 0;
 }
 
-const HOOK_READ_TIMEOUT_MS = 1_000;
+const KEYCHAIN_READ_TIMEOUT_MS = 1_000;
 
 async function selectKey(
 	env: Env,
@@ -89,12 +125,48 @@ async function selectKey(
 	const workspaceId = env.HARNESSFORCE_WORKSPACE_ID;
 	if (!workspaceId) return { kind: "missing" };
 	// hookはこのprocessを1秒で打ち切る（correlation.md「実行環境」）。解錠の確認を待つ操作もその時間で止める。
-	const keychain = unlimited.withTimeout(HOOK_READ_TIMEOUT_MS);
+	const keychain = unlimited.withTimeout(KEYCHAIN_READ_TIMEOUT_MS);
 	if (!(await keychain.isAvailable())) return { kind: "failed" };
 	const key = await keychain.get(ingestKeyAccount(workspaceId));
 	if (!key) return { kind: "missing" };
 	const pinnedOrigin = await keychain.get(ingestOriginAccount(workspaceId));
 	return pinnedOrigin && isPinnedDestination(env, pinnedOrigin)
+		? { kind: "key", key, user: { keychain, workspaceId } }
+		: { kind: "withheld" };
+}
+
+// Codexがhelperのprocessへどの環境変数を渡すかは確かめられていないため、Workspaceはuser settingsからも読む。
+// managed settingsのWorkspace用のkeyは使わない。
+async function selectCodexKey({
+	env,
+	homeDir,
+	cwd,
+	keychain: unlimited,
+}: CodexOtelHeadersDeps): Promise<KeySelection> {
+	const workspaceId =
+		env.HARNESSFORCE_WORKSPACE_ID ||
+		(await readSettingsEnv(userSettingsPath(env, homeDir)))
+			.HARNESSFORCE_WORKSPACE_ID;
+	if (!workspaceId) return { kind: "missing" };
+	// Codexでもkeychainの読み出しは1秒を上限とする（correlation.md「Claude CodeとCodexの差」の送信のkey）。
+	const keychain = unlimited.withTimeout(KEYCHAIN_READ_TIMEOUT_MS);
+	if (!(await keychain.isAvailable())) return { kind: "failed" };
+	const key = await keychain.get(ingestKeyAccount(workspaceId));
+	if (!key) return { kind: "missing" };
+	const pinnedOrigin = await keychain.get(ingestOriginAccount(workspaceId));
+	const config = await readFile(join(cwd, "config.toml"), "utf8").catch(
+		() => undefined,
+	);
+	const destinations =
+		config === undefined ? [undefined] : helperDestinations(config, env);
+	// helperのheaderはOTLP/HTTPのすべてのexporterに付くため、keyが届きうる送信先をすべて確かめる。
+	const isPinned =
+		pinnedOrigin !== undefined &&
+		destinations.length > 0 &&
+		destinations.every(
+			(value) => parseAllowedUrl(value)?.origin === pinnedOrigin,
+		);
+	return isPinned
 		? { kind: "key", key, user: { keychain, workspaceId } }
 		: { kind: "withheld" };
 }

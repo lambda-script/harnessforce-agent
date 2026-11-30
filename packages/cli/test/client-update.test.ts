@@ -215,6 +215,15 @@ describe("harnessforce otel-headers", () => {
 		expect(result).toEqual({ code: 5, out: "", err: "" });
 	});
 
+	// client-updates.md「送信の停止」: Codexのheaders helperも同じに止め、keychainを読まない。
+	it("prints no key and exits 5 for Codex while the CLI version is unsupported", async () => {
+		const result = await runCli(["otel-headers", "--agent", "codex"], {
+			homeDir: home(unsupported()),
+			env: { HARNESSFORCE_WORKSPACE_ID: WORKSPACE },
+		});
+		expect(result).toEqual({ code: 5, out: "", err: "" });
+	});
+
 	it("ignores a state saved by another version", async () => {
 		const dir = home();
 		mkdirSync(join(dir, ".harnessforce"), { recursive: true });

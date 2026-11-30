@@ -22,15 +22,23 @@ export type OutdatedAgent = {
 };
 
 // correlation.md「agentの版」の表。Codexはreleaseの名前の`rust-v`を除いた形。
+// Codexの最小の版は、`[otel].headers_helper`が入った版である（correlation.md「Codexのheaders helper」）。
+const CODEX_MINIMUM = "0.170.0";
 const AGENTS = [
-	{
-		agent: "claude_code",
-		command: "claude",
-		name: "Claude Code",
-		minimum: "2.1.214",
-	},
-	{ agent: "codex", command: "codex", name: "Codex", minimum: "0.148.0" },
+	{ agent: "claude_code", command: "claude", minimum: "2.1.214" },
+	{ agent: "codex", command: "codex", minimum: CODEX_MINIMUM },
 ] as const;
+
+// onboarding.md「harnessforce status」の古いagentの行。
+const OUTDATED_LINES: Record<
+	OutdatedAgent["agent"],
+	(version: string, minimum: string) => string
+> = {
+	claude_code: (version, minimum) =>
+		`Claude Code ${version} is older than ${minimum}, the oldest version the Harnessforce hooks support. Update Claude Code.`,
+	codex: (version, minimum) =>
+		`Codex ${version} is older than ${minimum}, the oldest version Harnessforce supports. Update Codex.`,
+};
 
 // 起動ごとの上限。statusの表示を待たせない。
 const VERSION_TIMEOUT_MS = 1000;
@@ -49,6 +57,19 @@ function isOlder(version: string, minimum: string): boolean {
 	}
 	return false;
 }
+
+// `harnessforce login`の表示に使う、`[otel].headers_helper`を持たない版のCodexの版。読めないか新しければundefined。
+export async function outdatedCodexVersion(
+	read: AgentVersionReader,
+): Promise<string | undefined> {
+	const version = parseVersion(await read("codex").catch(() => undefined));
+	return version !== undefined && isOlder(version, CODEX_MINIMUM)
+		? version
+		: undefined;
+}
+
+export const codexTooOldLine = (version: string) =>
+	`Codex ${version} cannot send telemetry to Harnessforce. Update Codex to ${CODEX_MINIMUM} or later`;
 
 // Claude Code、Codexの順。
 export async function readOutdatedAgents(
@@ -69,8 +90,7 @@ export async function readOutdatedAgents(
 }
 
 export function outdatedAgentLine(outdated: OutdatedAgent): string {
-	const name = AGENTS.find((a) => a.agent === outdated.agent)?.name;
-	return `${name} ${outdated.version} is older than ${outdated.minimum}, the oldest version the Harnessforce hooks support. Update ${name}.`;
+	return OUTDATED_LINES[outdated.agent](outdated.version, outdated.minimum);
 }
 
 type ReaderOptions = {

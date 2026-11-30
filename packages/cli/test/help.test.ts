@@ -124,12 +124,27 @@ describe("harnessforce <command> --help", () => {
 	});
 });
 
+// correlation.md「Codex」: keyはkeychainだけに置き、Codexはheaders helperからkeyを得る。
+describe("harnessforce login --help", () => {
+	it("does not say a key is kept in plain text", async () => {
+		const r = await runCli(["login", "--help"]);
+		expect(r.out).not.toMatch(/plain text/i);
+		expect(r.out).toContain("harnessforce otel-headers --agent codex");
+	});
+});
+
 // correlation.md「CLI」: otel-headersの終了コード（3 keyが無い、4 送信先を確かめられない、5 版が対応外、1 それ以外）。
 describe("harnessforce otel-headers --help", () => {
 	it("lists the exit codes the command uses", async () => {
 		const r = await runCli(["otel-headers", "--help"]);
 		for (const code of ["0", "3", "4", "5", "1"])
 			expect(r.out).toMatch(new RegExp(`^  ${code}  \\S`, "m"));
+	});
+	// correlation.md「Codexのheaders helper」: Codexの`headers_helper`の形。
+	it("documents the Codex form", async () => {
+		const r = await runCli(["otel-headers", "--help"]);
+		expect(r.out).toContain("Usage: harnessforce otel-headers [--agent codex]");
+		expect(r.out).toContain("harnessforce otel-headers --agent codex");
 	});
 });
 
