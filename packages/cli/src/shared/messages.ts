@@ -72,9 +72,12 @@ export const codexNotes = (configPath: string) =>
 	[
 		`Wrote the Codex configuration (${configPath}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
-		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
 		// correlation.md「Codexのplugin」: skillはClaude Codeと同じpluginで届く。Claude Codeの`/plugin install`と同じく利用者が入れる。
 		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
+		// client-updates.md「Codexのplugin」: Codexのmarketplaceの更新を切り替える設定は効かず、止める手段はrefの固定だけ。
+		// 起動時の入れ直しは0.172.0で確かめた事実として示し、他の版の動きを約束しない。
+		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
+		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
 	].join("\n");
 
 export type LoginMessage = keyof typeof LOGIN_MESSAGES;
