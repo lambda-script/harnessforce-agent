@@ -1,13 +1,10 @@
-import { isAbsolute, join, normalize, sep, win32 } from "node:path";
+import { basename, isAbsolute, join, win32 } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import {
 	byCodeUnit,
 	sortComponents,
 } from "@harnessforce/agent-core/config/canonical";
-import {
-	COLLECT_BUDGET_MS,
-	type CollectResult,
-} from "@harnessforce/agent-core/config/collect";
+import type { CollectResult } from "@harnessforce/agent-core/config/collect";
 import {
 	CollectionExpired,
 	exists,
@@ -17,6 +14,10 @@ import {
 	readJsonObjectFile,
 } from "@harnessforce/agent-core/config/files";
 import {
+	isPathSegment,
+	PLUGIN_ID,
+} from "@harnessforce/agent-core/config/plugins";
+import {
 	collectMcpServers,
 	type Scope,
 	Sink,
@@ -25,8 +26,6 @@ import {
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
 import { isToken } from "@harnessforce/semconv";
-
-export { COLLECT_BUDGET_MS };
 
 // agent-telemetry.md「構成の置き場所」: Codexのsystemの置き場所。Windowsは`ProgramData`が絶対pathの場合だけ。
 export function codexManagedDirFor(
@@ -73,9 +72,6 @@ const PERMISSION_KEYS = [
 	"default_permissions",
 	"permissions",
 ] as const;
-// correlation.md「構成の収集」のpluginのidと同じ文字の制約。
-const PLUGIN_ID = /^([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+)$/;
-const isPathSegment = (name: string) => name !== "." && name !== "..";
 // agent-telemetry.md「pluginとskill」: manifestを探す順。
 const MANIFESTS = [
 	"plugin.json",
@@ -83,6 +79,13 @@ const MANIFESTS = [
 	".claude-plugin/plugin.json",
 	".cursor-plugin/plugin.json",
 ];
+
+// 日時はtoml-patchがDateの派生で返し、`toISOString`が元のTOMLの表記を返す。TOMLは日付と時刻の区切りの空白と小文字の`t`、`z`を
+// 許すため、RFC 3339の`T`と`Z`へ揃える。日付だけ、時刻だけの値は変えない。
+function tomlDateTime(text: string): string {
+	if (!/^\d{4}-\d{2}-\d{2}[Tt ]/.test(text)) return text;
+	return `${text.slice(0, 10)}T${text.slice(11).replace(/z$/, "Z")}`;
+}
 
 // correlation.md「Codexの構成の収集」: JSONで表せないTOMLの値は文字列にする。
 function tomlToJson(value: unknown): unknown {
@@ -92,8 +95,7 @@ function tomlToJson(value: unknown): unknown {
 		if (Number.isNaN(value)) return "nan";
 		return value > 0 ? "inf" : "-inf";
 	}
-	// 日時はtoml-patchがDateの派生で返し、`toISOString`がTOMLの表記を返す。
-	if (value instanceof Date) return value.toISOString();
+	if (value instanceof Date) return tomlDateTime(value.toISOString());
 	if (Array.isArray(value)) return value.map(tomlToJson);
 	if (isObject(value))
 		return Object.fromEntries(
@@ -193,32 +195,38 @@ function trustLevel(user: Table | undefined, projectRoot: string) {
 	return typeof level === "string" ? level : undefined;
 }
 
-// manifestのpathはpluginのdirectoryの中だけを指せる。
+// manifestのpathはpluginのdirectoryの中だけを指せる。`..`を含むpathは、正規化すると中に戻る場合も受け付けない。
 function insidePlugin(root: string, value: unknown): string | undefined {
-	if (typeof value !== "string" || isAbsolute(value)) return undefined;
-	if (normalize(value).split(sep).includes("..")) return undefined;
+	if (typeof value !== "string" || isAbsolute(value) || win32.isAbsolute(value))
+		return undefined;
+	if (value.split(/[/\\]/).includes("..")) return undefined;
 	return join(root, value);
 }
+
+// manifestに鍵が無ければ既定のpath、あればその値のpath（不正な値ならundefined）。
+const declaredPath = (
+	root: string,
+	manifest: Table | undefined,
+	key: string,
+	fallback: string,
+) => insidePlugin(root, manifest && key in manifest ? manifest[key] : fallback);
 
 async function collectPluginSkills(
 	s: Scope,
 	root: string,
-	declared: unknown,
+	manifest: Table | undefined,
 ): Promise<void> {
-	const values =
-		declared === undefined
-			? ["skills"]
-			: Array.isArray(declared)
-				? declared
-				: [declared];
-	for (const value of values) {
-		const dir = insidePlugin(root, value);
-		if (!dir) continue;
+	const declared =
+		manifest && "skills" in manifest ? manifest.skills : "skills";
+	const values = Array.isArray(declared) ? declared : [declared];
+	const dirs = values.map((value) => insidePlugin(root, value));
+	// 1つでも不正な値があれば、その種類のcomponentを集めない（correlation.md「Codexの構成の収集」）。
+	if (dirs.some((dir) => dir === undefined)) return;
+	for (const dir of dirs as string[]) {
 		const own = join(dir, "SKILL.md");
-		if (await exists(own, s.guard)) {
-			const name = normalize(dir).split(sep).filter(Boolean).at(-1);
-			if (name) await s.addFile("skill", name, own);
-		} else await collectSkills(s, [dir]);
+		if (await exists(own, s.guard))
+			await s.addFile("skill", basename(dir), own);
+		else await collectSkills(s, [dir]);
 	}
 }
 
@@ -268,19 +276,21 @@ async function collectPlugin(
 		`${id}:`,
 		isToken(version, 64) ? version : undefined,
 	);
-	await collectPluginSkills(s, root, manifest?.skills);
-	const hooksFile = insidePlugin(root, manifest?.hooks ?? "hooks/hooks.json");
+	await collectPluginSkills(s, root, manifest);
+	const hooksFile = declaredPath(root, manifest, "hooks", "hooks/hooks.json");
 	if (hooksFile)
 		collectHookEvents(
 			s,
 			"",
 			(await readJsonObjectFile(hooksFile, guard))?.hooks,
 		);
-	const mcpFile = insidePlugin(root, manifest?.mcpServers ?? ".mcp.json");
+	const mcpFile = declaredPath(root, manifest, "mcpServers", ".mcp.json");
 	if (mcpFile)
 		collectMcpServers(
 			s,
-			(await readJsonObjectFile(mcpFile, guard))?.mcpServers,
+			withoutCodexSecrets(
+				(await readJsonObjectFile(mcpFile, guard))?.mcpServers,
+			),
 		);
 }
 
@@ -318,19 +328,20 @@ async function collectAll(
 	const level = trustLevel(userToml, projectRoot);
 	const trusted = level === "trusted";
 
-	let managedToml: Table | undefined;
-	let managedConfigToml: Table | undefined;
+	const systemToml = managedDir
+		? await readToml(join(managedDir, "config.toml"), guard)
+		: undefined;
+	const managedConfigToml = managedDir
+		? await readToml(join(managedDir, "managed_config.toml"), guard)
+		: undefined;
 	if (managedDir) {
-		const systemToml = await readToml(join(managedDir, "config.toml"), guard);
-		managedConfigToml = await readToml(
-			join(managedDir, "managed_config.toml"),
-			guard,
-		);
-		managedToml =
+		// hashのためだけの併合（correlation.md「Codexの構成の収集」のmanagedの併合）。
+		collectToml(
+			managed,
 			systemToml || managedConfigToml
 				? { ...systemToml, ...managedConfigToml }
-				: undefined;
-		collectToml(managed, managedToml);
+				: undefined,
+		);
 		collectHookEvents(
 			managed,
 			"requirements.toml:",
@@ -338,8 +349,6 @@ async function collectAll(
 		);
 		await collectHooksJson(managed, join(managedDir, "hooks.json"));
 		await collectSkills(managed, [join(managedDir, "skills")]);
-		// enabledPluginsではsystemのconfig.tomlをuserより低く置くため、併合の前の値を残す。
-		managedToml = systemToml;
 	}
 
 	if (userDir) {
@@ -370,8 +379,9 @@ async function collectAll(
 	}
 
 	if (userDir)
+		// Codexの層の優先の順: systemのconfig.toml、user、project、legacyのmanaged_config.toml。
 		for (const id of enabledPlugins([
-			managedToml,
+			systemToml,
 			userToml,
 			repositoryToml,
 			managedConfigToml,

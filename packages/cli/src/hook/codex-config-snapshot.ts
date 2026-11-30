@@ -1,3 +1,4 @@
+import { COLLECT_BUDGET_MS } from "@harnessforce/agent-core/config/collect";
 import {
 	type Destination,
 	postItem,
@@ -6,7 +7,7 @@ import {
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveProjectRoot } from "@harnessforce/agent-core/vcs";
-import { COLLECT_BUDGET_MS, collectCodexConfig } from "./codex-config.js";
+import { collectCodexConfig } from "./codex-config.js";
 
 export type CodexSnapshotDeps = {
 	env: Env;

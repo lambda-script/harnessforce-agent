@@ -620,7 +620,12 @@ describe("harnessforce hook session-start config snapshot", () => {
 
 	it("marks the session unauthorized when the snapshot gets 401 and then skips it", async () => {
 		const tmp = tempDir("hf-hook-tmp-");
-		const first = setup({ codexConfig: 'model = "gpt-5.5"\n', status: 401 });
+		// gitのrepositoryの外では登録を送らないため、印はsnapshotの401から作られる。
+		const first = setup({
+			codexConfig: 'model = "gpt-5.5"\n',
+			status: 401,
+			git: async () => undefined,
+		});
 		const result = await first.run(undefined, { hookTmpDir: tmp });
 		expect(JSON.parse(result.out)).toEqual(warned(REVOKED));
 

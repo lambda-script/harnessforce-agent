@@ -381,4 +381,114 @@ describe("codex plugin components", () => {
 			components: [],
 		});
 	});
+
+	it("layers the plugin switches in codex's order", async () => {
+		const f = fixture();
+		f.managed({ "config.toml": enable(false) });
+		f.home({
+			".codex/config.toml": enable(),
+			...cache("1.0.0", { "skills/a/SKILL.md": "a" }),
+		});
+		expect((await components(f.options)).map((c) => c.id)).toEqual([
+			"deploy@acme:a",
+		]);
+
+		const g = fixture();
+		g.project({ ".codex/config.toml": enable(false) });
+		g.home({
+			".codex/config.toml": `${enable()}${trust(g.options.projectRoot, "trusted")}`,
+			...cache("1.0.0", { "skills/a/SKILL.md": "a" }),
+		});
+		expect(await collectCodexConfig(g.options)).toEqual({
+			kind: "collected",
+			components: [],
+		});
+	});
+
+	it("rejects a manifest path with .. even when it resolves inside, and skips an unreadable manifest", async () => {
+		const f = fixture();
+		f.home({
+			".codex/config.toml": enable(),
+			...cache("1.0.0", {
+				"plugin.json": json({ skills: ["./skills/a", "skills/../skills/b"] }),
+				"skills/a/SKILL.md": "a",
+				"skills/b/SKILL.md": "b",
+				"hooks/hooks.json": json({ hooks: { Stop: [] } }),
+			}),
+		});
+		expect((await components(f.options)).map((c) => c.id)).toEqual([
+			"deploy@acme:Stop",
+		]);
+
+		const g = fixture();
+		g.home({
+			".codex/config.toml": enable(),
+			...cache("1.0.0", {
+				".codex-plugin/plugin.json": "{",
+				"skills/a/SKILL.md": "a",
+			}),
+		});
+		expect(await collectCodexConfig(g.options)).toEqual({
+			kind: "collected",
+			components: [],
+		});
+	});
+
+	it("drops codex secrets from a plugin's MCP servers", async () => {
+		const f = fixture();
+		f.home({
+			".codex/config.toml": enable(),
+			...cache("1.0.0", {
+				".mcp.json": json({
+					mcpServers: {
+						api: {
+							url: "https://a.test/mcp",
+							http_headers: { Authorization: "Bearer secret" },
+							oauth: { client_secret: "secret" },
+						},
+					},
+				}),
+			}),
+		});
+		expect(await components(f.options)).toEqual([
+			{
+				kind: "mcp_server",
+				source: "plugin",
+				id: "deploy@acme:api",
+				version: "1.0.0",
+				hash: hashValue({
+					http_headers: ["Authorization"],
+					url: "https://a.test/mcp",
+				}),
+			},
+		]);
+	});
+});
+
+describe("codex TOML files", () => {
+	it("writes a date-time with a space as RFC 3339 and skips a file it cannot parse", async () => {
+		const f = fixture();
+		f.home({
+			".codex/config.toml":
+				"[mcp_servers.a]\ncommand = 'x'\nsince = 1979-05-27 07:32:00z\n",
+		});
+		f.managed({
+			"config.toml": "model = ",
+			"hooks.json": json({ hooks: { Stop: [] } }),
+		});
+		expect(await components(f.options)).toEqual([
+			{
+				kind: "hook",
+				source: "managed",
+				id: "hooks.json:Stop",
+				hash: hashValue([]),
+			},
+			{
+				kind: "mcp_server",
+				source: "user",
+				id: "a",
+				hash: hashValue({ command: "x", since: "1979-05-27T07:32:00Z" }),
+			},
+		]);
+	});
 });
