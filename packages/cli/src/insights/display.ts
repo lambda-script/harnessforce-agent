@@ -61,14 +61,14 @@ function summarize(
 
 // improvement-loop.md「Fidelity」: 未計測のカテゴリは「未計測」と表示し、0と区別する。本文は表示しない。
 export function renderAnalysis(
-	reports: readonly AnalysisReport[],
-	usages: readonly SessionUsage[],
+	analyzed: readonly { report: AnalysisReport; usage: SessionUsage }[],
 	header: {
 		sessionCount: number;
 		analyzerVersion: string;
 		parserVersion: string;
 	},
 ): string {
+	const reports = analyzed.map((a) => a.report);
 	const lines = [
 		`Sessions analyzed: ${header.sessionCount} (analyzer ${header.analyzerVersion}, parser ${header.parserVersion})`,
 		"Human interventions (count, median of per-session median wait time):",
@@ -140,19 +140,13 @@ export function renderAnalysis(
 		lines.push(
 			`  ${escapeForTerminal(server)}: ${s.calls === null ? "not measured" : `${s.calls} call(s)`}, ${s.failures === null ? "not measured" : `${s.failures} failure(s)`}, ${s.configured} session(s)`,
 		);
-	lines.push(...renderUsage(usages));
+	lines.push(...renderUsage(analyzed));
 	return `${lines.join("\n")}\n`;
 }
 
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
-// improvement-loop.md「端末だけの値」: usage.kindごとのsessionの数と、modelごとのoutput_tokensの割合。
-function renderUsage(usages: readonly SessionUsage[]): string[] {
-	const lines = ["Usage (this device only; not sent):"];
-	for (const kind of ["frequent_compaction", "low_cache_reuse"] as const)
-		lines.push(
-			`  ${kind}: ${usages.filter((u) => u.kinds.includes(kind)).length} session`,
-		);
+function modelLine(label: string, usages: readonly SessionUsage[]): string {
 	const shares = modelShares(usages);
 	const parts = shares && [
 		...shares.main.map(
@@ -162,9 +156,24 @@ function renderUsage(usages: readonly SessionUsage[]): string[] {
 			(m) => `subagent ${escapeForTerminal(m.model)} ${percent(m.share)}`,
 		),
 	];
-	lines.push(
-		`  model (share of output_tokens): ${parts ? parts.join(", ") : "none"}`,
-	);
+	return `  ${label} (share of output_tokens): ${parts ? parts.join(", ") : "none"}`;
+}
+
+// improvement-loop.md「端末だけの値」: usage.kindごとのsessionの数と、modelごとのoutput_tokensの割合。
+// Claude CodeとCodexのmodelは別のproviderのものであり、合わせた割合は使い分けを表さないため、agentごとに示す。
+function renderUsage(
+	analyzed: readonly { report: AnalysisReport; usage: SessionUsage }[],
+): string[] {
+	const lines = ["Usage (this device only; not sent):"];
+	for (const kind of ["frequent_compaction", "low_cache_reuse"] as const)
+		lines.push(
+			`  ${kind}: ${analyzed.filter((a) => a.usage.kinds.includes(kind)).length} session`,
+		);
+	const usagesOf = (agent: AnalysisReport["agent"]) =>
+		analyzed.filter((a) => a.report.agent === agent).map((a) => a.usage);
+	lines.push(modelLine("model", usagesOf("claude_code")));
+	const codex = usagesOf("codex");
+	if (codex.length > 0) lines.push(modelLine("Codex model", codex));
 	return lines;
 }
 

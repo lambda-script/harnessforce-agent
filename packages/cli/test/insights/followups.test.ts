@@ -38,6 +38,7 @@ const proposal = (
 const USAGE: SessionUsage = {
 	compactions_auto: 0,
 	compactions_manual: 0,
+	compactions: 0,
 	responses: 1,
 	cache_reuse_ratio: null,
 	models: [],

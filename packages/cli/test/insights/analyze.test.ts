@@ -70,6 +70,7 @@ const tool = (s: number, name: string, isError = false, isDenied = false) => {
 
 const analyze = (events: TranscriptEvent[], mcp = mcpConfigOf([])) =>
 	analyzeSession({
+		...CLAUDE_CODE,
 		session: SESSION,
 		events,
 		skippedLines: 2,
@@ -81,6 +82,8 @@ type Counts = Record<string, Record<string, number | null>>;
 const interventionsOf = (report: AnalysisReport) =>
 	report.interventions as unknown as Counts;
 const loopsOf = (report: AnalysisReport) => report.loops as unknown as Counts;
+
+const CLAUDE_CODE = { agent: "claude_code", parserVersion: "1.1.0" } as const;
 
 const isValid = compileSchema(SCHEMAS["analysis-report"]);
 
@@ -103,6 +106,7 @@ describe("analyzeSession", () => {
 	it("omits first_prompt_id when the transcript has none", () => {
 		const { firstPromptId: _, ...withoutPrompt } = SESSION;
 		const report = analyzeSession({
+			...CLAUDE_CODE,
 			session: withoutPrompt,
 			events: [],
 			skippedLines: 0,
@@ -345,6 +349,7 @@ describe("analyzeSession", () => {
 			skill: { shown: 2, applied_detected: 1 },
 		};
 		const report = analyzeSession({
+			...CLAUDE_CODE,
 			session: SESSION,
 			events: [],
 			skippedLines: 0,

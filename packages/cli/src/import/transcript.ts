@@ -26,7 +26,15 @@ export type TranscriptSession = {
 export type TranscriptEvent =
 	| { type: "prompt"; ms: number; text: string }
 	| { type: "response"; ms: number }
-	| { type: "tool_use"; ms: number; id: string; name: string; command?: string }
+	| {
+			type: "tool_use";
+			ms: number;
+			id: string;
+			name: string;
+			command?: string;
+			// CodexのMCPの呼び出しのserver（構成の`mcp_servers`の鍵）。tool名から読み替えずに識別子と照合する。
+			mcpServer?: string;
+	  }
 	| {
 			type: "tool_result";
 			ms: number;

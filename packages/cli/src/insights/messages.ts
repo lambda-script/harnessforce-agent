@@ -7,6 +7,7 @@ import {
 // improvement-loop.md「文言と終了コード」。表の順に並べ、1回の実行で当たった行をこの順にすべて表示する。
 const NOTICE_ORDER = [
 	"insufficient",
+	"codexAnalyzed",
 	"outOfRange",
 	"notConnected",
 	"partlyUnreadable",
@@ -28,6 +29,7 @@ const NOTICE_ORDER = [
 ] as const;
 export type NoticeKey = (typeof NOTICE_ORDER)[number];
 
+// 提案を作るのに要るClaude Codeのsessionの数（improvement-loop.md「作る条件」）。
 export const MINIMUM_SESSIONS = 10;
 
 export const INSIGHTS_MESSAGES = {
@@ -38,7 +40,9 @@ export const INSIGHTS_MESSAGES = {
 	locked:
 		"Another `harnessforce insights` is running, so this run cannot start",
 	insufficient: (count: number) =>
-		`Not enough data: ${count} session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - count} more needed)`,
+		`Not enough data: ${count} Claude Code session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - count} more needed)`,
+	codexAnalyzed: (count: number) =>
+		`Analyzed ${count} Codex session(s). Suggestions are made from Claude Code sessions only`,
 	outOfRange: (days: number, count: number) =>
 		`Outside the sending range: ${count} session(s) that started more than ${days} days ago will not be sent`,
 	notConnected: (count: number) =>

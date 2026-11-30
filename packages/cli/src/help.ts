@@ -280,12 +280,12 @@ Examples:
 
 When to use:
   Periodically (or through /harnessforce:insights) to see where human
-  intervention, repeated work, and MCP or tool usage could improve. It needs
-  at least 10 sessions.
+  intervention, repeated work, and MCP or tool usage could improve.
+  Suggestions need at least 10 Claude Code sessions.
 
 What it does:
-  Imports sessions that were not sent yet, analyzes the local session records,
-  and prints the result. Files it writes live under ~/.harnessforce/insights/.
+  Imports sessions that were not sent yet, analyzes the local Claude Code
+  session records and Codex rollouts, and prints the result. Files it writes live under ~/.harnessforce/insights/.
 
 Options:
   --all           Analyze sessions of repositories not assigned to a project

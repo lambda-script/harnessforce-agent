@@ -303,8 +303,9 @@ function usageTargets(sessions) {
 	return lines;
 }
 
+// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作る。`agent`を持たない要素はClaude Codeのsessionである。
 function render(output) {
-	const { sessions } = output;
+	const sessions = output.sessions.filter((s) => s.agent !== "codex");
 	const lines = [
 		`Sessions analyzed: ${output.session_count} (analyzer ${output.analyzer_version}, parser ${output.parser_version})`,
 		"",
@@ -376,7 +377,7 @@ function render(output) {
 	lines.push("", ...renderFollowups(output.followups));
 	if (!output.sufficient) {
 		lines.push(
-			`Not enough data, so no suggestions are made: ${output.session_count} session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - output.session_count} more needed)`,
+			`Not enough data, so no suggestions are made: ${sessions.length} Claude Code session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - sessions.length} more needed)`,
 		);
 		return lines;
 	}

@@ -376,8 +376,9 @@ The Workspace, the connection URL and the ingest endpoint come from `HARNESSFORC
 
 ## Analyzing past sessions (`harnessforce insights`)
 
-`harnessforce insights` reads the same transcripts as `harnessforce import` and turns each session into an analysis report:
-interventions, loops that could be automated, and MCP server calls. Run `harnessforce login` first. The Viewer
+`harnessforce insights` reads the same transcripts and Codex rollouts as `harnessforce import` and turns each session into an analysis report:
+interventions, loops that could be automated, and MCP server calls. Codex rollouts are analyzed with the same rules and
+vocabulary and sent with `agent: "codex"`, but suggestions are made from Claude Code sessions only (at least 10). Run `harnessforce login` first. The Viewer
 role cannot use it.
 
 - The categories come from public rules and a public vocabulary (`src/insights/analyze.ts`,
@@ -395,8 +396,10 @@ role cannot use it.
 - `--no-send`, or `{"insights": {"send_report": false}}` in `~/.harnessforce/config.json`, sends nothing.
   A config file it cannot read also sends nothing.
 - It also counts usage per session (auto and manual context compactions, responses, cache reuse
-  ratio, output tokens per model in the main and subagent transcripts). These values are shown and
-  written to `--json` and `~/.harnessforce/insights/analysis.json` only; they are never sent.
+  ratio, output tokens per model in the main and subagent transcripts). Codex rollouts do not say
+  whether a compaction was automatic, so their auto and manual counts are `null` and only the total
+  `compactions` is counted. These values are shown and written to `--json` and
+  `~/.harnessforce/insights/analysis.json` only; they are never sent.
 - `--json` also lists, for each recorded proposal whose application was detected, the value of its
   category in the 14 days before and after the detection time (`followups`). The difference is not
   a cause. Once a `--json` run outputs a follow-up whose after period has ended, later runs omit it.

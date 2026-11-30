@@ -114,13 +114,18 @@ function measureMcp(server: string): Measure {
 }
 
 const USAGE_MEASURES: Record<string, Measure> = {
-	frequent_compaction: (sessions) => ({
-		sessions: sessions.length,
-		value: ratio(
-			sumOf(sessions, (s) => s.usage.compactions_auto),
-			sessions.length,
-		),
-	}),
+	frequent_compaction: (sessions) => {
+		const counts = sessions
+			.map((s) => s.usage.compactions_auto)
+			.filter((c): c is number => c !== null);
+		return {
+			sessions: counts.length,
+			value: ratio(
+				sumOf(counts, (c) => c),
+				counts.length,
+			),
+		};
+	},
 	low_cache_reuse: (sessions) => {
 		const ratios = sessions
 			.filter((s) => s.usage.responses >= LOW_CACHE_REUSE_MIN_RESPONSES)

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
-import type { AnalysisReport } from "@harnessforce/semconv";
+import type { AnalysisReport, SessionImport } from "@harnessforce/semconv";
 import { type CliAccess, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
@@ -13,17 +13,26 @@ import {
 } from "../import/read-api.js";
 import { readTrustedEnv } from "../import/record-base.js";
 import { sendSessions } from "../import/send.js";
-import { toSessionImport } from "../import/sessions.js";
+import { toCodexSessionImport, toSessionImport } from "../import/sessions.js";
 import {
 	importStatePath,
 	readSentSessions,
 	recordSentSessions,
+	sessionStateKey,
 } from "../import/state.js";
 import { PARSER_VERSION } from "../import/transcript.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
-import { ANALYZER_VERSION, analyzeSession } from "./analyze.js";
+import {
+	ANALYZER_VERSION,
+	analyzeInsights,
+	emptyProposalCounts,
+} from "./analyze.js";
 import { detectApplied } from "./applied.js";
-import { collectMcpServers, type SnapshotDeps } from "./config-snapshot.js";
+import {
+	collectCodexMcpServers,
+	collectMcpServers,
+	type SnapshotDeps,
+} from "./config-snapshot.js";
 import { asciiJson, localIso, renderAnalysis } from "./display.js";
 import { computeFollowups } from "./followups.js";
 import { acquireInsightsLock } from "./lock.js";
@@ -50,7 +59,12 @@ import {
 	writeUnsent,
 } from "./saved-state.js";
 import { sendReports } from "./send.js";
-import { type InsightsSession, readInsightsSessions } from "./sessions.js";
+import {
+	byStart,
+	type InsightsSession,
+	readCodexInsightsSessions,
+	readInsightsSessions,
+} from "./sessions.js";
 import { readSendSetting } from "./settings.js";
 import {
 	type Destination,
@@ -77,6 +91,8 @@ export type InsightsDeps = {
 	fetch: Fetch;
 	homeDir: string;
 	managedDir: string;
+	// Codexのsystemの置き場所。無い端末ではundefined。
+	codexManagedDir: string | undefined;
 	defaultUrl: string;
 	git: RunGit;
 	now: () => number;
@@ -194,7 +210,14 @@ const exists = (path: string) =>
 		() => false,
 	);
 
-// improvement-loop.md「MCP server」: sessionを初めて分析したときの構成を保存し、以後はそれを使う。
+// session-configs.jsonとこの実行の一覧の鍵。Claude Codeのsessionは従来どおりsession ID、Codexはagentを前置する。
+const configKey = (insights: InsightsSession) =>
+	sessionStateKey({
+		agent: insights.agent,
+		agent_session_id: insights.session.sessionId,
+	});
+
+// improvement-loop.md「MCP server」「Codexのsession」: sessionを初めて分析したときの構成を保存し、以後はそれを使う。
 async function sessionConfigsFor(
 	sessions: readonly InsightsSession[],
 	paths: InsightsPaths,
@@ -210,25 +233,32 @@ async function sessionConfigsFor(
 		if (await exists(config.transcriptPath)) configs.set(id, config);
 	const byCwd = new Map<string, Promise<string[] | undefined>>();
 	const servers = new Map<string, string[]>();
-	for (const { session, transcriptPath } of sessions) {
-		const known = configs.get(session.sessionId);
+	for (const insights of sessions) {
+		const key = configKey(insights);
+		const known = configs.get(key);
 		if (known) {
-			servers.set(session.sessionId, known.servers);
+			servers.set(key, known.servers);
 			continue;
 		}
-		const cwd = session.cwd;
+		const cwd = insights.session.cwd;
+		const collect =
+			insights.agent === "codex" ? collectCodexMcpServers : collectMcpServers;
+		const cwdKey = `${insights.agent} ${cwd}`;
 		const collected = cwd
-			? await (byCwd.get(cwd) ??
+			? await (byCwd.get(cwdKey) ??
 					(() => {
-						const pending = collectMcpServers(cwd, git, snapshot);
-						byCwd.set(cwd, pending);
+						const pending = collect(cwd, git, snapshot);
+						byCwd.set(cwdKey, pending);
 						return pending;
 					})())
 			: [];
 		// 1秒を超えた収集は保存せず、この実行では`mcp_server`の無い一覧として扱う。
-		servers.set(session.sessionId, collected ?? []);
+		servers.set(key, collected ?? []);
 		if (collected !== undefined)
-			configs.set(session.sessionId, { servers: collected, transcriptPath });
+			configs.set(key, {
+				servers: collected,
+				transcriptPath: insights.transcriptPath,
+			});
 	}
 	return { configs, servers };
 }
@@ -246,15 +276,25 @@ async function importBeforeSending(
 	const statePath = importStatePath(deps.homeDir);
 	const sinceMs = deps.now() - list.sessionImportDays * DAY_MS;
 	const sent = await readSentSessions(statePath, destination);
+	const importable = (
+		session: { endedAt: string },
+		repository: string | null,
+	): repository is string =>
+		repository !== null &&
+		list.repositories.has(repository) &&
+		Date.parse(session.endedAt) >= sinceMs;
+	// Codexのsubagentのthreadも、harnessforce importと同じく自分のsession IDの1つのsessionとして取り込む。
 	const targets = sessions
-		.filter(
-			(s) =>
-				s.repository !== null &&
-				list.repositories.has(s.repository) &&
-				Date.parse(s.session.endedAt) >= sinceMs &&
-				!sent.has(s.session.sessionId),
-		)
-		.map((s) => toSessionImport(s.session, s.repository as string));
+		.flatMap((s): SessionImport[] => {
+			if (s.agent === "claude_code")
+				return importable(s.session, s.repository)
+					? [toSessionImport(s.session, s.repository)]
+					: [];
+			return [{ session: s.session, repository: s.repository }, ...s.subagents]
+				.filter((t) => importable(t.session, t.repository))
+				.map((t) => toCodexSessionImport(t.session, t.repository as string));
+		})
+		.filter((s) => !sent.has(sessionStateKey(s)));
 	try {
 		const result = await sendSessions({
 			endpoint: access.ingest,
@@ -279,7 +319,7 @@ async function importBeforeSending(
 }
 
 const reportKey = (report: AnalysisReport) =>
-	`${report.agent_session_id} ${report.analyzer_version}`;
+	`${report.agent} ${report.agent_session_id} ${report.analyzer_version}`;
 
 // improvement-loop.md「送信」の失敗の扱い。未送信の分はunsent.jsonに残し、次の実行で送る。
 async function sendAnalysis(
@@ -409,11 +449,20 @@ async function analyzeUnderLock(
 	]);
 	const configDir =
 		trustedEnv.CLAUDE_CONFIG_DIR ?? join(deps.homeDir, ".claude");
-	const all = await readInsightsSessions({
-		projectsDir: join(configDir, "projects"),
-		modifiedSinceMs: isLimited ? rangeSinceMs : undefined,
-		git: deps.git,
-	});
+	const modifiedSinceMs = isLimited ? rangeSinceMs : undefined;
+	// Codexの記録の基点は`~/.codex`に固定する。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
+	const all: InsightsSession[] = [
+		...(await readInsightsSessions({
+			projectsDir: join(configDir, "projects"),
+			modifiedSinceMs,
+			git: deps.git,
+		})),
+		...(await readCodexInsightsSessions({
+			codexDir: join(deps.homeDir, ".codex"),
+			modifiedSinceMs,
+			git: deps.git,
+		})),
+	].sort(byStart);
 	const connected = (s: InsightsSession) =>
 		list !== undefined &&
 		s.repository !== null &&
@@ -431,8 +480,10 @@ async function analyzeUnderLock(
 			? null
 			: connected(s) && Date.parse(s.session.startedAt) >= sendSinceMs;
 
+	// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作り、根拠と帰属もClaude Codeのsessionに限る。
+	const claudeInScope = inScope.filter((s) => s.agent === "claude_code");
 	const attributionSessions = new Map<string, AttributionSession>(
-		inScope.map((s) => [
+		claudeInScope.map((s) => [
 			s.session.sessionId,
 			{
 				sessionId: s.session.sessionId,
@@ -446,6 +497,7 @@ async function analyzeUnderLock(
 		managedDir: deps.managedDir,
 		env: trustedEnv,
 		now: deps.now,
+		codexManagedDir: deps.codexManagedDir,
 	};
 	const detected = await detectApplied(
 		list
@@ -465,22 +517,27 @@ async function analyzeUnderLock(
 	const analyzed: Analyzed[] = inScope.map((insights) => ({
 		insights,
 		sendable: sendableOf(insights),
-		report: analyzeSession({
-			session: insights.session,
-			events: insights.events,
-			skippedLines: insights.skippedLines,
-			mcp: mcpConfigOf(servers.get(insights.session.sessionId) ?? []),
-			proposals: countProposals(detected, insights.session.sessionId),
-		}),
+		report: analyzeInsights(
+			insights,
+			mcpConfigOf(servers.get(configKey(insights)) ?? []),
+			insights.agent === "codex"
+				? emptyProposalCounts()
+				: countProposals(detected, insights.session.sessionId),
+		),
 	}));
+	const claudeCount = claudeInScope.length;
+	const codexCount = analyzed.length - claudeCount;
 
+	// 「前回の提案の前後」: 比べるのはClaude Codeのsessionだけである。
 	const { followups, ended } = computeFollowups(
 		detected,
-		analyzed.map((a) => ({
-			startedAt: a.insights.session.startedAt,
-			report: a.report,
-			usage: a.insights.usage,
-		})),
+		analyzed
+			.filter((a) => a.insights.agent === "claude_code")
+			.map((a) => ({
+				startedAt: a.insights.session.startedAt,
+				report: a.report,
+				usage: a.insights.usage,
+			})),
 		nowMs,
 		isLimited ? rangeSinceMs : undefined,
 	);
@@ -496,11 +553,12 @@ async function analyzeUnderLock(
 		analyzer_version: ANALYZER_VERSION,
 		parser_version: PARSER_VERSION,
 		session_count: analyzed.length,
-		sufficient: analyzed.length >= MINIMUM_SESSIONS,
+		sufficient: claudeCount >= MINIMUM_SESSIONS,
 		repositories_fetched_at: list
 			? new Date(list.fetchedAtMs).toISOString()
 			: null,
 		sessions: analyzed.map((a) => ({
+			agent: a.insights.agent,
 			agent_session_id: a.insights.session.sessionId,
 			started_at: a.insights.session.startedAt,
 			transcript_path: a.insights.transcriptPath,
@@ -525,8 +583,7 @@ async function analyzeUnderLock(
 	else if (!options.quiet) {
 		deps.stdout(
 			renderAnalysis(
-				analyzed.map((a) => a.report),
-				analyzed.map((a) => a.insights.usage),
+				analyzed.map((a) => ({ report: a.report, usage: a.insights.usage })),
 				{
 					sessionCount: analyzed.length,
 					analyzerVersion: ANALYZER_VERSION,
@@ -543,11 +600,10 @@ async function analyzeUnderLock(
 			);
 	}
 
-	if (analyzed.length < MINIMUM_SESSIONS)
-		notices.add(
-			"insufficient",
-			INSIGHTS_MESSAGES.insufficient(analyzed.length),
-		);
+	if (claudeCount < MINIMUM_SESSIONS)
+		notices.add("insufficient", INSIGHTS_MESSAGES.insufficient(claudeCount));
+	if (codexCount > 0)
+		notices.add("codexAnalyzed", INSIGHTS_MESSAGES.codexAnalyzed(codexCount));
 	const lines = analyzed.reduce((sum, a) => sum + a.insights.lines, 0);
 	const skipped = analyzed.reduce((sum, a) => sum + a.insights.skippedLines, 0);
 	if (skipped > lines * SKIPPED_RATIO)

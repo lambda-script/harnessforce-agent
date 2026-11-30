@@ -46,7 +46,7 @@ export type RolloutResult =
 	  }
 	| { kind: "unreadable"; skippedLines: number };
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
 class Accumulator {
 	sessionId: string | undefined;
@@ -174,7 +174,11 @@ class Accumulator {
 }
 
 // JSONのobjectでない行は読み飛ばして数える。知らない`type`の行は数えない。
-export async function parseRollout(path: string): Promise<RolloutResult> {
+// `observe`は読めた行を順に受け取る（harnessforce insightsが同じ読み込みで分析に使う行を集める）。
+export async function parseRollout(
+	path: string,
+	observe?: (row: Row) => void,
+): Promise<RolloutResult> {
 	const accumulator = new Accumulator();
 	let skippedLines = 0;
 	try {
@@ -192,7 +196,10 @@ export async function parseRollout(path: string): Promise<RolloutResult> {
 				continue;
 			}
 			if (!isObject(value)) skippedLines += 1;
-			else accumulator.add(value);
+			else {
+				accumulator.add(value);
+				observe?.(value);
+			}
 		}
 	} catch {
 		return { kind: "unreadable", skippedLines };

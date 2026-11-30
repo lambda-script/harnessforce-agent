@@ -550,8 +550,39 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 		});
 		expect(code).toBe(0);
 		expect(stdout).toContain(
-			"Not enough data, so no suggestions are made: 7 session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
+			"Not enough data, so no suggestions are made: 7 Claude Code session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
 		);
 		expect(stdout).not.toContain("a suggestion can be made");
+	});
+
+	// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作り、Codexのsessionを条件と根拠に数えない。
+	it("judges the targets from Claude Code sessions only", () => {
+		const codex = Array.from({ length: 3 }, (_, i) => {
+			const id = `c${i}`;
+			return {
+				...session(id, 20 + i, {
+					...report(id, at(20 + i), { interventions: { ci_relay: [9, 5] } }),
+					agent: "codex",
+				}),
+				agent: "codex",
+			};
+		});
+		const sessions = [...sufficientSessions().slice(0, 9), ...codex];
+		const { stdout } = summarize([], {
+			stdout: JSON.stringify({
+				...output(sessions),
+				sufficient: false,
+			}),
+		});
+		expect(stdout).toContain(
+			"Not enough data, so no suggestions are made: 9 Claude Code session(s) analyzed. Suggestions need at least 10 (1 more needed)\n",
+		);
+		const sufficient = summarize([], {
+			stdout: JSON.stringify(output([...sufficientSessions(), ...codex])),
+		}).stdout;
+		expect(sufficient).toContain(
+			"- intervention.kind=ci_relay: Not enough data: needs at least 3 sessions and at least 10 times in total (2 session(s), 7 time(s) more needed)\n",
+		);
+		expect(sufficient).not.toContain(" c0 ");
 	});
 });
