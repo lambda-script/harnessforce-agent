@@ -11,13 +11,17 @@ import {
 	keyUnreadableWarning,
 	notConfiguredWarning,
 	REGISTRATION_FAILED_WARNING,
+	REVOKED_KEY_MESSAGES,
 } from "@harnessforce/agent-core/hook-warning";
 import {
 	type Destination,
+	ingestBaseFrom,
+	type KeyKind,
 	postItem,
 	type SendOutcome,
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
+import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { sessionContext } from "@harnessforce/agent-core/session-context";
@@ -38,6 +42,8 @@ import {
 export type SessionStartDeps = {
 	env: Env;
 	homeDir: string;
+	// Claude Codeのmanaged settingsのfileのdirectory。組織が配るWorkspace用のkeyと送信先を読む。
+	managedDir: string;
 	now: () => Date;
 	git: RunGit;
 	fetch: Fetch;
@@ -57,8 +63,6 @@ const REGISTERING_SOURCES = new Set(["startup", "clear"]);
 // sessionの開始が止まるため、keychainの読み出しを打ち切り、keyが無いものとして扱う。
 // 打ち切りは、keychainを読むuser settingsからの宛先の解決全体にかける。
 const KEYCHAIN_READ_TIMEOUT_MS = 1_000;
-const REVOKED_MESSAGE =
-	"Your ingest key has been revoked. Run `harnessforce login`";
 
 type Input = { sessionId: string; cwd: string; source: string | undefined };
 
@@ -125,9 +129,34 @@ function resolveWithinLimit(deps: SessionStartDeps): Promise<UserDestination> {
 	]).finally(() => clearTimeout(timer));
 }
 
+// correlation.md「hook」の共通の規則: Workspace用のkeyとその送信先は、managed settingsのfileからだけ読む。
+// processの環境変数はrepositoryのsettingsが書けるためである。fileにkeyが無ければundefinedを返し、利用者用のkeyへ進む。
+async function resolveWorkspaceDestination(
+	deps: SessionStartDeps,
+): Promise<Resolved | undefined> {
+	const managed = await readManagedEnv(deps.managedDir, [
+		"HARNESSFORCE_INGEST_KEY",
+		"HARNESSFORCE_ENDPOINT",
+	]);
+	const key = managed.HARNESSFORCE_INGEST_KEY;
+	if (!key) return undefined;
+	const endpoint = managed.HARNESSFORCE_ENDPOINT;
+	const ingestBase = ingestBaseFrom(endpoint);
+	if (ingestBase)
+		return { destination: { ingestBase, key, keyKind: "workspace" } };
+	report(deps, "skipped (invalid endpoint)");
+	return {
+		warning: endpoint
+			? INVALID_ENDPOINT_WARNING
+			: notConfiguredWarning("codex"),
+	};
+}
+
 export async function resolveDestination(
 	deps: SessionStartDeps,
 ): Promise<Resolved> {
+	const workspace = await resolveWorkspaceDestination(deps);
+	if (workspace) return workspace;
 	const resolved = await resolveWithinLimit(deps);
 	if (resolved.kind === "ok") return { destination: resolved.destination };
 	if (resolved.kind === "none") {
@@ -143,17 +172,22 @@ export async function resolveDestination(
 	return { warning: SKIPPED_WARNINGS[resolved.reason] };
 }
 
-// Workspace用のkeyではないため、`HARNESSFORCE_ISSUE`が制約を満たせばsource=cliを名乗る。
+// Workspace用のkeyではsource=cliを名乗らない（control-plane.md「認証の種類と信頼」）。
 function registrationSource(
+	keyKind: KeyKind,
 	env: Env,
 ): Pick<SessionRegistration, "source" | "issue_identifier"> {
 	const issue = env.HARNESSFORCE_ISSUE;
-	return issue && isIssueIdentifier(issue)
+	return keyKind === "user" && issue && isIssueIdentifier(issue)
 		? { source: "cli", issue_identifier: issue }
 		: { source: "hook" };
 }
 
-type Registered = { outcome?: SendOutcome; warning?: string };
+// sentは送った結果と、401の文言を選ぶためのkeyの種類。
+type Registered = {
+	sent?: { outcome: SendOutcome; keyKind: KeyKind };
+	warning?: string;
+};
 
 async function register(
 	input: Input,
@@ -167,7 +201,7 @@ async function register(
 		agent: "codex",
 		agent_session_id: input.sessionId,
 		...vcs,
-		...registrationSource(deps.env),
+		...registrationSource(destination.keyKind, deps.env),
 		started_at: deps.now().toISOString(),
 	};
 	const outcome = await postItem(
@@ -177,7 +211,7 @@ async function register(
 		deps.fetch,
 	);
 	if (outcome.kind === "failed") report(deps, `failed (${outcome.reason})`);
-	return { outcome };
+	return { sent: { outcome, keyKind: destination.keyKind } };
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、clientの更新の期限、新しい版がある。
@@ -185,14 +219,14 @@ async function selectWarning(
 	registered: Registered,
 	deps: SessionStartDeps,
 ): Promise<string | undefined> {
-	if (registered.outcome?.kind === "unauthorized") return REVOKED_MESSAGE;
+	const { sent } = registered;
+	if (sent?.outcome.kind === "unauthorized")
+		return REVOKED_KEY_MESSAGES[sent.keyKind];
 	const state = await readCliUpdateState(deps.homeDir, deps.client.version);
 	if (state?.status === "unsupported") return updateLine("cli", state);
 	const sending =
 		registered.warning ??
-		(registered.outcome?.kind === "failed"
-			? REGISTRATION_FAILED_WARNING
-			: undefined);
+		(sent?.outcome.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined);
 	if (sending !== undefined) return sending;
 	if (!state) return undefined;
 	return noticeLine("cli", updateStatePath(deps.homeDir), state, {

@@ -1,3 +1,5 @@
+import type { KeyKind } from "./ingest.js";
+
 // correlation.md「hookの警告」: hookが送れない状態を、利用者へ1行で伝える文言。文言にkey、path、host、session IDを含めない。
 export const UNSUPPORTED_NODE_WARNING =
 	"Harnessforce hooks require Node.js 18 or later";
@@ -6,6 +8,14 @@ export const INVALID_ENDPOINT_WARNING =
 	"The Harnessforce destination is invalid. Run `harnessforce login` again";
 export const REGISTRATION_FAILED_WARNING =
 	"Harnessforce session registration failed. Check your network connection";
+
+// correlation.md「hook」の共通の規則: 401を受けたときに、選んだkeyの種類ごとに示す文言。
+// Workspace用のkeyは管理者がmanaged settingsで配るもので、`harnessforce login`では直らない。
+export const REVOKED_KEY_MESSAGES: Record<KeyKind, string> = {
+	user: "Your ingest key has been revoked. Run `harnessforce login`",
+	workspace:
+		"The Workspace's ingest key has been revoked. Contact a Workspace administrator",
+};
 
 // 送信が未設定のときの案内は、Claude Codeのpluginではsetup、Codexのhookではloginとする。
 export const notConfiguredWarning = (agent: Agent): string =>

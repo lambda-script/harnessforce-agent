@@ -87,13 +87,18 @@ trust them in `/hooks`.
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
 Codex runs this command through the `[[hooks.SessionStart]]` entry that `harnessforce login` writes into Codex's
-`config.toml`. It uses only `session_id`, `cwd` and `source` from the JSON on stdin, and:
+`config.toml`, or that an organization distributes in `/etc/codex/requirements.toml`. It uses only `session_id`,
+`cwd` and `source` from the JSON on stdin, and:
 
-- sends the session registration (`agent` is `codex`) only when `source` is `startup`, `clear` or missing, and
-  only to the ingest origin that `harnessforce login` pinned, with the user ingest key from the keychain. The
-  Workspace and the endpoint come from `HARNESSFORCE_WORKSPACE_ID` and `HARNESSFORCE_ENDPOINT`, or from the
-  Claude Code user settings that `harnessforce login` wrote. When `HARNESSFORCE_ISSUE` is a valid identifier
-  (`harnessforce run --issue` sets it), the registration claims `source=cli` with that Issue.
+- sends the session registration (`agent` is `codex`) only when `source` is `startup`, `clear` or missing.
+- when the `env` of the Claude Code managed settings file (`managed-settings.json` and the `.json` files in
+  `managed-settings.d/` not starting with `.`, the last value winning) has `HARNESSFORCE_INGEST_KEY`, sends with that Workspace key
+  to that file's `HARNESSFORCE_ENDPOINT` without reading the keychain, and never claims `source=cli`. The process
+  environment's `HARNESSFORCE_INGEST_KEY` is never used.
+- otherwise sends only to the ingest origin that `harnessforce login` pinned, with the user ingest key from the
+  keychain. The Workspace and the endpoint come from `HARNESSFORCE_WORKSPACE_ID` and `HARNESSFORCE_ENDPOINT`, or
+  from the Claude Code user settings that `harnessforce login` wrote. When `HARNESSFORCE_ISSUE` is a valid
+  identifier (`harnessforce run --issue` sets it), the registration claims `source=cli` with that Issue.
 - prints `{"hookSpecificOutput": {...}}` carrying `harnessforce agent_session_id: <id>` so the agent knows its session
   ID. When it cannot send, it adds one warning as `systemMessage`, which Codex shows in its UI, and writes it to
   stderr: a revoked key (401), sending not set up, an invalid endpoint, no key in the keychain, a destination
