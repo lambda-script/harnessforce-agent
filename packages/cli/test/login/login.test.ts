@@ -93,6 +93,8 @@ const codexNotes = (home: string) =>
 		`Wrote the Codex configuration (${join(home, ".codex", "config.toml")}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, PostToolUse, and Stop hooks in /hooks",
 		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
+		// correlation.md「Codexのplugin」: skillはCodexのpluginで届く。loginは代行しない。
+		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
 	].join("\n");
 // client-updates.md「Claude Codeのplugin」: pluginの自動更新を有効にした旨を、完了の表示に続けて示す。
 // 最後の行は次の1手（手順8）。
