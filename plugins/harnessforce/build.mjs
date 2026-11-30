@@ -25,8 +25,9 @@ const PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}";
 const HOOK_TIMEOUT_SECONDS = 10;
 // correlation.md「数えるhook」: Skill、Agent（旧名Task）とMCPのtoolだけを数える。src/usage/count.tsが数えるtoolと揃える。
 const COUNTED_TOOLS = "^(Skill|Agent|Task)$|^mcp__";
-// correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。
-const EDITING_TOOLS = "^(Write|Edit)$";
+// correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。Bashは先頭で移ったpathだけを
+// 読み、失敗したcommand（PostToolUseFailure）は観測しない。
+const WORK_LOCATION_TOOLS = "^(Write|Edit|Bash)$";
 // eventごとのgroupの配列。
 const EVENTS = {
 	SessionStart: [{ arg: "session-start" }],
@@ -35,7 +36,7 @@ const EVENTS = {
 	// 数えるhookと作業位置のhookはagentを待たせない。
 	PostToolUse: [
 		{ arg: "post-tool-use", matcher: COUNTED_TOOLS, async: true },
-		{ arg: "work-location", matcher: EDITING_TOOLS, async: true },
+		{ arg: "work-location", matcher: WORK_LOCATION_TOOLS, async: true },
 	],
 	PostToolUseFailure: [
 		{ arg: "post-tool-use-failure", matcher: COUNTED_TOOLS, async: true },

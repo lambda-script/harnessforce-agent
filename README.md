@@ -166,7 +166,7 @@ flowchart LR
   (`SessionStart`, `UserPromptSubmit`); count the skills, commands, subagents and MCP servers the session
   uses and send one usage summary per session (`PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`,
   `PermissionRequest`, `PostCompact`, `SessionEnd`); and record the repository and branch the session works
-  in, sending them at the end of a turn (`CwdChanged`, `PostToolUse` of `Write` and `Edit`, `Stop`). They use
+  in, sending them at the end of a turn (`CwdChanged`, `PostToolUse` of `Write`, `Edit` and `Bash`, `Stop`). They use
   the Workspace key from managed settings, or the user key that `harnessforce otel-headers` reads from the
   keychain. The `using-harnessforce` skill tells the agent which skill fits a request and what is
   recorded; `record-session` says when to start and complete a session for an Issue, and

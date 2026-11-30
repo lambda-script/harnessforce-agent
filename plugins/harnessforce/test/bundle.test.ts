@@ -276,7 +276,7 @@ describe("built marketplace", () => {
 				hooks: [{ ...hookCommand("post-tool-use"), async: true }],
 			},
 			{
-				matcher: "^(Write|Edit)$",
+				matcher: "^(Write|Edit|Bash)$",
 				hooks: [{ ...hookCommand("work-location"), async: true }],
 			},
 		]);
