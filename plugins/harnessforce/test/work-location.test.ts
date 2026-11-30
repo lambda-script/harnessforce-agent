@@ -143,6 +143,44 @@ describe("session work locations from Claude Code", () => {
 		expect(JSON.stringify(sent(s.h))).not.toContain("someone-else");
 	});
 
+	// correlation.md「Bashのcommandの先頭のpath」: subagentのBashのcommandも、親のsessionの作業位置になる。
+	// Windowsでは作業位置にBashのcommandの先頭のpathを読まない（correlation.md「sessionの作業位置」）。
+	it.skipIf(process.platform === "win32")(
+		"sends the branch of the worktree a Bash command first moves to, without the rest of the command",
+		async () => {
+			const s = session();
+			await s.run("work-location", {
+				agent_id: "agent-1",
+				tool_name: "Bash",
+				tool_input: {
+					command: `cd '${s.worktree}' && python3 - <<'EOF'\nsecret body\nEOF`,
+				},
+			});
+			await s.run("stop");
+			const bodies = sent(s.h);
+			expect(bodies.map((body) => body[0])).toEqual([
+				expect.objectContaining({
+					locations: [pair("eng-42-login"), pair("main")],
+				}),
+			]);
+			expect(JSON.stringify(bodies)).not.toContain("secret body");
+			expect(JSON.stringify(bodies)).not.toContain(s.worktree);
+		},
+	);
+
+	// correlation.md「Bashのcommandの先頭のpath」: Claude Codeの失敗したcommandはPostToolUseFailureに分かれ、作業位置にしない。
+	it("does not record the worktree of a Bash command that failed", async () => {
+		const s = session();
+		await s.run("post-tool-use-failure", {
+			tool_name: "Bash",
+			tool_input: { command: `git -C "${s.worktree}" commit -m x` },
+		});
+		await s.run("stop");
+		expect(sent(s.h).map((body) => body[0])).toEqual([
+			expect.objectContaining({ locations: [pair("main")] }),
+		]);
+	});
+
 	it("writes nothing to stderr when the working directory changes, even if recording fails", async () => {
 		const repo = checkouts();
 		const h = harness({ git: repo.git });

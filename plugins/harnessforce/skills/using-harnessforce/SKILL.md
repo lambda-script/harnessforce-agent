@@ -33,7 +33,7 @@ A subagent that the parent delegated a specific task to neither registers nor cl
 | SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Claude Code also sends the config snapshot (the structure of the configuration in use) and the usage summaries other sessions have not sent yet. Adds this text to the context |
 | UserPromptSubmit | Claude Code only: resends the registration with the first prompt ID |
 | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
-| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex) and, in Claude Code only, after a change of directory |
+| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |
 | Stop | Sends the repository and branch of each working tree noted, when they differ from the last ones sent. Paths are not sent |
 | SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |
 
