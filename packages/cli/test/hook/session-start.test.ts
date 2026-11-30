@@ -567,6 +567,7 @@ describe("harnessforce hook session-start", () => {
 });
 
 // correlation.md「Codexのhook」: SessionStartは登録と並行して、Codexの構成のconfig snapshotを送る。
+// Windowsでは既定の`/nonexistent/hf-tmp`を作れ、他のtestの印が残るため、testごとに状態のdirectoryを分ける。
 describe("harnessforce hook session-start config snapshot", () => {
 	const MODEL = { kind: "model", source: "user", id: "gpt-5.5" };
 	const warned = (message: string) => ({
@@ -578,7 +579,9 @@ describe("harnessforce hook session-start config snapshot", () => {
 
 	it("sends the codex config snapshot with the registration", async () => {
 		const { run, sent } = setup({ codexConfig: 'model = "gpt-5.5"\n' });
-		const result = await run();
+		const result = await run(undefined, {
+			hookTmpDir: tempDir("hf-hook-tmp-"),
+		});
 		expect(result.code).toBe(0);
 		expect(sent.map((s) => s.url).sort()).toEqual([
 			`${ENDPOINT}/v1/config-snapshots`,
@@ -599,7 +602,7 @@ describe("harnessforce hook session-start config snapshot", () => {
 			codexConfig: 'model = "gpt-5.5"\n',
 			git: async () => undefined,
 		});
-		await outside.run();
+		await outside.run(undefined, { hookTmpDir: tempDir("hf-hook-tmp-") });
 		expect(outside.sent.map((s) => s.url)).toEqual([
 			`${ENDPOINT}/v1/config-snapshots`,
 		]);
@@ -608,13 +611,13 @@ describe("harnessforce hook session-start config snapshot", () => {
 			codexConfig: 'model = "gpt-5.5"\n',
 			input: { session_id: "sess-1", cwd: "/work/web", source: "resume" },
 		});
-		await resumed.run();
+		await resumed.run(undefined, { hookTmpDir: tempDir("hf-hook-tmp-") });
 		expect(resumed.sent).toEqual([]);
 	});
 
 	it("sends no snapshot when nothing is configured", async () => {
 		const { run, sent } = setup();
-		await run();
+		await run(undefined, { hookTmpDir: tempDir("hf-hook-tmp-") });
 		expect(snapshotsOf(sent)).toEqual([]);
 	});
 
