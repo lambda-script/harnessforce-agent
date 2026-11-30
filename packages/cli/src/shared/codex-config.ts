@@ -87,8 +87,8 @@ export async function readExistingCodexConfig(
 	}
 }
 
-// 他のkeyと値、commentを残し、`[otel].exporter`、harnessforceのSessionStart、PostToolUse、Stopのhandler、
-// `[mcp_servers].harnessforce`の5つだけを置き換える。書き込む内容は、読み直して期待どおりか確かめる。
+// 他のkeyと値、commentを残し、`[otel].exporter`と`trace_exporter`、harnessforceのSessionStart、PostToolUse、Stopのhandler、
+// `[mcp_servers].harnessforce`の6つだけを置き換える。書き込む内容は、読み直して期待どおりか確かめる。
 // parserのerrorはfileの内容（以前のkeyなど）を含みうるため、内容を持たないerrorに置き換える。
 export function mergeCodexConfig(
 	text: string,
@@ -148,7 +148,7 @@ export function withContentLogging(
 }
 
 // correlation.md「harnessforce logout」の手順5: `harnessforce login`が書いた項目だけを消す。
-// `[otel].exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
+// `[otel].exporter`と`trace_exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
 export function withoutHarnessforce(
 	text: string,
 	isOurHead: (head: string) => boolean,
@@ -156,6 +156,7 @@ export function withoutHarnessforce(
 	return editCodexConfig(text, (config) => {
 		if (isObject(config.otel)) {
 			delete config.otel.exporter;
+			delete config.otel.trace_exporter;
 			delete config.otel.log_user_prompt;
 			delete config.otel.log_agent_responses;
 		}
@@ -204,18 +205,21 @@ function plain(value: unknown): unknown {
 
 // Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない。base URLのままではingestの`/`へ送られて
 // 拒否される（correlation.md「Codex」）。hookの送信先と同じ`underBase`で連結する。
-const codexLogsEndpoint = (ingestEndpoint: string): string =>
-	underBase(new URL(ingestEndpoint), "v1/logs").href;
+const codexEndpoint = (ingestEndpoint: string, path: string): string =>
+	underBase(new URL(ingestEndpoint), path).href;
 
 function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 	const otel = tableAt(config, "otel");
-	otel.exporter = {
+	const otlpHttp = (path: string) => ({
 		"otlp-http": {
-			endpoint: codexLogsEndpoint(input.ingestEndpoint),
+			endpoint: codexEndpoint(input.ingestEndpoint, path),
 			headers: { Authorization: `Bearer ${input.ingestKey}` },
 			protocol: "binary",
 		},
-	};
+	});
+	otel.exporter = otlpHttp("v1/logs");
+	// Codexは既定でtracesを送らない。Claude Codeと同じくTracingに示すため、同じkeyで送らせる。
+	otel.trace_exporter = otlpHttp("v1/traces");
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
 	otel.log_user_prompt = input.logUserPrompt;
 	otel.log_agent_responses = input.logAgentResponses;
