@@ -42,7 +42,7 @@ harnessforce login
 | `harnessforce insights record` / `harnessforce insights clear` | Records a proposal from stdin / deletes everything under `~/.harnessforce/insights/` |
 | `harnessforce top [--once] [--json] [--ascii] [--theme <auto\|light\|dark\|ansi>]` | Shows the Claude Code and Codex sessions on this machine in the terminal: state, tokens, context and tool failures. Reads only local files and never connects to Harnessforce |
 | `harnessforce hook session-start` | The entry of Codex's `SessionStart` hook: reads `session_id`, `cwd` and `source` from stdin, registers the session, and prints the session ID for the agent's context. Always exits 0 |
-| `harnessforce hook post-tool-use` / `stop` | The entries of Codex's `PostToolUse` (`apply_patch`) and `Stop` hooks: record the repository and branch of the working trees the session works in, and send them at the end of a turn in which they changed. Always exit 0 |
+| `harnessforce hook post-tool-use` / `stop` | The entries of Codex's `PostToolUse` (`apply_patch` and `Bash`) and `Stop` hooks: record the repository and branch of the working trees the session works in, and send them at the end of a turn in which they changed. Always exit 0 |
 | `harnessforce --version` | Prints the version |
 
 ## Watching your sessions (`harnessforce top`)
@@ -74,15 +74,18 @@ no context percentage.
 
 Codex has no event for a change of the working directory, so these hooks record the repository and branch
 of the working tree of each file named in an `apply_patch` patch (`*** Add File:`, `*** Update File:`,
-`*** Delete File:` and `*** Move to:` lines; relative paths are resolved from `cwd`) and of `cwd` at the end
-of each turn. At `Stop`, when the pairs differ from the pairs sent last, they are sent to
+`*** Delete File:` and `*** Move to:` lines; relative paths are resolved from `cwd`), of the absolute path a
+`Bash` command first moves to (`cd <absolute path> &&` or `git -C <absolute path> ` at its start, whatever its
+exit code; not on Windows), and of `cwd` at the end of each turn. At `Stop`, when the pairs differ from the pairs sent last, they are sent to
 `/v1/sessions/locations` with the same destination and key as the `SessionStart` hook. Only the agent, the
 session ID and up to 10 pairs of repository and branch are sent; paths, commits, file names and the content
-of patches are not. Codex gives hooks no scratchpad, so the record is kept in
+of patches and the rest of `Bash` commands are not. Codex gives hooks no scratchpad, so the record is kept in
 `<temporary directory>/harnessforce-locations/codex-<session_id>.json`; on macOS and Linux the directory
 must be owned by you with mode `0700`, or nothing is recorded. `stop` always prints `{}`, and both always
 exit 0. A machine set up with an earlier `harnessforce login` gets these hooks when you run it again and
-trust them in `/hooks`.
+trust them in `/hooks`. A machine whose `PostToolUse` matcher is `^apply_patch$` records no `Bash` command
+until `harnessforce login` replaces the matcher and you trust the hook again in `/hooks`; until then Codex runs
+neither `apply_patch` nor `Bash` through it.
 
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
@@ -90,7 +93,8 @@ Codex runs this command through the `[[hooks.SessionStart]]` entry that `harness
 `config.toml`, or that an organization distributes in `/etc/codex/requirements.toml`. It uses only `session_id`,
 `cwd` and `source` from the JSON on stdin, and:
 
-- sends the session registration (`agent` is `codex`) only when `source` is `startup`, `clear` or missing.
+- sends the session registration (`agent` is `codex`) only when `source` is `startup`, `clear`, `fork` or missing
+  (a forked session is a new thread with a new session ID).
 - when the `env` of the Claude Code managed settings file (`managed-settings.json` and the `.json` files in
   `managed-settings.d/` not starting with `.`, the last value winning) has `HARNESSFORCE_INGEST_KEY`, sends with that Workspace key
   to that file's `HARNESSFORCE_ENDPOINT` without reading the keychain, and never claims `source=cli`. The process
@@ -103,7 +107,7 @@ Codex runs this command through the `[[hooks.SessionStart]]` entry that `harness
   ID. When it cannot send, it adds one warning as `systemMessage`, which Codex shows in its UI, and writes it to
   stderr: a revoked key (401), sending not set up, an invalid endpoint, no key in the keychain, a destination
   that differs from the pinned origin, a keychain that could not be read within 1 second, or a failed
-  registration. Only `startup`, `clear` and a missing `source` show a warning.
+  registration. Only `startup`, `clear`, `fork` and a missing `source` show a warning.
 - never fails the session: any error ends with exit code 0, and nothing is sent outside a git repository.
 
 ## What is never sent
@@ -215,8 +219,9 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      29 minutes and adds its `Authorization` header to every OTLP/HTTP exporter, including an OTLP/HTTP
      `metrics_exporter` of your own
    - `[[hooks.SessionStart]]`: a handler that runs `harnessforce hook session-start`
-   - `[[hooks.PostToolUse]]`: a handler with `matcher = "^apply_patch$"` that runs `harnessforce hook post-tool-use`
-     asynchronously
+   - `[[hooks.PostToolUse]]`: a handler with `matcher = "^(apply_patch|Bash)$"` that runs
+     `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
+     matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
    - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`
 

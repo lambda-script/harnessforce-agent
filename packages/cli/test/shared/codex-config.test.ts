@@ -72,9 +72,11 @@ const STOP_HANDLER = {
 	timeout: 10,
 	async: true,
 };
-// correlation.md「sessionの作業位置」: apply_patchの編集とturnの終わりを観測するhandler。
+// correlation.md「sessionの作業位置」: apply_patchとBashのtoolとturnの終わりを観測するhandler。
 const WORK_LOCATION_HOOKS = {
-	PostToolUse: [{ matcher: "^apply_patch$", hooks: [POST_TOOL_USE_HANDLER] }],
+	PostToolUse: [
+		{ matcher: "^(apply_patch|Bash)$", hooks: [POST_TOOL_USE_HANDLER] },
+	],
 	Stop: [{ hooks: [STOP_HANDLER] }],
 };
 
@@ -268,6 +270,53 @@ command = "mine"
 				matcher: "startup",
 				hooks: [HANDLER, { type: "command", command: "mine" }],
 			},
+		]);
+	});
+
+	// correlation.md「Codexのhook」: Bashの観測を加える前のloginが書いた`matcher`を置き換える。
+	it("replaces the PostToolUse matcher that an earlier login wrote", () => {
+		const text = `[[hooks.PostToolUse]]
+matcher = "^apply_patch$"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "harnessforce hook post-tool-use"
+timeout = 10
+async = true
+`;
+		expect(merged(text).hooks.PostToolUse).toEqual(
+			WORK_LOCATION_HOOKS.PostToolUse,
+		);
+	});
+
+	it("replaces the earlier matcher of a group it shares with a handler of the user", () => {
+		const text = `[[hooks.PostToolUse]]
+matcher = "^apply_patch$"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "harnessforce hook post-tool-use"
+timeout = 10
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "mine"
+`;
+		expect(merged(text).hooks.PostToolUse).toEqual([
+			{
+				matcher: "^(apply_patch|Bash)$",
+				hooks: [POST_TOOL_USE_HANDLER, { type: "command", command: "mine" }],
+			},
+		]);
+	});
+
+	it("keeps a PostToolUse matcher that the user changed", () => {
+		const text = `[[hooks.PostToolUse]]
+matcher = "^(apply_patch|Write)$"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "harnessforce hook post-tool-use"
+timeout = 10
+`;
+		expect(merged(text).hooks.PostToolUse).toEqual([
+			{ matcher: "^(apply_patch|Write)$", hooks: [POST_TOOL_USE_HANDLER] },
 		]);
 	});
 

@@ -293,8 +293,14 @@ function tableAt(parent: Table, key: string): Table {
 	return value;
 }
 
-// 前に書いたhandlerを新しい値で置き換える。groupのmatcherと他のhandlerは残す。無ければ新しいgroupを加える。
+// 前に書いたhandlerを新しい値で置き換える。他のhandlerは残す。groupのmatcherは、前の版のloginが書いた値
+// （PostToolUseの`^apply_patch$`）だけを新しい値に置き換え、利用者が書いた値は残す。無ければ新しいgroupを加える。
 // 要素を取り除く編集は、parserが入れ子のtableを落とすことがあるため行わない。
+// correlation.md「Codexのhook」: Bashの観測を加える前のloginが書いたmatcher。
+const EARLIER_MATCHERS: Partial<Record<CodexHookSpec["event"], string>> = {
+	PostToolUse: "^apply_patch$",
+};
+
 function withHandler(
 	groups: unknown[],
 	spec: CodexHookSpec,
@@ -311,18 +317,17 @@ function withHandler(
 		timeout: HOOK_TIMEOUT_SECONDS,
 		...(spec.isAsync ? { async: true } : {}),
 	};
+	const matcher = spec.matcher === undefined ? {} : { matcher: spec.matcher };
 	if (!groups.some(hasOurs))
-		return [
-			...groups,
-			{
-				...(spec.matcher === undefined ? {} : { matcher: spec.matcher }),
-				hooks: [handler],
-			},
-		];
+		return [...groups, { ...matcher, hooks: [handler] }];
+	const isEarlierMatcher = (group: Table) =>
+		spec.matcher !== undefined &&
+		group.matcher === EARLIER_MATCHERS[spec.event];
 	return groups.map((group) =>
 		hasOurs(group)
 			? {
 					...(group as Table),
+					...(isEarlierMatcher(group as Table) ? matcher : {}),
 					hooks: (group as { hooks: unknown[] }).hooks.map((entry) =>
 						isOurs(entry) ? handler : entry,
 					),

@@ -57,8 +57,9 @@ export type SessionStartDeps = {
 
 // Codexが渡す入力は小さなJSONのobjectである。
 export const MAX_INPUT_BYTES = 1024 * 1024;
-// correlation.md「Codexのhook」: 登録を送るのはsourceが`startup`、`clear`、または無いときだけ。
-const REGISTERING_SOURCES = new Set(["startup", "clear"]);
+// correlation.md「Codexのhook」: 登録を送るのはsourceが`startup`、`clear`、`fork`、または無いときだけ。forkは新しいthreadを
+// 作り、session IDがそのthreadのIDになるため登録が要る。
+const REGISTERING_SOURCES = new Set(["startup", "clear", "fork"]);
 // correlation.md「Codex」: Codexのhookの上限時間は長く、ロックされたSecret Serviceの解錠の確認を待つと
 // sessionの開始が止まるため、keychainの読み出しを打ち切り、keyが無いものとして扱う。
 // 打ち切りは、keychainを読むuser settingsからの宛先の解決全体にかける。
