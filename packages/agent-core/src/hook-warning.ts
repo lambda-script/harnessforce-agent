@@ -39,10 +39,6 @@ export const DESTINATION_MISMATCH_WARNING: Record<Agent, string> = {
 		"Sessions are not being registered because the Harnessforce destination differs from the one saved by `harnessforce login`. Run `harnessforce login` again",
 };
 
-// Codexを`harnessforce run`を通さずに起動すると、logsが既定の1秒ごとに送られる（correlation.md「Codex」）。
-export const CODEX_EVERY_SECOND_WARNING =
-	"Codex is sending telemetry to Harnessforce every second. Start Codex with `harnessforce run -- codex` to send it every minute";
-
 // correlation.md「CLIの固定の場所」: Node.jsの版を切り替えると、版ごとに導入したCLIがPATHから消える。
 export const CLI_NOT_FOUND_WARNING =
 	"Harnessforce cannot find its CLI (command not found), so telemetry is not being sent. If you changed your Node.js version, run `/harnessforce:setup` again";

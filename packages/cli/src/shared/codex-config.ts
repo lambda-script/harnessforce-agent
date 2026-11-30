@@ -15,7 +15,6 @@ import {
 	type CodexHookSpec,
 } from "@harnessforce/agent-core/codex-hooks";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
-import { workspaceIdOf } from "@harnessforce/agent-core/ingest";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
 import { underBase } from "@harnessforce/agent-core/url";
@@ -86,29 +85,6 @@ export async function readExistingCodexConfig(
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
-}
-
-// `[otel]`のexporterが、`harnessforce login`の書いたIngestKeyで送る設定か。読めないfileは送らない設定として扱う。
-export function sendsToHarnessforce(text: string): boolean {
-	let config: unknown;
-	try {
-		config = parse(text);
-	} catch {
-		return false;
-	}
-	const exporter =
-		isObject(config) && isObject(config.otel) && config.otel.exporter;
-	const otlp = isObject(exporter) && exporter["otlp-http"];
-	const headers = isObject(otlp) && otlp.headers;
-	if (!isObject(headers)) return false;
-	// HTTPのheader名は大文字と小文字を区別しない。
-	return Object.entries(headers).some(
-		([name, value]) =>
-			name.toLowerCase() === "authorization" &&
-			typeof value === "string" &&
-			value.startsWith("Bearer ") &&
-			workspaceIdOf(value.slice("Bearer ".length)) !== undefined,
-	);
 }
 
 // 他のkeyと値、commentを残し、`[otel].exporter`、harnessforceのSessionStart、PostToolUse、Stopのhandler、

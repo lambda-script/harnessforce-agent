@@ -76,6 +76,12 @@ export function resourceAttributes(
 	return [...kept, ...ours].join(",");
 }
 
+// 動いているCodexのdaemonは`harnessforce run`が渡した環境を持たず、HARNESSFORCE_ISSUEがhookに届かない。
+// Codexは`--no-daemon`の2回の指定を拒否する（correlation.md「`harnessforce run -- codex`」手順7）。
+const NO_DAEMON = "--no-daemon";
+const withNoDaemon = (args: readonly string[]): string[] =>
+	args.includes(NO_DAEMON) ? [...args] : [NO_DAEMON, ...args];
+
 // correlation.md「CLI」の`harnessforce run`の手順3から5。利用者用のkeyとApiTokenはどこにも置かない。
 export function buildLaunch(request: LaunchRequest): Launch {
 	const harnessforceEnv: Record<string, string> = {
@@ -86,10 +92,10 @@ export function buildLaunch(request: LaunchRequest): Launch {
 	};
 	// Codexは`CLAUDE_CODE_*`と`OTEL_RESOURCE_ATTRIBUTES`を読まず、`OTEL_EXPORTER_OTLP_ENDPOINT`を設定すると
 	// `[otel]`のexporterのendpointの代わりに使われ、headerが付かないおそれがある。送信先は`harnessforce login`が書いた
-	// `config.toml`に任せ、環境にはHARNESSFORCE_*の3つとlogsの送信間隔だけを置く。
-	// `[otel]`は送信間隔のkeyを持たず、既定の1秒をClaude Codeと同じ60秒にできるのは環境変数だけである。
+	// `config.toml`に任せ、環境にはHARNESSFORCE_*の3つだけを置く。logsの送信間隔は既定の1秒のままにする。
+	// Codexは終了時の送信を500 msで打ち切るため、間隔を延ばすと短いsessionが届かない（correlation.md「Codex」）。
 	const injectedEnv: Record<string, string> = isCodex(request.agent)
-		? { ...harnessforceEnv, OTEL_BLRP_SCHEDULE_DELAY: "60000" }
+		? harnessforceEnv
 		: {
 				...harnessforceEnv,
 				OTEL_EXPORTER_OTLP_ENDPOINT: request.ingestEndpoint,
@@ -117,7 +123,9 @@ export function buildLaunch(request: LaunchRequest): Launch {
 	);
 	return {
 		command: request.agent,
-		args: [...request.args],
+		args: isCodex(request.agent)
+			? withNoDaemon(request.args)
+			: [...request.args],
 		env: { ...shellEnv, ...injectedEnv },
 		...(isClaudeCode(request.agent) ? { settingsEnv: injectedEnv } : {}),
 	};
