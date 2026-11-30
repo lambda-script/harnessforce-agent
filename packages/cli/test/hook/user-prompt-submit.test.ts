@@ -18,7 +18,12 @@ const REVOKED = "Your ingest key has been revoked. Run `harnessforce login`";
 type Sent = { url: string; body: unknown };
 
 function codexSession(
-	options: { tmp?: string; env?: Record<string, string> } = {},
+	options: {
+		tmp?: string;
+		env?: Record<string, string>;
+		// falseなら、送信先もkeyも無い端末（`harnessforce login`の値が失われた端末）とする。
+		isConfigured?: boolean;
+	} = {},
 ) {
 	const tmp = options.tmp ?? tempDir("hf-codex-tmp-");
 	const home = tempDir("hf-codex-home-");
@@ -43,24 +48,28 @@ function codexSession(
 	});
 	const run = (
 		event: "session-start" | "user-prompt-submit",
-		options2: { status: number; now: Date; cwd?: string },
+		request: { status: number; now: Date; cwd?: string },
 	) =>
 		runCli(["hook", event], {
 			homeDir: home,
 			env: {
-				HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
-				HARNESSFORCE_ENDPOINT: ENDPOINT,
+				...(options.isConfigured === false
+					? {}
+					: {
+							HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
+							HARNESSFORCE_ENDPOINT: ENDPOINT,
+						}),
 				...options.env,
 			},
 			keychain,
-			now: () => options2.now,
+			now: () => request.now,
 			hookGit: git as never,
 			hookTmpDir: tmp,
 			readStdin: async () =>
 				Buffer.from(
 					JSON.stringify({
 						session_id: "sess-1",
-						cwd: options2.cwd ?? "/work/web",
+						cwd: request.cwd ?? "/work/web",
 						hook_event_name:
 							event === "session-start" ? "SessionStart" : "UserPromptSubmit",
 						...(event === "session-start"
@@ -73,7 +82,7 @@ function codexSession(
 					url: String(url),
 					body: JSON.parse(String(init?.body)),
 				});
-				return new Response(null, { status: options2.status });
+				return new Response(null, { status: request.status });
 			},
 		});
 	const sessionStart = (status: number) =>
@@ -168,7 +177,7 @@ describe("harnessforce hook user-prompt-submit", () => {
 		expect(s.sent).toHaveLength(1);
 	});
 
-	it("stays quiet when its own send fails for another reason", async () => {
+	it("prints nothing to stdout when its own send fails for another reason", async () => {
 		const s = codexSession();
 
 		const result = await s.prompt(503);
@@ -176,6 +185,16 @@ describe("harnessforce hook user-prompt-submit", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toBe("");
 		expect(result.err).toContain("harnessforce: session registration failed (");
+	});
+
+	// SessionStartのhookが警告するため、UserPromptSubmitは送れない理由を表示しない。
+	it("shows no warning when sending is not configured", async () => {
+		const s = codexSession({ isConfigured: false });
+
+		const result = await s.prompt();
+
+		expect(result).toEqual({ code: 0, out: "", err: "" });
+		expect(s.sent).toEqual([]);
 	});
 
 	it("does not call git again after a prompt outside a repository", async () => {

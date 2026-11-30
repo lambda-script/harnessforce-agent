@@ -1,6 +1,5 @@
 import { access, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { codexStatePath } from "@harnessforce/agent-core/work-location";
+import { codexStateFiles } from "@harnessforce/agent-core/work-location";
 import type { SessionRegistration } from "@harnessforce/semconv";
 
 /**
@@ -20,21 +19,15 @@ export async function codexRegistrationState(
 	temporaryDirectory: string,
 	sessionId: string,
 ): Promise<CodexRegistrationState | undefined> {
-	const registration = await codexStatePath(
-		temporaryDirectory,
-		sessionId,
-		(id) => `codex-${id}.registration.json`,
-	);
-	if (!registration) return undefined;
+	const file = await codexStateFiles(temporaryDirectory, sessionId);
+	if (!file) return undefined;
 	// session IDは`.`を含まないため、作業位置の記録（`codex-<id>.json`）と名前が重ならない。
-	const mark = (name: string) =>
-		join(dirname(registration), `codex-${sessionId}.${name}`);
 	return {
 		sessionId,
-		registration,
-		registered: mark("registered"),
-		unauthorized: mark("unauthorized"),
-		firstPromptSent: mark("first-prompt-sent"),
+		registration: file("registration.json"),
+		registered: file("registered"),
+		unauthorized: file("unauthorized"),
+		firstPromptSent: file("first-prompt-sent"),
 	};
 }
 

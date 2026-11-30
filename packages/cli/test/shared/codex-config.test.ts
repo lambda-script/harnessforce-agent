@@ -178,6 +178,18 @@ theme = "dark"
 		});
 	});
 
+	it("adds its UserPromptSubmit group next to the user's own", () => {
+		const config = merged(`[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "my-prompt-hook"
+`);
+		expect(config.hooks.UserPromptSubmit).toEqual([
+			{ hooks: [{ type: "command", command: "my-prompt-hook" }] },
+			{ hooks: [USER_PROMPT_SUBMIT_HANDLER] },
+		]);
+	});
+
 	it.each([
 		["https://ingest.example.test", "https://ingest.example.test/v1/logs"],
 		["https://ingest.example.test/", "https://ingest.example.test/v1/logs"],
