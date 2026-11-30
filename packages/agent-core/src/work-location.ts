@@ -68,7 +68,7 @@ function leadingDirectory(
 
 /**
  * eventの入力から、作業位置を求めるdirectoryを返す。読むのは`new_cwd`、`file_path`、patchのfileの行のpath、Bashのcommandの
- * 先頭のpathだけで、編集の本文とcommandの残りを読まない。
+ * 先頭のpath、`cwd`だけで、編集の本文とcommandの残りを読まない。
  */
 export function observedDirectories(
 	agent: LocationAgent,
@@ -86,7 +86,10 @@ export function observedDirectories(
 	const input = toolInputOf(fields);
 	if (fields.tool_name === "Bash") {
 		const directory = leadingDirectory(input.command, platform);
-		return directory ? [directory] : [];
+		const leading = directory ? [directory] : [];
+		// Codexのcommandはsessionのcwdを変えず、commandごとのworking directoryで動く。BashのPostToolUseの`cwd`はその
+		// directoryで、`command`に現れない。Claude Codeの`CwdChanged`が観測する移動先に当たる。
+		return agent === "codex" ? [...new Set([...leading, cwd])] : leading;
 	}
 	if (agent === "codex")
 		return fields.tool_name === "apply_patch"
