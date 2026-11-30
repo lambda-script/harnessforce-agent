@@ -38,6 +38,12 @@ import {
 	resolveUserDestination,
 	type UserDestination,
 } from "../credentials/user-destination.js";
+import {
+	type CodexRegistrationState,
+	codexRegistrationState,
+	putMark,
+	saveRegistration,
+} from "./codex-registration-state.js";
 
 export type SessionStartDeps = {
 	env: Env;
@@ -53,6 +59,8 @@ export type SessionStartDeps = {
 	stderr: (text: string) => void;
 	client: ClientIdentity;
 	defaultUrl: string;
+	// OSの一時directory。Codexのhookは`scratchpad_dir`を受け取らないため、登録の保存と印、作業位置の記録をここに置く。
+	hookTmpDir: string;
 };
 
 // Codexが渡す入力は小さなJSONのobjectである。
@@ -184,6 +192,48 @@ function registrationSource(
 		: { source: "hook" };
 }
 
+/** 選んだ送信先で`cwd`から登録を作る。gitのrepositoryの外ではundefinedを返す。 */
+export async function buildRegistration(
+	sessionId: string,
+	cwd: string,
+	destination: Destination,
+	deps: SessionStartDeps,
+): Promise<SessionRegistration | undefined> {
+	const vcs = await resolveVcs(cwd, deps.git);
+	if (!vcs) return undefined;
+	return {
+		agent: "codex",
+		agent_session_id: sessionId,
+		...vcs,
+		...registrationSource(destination.keyKind, deps.env),
+		started_at: deps.now().toISOString(),
+	};
+}
+
+/** 登録を送り、2xxと401の結果を状態のdirectoryの印に残す（UserPromptSubmitのhookが再送を判断する）。 */
+export async function sendRegistration(
+	registration: SessionRegistration,
+	destination: Destination,
+	state: CodexRegistrationState | undefined,
+	deps: SessionStartDeps,
+): Promise<SendOutcome> {
+	const outcome = await postItem(
+		destination,
+		"v1/sessions",
+		registration,
+		deps.fetch,
+	);
+	if (outcome.kind === "failed") report(deps, `failed (${outcome.reason})`);
+	const mark =
+		outcome.kind === "accepted"
+			? state?.registered
+			: outcome.kind === "unauthorized"
+				? state?.unauthorized
+				: undefined;
+	if (mark) await putMark(mark).catch(() => {});
+	return outcome;
+}
+
 // sentは送った結果と、401の文言を選ぶためのkeyの種類。
 type Registered = {
 	sent?: { outcome: SendOutcome; keyKind: KeyKind };
@@ -196,22 +246,22 @@ async function register(
 ): Promise<Registered> {
 	const { destination, warning } = await resolveDestination(deps);
 	if (!destination) return { warning };
-	const vcs = await resolveVcs(input.cwd, deps.git);
-	if (!vcs) return {};
-	const registration: SessionRegistration = {
-		agent: "codex",
-		agent_session_id: input.sessionId,
-		...vcs,
-		...registrationSource(destination.keyKind, deps.env),
-		started_at: deps.now().toISOString(),
-	};
-	const outcome = await postItem(
+	const registration = await buildRegistration(
+		input.sessionId,
+		input.cwd,
 		destination,
-		"v1/sessions",
-		registration,
-		deps.fetch,
+		deps,
 	);
-	if (outcome.kind === "failed") report(deps, `failed (${outcome.reason})`);
+	if (!registration) return {};
+	// 送る前に保存し、送信が失敗またはtimeoutで終わっても、最初のpromptのhookが再送できるようにする。
+	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
+	if (state) await saveRegistration(state, registration).catch(() => {});
+	const outcome = await sendRegistration(
+		registration,
+		destination,
+		state,
+		deps,
+	);
 	return { sent: { outcome, keyKind: destination.keyKind } };
 }
 

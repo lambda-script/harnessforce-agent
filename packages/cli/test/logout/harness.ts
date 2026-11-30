@@ -180,6 +180,18 @@ commandWindows = "harnessforce.cmd hook stop"
 timeout = 10
 async = true
 
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "my-prompt-hook"
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "harnessforce hook user-prompt-submit"
+commandWindows = "harnessforce.cmd hook user-prompt-submit"
+timeout = 10
+async = true
+
 [mcp_servers.other]
 url = "https://other.example.test/mcp"
 
@@ -196,6 +208,11 @@ environment = "dev"
 [[hooks.SessionStart.hooks]]
 type = "command"
 command = "my-own-hook"
+
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "my-prompt-hook"
 
 [mcp_servers.other]
 url = "https://other.example.test/mcp"

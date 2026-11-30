@@ -16,10 +16,7 @@ import {
 	type SessionStartDeps,
 } from "./session-start.js";
 
-export type WorkLocationDeps = SessionStartDeps & {
-	// OSの一時directory。Codexのhookは`scratchpad_dir`を受け取らないため、作業位置の記録をここに置く。
-	hookTmpDir: string;
-};
+export type WorkLocationDeps = SessionStartDeps;
 
 type Input = {
 	sessionId: string;

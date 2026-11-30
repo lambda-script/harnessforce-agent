@@ -207,12 +207,14 @@ async function isPrivateDirectory(path: string): Promise<boolean> {
 }
 
 /**
- * Codexの記録のfile。Codexのhookは`scratchpad_dir`を受け取らないため、OSの一時directoryの下に置く。macOSとLinuxでは
- * directoryの所有者とmodeを確かめ、満たさなければundefinedを返す（記録も送信もしない）。Windowsの`TEMP`は利用者ごとに分かれる。
+ * Codexのhookの状態のfile（作業位置の記録と、登録の保存と印）。Codexのhookは`scratchpad_dir`を受け取らないため、OSの一時
+ * directoryの下に置く。macOSとLinuxではdirectoryの所有者とmodeを確かめ、満たさなければundefinedを返す（記録も送信もしない）。
+ * Windowsの`TEMP`は利用者ごとに分かれる。`name`はsession_idを受け取り、directoryの中のfileの名前を返す。
  */
-export async function codexLocationStatePath(
+export async function codexStatePath(
 	temporaryDirectory: string,
 	sessionId: string,
+	name: (sessionId: string) => string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<string | undefined> {
 	if (!FILE_SAFE_SESSION_ID.test(sessionId)) return undefined;
@@ -221,8 +223,21 @@ export async function codexLocationStatePath(
 		await mkdir(directory, { mode: 0o700 }).catch(() => {});
 		if (!(await isPrivateDirectory(directory))) return undefined;
 	} else await mkdir(directory, { recursive: true }).catch(() => {});
-	return join(directory, `codex-${sessionId}.json`);
+	return join(directory, name(sessionId));
 }
+
+/** Codexの作業位置の記録のfile。 */
+export const codexLocationStatePath = (
+	temporaryDirectory: string,
+	sessionId: string,
+	platform: NodeJS.Platform = process.platform,
+) =>
+	codexStatePath(
+		temporaryDirectory,
+		sessionId,
+		(id) => `codex-${id}.json`,
+		platform,
+	);
 
 /** Claude Codeの記録のfile。`scratchpad_dir`が無ければ記録も送信もしない。 */
 export const claudeLocationStatePath = (
