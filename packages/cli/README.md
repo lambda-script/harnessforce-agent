@@ -58,8 +58,8 @@ no context percentage.
 
 - The `agent` column says `claude` or `codex`; `--json` uses `claude_code` or `codex`. For Codex, the tool failure
   count is blank (`tool_failures` is `null`) because Codex does not save whether a call succeeded; the tool column
-  shows the call count only. Rollouts compressed to `.jsonl.zst` (Codex does this after 7 days) and
-  `archived_sessions` are not read.
+  shows the call count only. Rollouts compressed to `.jsonl.zst` and `archived_sessions` are not read
+  (Codex compresses only rollouts older than 7 days).
 - A session is `active` when its last event is within 60 seconds, otherwise `idle`.
 - Keys: `q` quit, `?` help, `↑` `↓` / `j` `k` select, `Enter` detail, `Esc` back, `/` filter, `s` order, `p` pause, `r` refresh.
 - `--once` prints one plain-text table (no escapes). `--json` prints `{"sessions": [...]}`. A pipe or redirect behaves like `--once`.
@@ -343,8 +343,10 @@ so that work done before the plugin was installed can be linked to issues too. R
   The `CLAUDE_CONFIG_DIR` of the process environment is not read, because a repository's
   `.claude/settings.json` can change it.
 - For Codex it reads the rollouts in `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. `CODEX_HOME` is not
-  read, for the same reason. Compressed rollouts (`.jsonl.zst`) and `archived_sessions` are not read; the
-  compressed ones in the import window are counted and reported.
+  read, for the same reason. `archived_sessions` is not read. Compressed rollouts (`.jsonl.zst`) are read
+  when the Node.js running `harnessforce` can decompress zstd (22.15 or later, 23.8 or later on 23.x);
+  a `.jsonl.zst` next to a `.jsonl` of the same name is skipped. On an older Node.js the compressed ones
+  in the import window are counted and reported instead.
 - The formats are not documented, so the parsers are versioned (`parser_version`), and unreadable lines
   and files are skipped and counted.
 - Only these values are sent: agent, session ID, start and end time, repository, branch, the most used

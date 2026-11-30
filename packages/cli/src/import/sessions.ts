@@ -6,6 +6,7 @@ import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import type { SessionImport } from "@harnessforce/semconv";
 import {
 	CODEX_PARSER_VERSION,
+	COMPRESSED_ROLLOUT,
 	parseRollout,
 	type RolloutSession,
 } from "./rollout.js";
@@ -14,6 +15,7 @@ import {
 	parseTranscript,
 	type TranscriptSession,
 } from "./transcript.js";
+import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 // correlation.md「session import」: 取り込まなかったsessionの理由別の件数。1つのsessionは最初に当たる1つで数える。
 export type NotImported = {
@@ -166,7 +168,7 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 export type CodexScan = SessionScan & {
 	// modelまたはtoken数を読めないsession（範囲とrepositoryの判定を通ったものだけ）。
 	unextractable: number;
-	// 範囲内の圧縮されたrollout（`.jsonl.zst`）。中は読まない。
+	// zstdを展開できない場合の、範囲内の圧縮されたrollout（`.jsonl.zst`）。中は読まない。
 	compressed: number;
 };
 
@@ -176,6 +178,7 @@ type CodexScanOptions = {
 	sinceMs: number;
 	connected: ReadonlySet<string>;
 	git: RunGit;
+	zstd?: ZstdRuntime;
 };
 
 const numericName = (name: string, length: number) =>
@@ -184,8 +187,13 @@ const numericName = (name: string, length: number) =>
 const subdirectories = async (dir: string) =>
 	(await readDir(dir)).filter((entry) => entry.isDirectory());
 
-// correlation.md「Codexのrollout」: `sessions/YYYY/MM/DD/rollout-*.jsonl`だけを読み、圧縮されたfileは数えるだけにする。
-export async function listRollouts(sessionsDir: string, sinceDay: number) {
+// correlation.md「Codexのrollout」: `sessions/YYYY/MM/DD/rollout-*.jsonl`と、zstdを展開できれば`.jsonl.zst`を読む。
+// 展開できなければ`.jsonl.zst`は数えるだけにする。同じ名前の`.jsonl`がある`.jsonl.zst`は、Codexと同じく読まず数えない。
+export async function listRollouts(
+	sessionsDir: string,
+	sinceDay: number,
+	readCompressed = runtimeZstd.decompress !== undefined,
+) {
 	const files: string[] = [];
 	let compressed = 0;
 	for (const year of await subdirectories(sessionsDir)) {
@@ -201,15 +209,23 @@ export async function listRollouts(sessionsDir: string, sinceDay: number) {
 					y === undefined || m === undefined || d === undefined
 						? undefined
 						: y * 10_000 + m * 100 + d;
-				for (const entry of await readDir(dir)) {
-					if (!entry.isFile() || !entry.name.startsWith("rollout-")) continue;
-					if (entry.name.endsWith(".jsonl")) files.push(join(dir, entry.name));
-					else if (
-						entry.name.endsWith(".jsonl.zst") &&
-						dayKey !== undefined &&
-						dayKey >= sinceDay
-					)
-						compressed += 1;
+				const rollouts = (await readDir(dir)).filter(
+					(entry) => entry.isFile() && entry.name.startsWith("rollout-"),
+				);
+				const plainNames = new Set(
+					rollouts
+						.map((entry) => entry.name)
+						.filter((name) => name.endsWith(".jsonl")),
+				);
+				for (const { name } of rollouts) {
+					if (plainNames.has(name)) {
+						files.push(join(dir, name));
+						continue;
+					}
+					if (!name.endsWith(COMPRESSED_ROLLOUT)) continue;
+					if (plainNames.has(name.slice(0, -".zst".length))) continue;
+					if (readCompressed) files.push(join(dir, name));
+					else if (dayKey !== undefined && dayKey >= sinceDay) compressed += 1;
 				}
 			}
 		}
@@ -252,9 +268,11 @@ export async function scanCodexSessions(
 	options: CodexScanOptions,
 ): Promise<CodexScan> {
 	const repositoryOf = cachedRepositoryOf(options.git);
+	const zstd = options.zstd ?? runtimeZstd;
 	const { files, compressed } = await listRollouts(
 		join(options.codexDir, "sessions"),
 		localDayKey(options.sinceMs),
+		zstd.decompress !== undefined,
 	);
 	const sessions = new Map<string, SessionImport>();
 	const notImported = noneNotImported();
@@ -267,7 +285,7 @@ export async function scanCodexSessions(
 			notImported.outOfRange += 1;
 			continue;
 		}
-		const result = await parseRollout(file);
+		const result = await parseRollout(file, undefined, zstd);
 		skippedLines += result.skippedLines;
 		if (result.kind === "unreadable") skippedFiles += 1;
 		if (result.kind === "unextractable") {

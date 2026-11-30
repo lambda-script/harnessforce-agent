@@ -14,6 +14,7 @@ import {
 	type TranscriptSession,
 	type TranscriptUsage,
 } from "../import/transcript.js";
+import { runtimeZstd, type ZstdRuntime } from "../import/zstd.js";
 import { parseRolloutEvents, type RolloutUsage } from "./codex-rollout.js";
 import {
 	type ClaudeSessionUsage,
@@ -143,6 +144,8 @@ type CodexReadOptions = {
 	codexDir: string;
 	modifiedSinceMs: number | undefined;
 	git: RunGit;
+	// testがzstdを展開できないNode.jsを再現するためのもの。省けば実行中のNode.jsを使う。
+	zstd?: ZstdRuntime;
 };
 
 type ReadRollout = Awaited<ReturnType<typeof parseRolloutEvents>> & {
@@ -156,7 +159,12 @@ export async function readCodexInsightsSessions(
 	options: CodexReadOptions,
 ): Promise<CodexInsightsSession[]> {
 	const repositoryOf = repositoryResolver(options.git);
-	const { files } = await listRollouts(join(options.codexDir, "sessions"), 0);
+	const zstd = options.zstd ?? runtimeZstd;
+	const { files } = await listRollouts(
+		join(options.codexDir, "sessions"),
+		0,
+		zstd.decompress !== undefined,
+	);
 	const mains = new Map<string, ReadRollout & { session: RolloutSession }>();
 	// 親のthread IDごとの、subagentのthreadのusageと、取り込めるthread。
 	const subagents = new Map<
@@ -165,7 +173,7 @@ export async function readCodexInsightsSessions(
 	>();
 	for (const path of files.sort(byCodeUnit)) {
 		if (await isModifiedBefore(path, options.modifiedSinceMs)) continue;
-		const read = { ...(await parseRolloutEvents(path)), path };
+		const read = { ...(await parseRolloutEvents(path, zstd)), path };
 		const { result, parentThreadId } = read;
 		if (parentThreadId !== undefined) {
 			if (result.kind === "unreadable") continue;

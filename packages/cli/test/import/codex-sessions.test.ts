@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { SessionImportSchema } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -7,6 +8,7 @@ import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
 import { CODEX_PARSER_VERSION } from "../../src/import/rollout.js";
 import { scanCodexSessions } from "../../src/import/sessions.js";
+import type { ZstdRuntime } from "../../src/import/zstd.js";
 
 const NOW = Date.parse("2026-09-27T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -49,7 +51,7 @@ function rollout(id: string, cwd: string, endedAt: string, withTokens = true) {
 	);
 }
 
-function codexHome(files: Record<string, string>) {
+function codexHome(files: Record<string, string | Buffer>) {
 	const dir = tempDir("hf-codex-");
 	for (const [path, content] of Object.entries(files)) {
 		const file = join(dir, "sessions", path);
@@ -71,13 +73,15 @@ function fakeGit(remotes: Record<string, string>) {
 }
 
 const connected = new Set(["github.com/acme/web"]);
-const scan = (codexDir: string, git: RunGit, days = 30) =>
+const scan = (codexDir: string, git: RunGit, days = 30, zstd?: ZstdRuntime) =>
 	scanCodexSessions({
 		codexDir,
 		sinceMs: NOW - days * DAY,
 		connected,
 		git,
+		...(zstd ? { zstd } : {}),
 	});
+const noZstd: ZstdRuntime = { decompress: undefined, version: "v18.20.8" };
 const webGit = () => fakeGit({ "/work/web": "git@github.com:Acme/Web.git" });
 
 describe("scanCodexSessions", () => {
@@ -231,12 +235,74 @@ describe("scanCodexSessions", () => {
 			"2026/09/26/rollout-z2.jsonl.zst": "binary",
 			"2026/01/01/rollout-zold.jsonl.zst": "binary",
 		});
-		const result = await scan(dir, webGit());
+		const result = await scan(dir, webGit(), 30, noZstd);
 		expect(result).toMatchObject({
 			skippedFiles: 1,
 			skippedLines: 1,
 			compressed: 2,
 		});
 		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["c2"]);
+	});
+
+	// correlation.md「Codexのrollout」: zlibがzstdを展開できれば`.jsonl.zst`も同じ規則で読む。
+	describe("compressed rollouts", () => {
+		const compressed = (text: string) => zstdCompressSync(Buffer.from(text));
+
+		it("imports a compressed rollout like a plain one", async () => {
+			const text = rollout("cz", "/work/web", "2026-09-20T00:00:00.000Z");
+			const plain = await scan(
+				codexHome({ "2026/09/20/rollout-p.jsonl": text }),
+				webGit(),
+			);
+			const result = await scan(
+				codexHome({ "2026/09/20/rollout-p.jsonl.zst": compressed(text) }),
+				webGit(),
+			);
+			expect(result.sessions).toEqual(plain.sessions);
+			expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["cz"]);
+			expect(result.compressed).toBe(0);
+		});
+
+		it("reads only the plain rollout when both have the same name", async () => {
+			const text = rollout("cz", "/work/web", "2026-09-20T00:00:00.000Z");
+			const files = {
+				"2026/09/20/rollout-p.jsonl": text,
+				"2026/09/20/rollout-p.jsonl.zst": "binary",
+			};
+			const readable = await scan(codexHome(files), webGit());
+			expect(readable).toMatchObject({ skippedFiles: 0, compressed: 0 });
+			expect(readable.sessions).toHaveLength(1);
+			const unreadable = await scan(codexHome(files), webGit(), 30, noZstd);
+			expect(unreadable).toMatchObject({ skippedFiles: 0, compressed: 0 });
+		});
+
+		it("counts a compressed rollout that does not decompress as an unreadable file", async () => {
+			const result = await scan(
+				codexHome({ "2026/09/20/rollout-z.jsonl.zst": "binary" }),
+				webGit(),
+			);
+			expect(result).toMatchObject({ skippedFiles: 1, compressed: 0 });
+			expect(result.sessions).toEqual([]);
+		});
+
+		it("counts a compressed rollout modified before the range as out of range without reading it", async () => {
+			const dir = codexHome({ "2026/08/01/rollout-z.jsonl.zst": "binary" });
+			const file = join(dir, "sessions", "2026/08/01/rollout-z.jsonl.zst");
+			const old = new Date(NOW - 40 * DAY);
+			utimesSync(file, old, old);
+			const result = await scan(dir, webGit());
+			expect(result).toMatchObject({ skippedFiles: 0, compressed: 0 });
+			expect(result.notImported.outOfRange).toBe(1);
+		});
+
+		it("counts an unreadable compressed rollout by its directory date, not as out of range", async () => {
+			const dir = codexHome({ "2026/09/20/rollout-z.jsonl.zst": "binary" });
+			const file = join(dir, "sessions", "2026/09/20/rollout-z.jsonl.zst");
+			const old = new Date(NOW - 40 * DAY);
+			utimesSync(file, old, old);
+			const result = await scan(dir, webGit(), 30, noZstd);
+			expect(result).toMatchObject({ skippedFiles: 0, compressed: 1 });
+			expect(result.notImported.outOfRange).toBe(0);
+		});
 	});
 });

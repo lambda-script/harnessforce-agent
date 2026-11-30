@@ -30,6 +30,7 @@ import {
 	recordSentSessions,
 	sessionStateKey,
 } from "./state.js";
+import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 export type ImportDeps = {
 	env: Env;
@@ -43,6 +44,8 @@ export type ImportDeps = {
 	git: RunGit;
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
+	// testがzstdを展開できないNode.jsを再現するためのもの。省けば実行中のNode.jsを使う。
+	zstd?: ZstdRuntime;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -211,6 +214,7 @@ async function runImport(deps: ImportDeps): Promise<number> {
 		sinceMs,
 		connected,
 		git: deps.git,
+		...(deps.zstd ? { zstd: deps.zstd } : {}),
 	});
 	const skippedLines = claude.skippedLines + codex.skippedLines;
 	const skippedFiles = claude.skippedFiles + codex.skippedFiles;
@@ -224,7 +228,7 @@ async function runImport(deps: ImportDeps): Promise<number> {
 		);
 	if (codex.compressed > 0)
 		deps.stdout(
-			`Did not import ${codex.compressed} compressed Codex session record(s) because they cannot be read\n`,
+			`Did not import ${codex.compressed} compressed Codex session record(s) because Node.js ${(deps.zstd ?? runtimeZstd).version} cannot read them. Node.js 22.15 or later (23.8 or later on 23.x) can\n`,
 		);
 	const scanned = [...claude.sessions, ...codex.sessions];
 	const statePath = importStatePath(deps.homeDir);
