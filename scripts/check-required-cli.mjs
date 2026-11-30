@@ -122,6 +122,30 @@ export function pluginInvocations() {
 	});
 }
 
+/** pluginの資産（hook、command、skill）ごとの、起動するharnessforceのcommandとoption。 */
+export function pluginInvocationsByAsset() {
+	const markdown = (dir) =>
+		filesUnder(join(pluginDir, dir), ".md").map((text) =>
+			text.replaceAll("\r\n", "\n"),
+		);
+	const none = { markdown: [], hookSources: [], scriptSources: [] };
+	return {
+		hooks: collectInvocations({
+			...none,
+			hookSources: filesUnder(join(pluginDir, "src"), ".ts"),
+		}),
+		commands: collectInvocations({ ...none, markdown: markdown("commands") }),
+		skills: collectInvocations({
+			...none,
+			markdown: markdown("skills"),
+			scriptSources: [
+				...filesUnder(join(pluginDir, "skills"), ".mjs"),
+				...filesUnder(join(pluginDir, "src"), ".mjs"),
+			],
+		}),
+	};
+}
+
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentions = (help, word) =>
 	new RegExp(`(?<![\\w-])${escapeRegExp(word)}(?![\\w-])`).test(help);

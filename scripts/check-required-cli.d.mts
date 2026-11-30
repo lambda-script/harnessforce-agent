@@ -5,6 +5,10 @@ export function collectInvocations(sources: {
 	scriptSources: readonly string[];
 }): Invocation[];
 export function pluginInvocations(): Invocation[];
+export function pluginInvocationsByAsset(): Record<
+	"hooks" | "commands" | "skills",
+	Invocation[]
+>;
 export function checkRequiredCli(
 	requiredVersion: string | undefined,
 	invocations: readonly Invocation[],
