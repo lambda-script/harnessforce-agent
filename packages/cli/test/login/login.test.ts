@@ -92,9 +92,11 @@ const codexNotes = (home: string) =>
 	[
 		`Wrote the Codex configuration (${join(home, ".codex", "config.toml")}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
-		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
 		// correlation.md「Codexのplugin」: skillはCodexのpluginで届く。loginは代行しない。
 		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
+		// correlation.md「CLI」の手順8の順序: pluginを入れる行、固定の行、MCPの行（client-updates.md「Codexのplugin」）。
+		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
+		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
 	].join("\n");
 // client-updates.md「Claude Codeのplugin」: pluginの自動更新を有効にした旨を、完了の表示に続けて示す。
 // 最後の行は次の1手（手順8）。
