@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { pipeline, type Readable } from "node:stream";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
 	isToken,
@@ -8,6 +9,9 @@ import {
 	toInstantMs,
 	tokens,
 } from "../top/session.js";
+import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
+
+export const COMPRESSED_ROLLOUT = ".jsonl.zst";
 
 // correlation.md「Codexのrollout」の取り出し方を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
 export const CODEX_PARSER_VERSION = "1.0.0";
@@ -173,17 +177,33 @@ class Accumulator {
 	}
 }
 
+function openRollout(path: string, zstd: ZstdRuntime): Readable {
+	if (!path.endsWith(COMPRESSED_ROLLOUT)) {
+		return createReadStream(path, { encoding: "utf8" });
+	}
+	if (!zstd.decompress) throw new Error("zstd is not available");
+	// pipelineは読み込みと展開のどちらの失敗も、readlineが読む側のstreamへ伝える。
+	const decompressed = pipeline(
+		createReadStream(path),
+		zstd.decompress(),
+		() => {},
+	);
+	return decompressed.setEncoding("utf8");
+}
+
 // JSONのobjectでない行は読み飛ばして数える。知らない`type`の行は数えない。
 // `observe`は読めた行を順に受け取る（harnessforce insightsが同じ読み込みで分析に使う行を集める）。
+// `.jsonl.zst`はzstdを展開して同じ規則で読み、展開できなければ開けないfileとする。
 export async function parseRollout(
 	path: string,
 	observe?: (row: Row) => void,
+	zstd: ZstdRuntime = runtimeZstd,
 ): Promise<RolloutResult> {
 	const accumulator = new Accumulator();
 	let skippedLines = 0;
 	try {
 		const lines = createInterface({
-			input: createReadStream(path, { encoding: "utf8" }),
+			input: openRollout(path, zstd),
 			crlfDelay: Number.POSITIVE_INFINITY,
 		});
 		for await (const text of lines) {

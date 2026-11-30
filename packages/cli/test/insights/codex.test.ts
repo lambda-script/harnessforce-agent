@@ -1,3 +1,5 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { zstdCompressSync } from "node:zlib";
 import { type AnalysisReport, SCHEMAS } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
@@ -191,6 +193,51 @@ describe("harnessforce insights for Codex rollouts", () => {
 				{ model: "gpt-a", responses: 1, output_tokens: 7 },
 				{ model: "gpt-b", responses: 1, output_tokens: 7 },
 			],
+			subagent_models: [{ model: "gpt-a", responses: 1, output_tokens: 7 }],
+		});
+	});
+
+	it("reads compressed rollouts of the session and its subagent thread", async () => {
+		const usage = {
+			input_tokens: 10,
+			cached_input_tokens: 0,
+			output_tokens: 7,
+		};
+		const codexDir = tempDir("hf-codex-");
+		const compress = (path: string) => {
+			writeFileSync(`${path}.zst`, zstdCompressSync(readFileSync(path)));
+			rmSync(path);
+		};
+		compress(
+			writeRollout(
+				codexDir,
+				"main",
+				session([r.usageRecord(2, "resp-1", usage, "turn-1")]),
+			),
+		);
+		compress(
+			writeRollout(
+				codexDir,
+				"sub",
+				session(
+					[r.usageRecord(4, "resp-3", usage, "turn-1")],
+					r.meta("01a22c95-0000-7000-8000-0000000000bb", "/work/web", {
+						history_mode: "paginated",
+						source: {
+							subagent: { thread_spawn: { parent_thread_id: SESSION } },
+						},
+					}),
+				),
+			),
+		);
+		const sessions = await readCodexInsightsSessions({
+			codexDir,
+			modifiedSinceMs: undefined,
+			git,
+		});
+		expect(sessions.map((s) => s.session.sessionId)).toEqual([SESSION]);
+		expect(sessions[0]?.usage).toMatchObject({
+			models: [{ model: "gpt-a", responses: 1, output_tokens: 7 }],
 			subagent_models: [{ model: "gpt-a", responses: 1, output_tokens: 7 }],
 		});
 	});

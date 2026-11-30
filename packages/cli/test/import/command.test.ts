@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -187,7 +188,10 @@ describe("harnessforce import", () => {
 						},
 					})
 				: "");
-		const writeCodex = (home: string, files: Record<string, string>) => {
+		const writeCodex = (
+			home: string,
+			files: Record<string, string | Buffer>,
+		) => {
 			for (const [path, content] of Object.entries(files)) {
 				const file = join(home, ".codex", "sessions", path);
 				mkdirSync(join(file, ".."), { recursive: true });
@@ -227,6 +231,24 @@ describe("harnessforce import", () => {
 			});
 		});
 
+		it("imports a compressed codex rollout when node.js can decompress zstd", async () => {
+			const { hf, home, cwd, run } = await setup();
+			writeCodex(home.home, {
+				"2026/09/20/rollout-c1.jsonl.zst": zstdCompressSync(
+					Buffer.from(rollout("c1", cwd)),
+				),
+			});
+			expect(await run()).toEqual({
+				code: 0,
+				out: "Sessions imported: 2\n",
+				err: "",
+			});
+			const lastBody = hf.requests.at(-1)?.body as { agent: string }[];
+			expect(lastBody.filter((item) => item.agent === "codex")).toEqual([
+				expect.objectContaining({ agent_session_id: "c1" }),
+			]);
+		});
+
 		it("reads only ~/.codex and ignores CODEX_HOME from the process environment", async () => {
 			const { home, cwd, run } = await setup();
 			const other = tempDir("hf-other-codex-");
@@ -249,11 +271,13 @@ describe("harnessforce import", () => {
 				"2026/09/20/rollout-bad.jsonl": rollout("bad", cwd, false),
 				"2026/09/20/rollout-z.jsonl.zst": "binary",
 			});
-			expect(await run()).toEqual({
+			expect(
+				await run({ zstd: { decompress: undefined, version: "v18.20.8" } }),
+			).toEqual({
 				code: 0,
 				out:
 					"Did not import 1 Codex session(s) whose model or token count could not be read\n" +
-					"Did not import 1 compressed Codex session record(s) because they cannot be read\n" +
+					"Did not import 1 compressed Codex session record(s) because Node.js v18.20.8 cannot read them. Node.js 22.15 or later (23.8 or later on 23.x) can\n" +
 					"Sessions imported: 1\n",
 				err: "",
 			});
