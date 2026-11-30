@@ -13,7 +13,7 @@ export const CODEX_HOOKS: readonly CodexHookSpec[] = [
 	{
 		event: "PostToolUse",
 		subcommand: "post-tool-use",
-		matcher: "^apply_patch$",
+		matcher: "^(apply_patch|Bash)$",
 		isAsync: true,
 	},
 	{ event: "Stop", subcommand: "stop", isAsync: true },

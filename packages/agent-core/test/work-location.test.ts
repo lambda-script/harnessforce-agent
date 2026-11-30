@@ -126,6 +126,83 @@ describe("observedDirectories", () => {
 			),
 		).toEqual([]);
 	});
+
+	// correlation.md「Bashのcommandの先頭のpath」。
+	describe("the leading path of a Bash command", () => {
+		const bash = (
+			command: unknown,
+			agent: "claude_code" | "codex" = "codex",
+			platform: NodeJS.Platform = "linux",
+		) =>
+			observedDirectories(
+				agent,
+				"post-tool-use",
+				{ tool_name: "Bash", tool_input: { command } },
+				cwd,
+				platform,
+			);
+
+		// parserはagentを問わない。Bashの入力を渡すのは、matcherにBashを持つCodexのhookだけである。
+		it("reads the absolute path that the command first moves to, whichever agent the input is read for", () => {
+			for (const agent of ["claude_code", "codex"] as const) {
+				expect(
+					bash("cd /work/repo/.worktrees/eng-42 && pnpm test", agent),
+				).toEqual(["/work/repo/.worktrees/eng-42"]);
+				expect(bash('git -C "/work/repo" status', agent)).toEqual([
+					"/work/repo",
+				]);
+			}
+		});
+
+		it("accepts leading blanks, tabs, quotes and no blank before &&", () => {
+			expect(bash(" \tcd\t/w&& ls")).toEqual(["/w"]);
+			expect(bash("cd '/work/my repo' && ls")).toEqual(["/work/my repo"]);
+			expect(bash('cd "/work/my repo"\t&& ls')).toEqual(["/work/my repo"]);
+			expect(bash("git\t-C /w\tlog")).toEqual(["/w"]);
+		});
+
+		it.each([
+			["empty single quotes", "cd '' && ls", []],
+			["a backtick inside double quotes", 'cd "/work/a`b" && ls', []],
+			["a backslash inside double quotes", 'cd "/work/a\\b" && ls', []],
+			["a CR in an unquoted path", "cd /work/a\rb && ls", []],
+			["a CR before &&", "cd /work/repo\r&& ls", []],
+			["git -C with a single-quoted path", "git -C '/w' log", ["/w"]],
+		])("reads %s at the boundary of the rules", (_, command, expected) => {
+			expect(bash(command)).toEqual(expected);
+		});
+
+		it("reads only the first path of the command", () => {
+			expect(bash("cd /a && cd /b && ls")).toEqual(["/a"]);
+		});
+
+		it.each([
+			["a relative path", "cd ../repo && ls"],
+			["a cd that is not first", "pnpm test && cd /work/repo"],
+			["a variable", "cd $DIR && ls"],
+			["a separator other than &&", "cd /work/repo; ls"],
+			["no command after cd", "cd /work/repo"],
+			["a home directory", "cd ~/repo && ls"],
+			["a subshell", "(cd /work/repo && ls)"],
+			["a backslash", "cd /work/my\\ repo && ls"],
+			["a glob", "cd /work/* && ls"],
+			["a variable in double quotes", 'cd "/work/$X" && ls'],
+			["text after the quotes", "cd '/work/a'b && ls"],
+			["a newline before &&", "cd /work/repo\n&& ls"],
+			["git -C at the end", "git -C /work/repo"],
+			["git -C with a relative path", "git -C repo status"],
+			["git with another option first", "git --no-pager -C /w log"],
+		])("observes nothing for %s", (_, command) => {
+			expect(bash(command)).toEqual([]);
+		});
+
+		it("observes nothing when the command is not a string, or on Windows", () => {
+			expect(bash(["cd", "/w", "&&", "ls"])).toEqual([]);
+			expect(bash(undefined)).toEqual([]);
+			expect(bash("cd /w && ls", "codex", "win32")).toEqual([]);
+			expect(bash("cd /w && ls", "claude_code", "win32")).toEqual([]);
+		});
+	});
 });
 
 describe("observePair", () => {

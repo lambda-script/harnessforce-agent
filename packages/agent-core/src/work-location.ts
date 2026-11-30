@@ -41,15 +41,41 @@ function patchedDirectories(command: unknown, cwd: string): string[] {
 	});
 }
 
+// correlation.md「Bashのcommandの先頭のpath」。「空白」は空白とtabだけで、引用符の無いpathは改行と、shellが展開・区切りに使う
+// 文字を含まない。
+const BLANK = String.raw`[ \t]`;
+const UNQUOTED_PATH = String.raw`([^ \t\r\n;&|<>(){}$\x60\\'"*?[]+)`;
+const SINGLE_QUOTED_PATH = String.raw`'([^'\r\n]*)'`;
+const DOUBLE_QUOTED_PATH = String.raw`"([^"$\x60\\\r\n]*)"`;
+const LEADING_PATH = `(?:${UNQUOTED_PATH}|${SINGLE_QUOTED_PATH}|${DOUBLE_QUOTED_PATH})`;
+const LEADING_CD = new RegExp(`^cd${BLANK}+${LEADING_PATH}${BLANK}*&&`);
+const LEADING_GIT_C = new RegExp(
+	`^git${BLANK}+-C${BLANK}+${LEADING_PATH}${BLANK}+`,
+);
+
+// 先頭で絶対pathへ移る形だけを読み、commandの残りを読まない。Git Bashの`/c/...`とWindowsのpathの対応を確定できないため、
+// Windowsでは観測しない。
+function leadingDirectory(
+	command: unknown,
+	platform: NodeJS.Platform,
+): string | undefined {
+	if (typeof command !== "string" || platform === "win32") return undefined;
+	const trimmed = command.replace(/^[ \t]+/, "");
+	const match = LEADING_CD.exec(trimmed) ?? LEADING_GIT_C.exec(trimmed);
+	const path = match?.slice(1).find((group) => group !== undefined);
+	return path?.startsWith("/") ? path : undefined;
+}
+
 /**
- * eventの入力から、作業位置を求めるdirectoryを返す。読むのは`new_cwd`、`file_path`、patchのfileの行のpathだけで、編集の
- * 本文を読まない。
+ * eventの入力から、作業位置を求めるdirectoryを返す。読むのは`new_cwd`、`file_path`、patchのfileの行のpath、Bashのcommandの
+ * 先頭のpathだけで、編集の本文とcommandの残りを読まない。
  */
 export function observedDirectories(
 	agent: LocationAgent,
 	event: LocationEvent,
 	fields: Record<string, unknown>,
 	cwd: string,
+	platform: NodeJS.Platform = process.platform,
 ): string[] {
 	if (event === "stop") return [cwd];
 	if (agent === "claude_code" && event === "cwd-changed") {
@@ -58,6 +84,10 @@ export function observedDirectories(
 	}
 	if (event !== "post-tool-use") return [];
 	const input = toolInputOf(fields);
+	if (fields.tool_name === "Bash") {
+		const directory = leadingDirectory(input.command, platform);
+		return directory ? [directory] : [];
+	}
 	if (agent === "codex")
 		return fields.tool_name === "apply_patch"
 			? [...new Set(patchedDirectories(input.command, cwd))]

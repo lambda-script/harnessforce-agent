@@ -116,6 +116,43 @@ describe("harnessforce hook post-tool-use and stop", () => {
 		expect(JSON.stringify(s.sent)).not.toContain(s.root);
 	});
 
+	// correlation.md「Bashのcommandの先頭のpath」: Codexでは終了コードによらず観測する。commandの残りは送らない。
+	it.skipIf(process.platform === "win32")(
+		"sends the branch of the worktree a Bash command moved to first, even when it failed",
+		async () => {
+			const s = codexSession();
+			const edited = await s.run("post-tool-use", {
+				hook_event_name: "PostToolUse",
+				tool_name: "Bash",
+				tool_input: {
+					command: `cd '${s.worktree}' && echo secret-body > a.ts`,
+				},
+				tool_response: { exit_code: 1 },
+			});
+			expect(edited).toEqual({ code: 0, out: "", err: "" });
+
+			await s.run("stop", { hook_event_name: "Stop" });
+
+			expect(s.sent).toEqual([
+				{
+					url: `${ENDPOINT}/v1/sessions/locations`,
+					authorization: `Bearer ${KEY}`,
+					body: [
+						{
+							agent: "codex",
+							agent_session_id: "sess-1",
+							locations: [
+								{ repository: "github.com/acme/web", branch: "eng-42-login" },
+								{ repository: "github.com/acme/web", branch: "main" },
+							],
+						},
+					],
+				},
+			]);
+			expect(JSON.stringify(s.sent)).not.toContain("secret-body");
+		},
+	);
+
 	it("does not send again while the pairs stay the same", async () => {
 		const s = codexSession();
 		await s.run("stop", {});

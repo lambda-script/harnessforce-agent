@@ -179,6 +179,7 @@ describe("harnessforce hook session-start", () => {
 	it.each([
 		["startup", true],
 		["clear", true],
+		["fork", true],
 		[undefined, true],
 		["resume", false],
 		["compact", false],

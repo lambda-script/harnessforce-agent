@@ -367,8 +367,8 @@ Examples:
 
 When to use:
   You normally never run it. Codex runs session-start when a session starts,
-  post-tool-use after it edits files with apply_patch, and stop at the end of
-  each turn.
+  post-tool-use after it edits files with apply_patch or runs a Bash command,
+  and stop at the end of each turn.
 
 What it does:
   session-start reads the hook input from stdin, registers the session with the
