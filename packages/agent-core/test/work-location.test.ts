@@ -175,14 +175,11 @@ describe("observedDirectories", () => {
 			);
 
 		// parserはagentを問わない。Codexでは、これに入力の`cwd`が加わる（上）。
-		it("reads the absolute path that the command first moves to, whichever agent the input is read for", () => {
+		it("reads the absolute path that the command first moves to", () => {
 			expect(bash("cd /work/repo/.worktrees/eng-42 && pnpm test")).toEqual([
 				"/work/repo/.worktrees/eng-42",
 			]);
 			expect(bash('git -C "/work/repo" status')).toEqual(["/work/repo"]);
-			expect(
-				bash("cd /work/repo/.worktrees/eng-42 && pnpm test", "codex"),
-			).toEqual(["/work/repo/.worktrees/eng-42", cwd]);
 		});
 
 		it("accepts leading blanks, tabs, quotes and no blank before &&", () => {
