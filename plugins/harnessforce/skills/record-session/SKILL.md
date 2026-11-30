@@ -5,7 +5,7 @@ description: For work on a Harnessforce Issue (an identifier such as ENG-42), us
 
 # Record work on a Harnessforce Issue
 
-Use the tools of the Harnessforce MCP server to link the work to the Issue. The first time you use a tool, you are asked to log in in the browser and choose a Workspace and a Project.
+Use the tools of the Harnessforce MCP server to link the work to the Issue. In Claude Code, the first time you use a tool, you are asked to log in in the browser and choose a Workspace and a Project. In Codex, the user logs in once with `codex mcp login harnessforce` and makes the same choice; until then, Codex shows none of the Harnessforce tools.
 
 ## At the start of the work
 
@@ -39,6 +39,11 @@ If `start_session` returns `forbidden` or `conflict` for the Issue the user pick
 
 - If `start_session` returns `forbidden` (a view-only token or a view-only Workspace) or `conflict` (this session belongs to another user), tell the user the reason as it is and continue the work. For that session ID, even if the user names another Issue later, do not call `start_session` again, do not call `complete_session`, and do not guess another session ID (a new value in the context after a fork or `/clear` is not a guess). `conflict` is decided by who sent this session and who owns the Session, `forbidden` lasts until the role or the billing changes, and you cannot resolve either; a guessed ID links another session. `get_issue` does not depend on the Session, so continue with it.
 - If `complete_session` returns `forbidden` or `conflict`, tell the user the reason as it is, and do not call it again.
+
+## When the Harnessforce tools are missing
+
+- When you first need a tool of the Harnessforce MCP server (`start_session`, `get_issue`, `complete_session`, or `list_issues`) and it is not available, do not record the work with other tools, shell commands, or HTTP requests instead, and do not show Issue candidates. Tell the user once: "The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session. If Codex has no MCP server named harnessforce, add it first as the Harnessforce docs for Codex describe". Then continue the work. Do not repeat it in this session, even if the user names another Issue.
+- If the context also has no `harnessforce agent_session_id:` line, tell the user the message of "When the session ID is missing" below once as well, after this one.
 
 ## When the session ID is missing
 
