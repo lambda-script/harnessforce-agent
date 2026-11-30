@@ -207,7 +207,7 @@ describe("buildLaunch", () => {
 	});
 });
 
-// correlation.md「`harnessforce run -- codex`」手順3と5: CodexはHARNESSFORCE_*の3つとlogsの送信間隔だけを受け取る。
+// correlation.md「`harnessforce run -- codex`」手順3、5、7: CodexはHARNESSFORCE_*の3つだけを受け取り、`--no-daemon`で起動する。
 // CodexはCLAUDE_CODE_*とOTEL_RESOURCE_ATTRIBUTESを読まず、OTEL_EXPORTER_OTLP_ENDPOINTを設定すると
 // [otel]のexporterのendpointの代わりに使われ、headerが付かないおそれがある。
 describe("buildLaunch for Codex", () => {
@@ -215,7 +215,6 @@ describe("buildLaunch for Codex", () => {
 		HARNESSFORCE_WORKSPACE_ID: "ws1",
 		HARNESSFORCE_ENDPOINT: "https://ingest.example.test/base",
 		HARNESSFORCE_ISSUE: "ENG-1",
-		OTEL_BLRP_SCHEDULE_DELAY: "60000",
 	};
 	const request = (overrides: object = {}) => ({
 		agent: "codex",
@@ -227,11 +226,11 @@ describe("buildLaunch for Codex", () => {
 		...overrides,
 	});
 
-	it("sets only the three HARNESSFORCE variables and the logs export delay, never an OTLP, Claude Code or resource variable", () => {
+	it("sets only the three HARNESSFORCE variables, never an OTLP, Claude Code, resource or export delay variable", () => {
 		const launch = buildLaunch(request());
 		expect(launch).toEqual({
 			command: "codex",
-			args: ["exec", "--flag"],
+			args: ["--no-daemon", "exec", "--flag"],
 			env: { PATH: "/bin", ...codexEnv },
 		});
 		for (const name of [
@@ -242,6 +241,7 @@ describe("buildLaunch for Codex", () => {
 			"CLAUDE_CODE_ENABLE_TELEMETRY",
 			"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
 			"OTEL_METRICS_INCLUDE_ENTRYPOINT",
+			"OTEL_BLRP_SCHEDULE_DELAY",
 		])
 			expect(launch.env).not.toHaveProperty(name);
 	});
@@ -269,12 +269,23 @@ describe("buildLaunch for Codex", () => {
 		});
 	});
 
-	// correlation.md「`harnessforce run -- codex`」手順3: shellの短い間隔を60秒に置き換える。
-	it("replaces the shell's logs export delay with 60 seconds", () => {
+	// correlation.md「`harnessforce run -- codex`」手順3: 間隔を延ばすと終了時にsessionを失うため、shellの値を変えない。
+	it("keeps the shell's logs export delay", () => {
 		const launch = buildLaunch(
 			request({ shellEnv: { PATH: "/bin", OTEL_BLRP_SCHEDULE_DELAY: "1000" } }),
 		);
-		expect(launch.env.OTEL_BLRP_SCHEDULE_DELAY).toBe("60000");
+		expect(launch.env.OTEL_BLRP_SCHEDULE_DELAY).toBe("1000");
+	});
+
+	// 手順7: 動いているdaemonは`harnessforce run`の環境を持たず、HARNESSFORCE_ISSUEがhookに届かない。
+	it("adds --no-daemon only when the arguments do not have it", () => {
+		expect(buildLaunch(request({ args: [] })).args).toEqual(["--no-daemon"]);
+		expect(
+			buildLaunch(request({ args: ["exec", "--no-daemon"] })).args,
+		).toEqual(["exec", "--no-daemon"]);
+		expect(buildLaunch(request({ args: ["--no-daemon"] })).args).toEqual([
+			"--no-daemon",
+		]);
 	});
 
 	it("overrides the HARNESSFORCE variables regardless of case on Windows only", () => {

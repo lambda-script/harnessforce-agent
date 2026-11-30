@@ -97,10 +97,7 @@ Codex runs this command through the `[[hooks.SessionStart]]` entry that `harness
   ID. When it cannot send, it adds one warning as `systemMessage`, which Codex shows in its UI, and writes it to
   stderr: a revoked key (401), sending not set up, an invalid endpoint, no key in the keychain, a destination
   that differs from the pinned origin, a keychain that could not be read within 1 second, or a failed
-  registration. When none of these applies, it warns that Codex is sending every second if the `[otel]`
-  exporter in `config.toml` sends to Harnessforce and `OTEL_BLRP_SCHEDULE_DELAY` is missing or not an
-  integer of at least 60000, that is, when Codex was started without `harnessforce run`. Only `startup`,
-  `clear` and a missing `source` show a warning.
+  registration. Only `startup`, `clear` and a missing `source` show a warning.
 - never fails the session: any error ends with exit code 0, and nothing is sent outside a git repository.
 
 ## What is never sent
@@ -280,12 +277,13 @@ Update with `npm install -g @harnessforce/cli@latest`. The CLI never replaces it
    `--settings <absolute path>` before your arguments, because settings files can override the shell.
    The file is created with mode 0600 in the temp directory and deleted when the agent exits.
    `HARNESSFORCE_ISSUE` tells the plugin hook to register the session with `source=cli`.
-   For Codex (`codex`, `codex.exe`, `codex.cmd`), only `HARNESSFORCE_WORKSPACE_ID`, `HARNESSFORCE_ENDPOINT`,
-   `HARNESSFORCE_ISSUE` and `OTEL_BLRP_SCHEDULE_DELAY=60000` are set, and no settings file is passed. The last
-   one replaces your shell's value and makes Codex send logs once a minute instead of every second, as Claude
-   Code does. Codex waits at most 500 ms to send at exit, so what it has not sent by then, or the last minute when
-   it stops without exiting normally, can be lost. A Codex started without `harnessforce run` keeps its default,
-   or the value of `OTEL_BLRP_SCHEDULE_DELAY` in your shell. Codex does not read `CLAUDE_CODE_*` or
+   For Codex (`codex`, `codex.exe`, `codex.cmd`), only `HARNESSFORCE_WORKSPACE_ID`, `HARNESSFORCE_ENDPOINT` and
+   `HARNESSFORCE_ISSUE` are set, no settings file is passed, and `--no-daemon` is put before your arguments
+   unless you passed it. Codex otherwise runs the session in its shared background server, which keeps running
+   after Codex exits and does not get the variables of a later `harnessforce run`, so the hook is not expected to
+   see the Issue. A Codex started with `--no-daemon` ends its work when you exit it. `OTEL_BLRP_SCHEDULE_DELAY` is
+   not set, so Codex uses its default of one second, or the value in your shell: Codex waits at most 500 ms to send
+   at exit, so a longer interval can lose the end of a session and all of a shorter one. Codex does not read `CLAUDE_CODE_*` or
    `OTEL_RESOURCE_ATTRIBUTES`, and an `OTEL_EXPORTER_OTLP_ENDPOINT` would replace the endpoint of the `[otel]`
    exporter that `harnessforce login` writes into Codex's `config.toml`, so the request could go out without its
    header. The Issue is linked by the Codex `SessionStart` hook, which reads `HARNESSFORCE_ISSUE`. The other
