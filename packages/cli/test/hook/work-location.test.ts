@@ -153,6 +153,39 @@ describe("harnessforce hook post-tool-use and stop", () => {
 		},
 	);
 
+	// correlation.md「sessionの作業位置」: Codexのcommandのworking directoryは`command`に現れず、入力の`cwd`に現れる。
+	it("sends the branch of the working directory a Codex Bash command ran in", async () => {
+		const s = codexSession();
+		await s.run("post-tool-use", {
+			hook_event_name: "PostToolUse",
+			cwd: s.worktree,
+			tool_name: "Bash",
+			tool_input: { command: "git commit -m secret-body" },
+			tool_response: { exit_code: 0 },
+		});
+
+		await s.run("stop", { hook_event_name: "Stop" });
+
+		expect(s.sent).toEqual([
+			{
+				url: `${ENDPOINT}/v1/sessions/locations`,
+				authorization: `Bearer ${KEY}`,
+				body: [
+					{
+						agent: "codex",
+						agent_session_id: "sess-1",
+						locations: [
+							{ repository: "github.com/acme/web", branch: "eng-42-login" },
+							{ repository: "github.com/acme/web", branch: "main" },
+						],
+					},
+				],
+			},
+		]);
+		expect(JSON.stringify(s.sent)).not.toContain("secret-body");
+		expect(JSON.stringify(s.sent)).not.toContain(s.worktree);
+	});
+
 	it("does not send again while the pairs stay the same", async () => {
 		const s = codexSession();
 		await s.run("stop", {});

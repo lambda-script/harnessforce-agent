@@ -124,14 +124,46 @@ describe("observedDirectories", () => {
 				{ tool_name: "Bash", tool_input: { command } },
 				cwd,
 			),
-		).toEqual([]);
+		).toEqual([cwd]);
+	});
+
+	// correlation.md「sessionの作業位置」。Codexのshellのcommandはcommandごとのworking directoryで動き、Bashの
+	// PostToolUseの`cwd`はそのdirectoryである。
+	it("uses the cwd of a Codex Bash command, which is the command's working directory", () => {
+		const codexBash = (
+			command: unknown,
+			commandCwd: string,
+			platform: NodeJS.Platform = "linux",
+		) =>
+			observedDirectories(
+				"codex",
+				"post-tool-use",
+				{ tool_name: "Bash", tool_input: { command } },
+				commandCwd,
+				platform,
+			);
+		expect(codexBash("git branch --show-current", "/work/other")).toEqual([
+			"/work/other",
+		]);
+		expect(
+			codexBash("cd /work/repo/.worktrees/eng-42 && ls", "/work/other"),
+		).toEqual(["/work/repo/.worktrees/eng-42", "/work/other"]);
+		expect(codexBash("cd /work/other && ls", "/work/other")).toEqual([
+			"/work/other",
+		]);
+		expect(codexBash(["git", "status"], "/work/other")).toEqual([
+			"/work/other",
+		]);
+		expect(codexBash("cd /w && ls", "C:\\work\\other", "win32")).toEqual([
+			"C:\\work\\other",
+		]);
 	});
 
 	// correlation.md「Bashのcommandの先頭のpath」。
 	describe("the leading path of a Bash command", () => {
 		const bash = (
 			command: unknown,
-			agent: "claude_code" | "codex" = "codex",
+			agent: "claude_code" | "codex" = "claude_code",
 			platform: NodeJS.Platform = "linux",
 		) =>
 			observedDirectories(
@@ -142,16 +174,15 @@ describe("observedDirectories", () => {
 				platform,
 			);
 
-		// parserはagentを問わない。Bashの入力を渡すのは、matcherにBashを持つCodexのhookだけである。
+		// parserはagentを問わない。Codexでは、これに入力の`cwd`が加わる（上）。
 		it("reads the absolute path that the command first moves to, whichever agent the input is read for", () => {
-			for (const agent of ["claude_code", "codex"] as const) {
-				expect(
-					bash("cd /work/repo/.worktrees/eng-42 && pnpm test", agent),
-				).toEqual(["/work/repo/.worktrees/eng-42"]);
-				expect(bash('git -C "/work/repo" status', agent)).toEqual([
-					"/work/repo",
-				]);
-			}
+			expect(bash("cd /work/repo/.worktrees/eng-42 && pnpm test")).toEqual([
+				"/work/repo/.worktrees/eng-42",
+			]);
+			expect(bash('git -C "/work/repo" status')).toEqual(["/work/repo"]);
+			expect(
+				bash("cd /work/repo/.worktrees/eng-42 && pnpm test", "codex"),
+			).toEqual(["/work/repo/.worktrees/eng-42", cwd]);
 		});
 
 		it("accepts leading blanks, tabs, quotes and no blank before &&", () => {
@@ -199,7 +230,6 @@ describe("observedDirectories", () => {
 		it("observes nothing when the command is not a string, or on Windows", () => {
 			expect(bash(["cd", "/w", "&&", "ls"])).toEqual([]);
 			expect(bash(undefined)).toEqual([]);
-			expect(bash("cd /w && ls", "codex", "win32")).toEqual([]);
 			expect(bash("cd /w && ls", "claude_code", "win32")).toEqual([]);
 		});
 	});
