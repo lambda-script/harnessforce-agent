@@ -9,7 +9,7 @@ Use the tools of the Harnessforce MCP server to link the work to the Issue. The 
 
 ## At the start of the work
 
-1. Pass the value of `harnessforce agent_session_id: <agent_session_id>` in the context as `agent_session_id`, and register the Session with `start_session`. The Harnessforce plugin adds this line to the context at session start. If there are several, use the last one added. The input is the Issue identifier (`issue_identifier`), `agent` (`claude_code`), and `agent_session_id`. Do not pass the repository, branch, or commit: the hook registers the same session and fills them in. Keep the returned `session_id` until the end. If the line is missing from the context, follow "When the session ID is missing" below.
+1. Pass the value of `harnessforce agent_session_id: <agent_session_id>` in the context as `agent_session_id`, and register the Session with `start_session`. The Harnessforce hook adds this line to the context at session start. If there are several, use the last one added. The input is the Issue identifier (`issue_identifier`), `agent` (`claude_code` in Claude Code, `codex` in Codex), and `agent_session_id`. Do not pass the repository, branch, or commit: the hook registers the same session and fills them in. Keep the returned `session_id` until the end. If the line is missing from the context, follow "When the session ID is missing" below.
 2. Check the Issue with `get_issue`.
 
 If the user names the Issue in the middle of a session, the work on it starts then: do both steps at that point. The Session links to the whole agent session, so the earlier work is included.
@@ -42,7 +42,7 @@ If `start_session` returns `forbidden` or `conflict` for the Issue the user pick
 
 ## When the session ID is missing
 
-- If the context has no `harnessforce agent_session_id:` line, do not guess and pass a session ID, and do not call `start_session` or `complete_session`. `get_issue` does not depend on the Session, so continue with it. Tell the user once: "The Harnessforce hook is not running, so the Session cannot be recorded. Run `/harnessforce:setup`".
+- If the context has no `harnessforce agent_session_id:` line, do not guess and pass a session ID, and do not call `start_session` or `complete_session`. `get_issue` does not depend on the Session, so continue with it. Tell the user once: "The Harnessforce hook is not running, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `harnessforce login`, restart Codex, and trust the Harnessforce hooks in `/hooks`".
 
 ## What is not recorded
 

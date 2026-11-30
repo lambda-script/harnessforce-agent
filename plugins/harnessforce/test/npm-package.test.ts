@@ -74,6 +74,46 @@ describe("@harnessforce/claude-code-plugin", () => {
 			source.version,
 		));
 
+	// correlation.md「Codexのplugin」: CodexはClaude Codeが読まない`.codex-plugin/plugin.json`を先に読む。
+	// Codexにはskillだけを読ませ、Claude Code向けのhook、MCP server、commandを読ませない。
+	describe("the manifest for Codex", () => {
+		const codexManifest = () =>
+			readJson(join(npmDir, ".codex-plugin/plugin.json"));
+		const resolve = (path: string) => join(npmDir, path);
+
+		it("names the same plugin and version as the Claude Code manifest", () => {
+			const claude = readJson(join(npmDir, ".claude-plugin/plugin.json"));
+			expect(codexManifest()).toMatchObject({
+				name: claude.name,
+				version: source.version,
+			});
+		});
+
+		// propose-improvementsは`/harnessforce:insights`とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
+		it("points Codex at every skill except propose-improvements, and at no commands", () => {
+			const manifest = codexManifest();
+			const skills = readdirSync(resolve("skills"))
+				.filter((name) => name !== "propose-improvements")
+				.map((name) => `./skills/${name}`)
+				.sort();
+			expect(manifest.skills).toEqual(skills);
+			expect(manifest.skills).toContain("./skills/record-session");
+			for (const skill of manifest.skills)
+				expect(existsSync(join(resolve(skill), "SKILL.md"))).toBe(true);
+			expect(manifest.commands).toEqual([]);
+		});
+
+		it("points Codex at a hook file without hooks and an MCP file without servers", () => {
+			const manifest = codexManifest();
+			expect(manifest.hooks).not.toBe("./hooks/hooks.json");
+			expect(readJson(resolve(manifest.hooks))).toEqual({ hooks: {} });
+			expect(manifest.mcpServers).not.toBe("./.mcp.json");
+			expect(readJson(resolve(manifest.mcpServers))).toEqual({
+				mcpServers: {},
+			});
+		});
+	});
+
 	// evalはmaintainerのためのsuiteであり、利用者へ配るpluginに含めない。
 	it("does not ship the eval suite", () =>
 		expect(existsSync(join(npmDir, "evals"))).toBe(false));

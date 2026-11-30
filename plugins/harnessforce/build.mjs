@@ -3,6 +3,7 @@ import {
 	copyFileSync,
 	cpSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -165,6 +166,37 @@ function copy(from, to) {
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
+const CODEX_DIR = "codex";
+
+/**
+ * correlation.md「Codexのplugin」: CodexはClaude Codeが読まない`.codex-plugin/plugin.json`を先に読む。
+ * 指定が無いとCodexはClaude Code向けの`hooks/hooks.json`、`.mcp.json`、commandを既定で読んで壊れるため、
+ * 空のhookとMCP serverのfileを指し、commandを空にして、skillだけを読ませる。
+ */
+function writeCodexManifest(plugin, version) {
+	const writeJson = (path, value) => {
+		mkdirSync(dirname(join(plugin, path)), { recursive: true });
+		writeFileSync(join(plugin, path), `${JSON.stringify(value, null, 2)}\n`);
+	};
+	const { name } = readJson(join(pluginDir, ".claude-plugin/plugin.json"));
+	// propose-improvementsは`/harnessforce:insights`の出力とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
+	const skills = readdirSync(join(pluginDir, "skills"))
+		.filter((skill) => skill !== "propose-improvements")
+		.map((skill) => `./skills/${skill}`)
+		.sort();
+	writeJson(`${CODEX_DIR}/hooks.json`, { hooks: {} });
+	writeJson(`${CODEX_DIR}/mcp.json`, { mcpServers: {} });
+	writeJson(".codex-plugin/plugin.json", {
+		name,
+		version,
+		description: "Harnessforce skills for Codex",
+		skills,
+		hooks: `./${CODEX_DIR}/hooks.json`,
+		mcpServers: `./${CODEX_DIR}/mcp.json`,
+		commands: [],
+	});
+}
+
 /**
  * pluginの本体（plugin.json、skill、command、`.mcp.json`、hook）を`plugin`に書く。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
@@ -178,6 +210,7 @@ async function writePlugin(plugin, connection, version) {
 		join(plugin, ".claude-plugin/plugin.json"),
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
+	writeCodexManifest(plugin, version);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {
 		recursive: true,

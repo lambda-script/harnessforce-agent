@@ -61,8 +61,9 @@ that the first event arrived.
 
 With Codex only, set up through the CLI instead: install it with `npm install -g @harnessforce/cli`, run
 `harnessforce login` and `harnessforce import` (to keep content from being sent, run `harnessforce config set send-content off` first), restart Codex, trust the
-harnessforce `SessionStart`, `PostToolUse` and `Stop` hooks in `/hooks`, and check the remaining steps with
-`harnessforce status`.
+harnessforce `SessionStart`, `PostToolUse` and `Stop` hooks in `/hooks`, install the plugin's skills with
+`codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`,
+and check the remaining steps with `harnessforce status`.
 
 If `/plugin marketplace add` fails with `its source doesn't match its extraKnownMarketplaces entry`, the
 environment still registers an earlier local or git `harnessforce-agent` marketplace. Delete that marketplace
@@ -173,7 +174,8 @@ flowchart LR
   `propose-improvements` how to write a proposal.
 - **Codex** is configured by `harnessforce login`: its `SessionStart`, `PostToolUse` and `Stop` hooks run
   `harnessforce hook` to register sessions and send work locations, and its OpenTelemetry exporter sends
-  to the ingest API.
+  to the ingest API. Codex installs the same plugin from this marketplace for its skills; the plugin's
+  `.codex-plugin/plugin.json` gives Codex the skills except `propose-improvements`, not the Claude Code hooks, MCP server or commands.
 - The **`harnessforce` CLI** logs in with OAuth 2.0 and PKCE, keeps keys and tokens in the OS keychain,
   supplies the ingest key to Claude Code's OpenTelemetry exporter through `otelHeadersHelper`, resolves
   Issues through the Read API, imports past sessions, and sends the counts of `harnessforce insights` as

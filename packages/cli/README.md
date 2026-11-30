@@ -228,7 +228,9 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
    trust the three hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
-   `codex mcp login harnessforce` to use the MCP server. When `codex --version` is older than 0.170.0,
+   `codex mcp login harnessforce` to use the MCP server. It also shows the two commands that install the plugin's
+   skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
+   `codex plugin add harnessforce@harnessforce-agent`. When `codex --version` is older than 0.170.0,
    it prints one line asking you to update Codex before the last line, and still exits 0.
 
 `harnessforce otel-headers` prints `{"Authorization":"Bearer <key>"}`. The key is `HARNESSFORCE_INGEST_KEY` from

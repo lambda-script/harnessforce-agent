@@ -73,6 +73,8 @@ export const codexNotes = (configPath: string) =>
 		`Wrote the Codex configuration (${configPath}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, PostToolUse, and Stop hooks in /hooks",
 		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
+		// correlation.md「Codexのplugin」: skillはClaude Codeと同じpluginで届く。Claude Codeの`/plugin install`と同じく利用者が入れる。
+		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
 	].join("\n");
 
 export type LoginMessage = keyof typeof LOGIN_MESSAGES;

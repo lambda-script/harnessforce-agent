@@ -24,6 +24,12 @@ and does not bundle the CLI (`/harnessforce:setup` installs `@harnessforce/cli` 
 | Skill `propose-improvements` | How the agent writes a proposal (evidence, diff or pull request draft, expected effect, how to measure), keeps permissions minimal and loops bounded, and records it with `harnessforce insights record` before showing it |
 | Skill `diagram` | Experimental. Draws architecture, CI/CD, state, error-flow, ER, Gantt and sequence diagrams of a repository, or of a system you describe, in Mermaid, renders them to SVG and PNG with product logos, and checks them against the sources. See [Diagram skill](#diagram-skill) |
 
+Codex installs the same plugin from the same marketplace (`codex plugin marketplace add lambda-script/harnessforce-agent`,
+then `codex plugin add harnessforce@harnessforce-agent`). The build adds `.codex-plugin/plugin.json`, which Codex reads
+before `.claude-plugin/plugin.json`: it gives Codex the skills except `propose-improvements` (which needs
+`/harnessforce:insights`), and points it at an empty hook file and an empty MCP server file and at no commands, because Codex would otherwise load the Claude Code hooks, an MCP server URL it cannot
+expand, and the commands. Codex gets its hooks and MCP server from `harnessforce login` instead.
+
 The hooks and the MCP server exist only in the build output, because their scripts and connection URL
 come from the build. The copy of the plugin in this repository has no hooks and no MCP server. See
 [Building the local marketplace](../../docs/runbooks/local-marketplace.md).
