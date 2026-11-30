@@ -240,6 +240,13 @@ describe("harnessforce insights for Codex rollouts", () => {
 			models: [{ model: "gpt-a", responses: 1, output_tokens: 7 }],
 			subagent_models: [{ model: "gpt-a", responses: 1, output_tokens: 7 }],
 		});
+		const withoutZstd = await readCodexInsightsSessions({
+			codexDir,
+			modifiedSinceMs: undefined,
+			git,
+			zstd: { decompress: undefined, version: "v18.20.8" },
+		});
+		expect(withoutZstd).toEqual([]);
 	});
 
 	it("reports every intervention, loop and MCP server as not measured for a rollout that is not paginated", async () => {

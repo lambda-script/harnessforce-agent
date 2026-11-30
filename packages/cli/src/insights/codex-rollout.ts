@@ -8,6 +8,7 @@ import {
 	MAX_OUTPUT_LENGTH,
 	type TranscriptEvent,
 } from "../import/transcript.js";
+import type { ZstdRuntime } from "../import/zstd.js";
 
 // improvement-loop.md「Codexのsession」: rolloutの行をClaude Codeの記録の要素に読み替える。
 // 読み替えた要素には、分析の規則（analyze.ts、vocabulary.ts）が読むClaude Codeのtool名を付ける。
@@ -223,9 +224,12 @@ class Collector {
 }
 
 // harnessforce importと同じ読み込み（parseRollout）で読み、分析に使う行を加える。
-export async function parseRolloutEvents(path: string): Promise<RolloutEvents> {
+export async function parseRolloutEvents(
+	path: string,
+	zstd?: ZstdRuntime,
+): Promise<RolloutEvents> {
 	const collector = new Collector();
-	const result = await parseRollout(path, (row) => collector.add(row));
+	const result = await parseRollout(path, (row) => collector.add(row), zstd);
 	return {
 		result,
 		parentThreadId: collector.parentThreadId,

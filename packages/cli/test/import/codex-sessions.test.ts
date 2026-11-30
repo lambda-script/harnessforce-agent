@@ -99,7 +99,6 @@ describe("scanCodexSessions", () => {
 			skippedFiles: 0,
 			unextractable: 0,
 			compressed: 0,
-			nodeVersion: process.version,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
 			sessions: [
 				{
@@ -294,6 +293,16 @@ describe("scanCodexSessions", () => {
 			const result = await scan(dir, webGit());
 			expect(result).toMatchObject({ skippedFiles: 0, compressed: 0 });
 			expect(result.notImported.outOfRange).toBe(1);
+		});
+
+		it("counts an unreadable compressed rollout by its directory date, not as out of range", async () => {
+			const dir = codexHome({ "2026/09/20/rollout-z.jsonl.zst": "binary" });
+			const file = join(dir, "sessions", "2026/09/20/rollout-z.jsonl.zst");
+			const old = new Date(NOW - 40 * DAY);
+			utimesSync(file, old, old);
+			const result = await scan(dir, webGit(), 30, noZstd);
+			expect(result).toMatchObject({ skippedFiles: 0, compressed: 1 });
+			expect(result.notImported.outOfRange).toBe(0);
 		});
 	});
 });

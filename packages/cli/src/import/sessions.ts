@@ -170,8 +170,6 @@ export type CodexScan = SessionScan & {
 	unextractable: number;
 	// zstdを展開できない場合の、範囲内の圧縮されたrollout（`.jsonl.zst`）。中は読まない。
 	compressed: number;
-	// 上を表示するときの`process.version`。
-	nodeVersion: string;
 };
 
 type CodexScanOptions = {
@@ -220,13 +218,13 @@ export async function listRollouts(
 						.filter((name) => name.endsWith(".jsonl")),
 				);
 				for (const { name } of rollouts) {
-					if (plainNames.has(name)) files.push(join(dir, name));
-					else if (
-						!name.endsWith(COMPRESSED_ROLLOUT) ||
-						plainNames.has(name.slice(0, -".zst".length))
-					)
+					if (plainNames.has(name)) {
+						files.push(join(dir, name));
 						continue;
-					else if (readCompressed) files.push(join(dir, name));
+					}
+					if (!name.endsWith(COMPRESSED_ROLLOUT)) continue;
+					if (plainNames.has(name.slice(0, -".zst".length))) continue;
+					if (readCompressed) files.push(join(dir, name));
 					else if (dayKey !== undefined && dayKey >= sinceDay) compressed += 1;
 				}
 			}
@@ -313,6 +311,5 @@ export async function scanCodexSessions(
 		notImported,
 		unextractable,
 		compressed,
-		nodeVersion: zstd.version,
 	};
 }
