@@ -7,8 +7,11 @@ import { fakeKeychain, runCli } from "./support/cli.js";
 
 // correlation.md「Codexのheaders helper」。Codexが`CODEX_HOME`を現在のdirectoryとして起動する。
 
-const header = (key: string) =>
-	`${JSON.stringify({ Authorization: `Bearer ${key}` })}\n`;
+const header = (key: string, sendContent: "on" | "off" = "on") =>
+	`${JSON.stringify({
+		Authorization: `Bearer ${key}`,
+		"Harnessforce-Send-Content": sendContent,
+	})}\n`;
 const WITHHELD = "harnessforce: user key withheld (destination not verified)\n";
 const ARGS = ["otel-headers", "--agent", "codex"];
 
@@ -43,9 +46,14 @@ const codexHome = (text: string | null = LOGIN_OTEL) => {
 };
 
 // Claude Codeのuser settingsの`env`にWorkspaceを持つhome directory。nullはWorkspaceを持たない。
-const home = (workspaceId: string | null = "ws1") => {
+// deviceSettingsは`~/.harnessforce/config.json`の内容で、undefinedはfileの無い端末。
+const home = (workspaceId: string | null = "ws1", deviceSettings?: string) => {
 	const dir = tempDir("hf-home-");
 	mkdirSync(join(dir, ".claude"));
+	if (deviceSettings !== undefined) {
+		mkdirSync(join(dir, ".harnessforce"));
+		writeFileSync(join(dir, ".harnessforce", "config.json"), deviceSettings);
+	}
 	writeFileSync(
 		join(dir, ".claude", "settings.json"),
 		JSON.stringify({
@@ -237,6 +245,59 @@ describe("harnessforce otel-headers --agent codex", () => {
 				keychain: pinned().keychain,
 			}),
 		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }));
+
+	// correlation.md「Codexのheaders helper」: `harnessforce config get send-content`と同じ規則で読み、読めなければ`off`。
+	it.each([
+		["the file is missing", undefined, "on"],
+		["send_content is on", '{"send_content":true}', "on"],
+		["the file has no send_content", '{"other":1}', "on"],
+		["send_content is off", '{"send_content":false}', "off"],
+		["the file is not JSON", "{", "off"],
+		["the file is not a JSON object", "[]", "off"],
+		["send_content is not a boolean", '{"send_content":"off"}', "off"],
+	] as const)(
+		"tells whether this machine sends content when %s",
+		async (_, deviceSettings, sendContent) =>
+			expect(
+				await runCli(ARGS, {
+					homeDir: home("ws1", deviceSettings),
+					cwd: codexHome(),
+					keychain: pinned().keychain,
+				}),
+			).toEqual({
+				code: 0,
+				out: header("hf_ik_ws1_user", sendContent),
+				err: "",
+			}),
+	);
+
+	it("prints off when the device settings file cannot be read", async () => {
+		const homeDir = home("ws1");
+		mkdirSync(join(homeDir, ".harnessforce", "config.json"), {
+			recursive: true,
+		});
+		expect(
+			await runCli(ARGS, {
+				homeDir,
+				cwd: codexHome(),
+				keychain: pinned().keychain,
+			}),
+		).toEqual({ code: 0, out: header("hf_ik_ws1_user", "off"), err: "" });
+	});
+
+	// Claude Codeの`otelHeadersHelper`の出力は変えない。
+	it("leaves the header out of harnessforce otel-headers without --agent codex", async () =>
+		expect(
+			await runCli(["otel-headers"], {
+				env: { HARNESSFORCE_WORKSPACE_ID: "ws1" },
+				homeDir: home("ws1", '{"send_content":false}'),
+				keychain: pinned().keychain,
+			}),
+		).toEqual({
+			code: 0,
+			out: `${JSON.stringify({ Authorization: "Bearer hf_ik_ws1_user" })}\n`,
+			err: "",
+		}));
 
 	// correlation.md「CLI」の`harnessforce otel-headers`と同じに、kernelのkeyringからSecret Serviceへ移す。
 	it("moves the kernel keyring items after closing stdout", async () => {
