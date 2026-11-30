@@ -302,6 +302,7 @@ export async function run(
 		const hookDeps = {
 			env: cli.env,
 			homeDir: cli.homeDir,
+			managedDir: cli.managedDir,
 			now: cli.now,
 			git: cli.hookGit,
 			fetch: cli.fetch,

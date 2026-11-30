@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { usingHarnessforceBody } from "@harnessforce/agent-core/using-harnessforce";
 import { SessionRegistrationSchema } from "@harnessforce/semconv";
+import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
@@ -56,6 +57,7 @@ function setup(
 		git?: typeof gitRepo;
 		codexConfig?: string;
 		updateHeader?: string;
+		managedDir?: string;
 	} = {},
 ) {
 	const home = tempDir("hf-hook-home-");
@@ -71,7 +73,7 @@ function setup(
 		);
 	}
 	const sent: Sent[] = [];
-	const { keychain } = fakeKeychain(
+	const { keychain, timeouts } = fakeKeychain(
 		options.keychain ?? {
 			items: {
 				[ingestKeyAccount(WORKSPACE)]: KEY,
@@ -96,6 +98,7 @@ function setup(
 			keychain,
 			now: () => NOW,
 			hookGit: (options.git ?? gitRepo) as never,
+			...(options.managedDir ? { managedDir: options.managedDir } : {}),
 			readStdin: async () =>
 				Buffer.from(typeof input === "string" ? input : JSON.stringify(input)),
 			fetch: async (url, init) => {
@@ -117,7 +120,9 @@ function setup(
 			},
 			...extra,
 		});
-	return { run, sent };
+	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
+	const keychainWithTimeoutCalls = () => timeouts.length;
+	return { run, sent, keychainWithTimeoutCalls };
 }
 
 const context = (id: string) => ({
@@ -410,6 +415,139 @@ describe("harnessforce hook session-start", () => {
 			expect(result.out).toBe("");
 			expect(sent).toEqual([]);
 		}
+	});
+
+	// correlation.md「Codexのhook」「Codexを組織で配る」: managed settingsのfileのWorkspace用のkeyを、そのfileの送信先へ送る。
+	describe("with the Workspace key in the managed settings file", () => {
+		const WORKSPACE_KEY = "hf_ik_workspacekeyvalue";
+		const MANAGED_ENDPOINT = "https://managed.example.test/org";
+		const WORKSPACE_REVOKED =
+			"The Workspace's ingest key has been revoked. Contact a Workspace administrator";
+		const managed = (env: Record<string, string>) => managedDir({ env });
+
+		it("registers with that key at that file's endpoint without reading the keychain", async () => {
+			const { run, sent, keychainWithTimeoutCalls } = setup({
+				managedDir: managed({
+					HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY,
+					HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT,
+				}),
+			});
+			const result = await run();
+			expect(result.code).toBe(0);
+			expect(keychainWithTimeoutCalls()).toBe(0);
+			expect(sent).toHaveLength(1);
+			expect(sent[0]?.url).toBe(`${MANAGED_ENDPOINT}/v1/sessions`);
+			expect(sent[0]?.headers.authorization).toBe(`Bearer ${WORKSPACE_KEY}`);
+			expect(JSON.parse(result.out)).toEqual(context("sess-1"));
+			expect(result.out + result.err).not.toContain(WORKSPACE_KEY);
+		});
+
+		it("takes the last value of managed-settings.json and the .json drop-ins not starting with a dot", async () => {
+			const { run, sent } = setup({
+				managedDir: managedDir(
+					{
+						env: {
+							HARNESSFORCE_INGEST_KEY: "hf_ik_base",
+							HARNESSFORCE_ENDPOINT: "https://base.example.test",
+						},
+					},
+					{
+						"10-key.json": JSON.stringify({
+							env: { HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY },
+						}),
+						"20-endpoint.json": JSON.stringify({
+							env: { HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT },
+						}),
+						".30-hidden.json": JSON.stringify({
+							env: { HARNESSFORCE_INGEST_KEY: "hf_ik_hidden" },
+						}),
+						"30-other.txt": JSON.stringify({
+							env: { HARNESSFORCE_INGEST_KEY: "hf_ik_other" },
+						}),
+					},
+				),
+			});
+			await run();
+			expect(sent[0]?.url).toBe(`${MANAGED_ENDPOINT}/v1/sessions`);
+			expect(sent[0]?.headers.authorization).toBe(`Bearer ${WORKSPACE_KEY}`);
+		});
+
+		it("does not claim source=cli with the issue", async () => {
+			const { run, sent } = setup({
+				env: { HARNESSFORCE_ISSUE: "ENG-42" },
+				managedDir: managed({
+					HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY,
+					HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT,
+				}),
+			});
+			await run();
+			const body = sent[0]?.body as Record<string, unknown>[];
+			const [registration] = body;
+			expect(registration).toMatchObject({ source: "hook" });
+			expect(registration).not.toHaveProperty("issue_identifier");
+		});
+
+		it("registers even when the process has no HARNESSFORCE_WORKSPACE_ID or HARNESSFORCE_ENDPOINT", async () => {
+			const { run, sent } = setup({
+				env: { HARNESSFORCE_WORKSPACE_ID: "", HARNESSFORCE_ENDPOINT: "" },
+				managedDir: managed({
+					HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY,
+					HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT,
+				}),
+			});
+			const result = await run();
+			expect(sent[0]?.url).toBe(`${MANAGED_ENDPOINT}/v1/sessions`);
+			expect(JSON.parse(result.out)).toEqual(context("sess-1"));
+		});
+
+		it("warns that sending is not configured when the file has no endpoint, without using the process endpoint", async () => {
+			const { run, sent, keychainWithTimeoutCalls } = setup({
+				managedDir: managed({ HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY }),
+			});
+			const result = await run();
+			expect(sent).toEqual([]);
+			expect(keychainWithTimeoutCalls()).toBe(0);
+			expect(result.err).toContain(
+				"harnessforce: session registration skipped (invalid endpoint)",
+			);
+			expect(JSON.parse(result.out)).toEqual(warned(NOT_CONFIGURED));
+		});
+
+		it("warns about an endpoint in the file that is not allowed", async () => {
+			const { run, sent } = setup({
+				managedDir: managed({
+					HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY,
+					HARNESSFORCE_ENDPOINT: "http://managed.example.test",
+				}),
+			});
+			const result = await run();
+			expect(sent).toEqual([]);
+			expect(JSON.parse(result.out)).toEqual(warned(INVALID_ENDPOINT));
+		});
+
+		it("on 401 tells the user to contact a Workspace administrator", async () => {
+			const { run } = setup({
+				status: 401,
+				managedDir: managed({
+					HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY,
+					HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT,
+				}),
+			});
+			const result = await run();
+			expect(result.code).toBe(0);
+			expect(result.err).toContain(WORKSPACE_REVOKED);
+			expect(JSON.parse(result.out)).toEqual(warned(WORKSPACE_REVOKED));
+		});
+
+		it("uses the user key when the file has only the endpoint, and ignores HARNESSFORCE_INGEST_KEY in the environment", async () => {
+			const { run, sent } = setup({
+				env: { HARNESSFORCE_INGEST_KEY: WORKSPACE_KEY },
+				managedDir: managed({ HARNESSFORCE_ENDPOINT: MANAGED_ENDPOINT }),
+			});
+			await run();
+			expect(sent[0]?.url).toBe(`${ENDPOINT}/v1/sessions`);
+			expect(sent[0]?.headers.authorization).toBe(`Bearer ${KEY}`);
+		});
 	});
 
 	it("rejects an unknown event or extra arguments with the usage", async () => {

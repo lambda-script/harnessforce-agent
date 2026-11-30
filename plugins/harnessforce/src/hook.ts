@@ -24,6 +24,7 @@ import {
 	notConfiguredWarning,
 	OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING,
 	REGISTRATION_FAILED_WARNING,
+	REVOKED_KEY_MESSAGES,
 	TELEMETRY_NOT_CONFIGURED_WARNING,
 } from "@harnessforce/agent-core/hook-warning";
 import {
@@ -31,7 +32,6 @@ import {
 	type IngestItem,
 	type IngestPath,
 	ingestBaseFrom,
-	type KeyKind,
 	postItems,
 	type SendOutcome,
 	workspaceIdOf,
@@ -118,13 +118,6 @@ const pluginStatePath = (env: Env) =>
 const cliStatePath = (homeDir: string) =>
 	join(homeDir, ".harnessforce", "update-status.json");
 const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
-
-// correlation.md「hook」の共通の規則が、選んだkeyの種類ごとに定める文言。
-const REVOKED_KEY_MESSAGES: Record<KeyKind, string> = {
-	user: "Your ingest key has been revoked. Run `harnessforce login`",
-	workspace:
-		"The Workspace's ingest key has been revoked. Contact a Workspace administrator",
-};
 
 // resumeとcompactは同じsessionの継続なので送らない。未知のsourceも送らない。
 const REGISTERING_SOURCES = new Set(["startup", "clear", "fork"]);

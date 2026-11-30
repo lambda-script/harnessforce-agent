@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,7 +14,7 @@ const WORKSPACE = "019f0000-0000-7000-8000-000000000001";
 const ENDPOINT = "https://ingest.example.test/base";
 const KEY = "hf_ik_secretkeyvalue";
 
-function codexSession(statusOf: () => number = () => 202) {
+function codexSession(statusOf: () => number = () => 202, managed?: string) {
 	const root = tempDir("hf-codex-root-");
 	const worktree = join(root, ".worktrees", "eng-42-login");
 	mkdirSync(join(worktree, "src"), { recursive: true });
@@ -52,18 +53,24 @@ function codexSession(statusOf: () => number = () => 202) {
 			keychain,
 			hookGit: git as never,
 			hookTmpDir: tmp,
+			...(managed ? { managedDir: managed } : {}),
 			readStdin: async () =>
 				Buffer.from(
 					JSON.stringify({ session_id: "sess-1", cwd: root, ...input }),
 				),
 			fetch: async (url, init) => {
-				sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+				sent.push({
+					url: String(url),
+					authorization: ((init?.headers ?? {}) as Record<string, string>)
+						.authorization,
+					body: JSON.parse(String(init?.body)),
+				});
 				return new Response(null, { status: statusOf() });
 			},
 		});
-	// 送信先の解決（keychainのwithTimeoutの呼び出し）の回数。
-	const destinationResolutions = () => timeouts.length;
-	return { root, worktree, run, sent, destinationResolutions };
+	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
+	const keychainWithTimeoutCalls = () => timeouts.length;
+	return { root, worktree, run, sent, keychainWithTimeoutCalls };
 }
 
 describe("harnessforce hook post-tool-use and stop", () => {
@@ -92,6 +99,7 @@ describe("harnessforce hook post-tool-use and stop", () => {
 		expect(s.sent).toEqual([
 			{
 				url: `${ENDPOINT}/v1/sessions/locations`,
+				authorization: `Bearer ${KEY}`,
 				body: [
 					{
 						agent: "codex",
@@ -120,7 +128,7 @@ describe("harnessforce hook post-tool-use and stop", () => {
 		await s.run("stop", {});
 		await s.run("stop", {});
 		expect(s.sent).toHaveLength(1);
-		expect(s.destinationResolutions()).toBe(1);
+		expect(s.keychainWithTimeoutCalls()).toBe(1);
 	});
 
 	it("stops sending for the session after a 401", async () => {
@@ -144,6 +152,55 @@ describe("harnessforce hook post-tool-use and stop", () => {
 			"harnessforce: session location failed (HTTP 503)",
 		);
 		expect(s.sent).toHaveLength(2);
+	});
+
+	// correlation.md「Codexのhook」: 送信先とkeyはsession-startと同じく、managed settingsのfileのWorkspace用のkeyを先に選ぶ。
+	it("sends with the Workspace key of the managed settings file to that file's endpoint without reading the keychain", async () => {
+		const s = codexSession(
+			() => 202,
+			managedDir({
+				env: {
+					HARNESSFORCE_INGEST_KEY: "hf_ik_workspacekeyvalue",
+					HARNESSFORCE_ENDPOINT: "https://managed.example.test/org",
+				},
+			}),
+		);
+		await s.run("stop", {});
+		expect(s.keychainWithTimeoutCalls()).toBe(0);
+		expect(s.sent).toMatchObject([
+			{
+				url: "https://managed.example.test/org/v1/sessions/locations",
+				authorization: "Bearer hf_ik_workspacekeyvalue",
+			},
+		]);
+	});
+
+	it("sends nothing when the managed settings file has the Workspace key but no endpoint", async () => {
+		const s = codexSession(
+			() => 202,
+			managedDir({
+				env: { HARNESSFORCE_INGEST_KEY: "hf_ik_workspacekeyvalue" },
+			}),
+		);
+		const edited = await s.run("post-tool-use", {
+			hook_event_name: "PostToolUse",
+			tool_name: "apply_patch",
+			tool_input: {
+				command: [
+					"*** Begin Patch",
+					`*** Update File: ${join(s.worktree, "src/a.ts")}`,
+					"@@",
+					"-a",
+					"+b",
+					"*** End Patch",
+				].join("\n"),
+			},
+		});
+		const stopped = await s.run("stop", {});
+		expect(edited.code).toBe(0);
+		expect(stopped).toMatchObject({ code: 0, out: "{}\n" });
+		expect(s.sent).toEqual([]);
+		expect(s.keychainWithTimeoutCalls()).toBe(0);
 	});
 
 	it("prints the empty object at Stop even for an input it cannot read", async () => {
