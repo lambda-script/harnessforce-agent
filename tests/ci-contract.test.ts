@@ -42,6 +42,18 @@ describe("ci workflow", () => {
 			"node scripts/check-required-cli.mjs",
 		));
 
+	// correlation.md「端末に残るcommand」: pull requestのcheckoutはorigin/mainを持たないため、照合の前に取得する。
+	it("fetches main and checks that the ledger keeps its rows", () => {
+		const check = runs(ci.jobs.check as Job);
+		const fetchMain = check.indexOf(
+			"git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main",
+		);
+		expect(fetchMain).toBeGreaterThan(-1);
+		expect(
+			check.indexOf("node scripts/check-command-ledger.mjs"),
+		).toBeGreaterThan(fetchMain);
+	});
+
 	// manifest、skill、commandのfrontmatterの不正は、Claude Codeが黙って読み飛ばすためtestでは見えない。
 	it("validates the marketplace and the published plugin strictly after the build", () => {
 		const check = runs(ci.jobs.check as Job);

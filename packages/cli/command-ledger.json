@@ -1,0 +1,383 @@
+{
+	"rows": [
+		{
+			"command": "harnessforce otel-headers",
+			"location": "claude-code-user-settings:otelHeadersHelper",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.1.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-start",
+			"location": "codex-config:hooks.SessionStart.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.1.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook post-tool-use",
+			"location": "codex-config:hooks.PostToolUse.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.3.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook stop",
+			"location": "codex-config:hooks.Stop.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.3.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce usage-limits statusline",
+			"location": "claude-code-user-settings:statusLine.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.1.0",
+				"last": "0.1.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.2.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.2.0で消した。残った端末ではClaude Codeのstatus lineが何も表示しない。CLIへは戻さない"
+			},
+			"migration": "harnessforce loginの手順6「退役した利用枠のstatusLineの修復」。記録した元のstatusLineがあれば戻し、無ければstatusLineを消し、書き換える前のuser settingsのbackupを残し、行ったことを1行表示する"
+		},
+		{
+			"command": "harnessforce otel-headers",
+			"location": "plugin:hooks",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce --version",
+			"location": "plugin:hooks",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.4.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce --version",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce --help",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.2.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce import",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.2.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce otel-headers",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.2.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce run --issue",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.2.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce top --json --once",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.2.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce status --json",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.3.1"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce config set send-content off",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce config set send-content on",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce insights --json",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce insights record",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce login",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce logout",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce init --send-content",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.5.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.7.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.7.0で、サインアップと導入を案内する公開ページの配信の前に限る例外（correlation.md「端末に残るcommand」）として消した。旧名を起動する版のpluginは、新しいCLIで未知のcommandとして0以外の終了コードで終わる。端末の設定と状態は移さない"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce tune --json",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.5.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.7.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.7.0で、サインアップと導入を案内する公開ページの配信の前に限る例外（correlation.md「端末に残るcommand」）として消した。旧名を起動する版のpluginは、新しいCLIで未知のcommandとして0以外の終了コードで終わる。端末の設定と状態は移さない"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce tune record",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.5.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.7.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.7.0で、サインアップと導入を案内する公開ページの配信の前に限る例外（correlation.md「端末に残るcommand」）として消した。旧名を起動する版のpluginは、新しいCLIで未知のcommandとして0以外の終了コードで終わる。端末の設定と状態は移さない"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce usage-limits status",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.1.0"
+			},
+			"status": "retired",
+			"retiredIn": "0.2.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.2.0で利用枠の記録と表示を退役させて消した。新しいCLIでは未知のcommandとして0以外の終了コードで終わる"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce usage-limits on",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.1.0"
+			},
+			"status": "retired",
+			"retiredIn": "0.2.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.2.0で利用枠の記録と表示を退役させて消した。新しいCLIでは未知のcommandとして0以外の終了コードで終わる"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce usage-limits off",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.1.0"
+			},
+			"status": "retired",
+			"retiredIn": "0.2.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.2.0で利用枠の記録と表示を退役させて消した。新しいCLIでは未知のcommandとして0以外の終了コードで終わる"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce import",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.3.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce config set send-content on",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0",
+				"last": "0.6.1"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce config set send-content off",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.2"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce insights --all --json --no-send",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce insights record",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce login",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.6.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce tune --all --json --no-send",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.5.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.7.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.7.0で、サインアップと導入を案内する公開ページの配信の前に限る例外（correlation.md「端末に残るcommand」）として消した。旧名を起動する版のpluginは、新しいCLIで未知のcommandとして0以外の終了コードで終わる。端末の設定と状態は移さない"
+			},
+			"migration": null
+		},
+		{
+			"command": "harnessforce tune record",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.1.0",
+				"last": "0.5.1"
+			},
+			"status": "retired",
+			"retiredIn": "0.7.0",
+			"afterRetirement": {
+				"cli": "removed",
+				"behavior": "CLIの0.7.0で、サインアップと導入を案内する公開ページの配信の前に限る例外（correlation.md「端末に残るcommand」）として消した。旧名を起動する版のpluginは、新しいCLIで未知のcommandとして0以外の終了コードで終わる。端末の設定と状態は移さない"
+			},
+			"migration": null
+		}
+	]
+}
