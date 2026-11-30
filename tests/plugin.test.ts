@@ -120,6 +120,15 @@ describe("session recording skill", () => {
 			/differs[^\n]*call `start_session` once more[^\n]*`complete_session`/,
 		));
 
+	// correlation.md「MCP」: Codexは未ログインのserverのtoolを黙って示さないため、toolが無ければ1回だけ案内する。
+	it("tells the user how to log in once when the Harnessforce tools are missing", () =>
+		expect(body).toContain(
+			'"The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session"',
+		));
+
+	it("says Codex users log in with codex mcp login", () =>
+		expect(body).toMatch(/In Codex, the user logs in once with `codex mcp login harnessforce`/));
+
 	it("does not guess a session id missing from the context", () =>
 		expect(body).toMatch(
 			/do not guess[^\n]*do not call `start_session` or `complete_session`/,
