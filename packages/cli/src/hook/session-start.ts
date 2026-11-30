@@ -38,9 +38,11 @@ import {
 	resolveUserDestination,
 	type UserDestination,
 } from "../credentials/user-destination.js";
+import { sendCodexConfigSnapshot } from "./codex-config-snapshot.js";
 import {
 	type CodexRegistrationState,
 	codexRegistrationState,
+	hasMark,
 	putMark,
 	saveRegistration,
 } from "./codex-registration-state.js";
@@ -61,6 +63,8 @@ export type SessionStartDeps = {
 	defaultUrl: string;
 	// OSの一時directory。Codexのhookは`scratchpad_dir`を受け取らないため、登録の保存と印、作業位置の記録をここに置く。
 	hookTmpDir: string;
+	// Codexのsystemの置き場所（agent-telemetry.md「構成の置き場所」）。構成の収集のmanagedの基点。
+	codexManagedDir: string | undefined;
 };
 
 // Codexが渡す入力は小さなJSONのobjectである。
@@ -240,29 +244,62 @@ type Registered = {
 	warning?: string;
 };
 
-async function register(
+async function registerSession(
 	input: Input,
+	destination: Destination,
+	state: CodexRegistrationState | undefined,
 	deps: SessionStartDeps,
-): Promise<Registered> {
-	const { destination, warning } = await resolveDestination(deps);
-	if (!destination) return { warning };
+): Promise<SendOutcome | undefined> {
 	const registration = await buildRegistration(
 		input.sessionId,
 		input.cwd,
 		destination,
 		deps,
 	);
-	if (!registration) return {};
+	if (!registration) return undefined;
 	// 送る前に保存し、送信が失敗またはtimeoutで終わっても、最初のpromptのhookが再送できるようにする。
-	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
 	if (state) await saveRegistration(state, registration).catch(() => {});
-	const outcome = await sendRegistration(
-		registration,
+	return sendRegistration(registration, destination, state, deps);
+}
+
+// 401を受けたsessionでは送らず、401を受けたら登録と同じ印を作る。
+async function sendSnapshot(
+	input: Input,
+	destination: Destination,
+	state: CodexRegistrationState | undefined,
+	deps: SessionStartDeps,
+): Promise<SendOutcome | undefined> {
+	if (state && (await hasMark(state.unauthorized))) return undefined;
+	const outcome = await sendCodexConfigSnapshot(
+		input.sessionId,
+		input.cwd,
 		destination,
-		state,
 		deps,
-	);
-	return { sent: { outcome, keyKind: destination.keyKind } };
+	).catch((error) => {
+		deps.stderr(
+			`harnessforce: config snapshot failed (${error instanceof Error ? error.name : "unknown"})\n`,
+		);
+		return undefined;
+	});
+	if (outcome?.kind === "unauthorized" && state)
+		await putMark(state.unauthorized).catch(() => {});
+	return outcome;
+}
+
+async function register(
+	input: Input,
+	deps: SessionStartDeps,
+): Promise<Registered> {
+	const { destination, warning } = await resolveDestination(deps);
+	if (!destination) return { warning };
+	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
+	const [registration, snapshot] = await Promise.all([
+		registerSession(input, destination, state, deps),
+		sendSnapshot(input, destination, state, deps),
+	]);
+	// 401は登録とsnapshotのどちらで受けても同じ警告にする。登録の失敗の警告は登録の結果だけで決める。
+	const outcome = snapshot?.kind === "unauthorized" ? snapshot : registration;
+	return outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {};
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、clientの更新の期限、新しい版がある。

@@ -51,11 +51,11 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | \x2D\x2D\x2D | \x2D\x2D\x2D |
 
-  | SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Claude Code also sends the config snapshot (the structure of the configuration in use) and the usage summaries other sessions have not sent yet. Adds this text to the context |
+  | SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |
 
   | UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |
 
-  | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory |
+  | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |
 
   | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
 

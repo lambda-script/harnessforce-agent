@@ -1,5 +1,6 @@
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { writeTree } from "@harnessforce/test-support/write-tree";
 import { describe, expect, it } from "vitest";
 import {
 	ingestKeyAccount,
@@ -33,8 +34,13 @@ function subagentStart(
 		env?: Record<string, string>;
 		status?: number;
 		managedDir?: string;
+		codexConfig?: string;
+		git?: typeof git;
 	} = {},
 ) {
+	const homeDir = tempDir("hf-codex-home-");
+	if (options.codexConfig !== undefined)
+		writeTree(homeDir, { ".codex/config.toml": options.codexConfig });
 	const sent: { url: string; body: unknown }[] = [];
 	const { keychain } = fakeKeychain({
 		items: {
@@ -43,7 +49,7 @@ function subagentStart(
 		},
 	});
 	const result = runCli(["hook", "subagent-start"], {
-		homeDir: tempDir("hf-codex-home-"),
+		homeDir,
 		env: {
 			HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
 			HARNESSFORCE_ENDPOINT: ENDPOINT,
@@ -51,7 +57,7 @@ function subagentStart(
 		},
 		keychain,
 		now: () => NOW,
-		hookGit: git as never,
+		hookGit: (options.git ?? git) as never,
 		hookTmpDir: tempDir("hf-codex-tmp-"),
 		...(options.managedDir ? { managedDir: options.managedDir } : {}),
 		readStdin: async () =>
@@ -146,5 +152,45 @@ describe("harnessforce hook subagent-start", () => {
 
 		expect((await result).code).toBe(0);
 		expect(sent).toEqual([]);
+	});
+
+	// correlation.md「Codexのhook」: subagentのSessionも構成を受け取る。
+	it("sends the codex config snapshot under the subagent's thread, also outside a repository", async () => {
+		const snapshot = {
+			url: `${ENDPOINT}/v1/config-snapshots`,
+			body: [
+				{
+					agent: "codex",
+					agent_session_id: CHILD,
+					components: [
+						expect.objectContaining({ kind: "model", id: "gpt-5.5" }),
+					],
+				},
+			],
+		};
+		const inside = subagentStart(
+			{ agent_id: CHILD },
+			{ codexConfig: 'model = "gpt-5.5"\n' },
+		);
+		expect(await inside.result).toEqual({ code: 0, out: "", err: "" });
+		expect(inside.sent).toContainEqual(snapshot);
+		expect(inside.sent).toHaveLength(2);
+
+		const outside = subagentStart(
+			{ agent_id: CHILD },
+			{ codexConfig: 'model = "gpt-5.5"\n', git: async () => undefined },
+		);
+		await outside.result;
+		expect(outside.sent).toEqual([snapshot]);
+	});
+
+	it("writes a failed snapshot to stderr only", async () => {
+		const { result } = subagentStart(
+			{ agent_id: CHILD },
+			{ codexConfig: 'model = "gpt-5.5"\n', status: 500 },
+		);
+		const { out, err } = await result;
+		expect(out).toBe("");
+		expect(err).toContain("harnessforce: config snapshot failed (");
 	});
 });
