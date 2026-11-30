@@ -236,8 +236,9 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`, followed by how to pin the plugin: remove the marketplace with
    `codex plugin marketplace remove harnessforce-agent` and add it again with
-   `--ref @harnessforce/claude-code-plugin@<version>` (Codex 0.172.0 reinstalled the plugin at startup after the
-   marketplace changed; a pinned marketplace is not refetched). When `codex --version` is older than 0.170.0,
+   `--ref @harnessforce/claude-code-plugin@<version>`, with the version `codex plugin list` shows (Codex 0.172.0
+   reinstalled the plugin at startup after the marketplace changed, and did not reinstall it from a pinned
+   marketplace). When `codex --version` is older than 0.170.0,
    it prints one line asking you to update Codex before the last line, and still exits 0.
 
 `harnessforce otel-headers` prints `{"Authorization":"Bearer <key>"}`. The key is `HARNESSFORCE_INGEST_KEY` from
