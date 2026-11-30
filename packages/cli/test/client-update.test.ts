@@ -203,6 +203,31 @@ describe("sending commands while the CLI version is unsupported", () => {
 		expect(result.code).toBe(0);
 		expect(systemMessageOf(result.out)).toBe(UNSUPPORTED_LINE);
 	});
+
+	it("registers no subagent from the Codex SubagentStart hook", async () => {
+		const fetch = vi.fn();
+		const result = await runCli(["hook", "subagent-start"], {
+			homeDir: home(unsupported()),
+			env: {
+				HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
+				HARNESSFORCE_ENDPOINT: ENDPOINT,
+			},
+			keychain: keychain(),
+			now: () => NOW,
+			hookGit: gitRepo as never,
+			readStdin: async () =>
+				Buffer.from(
+					JSON.stringify({
+						session_id: "sess-1",
+						agent_id: "sub-1",
+						cwd: "/work/web",
+					}),
+				),
+			fetch,
+		});
+		expect(fetch).not.toHaveBeenCalled();
+		expect(result).toEqual({ code: 0, out: "", err: "" });
+	});
 });
 
 describe("harnessforce otel-headers", () => {

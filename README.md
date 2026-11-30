@@ -61,7 +61,7 @@ that the first event arrived.
 
 With Codex only, set up through the CLI instead: install it with `npm install -g @harnessforce/cli`, run
 `harnessforce login` and `harnessforce import` (to keep content from being sent, run `harnessforce config set send-content off` first), restart Codex, trust the
-harnessforce `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop` hooks in `/hooks`, install the plugin's skills with
+harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks in `/hooks`, install the plugin's skills with
 `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`,
 and check the remaining steps with `harnessforce status`.
 
@@ -172,7 +172,7 @@ flowchart LR
   keychain. The `using-harnessforce` skill tells the agent which skill fits a request and what is
   recorded; `record-session` says when to start and complete a session for an Issue, and
   `propose-improvements` how to write a proposal.
-- **Codex** is configured by `harnessforce login`: its `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop` hooks run
+- **Codex** is configured by `harnessforce login`: its `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks run
   `harnessforce hook` to register sessions and send work locations, and its OpenTelemetry exporter sends
   to the ingest API. Codex installs the same plugin from this marketplace for its skills; the plugin's
   `.codex-plugin/plugin.json` gives Codex the skills except `propose-improvements`, and not the Claude

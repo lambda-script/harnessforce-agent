@@ -52,6 +52,8 @@ append_system_prompt: "# Using Harnessforce
 
   | UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |
 
+  | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory |
+
   | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
 
   | PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |

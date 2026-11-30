@@ -91,7 +91,7 @@ const runLogin = async (
 const codexNotes = (home: string) =>
 	[
 		`Wrote the Codex configuration (${join(home, ".codex", "config.toml")}). Restart Codex to apply it`,
-		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, PostToolUse, and Stop hooks in /hooks",
+		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
 		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
 		// correlation.md「Codexのplugin」: skillはCodexのpluginで届く。loginは代行しない。
 		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
@@ -1288,6 +1288,19 @@ describe("harnessforce login", () => {
 									type: "command",
 									command: "harnessforce hook user-prompt-submit",
 									commandWindows: "harnessforce.cmd hook user-prompt-submit",
+									timeout: 10,
+									async: true,
+								},
+							],
+						},
+					],
+					SubagentStart: [
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook subagent-start",
+									commandWindows: "harnessforce.cmd hook subagent-start",
 									timeout: 10,
 									async: true,
 								},

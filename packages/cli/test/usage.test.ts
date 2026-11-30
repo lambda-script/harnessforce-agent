@@ -83,7 +83,7 @@ describe("harnessforce with bad arguments", () => {
 			expect(r.code).toBe(1);
 			expect(r.err.split("\n").slice(0, 2)).toEqual([
 				`harnessforce hook: ${reason}`,
-				"Usage: harnessforce hook session-start|user-prompt-submit|post-tool-use|stop",
+				"Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|post-tool-use|stop",
 			]);
 		},
 	);
