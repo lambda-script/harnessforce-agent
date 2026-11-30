@@ -67,6 +67,15 @@ const USER_PROMPT_SUBMIT_HANDLER = {
 	async: true,
 };
 
+// correlation.md「Codexのhook」: subagentのthreadを登録するhandler。
+const SUBAGENT_START_HANDLER = {
+	type: "command",
+	command: "harnessforce hook subagent-start",
+	commandWindows: "harnessforce.cmd hook subagent-start",
+	timeout: 10,
+	async: true,
+};
+
 const POST_TOOL_USE_HANDLER = {
 	type: "command",
 	command: "harnessforce hook post-tool-use",
@@ -107,7 +116,7 @@ describe("Codex config.toml path", () => {
 });
 
 describe("merging the harnessforce items into config.toml", () => {
-	it("writes the eight items into an empty file", () => {
+	it("writes the nine items into an empty file", () => {
 		expect(merged("")).toEqual({
 			otel: {
 				exporter: EXPORTER,
@@ -119,6 +128,7 @@ describe("merging the harnessforce items into config.toml", () => {
 			hooks: {
 				SessionStart: [{ hooks: [HANDLER] }],
 				UserPromptSubmit: [{ hooks: [USER_PROMPT_SUBMIT_HANDLER] }],
+				SubagentStart: [{ hooks: [SUBAGENT_START_HANDLER] }],
 				...WORK_LOCATION_HOOKS,
 			},
 			mcp_servers: { harnessforce: { url: "https://hf.example.test/mcp" } },

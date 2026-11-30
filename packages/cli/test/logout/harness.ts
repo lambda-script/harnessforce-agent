@@ -192,6 +192,14 @@ commandWindows = "harnessforce.cmd hook user-prompt-submit"
 timeout = 10
 async = true
 
+[[hooks.SubagentStart]]
+[[hooks.SubagentStart.hooks]]
+type = "command"
+command = "harnessforce hook subagent-start"
+commandWindows = "harnessforce.cmd hook subagent-start"
+timeout = 10
+async = true
+
 [mcp_servers.other]
 url = "https://other.example.test/mcp"
 

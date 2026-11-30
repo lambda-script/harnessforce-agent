@@ -43,6 +43,7 @@ harnessforce login
 | `harnessforce top [--once] [--json] [--ascii] [--theme <auto\|light\|dark\|ansi>]` | Shows the Claude Code and Codex sessions on this machine in the terminal: state, tokens, context and tool failures. Reads only local files and never connects to Harnessforce |
 | `harnessforce hook session-start` | The entry of Codex's `SessionStart` hook: reads `session_id`, `cwd` and `source` from stdin, registers the session, and prints the session ID for the agent's context. Always exits 0 |
 | `harnessforce hook user-prompt-submit` | The entry of Codex's `UserPromptSubmit` hook: on the first prompt of a session, resends the registration when the `SessionStart` hook could not send it, or registers the session from `cwd` when that hook saved nothing. Always exits 0 |
+| `harnessforce hook subagent-start` | The entry of Codex's `SubagentStart` hook: registers the subagent's thread (`agent_id`) as its own session with the repository, branch and commit of `cwd`, so the subagent's telemetry is kept and linked like the parent's. Prints nothing. Always exits 0 |
 | `harnessforce hook post-tool-use` / `stop` | The entries of Codex's `PostToolUse` (`apply_patch` and `Bash`) and `Stop` hooks: record the repository and branch of the working trees the session works in, and send them at the end of a turn in which they changed. Always exit 0 |
 | `harnessforce --version` | Prints the version |
 
@@ -221,6 +222,7 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      `metrics_exporter` of your own
    - `[[hooks.SessionStart]]`: a handler that runs `harnessforce hook session-start`
    - `[[hooks.UserPromptSubmit]]`: a handler that runs `harnessforce hook user-prompt-submit` asynchronously
+   - `[[hooks.SubagentStart]]`: a handler that runs `harnessforce hook subagent-start` asynchronously
    - `[[hooks.PostToolUse]]`: a handler with `matcher = "^(apply_patch|Bash)$"` that runs
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
@@ -229,7 +231,7 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
-   trust the four hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
+   trust the five hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
    `codex mcp login harnessforce` to use the MCP server. It also shows the two commands that install the plugin's
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`. When `codex --version` is older than 0.170.0,

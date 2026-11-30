@@ -22,6 +22,7 @@ import {
 	usageError,
 } from "./help.js";
 import { sessionStart } from "./hook/session-start.js";
+import { subagentStart } from "./hook/subagent-start.js";
 import { userPromptSubmit } from "./hook/user-prompt-submit.js";
 import { workLocationHook } from "./hook/work-location.js";
 import { type ImportDeps, importCommand } from "./import/command.js";
@@ -321,6 +322,7 @@ export async function run(
 		if (
 			event !== "session-start" &&
 			event !== "user-prompt-submit" &&
+			event !== "subagent-start" &&
 			event !== "post-tool-use" &&
 			event !== "stop"
 		)
@@ -330,6 +332,7 @@ export async function run(
 			return hookUsage(unexpectedArgument(unexpected));
 		if (event === "session-start") return sessionStart(hookDeps);
 		if (event === "user-prompt-submit") return userPromptSubmit(hookDeps);
+		if (event === "subagent-start") return subagentStart(hookDeps);
 		return workLocationHook(event, hookDeps);
 	}
 	if (command === "top")
