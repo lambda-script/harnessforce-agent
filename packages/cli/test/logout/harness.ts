@@ -195,6 +195,10 @@ async = true
 [[hooks.SubagentStart]]
 [[hooks.SubagentStart.hooks]]
 type = "command"
+command = "my-subagent-hook"
+
+[[hooks.SubagentStart.hooks]]
+type = "command"
 command = "harnessforce hook subagent-start"
 commandWindows = "harnessforce.cmd hook subagent-start"
 timeout = 10
@@ -221,6 +225,11 @@ command = "my-own-hook"
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "my-prompt-hook"
+
+[[hooks.SubagentStart]]
+[[hooks.SubagentStart.hooks]]
+type = "command"
+command = "my-subagent-hook"
 
 [mcp_servers.other]
 url = "https://other.example.test/mcp"

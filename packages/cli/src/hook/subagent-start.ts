@@ -44,7 +44,15 @@ async function register(input: Input, deps: SessionStartDeps): Promise<void> {
 		deps,
 	);
 	if (!registration) return;
-	await sendRegistration(registration, destination, undefined, deps);
+	const outcome = await sendRegistration(
+		registration,
+		destination,
+		undefined,
+		deps,
+	);
+	// 401は親の`SessionStart`のhookが利用者に示す。ここではstderrに残すだけにする。
+	if (outcome.kind === "unauthorized")
+		deps.stderr("harnessforce: session registration failed (unauthorized)\n");
 }
 
 /**

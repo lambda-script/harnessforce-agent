@@ -1,3 +1,4 @@
+import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
@@ -28,7 +29,11 @@ const git = async (cwd: string, args: readonly string[]) => {
 
 function subagentStart(
 	input: Record<string, unknown>,
-	options: { env?: Record<string, string>; status?: number } = {},
+	options: {
+		env?: Record<string, string>;
+		status?: number;
+		managedDir?: string;
+	} = {},
 ) {
 	const sent: { url: string; body: unknown }[] = [];
 	const { keychain } = fakeKeychain({
@@ -48,6 +53,7 @@ function subagentStart(
 		now: () => NOW,
 		hookGit: git as never,
 		hookTmpDir: tempDir("hf-codex-tmp-"),
+		...(options.managedDir ? { managedDir: options.managedDir } : {}),
 		readStdin: async () =>
 			Buffer.from(
 				JSON.stringify({
@@ -100,13 +106,36 @@ describe("harnessforce hook subagent-start", () => {
 		]);
 	});
 
-	// stdoutの平文はsubagentのcontextに加えられるため、送れなくても何も出さない。
-	it("prints nothing to stdout when the key is revoked", async () => {
-		const { result } = subagentStart({ agent_id: CHILD }, { status: 401 });
+	// Workspace用のkeyではsource=cliを名乗らない（`hook session-start`と同じ）。
+	it("does not name the Issue when it sends with the Workspace key", async () => {
+		const { result, sent } = subagentStart(
+			{ agent_id: CHILD },
+			{
+				env: { HARNESSFORCE_ISSUE: "ENG-42" },
+				managedDir: managedDir({
+					env: {
+						HARNESSFORCE_INGEST_KEY: "hf_ik_ws_workspace",
+						HARNESSFORCE_ENDPOINT: ENDPOINT,
+					},
+				}),
+			},
+		);
 
-		const { code, out } = await result;
-		expect({ code, out }).toEqual({ code: 0, out: "" });
+		await result;
+		expect(sent[0]?.body).toEqual([registration()]);
 	});
+
+	// stdoutの平文はsubagentのcontextに加えられるため、送れなくても何も出さない。
+	it.each([401, 500])(
+		"prints nothing to stdout and one line to stderr when the send gets %i",
+		async (status) => {
+			const { result } = subagentStart({ agent_id: CHILD }, { status });
+
+			const { code, out, err } = await result;
+			expect({ code, out }).toEqual({ code: 0, out: "" });
+			expect(err).toMatch(/^harnessforce: session registration \S.*\n$/);
+		},
+	);
 
 	it.each([
 		["without an agent_id", {}],
