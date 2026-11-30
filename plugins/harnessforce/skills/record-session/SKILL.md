@@ -42,7 +42,7 @@ If `start_session` returns `forbidden` or `conflict` for the Issue the user pick
 
 ## When the Harnessforce tools are missing
 
-- When you first need a tool of the Harnessforce MCP server (`start_session`, `get_issue`, `complete_session`, or `list_issues`) and it is not available, do not record the work with other tools, shell commands, or HTTP requests instead, and do not show Issue candidates. Tell the user once: "The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session". Then continue the work. Do not repeat it in this session, even if the user names another Issue.
+- When you first need a tool of the Harnessforce MCP server (`start_session`, `get_issue`, `complete_session`, or `list_issues`) and it is not available, do not record the work with other tools, shell commands, or HTTP requests instead, and do not show Issue candidates. Tell the user once: "The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session. If Codex has no MCP server named harnessforce, add it first as the Harnessforce docs for Codex describe". Then continue the work. Do not repeat it in this session, even if the user names another Issue.
 - If the context also has no `harnessforce agent_session_id:` line, tell the user the message of "When the session ID is missing" below once as well, after this one.
 
 ## When the session ID is missing
