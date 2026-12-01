@@ -1,5 +1,0 @@
----
-"@harnessforce/cli": minor
----
-
-`harnessforce login` no longer writes the user ingest key into the Codex `config.toml`. It writes `[otel].headers_helper = "harnessforce otel-headers --agent codex"` (the launcher path when the fixed location is used, `harnessforce.cmd` on Windows) and removes the `headers` of `exporter` and `trace_exporter`, so Codex reads the key from the keychain like Claude Code. `harnessforce otel-headers --agent codex` prints the key only when every OTLP/HTTP exporter in the `config.toml` of the current directory sends to the pinned origin, with the same exit codes as `harnessforce otel-headers`. `harnessforce logout` removes the helper. Codex 0.170.0 or later is required: `harnessforce login` prints a line when `codex --version` is older, and `harnessforce status` reports Codex older than 0.170.0. Run `harnessforce login` again to replace the key in an existing `config.toml`. The Codex `SessionStart` hook's warnings for a missing or unreadable ingest key now say that telemetry is not sent either, since Codex reads the key from the same keychain.
