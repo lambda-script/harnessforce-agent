@@ -11,7 +11,8 @@ HARNESSFORCE_BUILD_URL=http://localhost:3000 pnpm check
 `pnpm check` runs lint (Biome), knip, typecheck, tests (Vitest) and build through Turborepo, as CI does.
 `HARNESSFORCE_BUILD_URL` is the optional `apps/web` base URL baked into the CLI and the plugin as their
 default; without it the build uses `https://harnessforce.dev`. `http://localhost:3000` is the value CI uses. CI also runs the tests on macOS,
-Windows and Node.js 24, and runs the built CLI and hook on Node.js 18.
+Windows and Node.js 24, runs the built CLI and hook on Node.js 18, and runs the Release workflow's
+`pnpm run version-packages` on a throwaway changeset.
 
 | Path | Contents |
 | --- | --- |

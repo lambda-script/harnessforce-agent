@@ -91,6 +91,23 @@ describe("ci workflow", () => {
 		);
 	});
 
+	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
+	it("runs the release version script on a pending changeset", () => {
+		const release = workflow("release.yml").jobs.release as Job;
+		const versionScript = release.steps.find((step) =>
+			step.uses?.startsWith("changesets/action@"),
+		)?.with?.["version-script"];
+		expect(versionScript).toBeDefined();
+		const versionCheck = runs(ci.jobs["version-packages"] as Job);
+		const addChangeset = versionCheck.findIndex((run) =>
+			/> \.changeset\/[\w-]+\.md\b/.test(run),
+		);
+		expect(addChangeset).toBeGreaterThan(-1);
+		expect(versionCheck.indexOf(versionScript as string)).toBeGreaterThan(
+			addChangeset,
+		);
+	});
+
 	// correlation.md「実行環境」: hookは端末のNode.js 18以上で動き、harnessforceも同じNode.jsで起動される。
 	describe("Node.js 18 runtime smoke", () => {
 		const smoke = ci.jobs["node18-runtime"] as Job;
