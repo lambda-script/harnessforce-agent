@@ -2,6 +2,7 @@
 	"name": "harnessforce",
 	"skills": [
 		"./skills/diagram",
+		"./skills/propose-improvements",
 		"./skills/record-session",
 		"./skills/using-harnessforce"
 	],

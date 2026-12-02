@@ -95,17 +95,25 @@ describe("plugin manifest for Codex", () => {
 	it("leaves the version to the build", () =>
 		expect(manifest).not.toHaveProperty("version"));
 
-	// propose-improvementsは`/harnessforce:insights`とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
+	// improvement-loop.md「Codexからの入口」: propose-improvementsもCodexへ配り、`$harnessforce:propose-improvements`の入口とする。
 	// skillを足したら、Codexへ配るかをここで決める。
-	it("lists every skill except propose-improvements", () =>
+	it("lists every skill", () =>
 		expect(manifest.skills).toEqual(
 			readdirSync(skillsDir, { withFileTypes: true })
 				.filter((entry) => entry.isDirectory())
 				.map((entry) => entry.name)
-				.filter((skill) => skill !== "propose-improvements")
 				.sort()
 				.map((skill) => `./skills/${skill}`),
 		));
+
+	// 同: `harnessforce insights`を起動して送るskillを、modelが自分で選ぶ一覧に載せない。明示の呼び出しは働く。
+	it("keeps propose-improvements out of the skills the model picks by itself", () =>
+		expect(
+			readFileSync(
+				new URL("propose-improvements/agents/openai.yaml", skillsDir),
+				"utf8",
+			),
+		).toBe("policy:\n  allow_implicit_invocation: false\n"));
 
 	it("points Codex at a hook file without hooks, an MCP file without servers, and no commands", () => {
 		expect(manifest.hooks).toBe("./codex/hooks.json");
@@ -502,16 +510,38 @@ describe("propose improvements skill", () => {
 
 	it("keeps the minimum condition of each target", () => {
 		for (const row of [
-			"| All | The analyzed range has at least 10 Claude Code sessions. Codex sessions are not used as evidence |",
+			"| All | The analyzed range has at least 10 sessions of the agent you are running in (Claude Code or Codex). The other agent's sessions are not used as evidence |",
 			"| Human interventions | That `intervention.kind` appears in at least 3 sessions and at least 10 times in total |",
 			"| Repeatable loops | That `loop.kind` appears at least 3 times in total |",
 			"| MCP servers | At least 10 sessions have `configured` |",
 			"| `frequent_compaction` and `low_cache_reuse` of usage | At least 3 sessions match that `usage.kind` |",
-			"| `model_choice` of usage | At least 10 sessions have `models`, and in the total of `models` over the analyzed range, one `message.model` value accounts for at least 90% of the total `output_tokens` |",
+			"| `model_choice` of usage | Not made in Codex. In Claude Code, at least 10 sessions have `models`, and in the total of `models` over the analyzed range, one `message.model` value accounts for at least 90% of the total `output_tokens` |",
 		])
 			expect(body).toContain(row);
 		expect(body).toMatch(
 			/Do not use a value that was not measured \(`not_measured`\) as evidence/,
+		);
+	});
+
+	// improvement-loop.md「Codexからの入口」「形式」: Codexでは同じ手順を同じ順で行い、Codexの構成への変更だけを作る。
+	it("runs the same steps from Codex with --agent codex and maps the change types to Codex's files", () => {
+		const codex = body.slice(body.indexOf("## When called from Codex"));
+		expect(
+			indexesOf(codex, [
+				"show the following text as it is",
+				"with `--agent codex`",
+				"other than 0 or 3",
+				"Not enough data, so no suggestions are made",
+				"applying the suggestions is up to the user",
+			]).every((p, i, all) => p >= 0 && (i === 0 || p > (all[i - 1] ?? 0))),
+		).toBe(true);
+		for (const row of [
+			"| `skill` | `user`: `~/.agents/skills/<name>/SKILL.md`; `repository`: `<project root>/.agents/skills/<name>/SKILL.md` | `skill`, `<name>` |",
+			"| `permissions` | `user`: `~/.codex/config.toml`; `repository`: `<project root>/.codex/config.toml` | `permissions`, `config.toml:permissions` |",
+		])
+			expect(body).toContain(row);
+		expect(body).toContain(
+			"In Codex, the scope is `user` or `repository` only (no `local` or `managed` suggestions), `agent`, `command` and `claude_md` changes are not made",
 		);
 	});
 

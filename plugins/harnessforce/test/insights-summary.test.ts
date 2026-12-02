@@ -589,7 +589,10 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 				usage,
 			};
 		};
-		const codex = sufficientSessions().map(asCodex);
+		// Codexのsessionは`compactions_auto`がnullであり、Claude Codeのsessionの型に収まらない。
+		const codex = sufficientSessions().map(asCodex) as unknown as ReturnType<
+			typeof sufficientSessions
+		>;
 		const claude = sufficientSessions().slice(0, 4);
 		const result = summarize(["--agent", "codex", "--no-send"], {
 			stdout: JSON.stringify(output([...claude, ...codex])),
