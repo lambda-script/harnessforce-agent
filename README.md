@@ -59,11 +59,21 @@ with the browser and pick a Workspace, runs `harnessforce import` for your past 
 workspace steps from `harnessforce status`. Restart Claude Code and run `/harnessforce:setup` again to confirm
 that the first event arrived.
 
-With Codex only, set up through the CLI instead: install it with `npm install -g @harnessforce/cli`, run
-`harnessforce login` and `harnessforce import` (to keep content from being sent, run `harnessforce config set send-content off` first), restart Codex, trust the
-harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks in `/hooks`, install the plugin's skills with
-`codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`,
-and check the remaining steps with `harnessforce status`.
+In Codex, with Node.js 18 or later installed:
+
+```sh
+codex plugin marketplace add lambda-script/harnessforce-agent
+codex plugin add harnessforce@harnessforce-agent
+```
+
+Then type `$harnessforce:setup` in a Codex session. It runs the same steps as `/harnessforce:setup`, asking
+you to approve each CLI command it runs outside Codex's sandbox. Restart Codex, trust the harnessforce
+`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks when Codex asks (or in
+`/hooks`), log in to the MCP server with `codex mcp login harnessforce`, and type `$harnessforce:setup` again to
+confirm that the first event arrived. To set up Codex by hand instead, run `npm install -g @harnessforce/cli`,
+`harnessforce login` and `harnessforce import` in a terminal (to keep content from being sent, run
+`harnessforce config set send-content off` first), then do the same restart, hook trust and MCP login, and check
+the remaining steps with `harnessforce status`.
 
 If `/plugin marketplace add` fails with `its source doesn't match its extraKnownMarketplaces entry`, the
 environment still registers an earlier local or git `harnessforce-agent` marketplace. Delete that marketplace

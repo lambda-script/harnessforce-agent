@@ -241,6 +241,10 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    marketplace). When `codex --version` is older than 0.170.0,
    it prints one line asking you to update Codex before the last line, and still exits 0.
 
+   In Codex, `$harnessforce:setup` (a skill of the plugin) runs `harnessforce login` for you and does not repeat
+   the plugin install and pin lines, because the plugin is already installed; it asks you to restart Codex,
+   trust the hooks when Codex asks (or in `/hooks`), and run `codex mcp login harnessforce`.
+
 `harnessforce otel-headers` prints `{"Authorization":"Bearer <key>"}`. The key is `HARNESSFORCE_INGEST_KEY` from
 the managed settings file when that is set, and otherwise the user key for
 `HARNESSFORCE_WORKSPACE_ID` from the keychain. If
