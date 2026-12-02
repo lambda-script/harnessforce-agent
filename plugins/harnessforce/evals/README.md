@@ -18,6 +18,11 @@ the model on your account, so CI does not run it.
   run when the skill sends a value the rule forbids, such as a `list_issues` query outside the status
   vocabulary (#112).
 
+`../evals-no-mcp/` holds the cases of a session that has no Harnessforce MCP tools (a Codex user who has not run
+`codex mcp login harnessforce`). It has no `mocks/`, so a run serves no `harnessforce` tools. `claude plugin eval`
+cannot turn the mocks off for one case, and `disallowed_tools` does not accept MCP tools, so these cases live in a
+separate eval directory: `claude plugin eval . --eval-dir evals-no-mcp --tag rules`.
+
 The plugin in this directory declares no MCP server and no hook (the build adds them), so a run serves
 the mocks as a standalone server named `harnessforce`: the tools are `mcp__harnessforce__<tool>` in both
 arms. The documentation does not describe this naming; it was observed with Claude Code 2.1.316, so

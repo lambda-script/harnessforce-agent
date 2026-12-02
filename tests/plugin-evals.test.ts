@@ -10,6 +10,9 @@ const pluginDir = fileURLToPath(
 );
 const evalDir = join(pluginDir, "evals");
 const mockDir = join(evalDir, "mocks/harnessforce");
+// Harnessforceのtoolが無いsessionの規則のcase。mockを置かず、`--eval-dir evals-no-mcp`で流す。
+// claude plugin evalはcaseごとにmockを外せず、`disallowed_tools`もMCPのtoolを受け付けないため、suiteを分ける。
+const noMcpEvalDir = join(pluginDir, "evals-no-mcp");
 
 // claude plugin evalのprompt.mdとgraderのfrontmatterが受け付けるkey（https://code.claude.com/docs/en/plugin-evals）。
 const PROMPT_KEYS = new Set([
@@ -61,14 +64,16 @@ function caseDirs(dir: string): string[] {
 		.flatMap((e) => caseDirs(join(dir, e.name)));
 }
 
-const cases = caseDirs(evalDir).map((dir) => {
-	const prompt = frontmatterOf(join(dir, "prompt.md"));
-	const graders = readdirSync(join(dir, "graders")).map((file) => ({
-		name: basename(file, ".md"),
-		...frontmatterOf(join(dir, "graders", file)),
-	}));
-	return { id: relative(evalDir, dir), dir, prompt, graders };
-});
+const cases = [evalDir, noMcpEvalDir]
+	.flatMap((root) => caseDirs(root).map((dir) => ({ root, dir })))
+	.map(({ root, dir }) => {
+		const prompt = frontmatterOf(join(dir, "prompt.md"));
+		const graders = readdirSync(join(dir, "graders")).map((file) => ({
+			name: basename(file, ".md"),
+			...frontmatterOf(join(dir, "graders", file)),
+		}));
+		return { id: relative(root, dir), dir, prompt, graders };
+	});
 const mockedTools = readdirSync(mockDir)
 	.filter((f) => f.endsWith(".md"))
 	.map((f) => basename(f, ".md"));
@@ -95,6 +100,9 @@ const expectRegex = (value: string) =>
 
 describe("plugin eval cases", () => {
 	it("finds the suite", () => expect(cases.length).toBeGreaterThan(0));
+
+	it("serves no Harnessforce tools to the cases without the MCP server", () =>
+		expect(existsSync(join(noMcpEvalDir, "mocks"))).toBe(false));
 
 	it.each(cases)("$id has a prompt and known frontmatter", (c) => {
 		expect(c.prompt.body.trim()).not.toBe("");
