@@ -530,6 +530,8 @@ describe("propose improvements skill", () => {
 			indexesOf(codex, [
 				"show the following text as it is",
 				"with `--agent codex`",
+				"ask for approval to run it outside the sandbox",
+				"If the approval is not given, finish without making suggestions",
 				"other than 0 or 3",
 				"Not enough data, so no suggestions are made",
 				"applying the suggestions is up to the user",
