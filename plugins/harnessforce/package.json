@@ -1,7 +1,7 @@
 {
 	"name": "@harnessforce/claude-code-plugin",
 	"version": "0.8.1",
-	"description": "Harnessforce plugin for Claude Code",
+	"description": "Harnessforce plugin for Claude Code and Codex",
 	"keywords": [
 		"harnessforce",
 		"claude-code",

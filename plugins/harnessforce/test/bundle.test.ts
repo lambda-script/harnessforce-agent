@@ -221,6 +221,18 @@ describe("built marketplace", () => {
 		).toMatchObject({ name: "harnessforce" });
 	});
 
+	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ定義を読ませる。
+	it("gives Codex the repository's marketplace definition", () =>
+		expect(
+			readJson(join(marketplace, ".agents/plugins/marketplace.json")),
+		).toEqual(
+			readJson(
+				fileURLToPath(
+					new URL("../../../.agents/plugins/marketplace.json", import.meta.url),
+				),
+			),
+		));
+
 	// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
 	const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
 	const hookCommand = (arg: string) => ({

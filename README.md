@@ -174,7 +174,7 @@ flowchart LR
   `propose-improvements` how to write a proposal.
 - **Codex** is configured by `harnessforce login`: its `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks run
   `harnessforce hook` to register sessions and send work locations, and its OpenTelemetry exporter sends
-  to the ingest API. Codex installs the same plugin from this marketplace for its skills; the plugin's
+  to the ingest API. Codex installs the same plugin from this marketplace (`.agents/plugins/marketplace.json`) for its skills; the plugin's
   `.codex-plugin/plugin.json` gives Codex the skills except `propose-improvements`, and not the Claude
   Code hooks, MCP server or commands.
 - The **`harnessforce` CLI** logs in with OAuth 2.0 and PKCE, keeps keys and tokens in the OS keychain,

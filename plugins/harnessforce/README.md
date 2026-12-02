@@ -1,6 +1,6 @@
-# harnessforce plugin for Claude Code
+# harnessforce plugin for Claude Code and Codex
 
-The `harnessforce` Claude Code plugin links your Claude Code sessions to
+The `harnessforce` plugin links your Claude Code and Codex sessions to
 [Harnessforce](https://harnessforce.dev) Issues. It is distributed through
 the `harnessforce-agent` marketplace in this repository and as the npm package
 `@harnessforce/claude-code-plugin`, which holds the plugin built against the production connection URL
@@ -26,11 +26,13 @@ and does not bundle the CLI (`/harnessforce:setup` installs `@harnessforce/cli` 
 
 Codex installs the same plugin from the same marketplace
 (`codex plugin marketplace add lambda-script/harnessforce-agent`, then
-`codex plugin add harnessforce@harnessforce-agent`). The build adds `.codex-plugin/plugin.json`, which Codex
-reads before `.claude-plugin/plugin.json`. It gives Codex the skills except `propose-improvements` (which
-needs `/harnessforce:insights`), and points it at an empty hook file, an empty MCP server file and no
-commands, because Codex would otherwise load the Claude Code hooks, an MCP server URL it cannot expand,
-and the commands. Codex gets its hooks and MCP server from `harnessforce login` instead.
+`codex plugin add harnessforce@harnessforce-agent`), which Codex reads from
+`.agents/plugins/marketplace.json`, a copy of `.claude-plugin/marketplace.json`. The plugin has
+`.codex-plugin/plugin.json`, which Codex reads before `.claude-plugin/plugin.json`; like that manifest, it
+has no version in this repository, and the build adds the package version. It gives Codex the skills
+except `propose-improvements` (which needs `/harnessforce:insights`), and points it at an empty hook
+file, an empty MCP server file and no commands, because Codex would otherwise load the Claude Code
+hooks, an MCP server URL it cannot expand, and the commands. Codex gets its hooks and MCP server from `harnessforce login` instead.
 
 The hooks and the MCP server exist only in the build output, because their scripts and connection URL
 come from the build. The copy of the plugin in this repository has no hooks and no MCP server. See

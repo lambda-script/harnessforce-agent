@@ -73,8 +73,9 @@ directory. That output holds no CLI tarball and no `bin`; its `/harnessforce:set
 that does bundle the tarballs (see [Building the local marketplace](./local-marketplace.md)); only
 `dist/npm` is published.
 
-The marketplace definition in this repository (`.claude-plugin/marketplace.json`) installs the plugin
-from npm: its source is `{"source": "npm", "package": "@harnessforce/claude-code-plugin"}` with no
-version, so Claude Code takes the latest published version and a release reaches users without a
+The marketplace definition in this repository (`.claude-plugin/marketplace.json`, and its copy for Codex
+`.agents/plugins/marketplace.json`) installs the plugin from npm: its source is
+`{"source": "npm", "package": "@harnessforce/claude-code-plugin"}` with no version, so Claude Code and
+Codex take the latest published version and a release reaches users without a
 change to the marketplace. Do not point the source back at the source tree: the tree has no hooks and
 no MCP server.

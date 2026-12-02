@@ -1,0 +1,15 @@
+{
+	"name": "harnessforce-agent",
+	"owner": { "name": "Lambda Script" },
+	"description": "The Harnessforce plugin for Claude Code and Codex, installed from npm",
+	"plugins": [
+		{
+			"name": "harnessforce",
+			"source": {
+				"source": "npm",
+				"package": "@harnessforce/claude-code-plugin"
+			},
+			"description": "Link Claude Code and Codex sessions to your Harnessforce issues, and send Claude Code sessions to Harnessforce"
+		}
+	]
+}
