@@ -8,9 +8,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildConfigFrom } from "@harnessforce/cli/scripts/build-config.mjs";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { REQUIRED_CLI_VERSION } from "../src/required-cli-version.js";
+
+// testはbuildと同じ環境変数で走る（CIのjobのenv）。
+const IS_DEV_BUILD = !buildConfigFrom(process.env).isDefault;
 
 // improvement-loop.md「提案の記録」: `/harnessforce:insights`は`harnessforce insights --json`を実行し、その出力から提案を作る。
 // このscriptは`harnessforce insights --json`を起動し、stderrの文言をそのまま流し、「作る条件」を対象ごとに判定して表示する。
@@ -624,7 +628,8 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 	});
 
 	// client-updates.md「pluginが必要とするCLIの版」: Codexではhookが判定しないため、CLIを起動する入口で判定する。
-	it("stops with the required CLI version line before running insights when the CLI is older", () => {
+	// 接続先を与えたbuild（CIのbuild）は同じbuildのCLIと組で使うため、hookと同じく判定しない。
+	const olderCli = () => {
 		const dir = tempDir("hf-bin-");
 		writeFileSync(
 			join(dir, "harnessforce"),
@@ -635,13 +640,30 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 			encoding: "utf8",
 			env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
 		});
-		expect(result.status).toBe(1);
-		expect(result.stdout).toBe("");
-		expect(result.stderr).toBe(
-			`Harnessforce plugin needs CLI ${REQUIRED_CLI_VERSION} or later, but CLI 0.9.0 is installed. Update it: \`npm install -g @harnessforce/cli@latest\`\n`,
-		);
-		expect(existsSync(join(dir, "ran.txt"))).toBe(false);
-	});
+		return { result, ran: existsSync(join(dir, "ran.txt")) };
+	};
+
+	it.runIf(!IS_DEV_BUILD)(
+		"stops with the required CLI version line before running insights when the CLI is older",
+		() => {
+			const { result, ran } = olderCli();
+			expect(result.status).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(result.stderr).toBe(
+				`Harnessforce plugin needs CLI ${REQUIRED_CLI_VERSION} or later, but CLI 0.9.0 is installed. Update it: \`npm install -g @harnessforce/cli@latest\`\n`,
+			);
+			expect(ran).toBe(false);
+		},
+	);
+
+	it.runIf(IS_DEV_BUILD)(
+		"runs insights without checking the CLI version in a build with a given connection",
+		() => {
+			const { result, ran } = olderCli();
+			expect(result.stderr).not.toContain("Harnessforce plugin needs CLI");
+			expect(ran).toBe(true);
+		},
+	);
 
 	it("refuses an unknown --agent without running harnessforce", () => {
 		for (const args of [["--agent", "gemini"], ["--agent"]]) {
