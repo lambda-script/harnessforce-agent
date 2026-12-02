@@ -17,6 +17,7 @@ const proposal = (
 	category: string,
 	fields: Partial<ProposalRecord> = {},
 ): ProposalRecord => ({
+	agent: "claude_code",
 	proposal_id: `p-${category}`,
 	category,
 	change_type: "skill",
@@ -144,6 +145,7 @@ describe("before and after the previous suggestion", () => {
 		);
 		expect(followups).toEqual([
 			{
+				agent: "claude_code",
 				proposal_id: "p-intervention.kind=approval",
 				category: "intervention.kind=approval",
 				change_type: "skill",

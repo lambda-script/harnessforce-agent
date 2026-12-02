@@ -187,6 +187,7 @@ describe("harnessforce insights record", () => {
 			readFileSync(join(t.insightsDir, "proposals.json"), "utf8"),
 		).proposals;
 		expect(record).toMatchObject({
+			agent: "claude_code",
 			category: "usage.kind=model_choice",
 			followup_output_at: null,
 		});

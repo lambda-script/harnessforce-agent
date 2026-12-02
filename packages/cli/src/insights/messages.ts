@@ -6,8 +6,8 @@ import {
 
 // improvement-loop.md「文言と終了コード」。表の順に並べ、1回の実行で当たった行をこの順にすべて表示する。
 const NOTICE_ORDER = [
-	"insufficient",
-	"codexAnalyzed",
+	"insufficientClaudeCode",
+	"insufficientCodex",
 	"outOfRange",
 	"notConnected",
 	"partlyUnreadable",
@@ -29,7 +29,7 @@ const NOTICE_ORDER = [
 ] as const;
 export type NoticeKey = (typeof NOTICE_ORDER)[number];
 
-// 提案を作るのに要るClaude Codeのsessionの数（improvement-loop.md「作る条件」）。
+// 提案を作るのに要る、入口のagentのsessionの数（improvement-loop.md「作る条件」）。
 export const MINIMUM_SESSIONS = 10;
 
 export const INSIGHTS_MESSAGES = {
@@ -39,10 +39,10 @@ export const INSIGHTS_MESSAGES = {
 	invalidUrl: "The connection URL is invalid",
 	locked:
 		"Another `harnessforce insights` is running, so this run cannot start",
-	insufficient: (count: number) =>
-		`Not enough data: ${count} Claude Code session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - count} more needed)`,
-	codexAnalyzed: (count: number) =>
-		`Analyzed ${count} Codex session(s). Suggestions are made from Claude Code sessions only`,
+	insufficientClaudeCode: (count: number) =>
+		`Not enough data: ${count} Claude Code session(s) analyzed. Suggestions for Claude Code need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - count} more needed)`,
+	insufficientCodex: (count: number) =>
+		`Not enough data: ${count} Codex session(s) analyzed. Suggestions for Codex need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - count} more needed)`,
 	outOfRange: (days: number, count: number) =>
 		`Outside the sending range: ${count} session(s) that started more than ${days} days ago will not be sent`,
 	notConnected: (count: number) =>
@@ -80,7 +80,7 @@ export const INSIGHTS_MESSAGES = {
 	recordInvalid: (field: string) =>
 		`The suggestion record input is invalid: ${field}`,
 	usage:
-		"Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear",
+		"Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear",
 	cleared:
 		"Deleted the analysis results, suggestions and unsent analysis results in `~/.harnessforce/insights/`",
 	clearFailed: "Could not delete some files in `~/.harnessforce/insights/`",

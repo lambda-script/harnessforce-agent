@@ -113,6 +113,7 @@ function parseComponent(
 
 type RecordInput = Omit<
 	ProposalRecord,
+	| "agent"
 	| "proposal_id"
 	| "recorded_at"
 	| "attribution"
@@ -236,6 +237,7 @@ export async function recordProposal(
 			);
 			return {
 				...fields,
+				agent: "claude_code",
 				proposal_id: proposalId,
 				recorded_at: new Date(now()).toISOString(),
 				attribution: decided.attribution,

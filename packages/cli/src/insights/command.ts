@@ -42,6 +42,7 @@ import {
 	type AttributionSession,
 	countProposals,
 	decideAttribution,
+	type ProposalAgent,
 	type ProposalRecord,
 	readProposals,
 	writeProposals,
@@ -81,6 +82,8 @@ export type AnalyzeOptions = {
 	json: boolean;
 	// OSのschedulerから起動する定期の送信。分析結果の表示をstdoutへ書かない。
 	quiet: boolean;
+	// 入口のagent。Not enough dataの行と`followups`をそのagentのものに限る。分析と送信は変えない。
+	agent?: ProposalAgent;
 };
 
 export type InsightsDeps = {
@@ -535,7 +538,9 @@ async function analyzeUnderLock(
 
 	// 「前回の提案の前後」: 比べるのはClaude Codeのsessionだけである。
 	const { followups, ended } = computeFollowups(
-		detected,
+		options.agent === undefined
+			? detected
+			: detected.filter((p) => p.agent === options.agent),
 		analyzed.flatMap(({ insights, report }) =>
 			insights.agent === "claude_code"
 				? [
@@ -562,7 +567,10 @@ async function analyzeUnderLock(
 		analyzer_version: ANALYZER_VERSION,
 		parser_version: PARSER_VERSION,
 		session_count: analyzed.length,
-		sufficient: claudeCount >= MINIMUM_SESSIONS,
+		sufficient: {
+			claude_code: claudeCount >= MINIMUM_SESSIONS,
+			codex: codexCount >= MINIMUM_SESSIONS,
+		},
 		repositories_fetched_at: list
 			? new Date(list.fetchedAtMs).toISOString()
 			: null,
@@ -609,10 +617,21 @@ async function analyzeUnderLock(
 			);
 	}
 
-	if (claudeCount < MINIMUM_SESSIONS)
-		notices.add("insufficient", INSIGHTS_MESSAGES.insufficient(claudeCount));
-	if (codexCount > 0)
-		notices.add("codexAnalyzed", INSIGHTS_MESSAGES.codexAnalyzed(codexCount));
+	// Codexの行は、`--agent`が無ければCodexのsessionがあるときだけ出す。Codexを使わない端末に出さないためである。
+	if (options.agent !== "codex" && claudeCount < MINIMUM_SESSIONS)
+		notices.add(
+			"insufficientClaudeCode",
+			INSIGHTS_MESSAGES.insufficientClaudeCode(claudeCount),
+		);
+	if (
+		codexCount < MINIMUM_SESSIONS &&
+		(options.agent === "codex" ||
+			(options.agent === undefined && codexCount > 0))
+	)
+		notices.add(
+			"insufficientCodex",
+			INSIGHTS_MESSAGES.insufficientCodex(codexCount),
+		);
 	const lines = analyzed.reduce((sum, a) => sum + a.insights.lines, 0);
 	const skipped = analyzed.reduce((sum, a) => sum + a.insights.skippedLines, 0);
 	if (skipped > lines * SKIPPED_RATIO)

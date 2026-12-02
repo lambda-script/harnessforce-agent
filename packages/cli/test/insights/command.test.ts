@@ -71,7 +71,7 @@ describe("harnessforce insights", () => {
 		const result = await t.run();
 		expect(result.code).toBe(0);
 		expect(result.err).toContain(
-			"Not enough data: 7 Claude Code session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
+			"Not enough data: 7 Claude Code session(s) analyzed. Suggestions for Claude Code need at least 10 (3 more needed)\n",
 		);
 	});
 
@@ -325,7 +325,7 @@ describe("harnessforce insights", () => {
 			analyzer_version: "1.2.0",
 			parser_version: "1.1.0",
 			session_count: 10,
-			sufficient: true,
+			sufficient: { claude_code: true, codex: false },
 		});
 		expect(output.sessions[0]).toMatchObject({
 			agent: "claude_code",
@@ -431,9 +431,18 @@ describe("harnessforce insights", () => {
 			t.readInsights("proposals.json").proposals[0].followup_output_at;
 		await t.run(["--no-send"]);
 		expect(outputAt()).toBeNull();
-		const first = JSON.parse((await t.run(["--json", "--no-send"])).out);
+		// `agent`を持たない記録はClaude Codeの提案として読む。`--agent codex`の実行は、その前後を出力も記録もしない。
+		const codex = JSON.parse(
+			(await t.run(["--json", "--no-send", "--agent", "codex"])).out,
+		);
+		expect(codex.followups).toEqual([]);
+		expect(outputAt()).toBeNull();
+		const first = JSON.parse(
+			(await t.run(["--json", "--no-send", "--agent", "claude_code"])).out,
+		);
 		expect(first.followups).toEqual([
 			expect.objectContaining({
+				agent: "claude_code",
 				proposal_id: "p1",
 				origin: detectedAt,
 				before: expect.objectContaining({ sessions: 6, value: 1 }),
@@ -465,9 +474,17 @@ describe("harnessforce insights", () => {
 		expect(await t.run(["--bogus"])).toEqual({
 			code: 2,
 			out: "",
-			err: "Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear\n",
+			err: "Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear\n",
 		});
 		expect((await t.run(["record", "--all"])).code).toBe(2);
+		for (const args of [
+			["--agent"],
+			["--agent", "gemini"],
+			["--agent", "codex", "--agent", "codex"],
+			["--quiet", "--agent", "codex"],
+			["record", "--agent", "codex"],
+		])
+			expect((await t.run(args)).code).toBe(2);
 	});
 
 	// improvement-loop.md「操作」: OSのschedulerから起動する定期の送信。
@@ -673,10 +690,14 @@ describe("harnessforce insights with Codex rollouts", () => {
 		const result = await t.run(["--json"]);
 		expect(result.code).toBe(0);
 		expect(result.err).toContain(
-			"Analyzed 3 Codex session(s). Suggestions are made from Claude Code sessions only\n",
+			"Not enough data: 3 Codex session(s) analyzed. Suggestions for Codex need at least 10 (7 more needed)\n",
 		);
+		expect(result.err).not.toContain("Claude Code session(s) analyzed");
 		const output = JSON.parse(result.out);
-		expect(output).toMatchObject({ session_count: 13, sufficient: true });
+		expect(output).toMatchObject({
+			session_count: 13,
+			sufficient: { claude_code: true, codex: false },
+		});
 		const agents = output.sessions.map((s: { agent: string }) => s.agent);
 		expect(agents.filter((a: string) => a === "claude_code")).toHaveLength(10);
 		expect(agents.filter((a: string) => a === "codex")).toHaveLength(3);
@@ -717,18 +738,55 @@ describe("harnessforce insights with Codex rollouts", () => {
 			expect(JSON.stringify(request.body ?? "")).not.toContain(MARKER);
 	});
 
-	it("makes no suggestion from Codex sessions alone", async () => {
+	it("counts enough data for each agent and limits the not-enough-data line to --agent", async () => {
 		const t = await setupInsights({ sessions: 0 });
 		for (let n = 1; n <= 12; n += 1)
 			writeCodexSession(t.home.home, t.cwd, codexId(n));
 		const result = await t.run(["--json"]);
 		expect(JSON.parse(result.out)).toMatchObject({
 			session_count: 12,
-			sufficient: false,
+			sufficient: { claude_code: false, codex: true },
 		});
 		expect(result.err).toContain(
-			"Not enough data: 0 Claude Code session(s) analyzed. Suggestions need at least 10 (10 more needed)\n",
+			"Not enough data: 0 Claude Code session(s) analyzed. Suggestions for Claude Code need at least 10 (10 more needed)\n",
 		);
+		const codex = await t.run(["--json", "--agent", "codex"]);
+		expect(codex.code).toBe(0);
+		expect(JSON.parse(codex.out)).toMatchObject({
+			session_count: 12,
+			sufficient: { claude_code: false, codex: true },
+		});
+		expect(codex.err).not.toContain("Not enough data");
+	});
+
+	it("shows a not-enough-data line for each agent below 10 sessions", async () => {
+		const t = await setupInsights({ sessions: 3 });
+		for (let n = 1; n <= 4; n += 1)
+			writeCodexSession(t.home.home, t.cwd, codexId(n));
+		const result = await t.run(["--no-send"]);
+		expect(result.err).toContain(
+			"Not enough data: 3 Claude Code session(s) analyzed. Suggestions for Claude Code need at least 10 (7 more needed)\nNot enough data: 4 Codex session(s) analyzed. Suggestions for Codex need at least 10 (6 more needed)\n",
+		);
+		const claude = await t.run(["--no-send", "--agent", "claude_code"]);
+		expect(claude.err).toContain("3 Claude Code session(s) analyzed");
+		expect(claude.err).not.toContain("Codex session(s) analyzed");
+		const codex = await t.run(["--no-send", "--agent", "codex"]);
+		expect(codex.err).toContain("4 Codex session(s) analyzed");
+		expect(codex.err).not.toContain("Claude Code session(s) analyzed");
+	});
+
+	it("shows only the Claude Code line when nothing was analyzed, and only the Codex line with --agent codex", async () => {
+		const t = await setupInsights({ sessions: 0 });
+		const none = await t.run(["--no-send"]);
+		expect(none.err).toContain(
+			"Not enough data: 0 Claude Code session(s) analyzed. Suggestions for Claude Code need at least 10 (10 more needed)\n",
+		);
+		expect(none.err).not.toContain("Codex session(s) analyzed");
+		const codex = await t.run(["--no-send", "--agent", "codex"]);
+		expect(codex.err).toContain(
+			"Not enough data: 0 Codex session(s) analyzed. Suggestions for Codex need at least 10 (10 more needed)\n",
+		);
+		expect(codex.err).not.toContain("Claude Code session(s) analyzed");
 	});
 
 	it("takes the listed MCP servers of a Codex session from ~/.codex/config.toml", async () => {

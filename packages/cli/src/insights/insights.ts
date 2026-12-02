@@ -37,6 +37,7 @@ type Parsed =
 	| { kind: "schedule" };
 
 const QUIET = "--quiet";
+const AGENTS = ["claude_code", "codex"] as const;
 
 function parseArgs(args: readonly string[]): Parsed | undefined {
 	if (args.length === 1 && args[0] === "record") return { kind: "record" };
@@ -49,13 +50,26 @@ function parseArgs(args: readonly string[]): Parsed | undefined {
 		json: false,
 		quiet: false,
 	};
-	for (const arg of args) {
-		const key = FLAGS[arg as keyof typeof FLAGS];
+	for (let i = 0; i < args.length; i += 1) {
+		if (args[i] === "--agent") {
+			const agent = AGENTS.find((a) => a === args[i + 1]);
+			if (agent === undefined || options.agent !== undefined) return undefined;
+			options.agent = agent;
+			i += 1;
+			continue;
+		}
+		const key = FLAGS[args[i] as keyof typeof FLAGS];
 		if (key === undefined || options[key]) return undefined;
 		options[key] = true;
 	}
 	// `--quiet`は`--all`とだけ組み合わせられる。
-	if (options.quiet && (options.noSend || options.showReport || options.json))
+	if (
+		options.quiet &&
+		(options.noSend ||
+			options.showReport ||
+			options.json ||
+			options.agent !== undefined)
+	)
 		return undefined;
 	return { kind: "analyze", options };
 }
