@@ -13,7 +13,7 @@ import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { REQUIRED_CLI_VERSION } from "../src/required-cli-version.js";
 
-// testはbuildと同じ環境変数で走る（CIのjobのenv）。
+// testはbuildと同じ環境変数で走る（turbo.jsonがtestにもHARNESSFORCE_BUILD_URLを渡す）。
 const IS_DEV_BUILD = !buildConfigFrom(process.env).isDefault;
 
 // improvement-loop.md「提案の記録」: `/harnessforce:insights`は`harnessforce insights --json`を実行し、その出力から提案を作る。
