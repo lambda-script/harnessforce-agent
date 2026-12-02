@@ -67,7 +67,7 @@ describe("plugin skeleton", () => {
 	it("gives Codex the same marketplace in .agents/plugins/marketplace.json", () =>
 		expect(read(".agents/plugins/marketplace.json")).toEqual(marketplace));
 
-	// 同じpluginを2つのagentへ配る。Codexへはskillだけを配るため、hookによる送信はClaude Codeに限って書く。
+	// 同じpluginを2つのagentへ配る。
 	it("describes the marketplace and the plugin for both Claude Code and Codex", () => {
 		for (const description of [
 			marketplace.description,
