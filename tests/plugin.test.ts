@@ -123,7 +123,13 @@ describe("session recording skill", () => {
 	// correlation.md「MCP」: Codexは未ログインのserverのtoolを黙って示さないため、toolが無ければ1回だけ案内する。
 	it("tells the user how to log in once when the Harnessforce tools are missing", () =>
 		expect(body).toContain(
-			'"The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session. If Codex has no MCP server named harnessforce, add it first as the Harnessforce docs for Codex describe"',
+			"> The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session. If Codex has no MCP server named harnessforce, add it first as the Harnessforce docs for Codex describe",
+		));
+
+	// Codex 0.172.0 の agent は、案内を言い換えて login の command を落とすか、途中の応答だけで伝えて最後の応答から落とした。
+	it("relays the login message word for word in the final reply", () =>
+		expect(body).toMatch(
+			/word for word\. Do not shorten or reword it, and keep both the Claude Code and the Codex commands[^\n]*Put it in your final reply of that turn, not only in a progress update/,
 		));
 
 	it("says Codex users log in with codex mcp login", () =>
