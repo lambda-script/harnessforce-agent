@@ -13,7 +13,7 @@ import {
 	LOOP_KINDS,
 	PROPOSAL_KINDS,
 } from "@harnessforce/semconv";
-import { readAnalysisSessions } from "./analysis-file.js";
+import { type EvidenceSession, readAnalysisSessions } from "./analysis-file.js";
 import {
 	type ChangeType,
 	decideAttribution,
@@ -75,15 +75,11 @@ const CODEX_UNSUPPORTED_CHANGES: ReadonlySet<ChangeType> = new Set([
 	"command",
 	"claude_md",
 ]);
-const CODEX_USAGE_CHANGE_TYPES: ReadonlySet<ChangeType> = new Set([
-	"rule",
-	"skill",
-]);
 
 // 根拠のsessionはすべて同じagentに限り、そのagentを提案のagentとする。
 function evidenceAgent(
 	evidence: readonly string[],
-	sessions: Awaited<ReturnType<typeof readAnalysisSessions>>,
+	sessions: ReadonlyMap<string, EvidenceSession>,
 ): ProposalAgent {
 	const agents = new Set(evidence.map((id) => sessions.get(id)?.agent));
 	const [agent] = agents;
@@ -97,11 +93,6 @@ function validateForCodex(input: RecordInput): void {
 	if (CODEX_UNSUPPORTED_CHANGES.has(input.change_type)) invalid("change_type");
 	// Codexのmodel_choiceは、subagentのmodelを指定する構成の置き場所が無いため作らない（「作る条件」）。
 	if (input.category === "usage.kind=model_choice") invalid("category");
-	if (
-		isUsageCategory(input.category) &&
-		!CODEX_USAGE_CHANGE_TYPES.has(input.change_type)
-	)
-		invalid("change_type");
 	// loop_promptはCodexではskillとして書く。
 	if (input.change_type === "loop_prompt" && input.component?.kind !== "skill")
 		invalid("component.kind");

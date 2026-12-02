@@ -407,9 +407,9 @@ role cannot use it.
   `compactions` is counted. These values are shown and written to `--json` and
   `~/.harnessforce/insights/analysis.json` only; they are never sent.
 - `harnessforce insights record` stores a proposal for the agent of its evidence sessions, which must all be of one
-  agent. A Codex proposal changes Codex's configuration (`AGENTS.md`, `.agents/skills/<name>/SKILL.md` or
-  `config.toml`) at the user or repository scope; agent, command and CLAUDE.md changes and `usage.kind=model_choice`
-  are rejected for Codex. Its application is detected in `~/.codex` and the repository, not in `CODEX_HOME`.
+  agent. A Codex proposal changes Codex's configuration (`AGENTS.md`, `.agents/skills/<name>/SKILL.md`, `config.toml` or
+  `hooks.json`) at the user or repository scope; agent, command and CLAUDE.md changes and `usage.kind=model_choice`
+  are rejected for Codex. Its application is detected with the Codex configuration collection based in `~/.codex`, not `CODEX_HOME`.
 - `--json` also lists, for each recorded proposal whose application was detected, the value of its
   category in the 14 days before and after the detection time (`followups`). The difference is not
   a cause. Once a `--json` run outputs a follow-up whose after period has ended, later runs omit it.

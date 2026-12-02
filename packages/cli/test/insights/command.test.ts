@@ -837,7 +837,7 @@ describe("harnessforce insights with Codex rollouts", () => {
 		{ shown: number; applied_detected: number }
 	>;
 
-	it("records a Codex suggestion for the Codex session and detects its application in ~/.codex", async () => {
+	it("records a Codex suggestion for the Codex session and detects its application", async () => {
 		const t = await setupInsights({ sessions: 1 });
 		writeCodexSession(t.home.home, t.cwd, codexId(1));
 		await t.run();
@@ -867,6 +867,35 @@ describe("harnessforce insights with Codex rollouts", () => {
 			shown: 0,
 			applied_detected: 0,
 		});
+	});
+
+	it("detects an applied Codex rule in ~/.codex/AGENTS.md even when CODEX_HOME points elsewhere", async () => {
+		const t = await setupInsights({ sessions: 1 });
+		writeCodexSession(t.home.home, t.cwd, codexId(1));
+		await t.run();
+		const path = join(t.home.home, ".codex", "AGENTS.md");
+		const content = "Run the tests before you stop.\n";
+		const result = await t.run(["record"], {
+			readStdin: stdinOf({
+				...codexSkill(t.home.home, [codexId(1)]),
+				change_type: "rule",
+				path,
+				component: { kind: "rule", source: "user", id: "AGENTS.md" },
+				content,
+			}),
+		});
+		expect(result.code).toBe(0);
+		const otherHome = join(t.home.home, "elsewhere");
+		writeFile(join(otherHome, "AGENTS.md"), content);
+		await t.run(["--no-send"], { env: { CODEX_HOME: otherHome } });
+		expect(
+			t.readInsights("proposals.json").proposals[0].applied_detected_at,
+		).toBeNull();
+		writeFile(path, content);
+		await t.run(["--no-send"], { env: { CODEX_HOME: otherHome } });
+		expect(
+			t.readInsights("proposals.json").proposals[0].applied_detected_at,
+		).not.toBeNull();
 	});
 
 	it.each([
