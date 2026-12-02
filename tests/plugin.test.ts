@@ -419,7 +419,7 @@ describe("insights command", () => {
 	);
 	const SUMMARIZE = "skills/propose-improvements/scripts/summarize.mjs";
 	const DISCLOSURE =
-		"To make suggestions, the agent reads part of the session records on this device in this run. What it reads goes to the provider of the model you normally use with this agent, through the same path as a normal session. It does not go to Harnessforce.";
+		"To make suggestions, the agent reads part of the session records on this device in this run. What it reads goes to the provider of the model you normally use with this agent, through the same path as a normal session. It is not part of the analysis results sent to Harnessforce. Like any other work in this session, what the agent reads is sent to Harnessforce as tool content when this session sends content (by this device's setting or your organization's settings) and the Workspace stores it.";
 
 	it("is run only by the user and describes itself", () => {
 		expect(frontmatter["disable-model-invocation"]).toBe(true);
@@ -428,7 +428,8 @@ describe("insights command", () => {
 
 	// 「読むもの」: 実行の最初に、記録の内容がmodelのproviderへ渡ることを表示する。
 	it("tells that the transcripts go to the model provider before running anything", () => {
-		expect(body).toContain(DISCLOSURE);
+		expect(body).toContain(`> ${DISCLOSURE}\n`);
+		expect(body).not.toContain("It does not go to Harnessforce");
 		expect(body.indexOf(DISCLOSURE)).toBeLessThan(body.indexOf("```sh"));
 	});
 
