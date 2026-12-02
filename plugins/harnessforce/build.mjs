@@ -120,7 +120,9 @@ function packCli(destination) {
 
 // public（repositoryのcopy）はnpmのCLIを導入する。buildの出力のsetupは、同梱したtarballを導入する。
 const NPM_INSTALL = "npm install -g @harnessforce/cli";
-const NPM_INSTALL_BLOCK = `\`\`\`sh\n${NPM_INSTALL}\n\`\`\``;
+// A checkout with CRLF line endings (Windows) keeps them, so the block matches either line ending.
+const NPM_INSTALL_BLOCK =
+	/```sh(\r?\n)npm install -g @harnessforce\/cli\r?\n```/;
 
 const CLI_VERSION_CHECK = "### CLI version this plugin needs";
 const SHIPPED_CLI_VERSION_CHECK = `${CLI_VERSION_CHECK}
@@ -164,8 +166,10 @@ function writeShippedCliSteps(plugin, tarballs) {
 	];
 	for (const { name, install: shipped, note = "" } of files) {
 		const source = readFileSync(join(pluginDir, name), "utf8");
-		if (shipped !== undefined && !source.includes(NPM_INSTALL_BLOCK))
-			throw new Error(`${name} must contain "${NPM_INSTALL_BLOCK}"`);
+		if (shipped !== undefined && !NPM_INSTALL_BLOCK.test(source))
+			throw new Error(
+				`${name} must contain "${NPM_INSTALL}" in a sh code block`,
+			);
 		const checked = withoutCliVersionCheck(source, name);
 		writeFileSync(
 			join(plugin, name),
@@ -173,7 +177,8 @@ function writeShippedCliSteps(plugin, tarballs) {
 				? checked
 				: checked.replace(
 						NPM_INSTALL_BLOCK,
-						`\`\`\`sh\n${shipped}\n\`\`\`${note}`,
+						(_, eol) =>
+							`\`\`\`sh${eol}${shipped}${eol}\`\`\`${note.replaceAll("\n", eol)}`,
 					),
 		);
 	}
