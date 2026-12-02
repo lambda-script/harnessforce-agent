@@ -245,8 +245,8 @@ importers:
         specifier: 2.6.9
         version: 2.6.9
       '@decimalturn/toml-patch':
-        specifier: 3.3.4
-        version: 3.3.4
+        specifier: 3.3.5
+        version: 3.3.5
       '@harnessforce/agent-core':
         specifier: workspace:*
         version: link:../agent-core
@@ -484,8 +484,8 @@ packages:
     resolution: {integrity: sha512-dlT1m5e/0yUL0kRNcQn7yGLVThkgbB0Ga/1AmfDDC/8ik6AIiSf2QLQO2zPYvefsHP0aFgxO93cVLCCfDp7kzQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@decimalturn/toml-patch@3.3.4':
-    resolution: {integrity: sha512-tdARniW9jYOcP65G7/7PDL2Zh4jTJXW3gqpEIgflBhHzsQ6DF95msULoL4s4jIBZ1ygbAG1jnHScmGEVd+nliw==}
+  '@decimalturn/toml-patch@3.3.5':
+    resolution: {integrity: sha512-wDpbuGijCxafoiTksxv8K85f/7KwRyd3+YegiwU5f3ztBZ7mr9YhA8J8wKq1lQmcXMuun2/cukTUQ5Rd+eJJ1g==}
     engines: {node: '>=16'}
 
   '@emnapi/core@1.11.2':
@@ -1941,7 +1941,7 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 1.0.5
 
-  '@decimalturn/toml-patch@3.3.4': {}
+  '@decimalturn/toml-patch@3.3.5': {}
 
   '@emnapi/core@1.11.2':
     dependencies:
