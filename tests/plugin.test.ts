@@ -537,6 +537,16 @@ describe("propose improvements skill", () => {
 				"applying the suggestions is up to the user",
 			]).every((p, i, all) => p >= 0 && (i === 0 || p > (all[i - 1] ?? 0))),
 		).toBe(true);
+		// 手順1の表示は`/harnessforce:insights`と同じ文で示す。
+		const notice = (text: string) =>
+			text
+				.split("\n")
+				.map((line) => line.trim())
+				.find((line) => line.startsWith("> To make suggestions,")) ?? "";
+		expect(notice(codex)).not.toBe("");
+		expect(notice(codex)).toBe(
+			notice(readText("plugins/harnessforce/commands/insights.md")),
+		);
 		for (const row of [
 			"| `skill` | `user`: `~/.agents/skills/<name>/SKILL.md`; `repository`: `<project root>/.agents/skills/<name>/SKILL.md` | `skill`, `<name>` |",
 			"| `permissions` | `user`: `~/.codex/config.toml`; `repository`: `<project root>/.codex/config.toml` | `permissions`, `config.toml:permissions` |",
