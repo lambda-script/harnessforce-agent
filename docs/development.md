@@ -23,6 +23,7 @@ Windows and Node.js 24, runs the built CLI and hook on Node.js 18, and runs the 
 | `scripts/` | Release scripts |
 | `tests/` | Repository-wide contract tests |
 | `docs/runbooks/` | Operator procedures |
+| `AGENTS.md` | Pointers for coding agents (Codex and Claude Code) to this guide and CONTRIBUTING.md |
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) before opening a pull request.
 
