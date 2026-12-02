@@ -7,3 +7,4 @@ coverage/
 .turbo/
 .worktrees/
 plugins/harnessforce/evals/results/
+plugins/harnessforce/evals-no-mcp/results/
