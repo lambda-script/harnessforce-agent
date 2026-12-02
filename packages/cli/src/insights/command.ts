@@ -22,11 +22,7 @@ import {
 } from "../import/state.js";
 import { PARSER_VERSION } from "../import/transcript.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
-import {
-	ANALYZER_VERSION,
-	analyzeInsights,
-	emptyProposalCounts,
-} from "./analyze.js";
+import { ANALYZER_VERSION, analyzeInsights } from "./analyze.js";
 import { detectApplied } from "./applied.js";
 import {
 	collectCodexMcpServers,
@@ -488,10 +484,9 @@ async function analyzeUnderLock(
 			? null
 			: connected(s) && Date.parse(s.session.startedAt) >= sendSinceMs;
 
-	// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作り、根拠と帰属もClaude Codeのsessionに限る。
-	const claudeInScope = inScope.filter((s) => s.agent === "claude_code");
+	// improvement-loop.md「提案の記録」: 根拠はすべて同じagentのsessionであり、帰属先はその中から決まる。
 	const attributionSessions = new Map<string, AttributionSession>(
-		claudeInScope.map((s) => [
+		inScope.map((s) => [
 			s.session.sessionId,
 			{
 				sessionId: s.session.sessionId,
@@ -528,30 +523,23 @@ async function analyzeUnderLock(
 		report: analyzeInsights(
 			insights,
 			mcpConfigOf(servers.get(configKey(insights)) ?? []),
-			insights.agent === "codex"
-				? emptyProposalCounts()
-				: countProposals(detected, insights.session.sessionId),
+			countProposals(detected, insights.session.sessionId),
 		),
 	}));
-	const claudeCount = claudeInScope.length;
+	const claudeCount = inScope.filter((s) => s.agent === "claude_code").length;
 	const codexCount = analyzed.length - claudeCount;
 
-	// 「前回の提案の前後」: 比べるのはClaude Codeのsessionだけである。
+	// 「前回の提案の前後」: 提案の`agent`のsessionで比べる（computeFollowups）。
 	const { followups, ended } = computeFollowups(
 		options.agent === undefined
 			? detected
 			: detected.filter((p) => p.agent === options.agent),
-		analyzed.flatMap(({ insights, report }) =>
-			insights.agent === "claude_code"
-				? [
-						{
-							startedAt: insights.session.startedAt,
-							report,
-							usage: insights.usage,
-						},
-					]
-				: [],
-		),
+		analyzed.map(({ insights, report }) => ({
+			agent: insights.agent,
+			startedAt: insights.session.startedAt,
+			report,
+			usage: insights.usage,
+		})),
 		nowMs,
 		isLimited ? rangeSinceMs : undefined,
 	);

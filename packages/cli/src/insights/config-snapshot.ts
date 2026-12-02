@@ -43,6 +43,26 @@ export async function collectAt(
 		: { kind: "fixed_failure" };
 }
 
+// improvement-loop.md「適用」: 記録の`agent`が`codex`の提案は、Codexの構成の収集の手順で集める。
+// processの環境変数のCODEX_HOMEを読まず、userの基点をhome directoryの`.codex`とする。
+export async function collectCodexAt(
+	projectRoot: string,
+	deps: SnapshotDeps,
+	startedMs = deps.now(),
+): Promise<Collected> {
+	const result = await collectCodexConfig({
+		projectRoot,
+		homeDir: deps.homeDir,
+		managedDir: deps.codexManagedDir,
+		env: {},
+		isExpired: () => deps.now() - startedMs > COLLECT_BUDGET_MS,
+	});
+	if (result.kind === "collected") return result;
+	return result.reason === "timeout"
+		? { kind: "timeout" }
+		: { kind: "fixed_failure" };
+}
+
 const mcpServerIds = (components: readonly ConfigComponent[]) => [
 	...new Set(
 		components.filter((c) => c.kind === "mcp_server").map((c) => c.id),
@@ -72,13 +92,8 @@ export async function collectCodexMcpServers(
 ): Promise<string[] | undefined> {
 	const startedMs = deps.now();
 	const projectRoot = await resolveProjectRoot(cwd, git);
-	const collected = await collectCodexConfig({
-		projectRoot,
-		homeDir: deps.homeDir,
-		managedDir: deps.codexManagedDir,
-		env: {},
-		isExpired: () => deps.now() - startedMs > COLLECT_BUDGET_MS,
-	});
-	if (collected.kind === "collected") return mcpServerIds(collected.components);
-	return collected.reason === "timeout" ? undefined : [];
+	const collected = await collectCodexAt(projectRoot, deps, startedMs);
+	if (collected.kind === "timeout") return undefined;
+	if (collected.kind === "fixed_failure") return [];
+	return mcpServerIds(collected.components);
 }

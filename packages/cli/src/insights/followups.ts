@@ -2,11 +2,11 @@ import type { AnalysisReport } from "@harnessforce/semconv";
 import { median } from "./analyze.js";
 import type { ProposalAgent, ProposalRecord } from "./proposals.js";
 import {
-	type ClaudeSessionUsage,
 	countsModels,
 	LOW_CACHE_REUSE_MIN_RESPONSES,
 	type ModelShares,
 	modelShares,
+	type SessionUsage,
 } from "./usage.js";
 
 // improvement-loop.md「前回の提案の前後」: 起点の前後14×24時間で比べる。
@@ -15,10 +15,10 @@ const PERIOD_MS = 14 * 24 * 60 * 60 * 1000;
 const MIN_SESSIONS = 5;
 
 export type FollowupSession = {
+	agent: ProposalAgent;
 	startedAt: string;
 	report: AnalysisReport;
-	// 前後を比べるのはClaude Codeのsessionだけである（improvement-loop.md「前回の提案の前後」）。
-	usage: ClaudeSessionUsage;
+	usage: SessionUsage;
 };
 
 type Value = number | ModelShares | null;
@@ -116,10 +116,11 @@ function measureMcp(server: string): Measure {
 }
 
 const USAGE_MEASURES: Record<string, Measure> = {
+	// Codexのrolloutは圧縮の契機を持たないため、Codexのsessionは`compactions_auto`がnullで、`compactions`を数える。
 	frequent_compaction: (sessions) => ({
 		sessions: sessions.length,
 		value: ratio(
-			sumOf(sessions, (s) => s.usage.compactions_auto),
+			sumOf(sessions, (s) => s.usage.compactions_auto ?? s.usage.compactions),
 			sessions.length,
 		),
 	}),
@@ -169,10 +170,11 @@ export function computeFollowups(
 		const originMs = Date.parse(proposal.applied_detected_at);
 		const beforeFromMs = originMs - PERIOD_MS;
 		const afterToMs = Math.min(originMs + PERIOD_MS, nowMs);
+		// 「前回の提案の前後」: 提案の`agent`のsessionで比べる。もう一方のagentのsessionは比較に使わない。
 		const within = (fromMs: number, toMs: number) =>
 			sessions.filter((s) => {
 				const ms = Date.parse(s.startedAt);
-				return ms >= fromMs && ms < toMs;
+				return s.agent === proposal.agent && ms >= fromMs && ms < toMs;
 			});
 		const before = measure(within(beforeFromMs, originMs));
 		const after = measure(within(originMs, afterToMs));

@@ -98,6 +98,7 @@ function sessions(
 	make: (isAfter: boolean, index: number) => Partial<FollowupSession>,
 ): FollowupSession[] {
 	const at = (ms: number, isAfter: boolean, index: number) => ({
+		agent: "claude_code" as const,
 		startedAt: iso(ms),
 		report: report(),
 		usage: USAGE,
@@ -129,11 +130,13 @@ describe("before and after the previous suggestion", () => {
 		// 14日より前と、後の期間の後のsessionは比べない。
 		list.push(
 			{
+				agent: "claude_code",
 				startedAt: iso(ORIGIN - 15 * DAY_MS),
 				report: report({ approval: 50 }),
 				usage: USAGE,
 			},
 			{
+				agent: "claude_code",
 				startedAt: iso(ORIGIN + 14 * DAY_MS),
 				report: report({ approval: 50 }),
 				usage: USAGE,
