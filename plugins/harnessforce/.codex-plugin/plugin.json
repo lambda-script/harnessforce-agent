@@ -3,7 +3,8 @@
 	"skills": [
 		"./skills/diagram",
 		"./skills/record-session",
-		"./skills/using-harnessforce"
+		"./skills/using-harnessforce",
+		"./codex/skills/setup"
 	],
 	"hooks": "./codex/hooks.json",
 	"mcpServers": "./codex/mcp.json",

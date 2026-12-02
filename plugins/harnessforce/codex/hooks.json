@@ -1,3 +1,64 @@
 {
-	"hooks": {}
+	"hooks": {
+		"SessionStart": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${PLUGIN_ROOT}/codex/hook.cjs\" session-start",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"UserPromptSubmit": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${PLUGIN_ROOT}/codex/hook.cjs\" user-prompt-submit",
+						"timeout": 10,
+						"async": true
+					}
+				]
+			}
+		],
+		"SubagentStart": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${PLUGIN_ROOT}/codex/hook.cjs\" subagent-start",
+						"timeout": 10,
+						"async": true
+					}
+				]
+			}
+		],
+		"PostToolUse": [
+			{
+				"matcher": "^(apply_patch|Bash)$",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${PLUGIN_ROOT}/codex/hook.cjs\" post-tool-use",
+						"timeout": 10,
+						"async": true
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${PLUGIN_ROOT}/codex/hook.cjs\" stop",
+						"timeout": 10,
+						"async": true
+					}
+				]
+			}
+		]
+	}
 }

@@ -170,8 +170,13 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
  * 指定が無いとCodexはClaude Code向けの`hooks/hooks.json`、`.mcp.json`、commandを既定で読んで壊れるため、
  * sourceのmanifestは空のhookとMCP serverのfileを指し、commandを空にする。buildはそれらを写し、manifestにだけ版を足す。
  */
-function writeCodexManifest(plugin, version) {
+function writeCodexManifest(plugin, version, connection) {
 	cpSync(join(pluginDir, "codex"), join(plugin, "codex"), { recursive: true });
+	// PROTOTYPE: CodexはpluginのMCP serverのurlで`${VAR:-default}`を展開しないため、buildの接続先をそのまま書く。
+	writeFileSync(
+		join(plugin, "codex/mcp.json"),
+		`${JSON.stringify({ mcpServers: { harnessforce: { type: "http", url: `${withoutExtras(connection)}/mcp` } } }, null, 2)}\n`,
+	);
 	mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
 	writeFileSync(
 		join(plugin, ".codex-plugin/plugin.json"),
@@ -192,7 +197,7 @@ async function writePlugin(plugin, connection, version) {
 		join(plugin, ".claude-plugin/plugin.json"),
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
-	writeCodexManifest(plugin, version);
+	writeCodexManifest(plugin, version, connection);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {
 		recursive: true,
