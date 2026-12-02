@@ -87,10 +87,11 @@ describe("collectInvocations", () => {
 				markdown: [],
 				hookSources: [],
 				scriptSources: [
-					'const ALLOWED_FLAGS = new Set(["--all", "--no-send"]);\nawait harnessforceCommand(["insights", "--json", ...new Set(args)]);',
+					'const ALLOWED_FLAGS = new Set(["--all", "--no-send"]);\nawait harnessforceCommand(["--version"]);\nawait harnessforceCommand(["insights", "--json", ...new Set(args)]);',
 				],
 			}),
 		).toEqual([
+			{ command: [], options: ["--version"] },
 			{ command: ["insights"], options: ["--all", "--json", "--no-send"] },
 		]));
 });

@@ -1,16 +1,24 @@
-// `/harnessforce:insights`が使う。`harnessforce insights --json`を実行し、分析結果と、提案を作る条件の判定を表示する。
+// `/harnessforce:insights`とCodexの`$harnessforce:propose-improvements`が使う。`harnessforce insights --json`を実行し、分析結果と、提案を作る条件の判定を表示する。
 // 判定はimprovement-loop.md「作る条件」に従う。harnessforceの文言（stderr）と終了コードはそのまま渡す。
 // build.mjsがagent-coreとともに1つのfileへまとめ、`skills/propose-improvements/scripts/summarize.mjs`として配る。
 import { spawnSync } from "node:child_process";
+import { cliBelowRequiredLine } from "@harnessforce/agent-core/client-update";
 import {
 	commandLineFor,
 	findCommand,
 } from "@harnessforce/agent-core/process/lookup";
 
+import { REQUIRED_CLI_VERSION } from "./required-cli-version.ts";
+
+// 接続先を与えたbuildは同じbuildのCLIと組で使うため、CLIの版を判定しない（hookと同じ。build.mjs）。
+const IS_DEV_BUILD = __HF_DEV_BUILD__;
+
 const USAGE = "Usage: /harnessforce:insights [--all] [--no-send]";
 const HF_MISSING =
 	"`harnessforce` was not found. Install the CLI with `/harnessforce:setup`";
 const ALLOWED_FLAGS = new Set(["--all", "--no-send"]);
+// improvement-loop.md「Codexからの入口」: 条件を数えるagent。既定はclaude_code。
+const AGENTS = { claude_code: "Claude Code", codex: "Codex" };
 
 const MINIMUM_SESSIONS = 10;
 const INTERVENTION_MIN_SESSIONS = 3;
@@ -234,7 +242,7 @@ function renderFollowups(followups) {
 	return lines;
 }
 
-function usageTargets(sessions) {
+function usageTargets(sessions, agent) {
 	const lines = [];
 	// usage を出力しない古い harnessforce の出力では、使い方を未計測として扱い提案を作らない。
 	const withUsage = sessions.filter((s) => s.usage);
@@ -257,16 +265,22 @@ function usageTargets(sessions) {
 				hits.map((session) => ({
 					session,
 					count:
-						kind === "frequent_compaction"
-							? session.usage.compactions_auto
-							: Number(session.usage.cache_reuse_ratio.toFixed(3)),
+						kind !== "frequent_compaction"
+							? Number(session.usage.cache_reuse_ratio.toFixed(3))
+							: agent === "codex"
+								? session.usage.compactions
+								: session.usage.compactions_auto,
 				})),
-				kind === "frequent_compaction"
-					? " auto-compaction(s)"
-					: " (cache reuse ratio)",
+				kind !== "frequent_compaction"
+					? " (cache reuse ratio)"
+					: agent === "codex"
+						? " compaction(s)"
+						: " auto-compaction(s)",
 			),
 		);
 	}
+	// 「作る条件」: Codexではmodel_choiceの提案を作らない（subagentのmodelを指定する構成の置き場所が無い）。
+	if (agent === "codex") return lines;
 	const category = "usage.kind=model_choice";
 	const withModels = withUsage.filter(
 		(s) => Array.isArray(s.usage.models) && s.usage.models.length > 0,
@@ -303,9 +317,11 @@ function usageTargets(sessions) {
 	return lines;
 }
 
-// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作る。`agent`を持たない要素はClaude Codeのsessionである。
-function render(output) {
-	const sessions = output.sessions.filter((s) => s.agent !== "codex");
+// improvement-loop.md「作る条件」: 提案は入口のagentのsessionからだけ作る。`agent`を持たない要素はClaude Codeのsessionである。
+function render(output, agent) {
+	const sessions = output.sessions.filter(
+		(s) => (s.agent ?? "claude_code") === agent,
+	);
 	const lines = [
 		`Sessions analyzed: ${output.session_count} (analyzer ${output.analyzer_version}, parser ${output.parser_version})`,
 		"",
@@ -375,9 +391,9 @@ function render(output) {
 	);
 
 	lines.push("", ...renderFollowups(output.followups));
-	if (output.sufficient?.claude_code !== true) {
+	if (output.sufficient?.[agent] !== true) {
 		lines.push(
-			`Not enough data, so no suggestions are made: ${sessions.length} Claude Code session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - sessions.length} more needed)`,
+			`Not enough data, so no suggestions are made: ${sessions.length} ${AGENTS[agent]} session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - sessions.length} more needed)`,
 		);
 		return lines;
 	}
@@ -445,7 +461,7 @@ function render(output) {
 			),
 		);
 	}
-	lines.push(...usageTargets(sessions));
+	lines.push(...usageTargets(sessions, agent));
 	return lines;
 }
 
@@ -461,18 +477,51 @@ async function harnessforceCommand(args) {
 	return file === undefined ? undefined : commandLineFor(file, args, context);
 }
 
+// `--agent <agent>`を取り出す。値が無いか知らないagentならundefined。
+function parseArgs(args) {
+	const flags = [];
+	let agent = "claude_code";
+	for (let i = 0; i < args.length; i += 1) {
+		if (args[i] === "--agent") {
+			agent = args[i + 1];
+			i += 1;
+		} else if (ALLOWED_FLAGS.has(args[i])) flags.push(args[i]);
+		else return undefined;
+	}
+	return Object.hasOwn(AGENTS, agent ?? "") ? { agent, flags } : undefined;
+}
+
 async function run(args) {
-	if (!args.every((arg) => ALLOWED_FLAGS.has(arg))) {
+	const parsed = parseArgs(args);
+	if (parsed === undefined) {
 		process.stderr.write(`${USAGE}\n`);
 		return 2;
+	}
+	const { agent, flags } = parsed;
+	// client-updates.md「pluginが必要とするCLIの版」: Codexではhookがこの判定を行わないため、CLIを起動する入口で判定する。
+	const version = await harnessforceCommand(["--version"]);
+	if (version && !IS_DEV_BUILD) {
+		const result = spawnSync(version.file, version.args, {
+			stdio: ["ignore", "pipe", "ignore"],
+			encoding: "utf8",
+			windowsVerbatimArguments: version.verbatim,
+		});
+		const line =
+			result.status === 0
+				? cliBelowRequiredLine(result.stdout, REQUIRED_CLI_VERSION)
+				: undefined;
+		if (line !== undefined) {
+			process.stderr.write(`${line}\n`);
+			return 1;
+		}
 	}
 	const command = await harnessforceCommand([
 		"insights",
 		"--json",
-		// improvement-loop.md「Codexからの入口」: Not enough dataの行と`followups`をClaude Codeのものに限る。
+		// improvement-loop.md「Codexからの入口」: Not enough dataの行と`followups`を入口のagentのものに限る。
 		"--agent",
-		"claude_code",
-		...new Set(args),
+		agent,
+		...new Set(flags),
 	]);
 	const hf = command
 		? spawnSync(command.file, command.args, {
@@ -493,7 +542,7 @@ async function run(args) {
 	} catch {
 		return code;
 	}
-	process.stdout.write(`${render(output).join("\n")}\n`);
+	process.stdout.write(`${render(output, agent).join("\n")}\n`);
 	return code;
 }
 

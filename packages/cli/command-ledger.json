@@ -99,6 +99,15 @@
 		},
 		{
 			"command": "harnessforce --version",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.8.2"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce --version",
 			"location": "plugin:commands",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",

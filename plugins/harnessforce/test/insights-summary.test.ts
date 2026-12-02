@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { REQUIRED_CLI_VERSION } from "../src/required-cli-version.js";
 
 // improvement-loop.md「提案の記録」: `/harnessforce:insights`は`harnessforce insights --json`を実行し、その出力から提案を作る。
 // このscriptは`harnessforce insights --json`を起動し、stderrの文言をそのまま流し、「作る条件」を対象ごとに判定して表示する。
@@ -563,6 +564,87 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 			"Not enough data, so no suggestions are made: 7 Claude Code session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
 		);
 		expect(stdout).not.toContain("a suggestion can be made");
+	});
+
+	// improvement-loop.md「Codexからの入口」「作る条件」: `--agent codex`はCodexのsessionだけで条件を数え、
+	// Codexではmodel_choiceの提案を作らない。圧縮はCodexが自動と手動を区別しないため`compactions`を示す。
+	it("judges the targets from Codex sessions only with --agent codex and makes no model_choice target", () => {
+		const asCodex = (
+			s: ReturnType<typeof sufficientSessions>[number],
+			i: number,
+		) => {
+			const id = `c${String(i + 1).padStart(2, "0")}`;
+			const usage = {
+				...s.usage,
+				compactions_auto: null,
+				compactions_manual: null,
+				compactions: i < 3 ? 4 : 0,
+				kinds: i < 3 ? ["frequent_compaction"] : [],
+			};
+			return {
+				...s,
+				agent_session_id: id,
+				agent: "codex",
+				report: { ...s.report, agent_session_id: id, agent: "codex" },
+				usage,
+			};
+		};
+		const codex = sufficientSessions().map(asCodex);
+		const claude = sufficientSessions().slice(0, 4);
+		const result = summarize(["--agent", "codex", "--no-send"], {
+			stdout: JSON.stringify(output([...claude, ...codex])),
+		});
+		expect(result.hfArgs).toEqual([
+			"insights",
+			"--json",
+			"--agent",
+			"codex",
+			"--no-send",
+		]);
+		expect(result.stdout).toContain(
+			"- intervention.kind=continue: a suggestion can be made (5 session(s), 12 time(s))\n",
+		);
+		expect(result.stdout).toContain(
+			"- usage.kind=frequent_compaction: a suggestion can be made (3 session(s))\n",
+		);
+		expect(result.stdout).toMatch(/ c03 .* 4 compaction\(s\)/);
+		expect(result.stdout).not.toContain(" s01 ");
+		expect(result.stdout).not.toContain("usage.kind=model_choice");
+		const few = summarize(["--agent", "codex"], {
+			stdout: JSON.stringify(
+				output([...sufficientSessions(), ...codex.slice(0, 7)]),
+			),
+		});
+		expect(few.stdout).toContain(
+			"Not enough data, so no suggestions are made: 7 Codex session(s) analyzed. Suggestions need at least 10 (3 more needed)\n",
+		);
+	});
+
+	// client-updates.md「pluginが必要とするCLIの版」: Codexではhookが判定しないため、CLIを起動する入口で判定する。
+	it("stops with the required CLI version line before running insights when the CLI is older", () => {
+		const dir = tempDir("hf-bin-");
+		writeFileSync(
+			join(dir, "harnessforce"),
+			`#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.9.0; exit 0; fi\necho insights > "${dir}/ran.txt"\nexit 0\n`,
+		);
+		chmodSync(join(dir, "harnessforce"), 0o755);
+		const result = spawnSync(process.execPath, [SCRIPT, "--agent", "codex"], {
+			encoding: "utf8",
+			env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
+		});
+		expect(result.status).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toBe(
+			`Harnessforce plugin needs CLI ${REQUIRED_CLI_VERSION} or later, but CLI 0.9.0 is installed. Update it: \`npm install -g @harnessforce/cli@latest\`\n`,
+		);
+		expect(existsSync(join(dir, "ran.txt"))).toBe(false);
+	});
+
+	it("refuses an unknown --agent without running harnessforce", () => {
+		for (const args of [["--agent", "gemini"], ["--agent"]]) {
+			const result = summarize(args, { stdout: "" });
+			expect(result).toMatchObject({ code: 2, hfArgs: undefined });
+		}
 	});
 
 	// improvement-loop.md「作る条件」: 提案はClaude Codeのsessionからだけ作り、Codexのsessionを条件と根拠に数えない。

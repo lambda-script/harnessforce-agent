@@ -67,15 +67,16 @@ function hookLines(source) {
 	);
 }
 
-// skillのscriptは`harnessforceCommand([...])`で起動し、利用者の引数のうちALLOWED_FLAGSに許したものだけを足して渡す
-// （src/insights-summary.mjs。buildがskills/propose-improvements/scripts/summarize.mjsへまとめる）。足すoptionは変数にあるため、その定義から読む。
+// skillのscriptは`harnessforceCommand([...])`で起動し、利用者の引数のうちALLOWED_FLAGSに許したものだけを、spread（`...`）で
+// 足して渡す（src/insights-summary.mjs。buildがskills/propose-improvements/scripts/summarize.mjsへまとめる）。足すoptionは
+// 変数にあるため、その定義から読む。spreadを持たない呼び出し（`--version`）には足さない。
 function scriptLines(source) {
 	const forwarded = stringLiterals(
 		/\bALLOWED_FLAGS = new Set\(\[([^\]]*)\]\)/.exec(source)?.[1] ?? "",
 	);
 	return [...source.matchAll(/\bharnessforceCommand\(\s*\[([^\]]*)\]/g)].map(
 		([, args]) =>
-			`harnessforce ${[...stringLiterals(args), ...forwarded].join(" ")}`,
+			`harnessforce ${[...stringLiterals(args), ...(args.includes("...") ? forwarded : [])].join(" ")}`,
 	);
 }
 
