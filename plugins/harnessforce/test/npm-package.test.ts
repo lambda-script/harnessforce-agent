@@ -96,11 +96,12 @@ describe("@harnessforce/claude-code-plugin", () => {
 			});
 		});
 
-		// propose-improvementsは`/harnessforce:insights`とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
-		it("points Codex at every skill except propose-improvements, and at no commands", () => {
+		// improvement-loop.md「Codexからの入口」: Codexでは`$harnessforce:propose-improvements`を入口とする。
+		it("points Codex at every skill, and at no commands", () => {
 			const manifest = codexManifest();
 			expect(manifest.skills).toEqual([
 				"./skills/diagram",
+				"./skills/propose-improvements",
 				"./skills/record-session",
 				"./skills/using-harnessforce",
 			]);

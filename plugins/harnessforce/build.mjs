@@ -242,6 +242,9 @@ async function writePlugin(plugin, connection, version) {
 		fixedExtension: true,
 		target: "node18",
 		dts: false,
+		define: {
+			__HF_DEV_BUILD__: JSON.stringify(!buildConfigFrom(process.env).isDefault),
+		},
 		logLevel: "warn",
 	});
 }

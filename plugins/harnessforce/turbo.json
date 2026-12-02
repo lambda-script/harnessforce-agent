@@ -3,7 +3,8 @@
 	"extends": ["//"],
 	"tasks": {
 		"test": {
-			"dependsOn": ["^build", "build"]
+			"dependsOn": ["^build", "build"],
+			"env": ["HARNESSFORCE_BUILD_URL"]
 		},
 		"build": {
 			"inputs": [
