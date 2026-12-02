@@ -4,7 +4,11 @@
 		"./skills/diagram",
 		"./skills/propose-improvements",
 		"./skills/record-session",
-		"./skills/using-harnessforce"
+		"./skills/using-harnessforce",
+		"./codex/skills/help",
+		"./codex/skills/import",
+		"./codex/skills/setup",
+		"./codex/skills/status"
 	],
 	"hooks": "./codex/hooks.json",
 	"mcpServers": "./codex/mcp.json",

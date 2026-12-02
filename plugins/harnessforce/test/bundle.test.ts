@@ -436,6 +436,33 @@ describe("built marketplace", () => {
 			expect(shipped).not.toContain("Harnessforce plugin needs CLI");
 		});
 
+		// onboarding.md「Codexの`$harnessforce:setup`」: Codexのsetupも同じbuildのCLIを導入し、`status`と`import`も版を判定しない。
+		it("makes $harnessforce:setup install the shipped CLI, and the Codex skills skip the version check", () => {
+			const shipped = (file: string) =>
+				readFileSync(
+					join(marketplace, "plugins/harnessforce", file),
+					"utf8",
+				).replaceAll("\r\n", "\n");
+			const setup = shipped("codex/skills/setup/SKILL.md");
+			expect(setup).not.toContain("npm install -g @harnessforce/cli\n");
+			expect(setup).toContain(
+				`npm install -g "<plugin root>/cli/${semconvTarball}" "<plugin root>/cli/${cliTarball}"\n`,
+			);
+			expect(setup).toContain(
+				`npm install -g "<plugin root>/cli/${semconvTarball}" "<plugin root>/cli/${cliTarball}"\n\`\`\`\n\n\`<plugin root>\` is the root of the plugin: the directory that has \`codex/skills/setup/SKILL.md\` (this skill) and \`cli/\`.\n`,
+			);
+			for (const file of [
+				"codex/skills/setup/SKILL.md",
+				"codex/skills/status/SKILL.md",
+				"codex/skills/import/SKILL.md",
+			]) {
+				expect(shipped(file)).toContain(
+					"### CLI version this plugin needs\n\nThis build of the plugin installs the CLI from the same build, so it does not check the CLI version. Go on.\n",
+				);
+				expect(shipped(file)).not.toContain("Harnessforce plugin needs CLI");
+			}
+		});
+
 		it("carries the same connection URL as the MCP server", () => {
 			const { url } = readJson(
 				join(unpack(cliTarball), "dist/build-config.json"),

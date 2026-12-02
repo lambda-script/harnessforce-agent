@@ -108,12 +108,13 @@ const filesUnder = (dir, suffix) =>
 		.filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
 		.map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
 
-/** pluginのcommand、skill、hookが起動するharnessforceのcommandとoption。 */
+/** pluginのcommand、skill（Codexにだけ配る`codex/skills/`を含む）、hookが起動するharnessforceのcommandとoption。 */
 export function pluginInvocations() {
 	return collectInvocations({
 		markdown: [
 			...filesUnder(join(pluginDir, "commands"), ".md"),
 			...filesUnder(join(pluginDir, "skills"), ".md"),
+			...filesUnder(join(pluginDir, "codex/skills"), ".md"),
 		].map((text) => text.replaceAll("\r\n", "\n")),
 		hookSources: filesUnder(join(pluginDir, "src"), ".ts"),
 		scriptSources: [
@@ -138,7 +139,8 @@ export function pluginInvocationsByAsset() {
 		commands: collectInvocations({ ...none, markdown: markdown("commands") }),
 		skills: collectInvocations({
 			...none,
-			markdown: markdown("skills"),
+			// correlation.md「Codexのplugin」: `codex/skills/`もpluginのskillであり、Codexにだけ配る。
+			markdown: [...markdown("skills"), ...markdown("codex/skills")],
 			scriptSources: [
 				...filesUnder(join(pluginDir, "skills"), ".mjs"),
 				...filesUnder(join(pluginDir, "src"), ".mjs"),
