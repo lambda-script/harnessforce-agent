@@ -583,7 +583,7 @@ describe("Codex setup skill", () => {
 	// Codexのsessionには`HARNESSFORCE_URL`が無い。HomeのURLは手順5の画面のURLを示す。
 	it("takes the Home URL from the step URLs instead of HARNESSFORCE_URL", () => {
 		expect(section(body, "## The Harnessforce Home")).toMatch(
-			/`url` of step 5 in `steps`[^\n]*If there is none[^\n]*leave the URL out/,
+			/`url` of step 5 in `steps` of the last `harnessforce status --json` that succeeded in this run[^\n]*has no step 5, leave the URL out/,
 		);
 		for (const step of [
 			"## 7. Show the remaining steps",

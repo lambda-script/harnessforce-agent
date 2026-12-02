@@ -26,7 +26,7 @@ When a command fails, show its output to the user. Whether setup then stops or g
 
 ## The Harnessforce Home
 
-Codex sessions do not have the environment variable `HARNESSFORCE_URL`. Where a step shows the URL of the Harnessforce Home, use the `url` of step 5 in `steps` that `harnessforce status --json` printed in this run (step 5 opens the Home). If there is none (`harnessforce status --json` failed in this run, or the user is a viewer), leave the URL out.
+Codex sessions do not have the environment variable `HARNESSFORCE_URL`. Where a step shows the URL of the Harnessforce Home, use the `url` of step 5 in `steps` of the last `harnessforce status --json` that succeeded in this run (step 5 opens the Home). If `harnessforce status --json` has not succeeded in this run, or its `steps` has no step 5, leave the URL out.
 
 ## 1. Check Node.js
 
