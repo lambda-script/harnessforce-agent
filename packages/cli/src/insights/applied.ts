@@ -1,20 +1,26 @@
 import {
 	type Collected,
 	collectAt,
+	collectCodexAt,
 	type SnapshotDeps,
 } from "./config-snapshot.js";
 import type { ProposalRecord } from "./proposals.js";
 
 // improvement-loop.md「適用」: 現在の構成に、記録のcomponentと期待する内容のhashがあれば適用を検出する。
-// 一度検出した提案は検出したままとする。収集が失敗した実行では判定しない。
+// 一度検出した提案は検出したままとする。収集が失敗した実行では判定しない。記録の`agent`の構成の収集で集める。
 export async function detectApplied(
 	proposals: readonly ProposalRecord[],
 	snapshot: SnapshotDeps,
 ): Promise<ProposalRecord[]> {
 	const byRoot = new Map<string, Promise<Collected>>();
-	const collect = (root: string) => {
-		const cached = byRoot.get(root) ?? collectAt(root, snapshot);
-		byRoot.set(root, cached);
+	const collect = (agent: ProposalRecord["agent"], root: string) => {
+		const key = `${agent}\0${root}`;
+		const cached =
+			byRoot.get(key) ??
+			(agent === "codex"
+				? collectCodexAt(root, snapshot)
+				: collectAt(root, snapshot));
+		byRoot.set(key, cached);
 		return cached;
 	};
 	const detected: ProposalRecord[] = [];
@@ -28,7 +34,10 @@ export async function detectApplied(
 			detected.push(proposal);
 			continue;
 		}
-		const collected = await collect(proposal.project_root ?? snapshot.homeDir);
+		const collected = await collect(
+			proposal.agent,
+			proposal.project_root ?? snapshot.homeDir,
+		);
 		const isApplied =
 			collected.kind === "collected" &&
 			collected.components.some(

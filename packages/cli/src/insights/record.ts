@@ -13,10 +13,11 @@ import {
 	LOOP_KINDS,
 	PROPOSAL_KINDS,
 } from "@harnessforce/semconv";
-import { readAnalysisSessions } from "./analysis-file.js";
+import { type EvidenceSession, readAnalysisSessions } from "./analysis-file.js";
 import {
 	type ChangeType,
 	decideAttribution,
+	type ProposalAgent,
 	type ProposalComponent,
 	type ProposalRecord,
 	readProposals,
@@ -65,6 +66,37 @@ const USAGE_CHANGE_TYPES: ReadonlySet<ChangeType> = new Set([
 	"agent",
 	"command",
 ]);
+
+// 「形式」のCodexの対応: Codexの構成の収集はagentとcommandを集めず、claude_mdはClaude CodeのCLAUDE.mdを書く。
+// managedは複数のfileを重ねて決まり、そのまま適用できる差分を決められない。
+const CODEX_SCOPES: ReadonlySet<string> = new Set(["user", "repository"]);
+const CODEX_UNSUPPORTED_CHANGES: ReadonlySet<ChangeType> = new Set([
+	"agent",
+	"command",
+	"claude_md",
+]);
+
+// 根拠のsessionはすべて同じagentに限り、そのagentを提案のagentとする。
+function evidenceAgent(
+	evidence: readonly string[],
+	sessions: ReadonlyMap<string, EvidenceSession>,
+): ProposalAgent {
+	const agents = new Set(evidence.map((id) => sessions.get(id)?.agent));
+	const [agent] = agents;
+	if (agents.size !== 1 || agent === undefined)
+		return invalid("evidence_agent_session_ids");
+	return agent;
+}
+
+function validateForCodex(input: RecordInput): void {
+	if (!CODEX_SCOPES.has(input.scope)) invalid("scope");
+	if (CODEX_UNSUPPORTED_CHANGES.has(input.change_type)) invalid("change_type");
+	// Codexのmodel_choiceは、subagentのmodelを指定する構成の置き場所が無いため作らない（「作る条件」）。
+	if (input.category === "usage.kind=model_choice") invalid("category");
+	// loop_promptはCodexではskillとして書く。
+	if (input.change_type === "loop_prompt" && input.component?.kind !== "skill")
+		invalid("component.kind");
+}
 
 const CATEGORY = new RegExp(
 	`^(intervention\\.kind=(${INTERVENTION_KINDS.join("|")})|loop\\.kind=(${LOOP_KINDS.join("|")})|mcp_server=(.+)|usage\\.kind=(${USAGE_KINDS.join("|")}))$`,
@@ -222,8 +254,8 @@ export async function recordProposal(
 ): Promise<RecordResult> {
 	const input = parseRecordInput(text);
 	const sessions = await readAnalysisSessions(paths.analysis);
-	if (!input.evidence_agent_session_ids.every((id) => sessions.has(id)))
-		return invalid("evidence_agent_session_ids");
+	const agent = evidenceAgent(input.evidence_agent_session_ids, sessions);
+	if (agent === "codex") validateForCodex(input);
 	const proposals = await readProposals(paths.proposals);
 	const proposalId = proposalIdOf(input);
 	const existing = proposals.find((p) => p.proposal_id === proposalId);
@@ -237,7 +269,7 @@ export async function recordProposal(
 			);
 			return {
 				...fields,
-				agent: "claude_code",
+				agent,
 				proposal_id: proposalId,
 				recorded_at: new Date(now()).toISOString(),
 				attribution: decided.attribution,

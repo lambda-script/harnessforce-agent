@@ -818,30 +818,219 @@ describe("harnessforce insights with Codex rollouts", () => {
 		]);
 	});
 
-	it("rejects a Codex session as the evidence of a suggestion", async () => {
-		const t = await setupInsights();
+	// improvement-loop.md「提案の記録」「適用」: Codexのsessionを根拠にした提案はCodexの構成への変更として記録し、
+	// 適用はCodexの構成の収集（基点はhome directoryの`.codex`）で検出する。
+	const codexSkill = (home: string, evidence: string[]) => ({
+		category: "intervention.kind=continue",
+		change_type: "skill",
+		scope: "user",
+		path: join(home, ".agents", "skills", "go", "SKILL.md"),
+		component: { kind: "skill", source: "user", id: "go" },
+		content: "---\nname: go\n---\nKeep going until the tests pass.\n",
+		evidence_agent_session_ids: evidence,
+		body: "## Evidence\n...",
+	});
+	const stdinOf = (value: unknown) => async () =>
+		Buffer.from(JSON.stringify(value), "utf8");
+	type ProposalCounts = Record<
+		string,
+		{ shown: number; applied_detected: number }
+	>;
+
+	it("records a Codex suggestion for the Codex session and detects its application", async () => {
+		const t = await setupInsights({ sessions: 1 });
 		writeCodexSession(t.home.home, t.cwd, codexId(1));
 		await t.run();
+		const input = codexSkill(t.home.home, [codexId(1)]);
+		const result = await t.run(["record"], { readStdin: stdinOf(input) });
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out)).toMatchObject({
+			created: true,
+			attributed_agent_session_id: codexId(1),
+		});
+		expect(t.readInsights("proposals.json").proposals).toEqual([
+			expect.objectContaining({ agent: "codex", detects_applied: true }),
+		]);
+		writeFile(input.path, input.content);
+		await t.run([], { env: { CODEX_HOME: join(t.home.home, "elsewhere") } });
+		const reports = (t.reportBodies().at(-1) ?? []) as unknown as {
+			agent_session_id: string;
+			proposals: ProposalCounts;
+		}[];
+		const proposalsOf = (id: string) =>
+			reports.find((r) => r.agent_session_id === id)?.proposals;
+		expect(proposalsOf(codexId(1))?.skill).toEqual({
+			shown: 1,
+			applied_detected: 1,
+		});
+		expect(proposalsOf("s000")?.skill).toEqual({
+			shown: 0,
+			applied_detected: 0,
+		});
+	});
+
+	it("detects an applied Codex rule in ~/.codex/AGENTS.md even when CODEX_HOME points elsewhere", async () => {
+		const t = await setupInsights({ sessions: 1 });
+		writeCodexSession(t.home.home, t.cwd, codexId(1));
+		await t.run();
+		const path = join(t.home.home, ".codex", "AGENTS.md");
+		const content = "Run the tests before you stop.\n";
 		const result = await t.run(["record"], {
-			readStdin: async () =>
-				Buffer.from(
-					JSON.stringify({
-						category: "intervention.kind=continue",
-						change_type: "skill",
-						scope: "user",
-						path: join(t.home.home, ".claude", "skills", "x", "SKILL.md"),
-						component: { kind: "skill", source: "user", id: "x" },
-						content: "a",
-						evidence_agent_session_ids: [codexId(1)],
-						body: "b",
+			readStdin: stdinOf({
+				...codexSkill(t.home.home, [codexId(1)]),
+				change_type: "rule",
+				path,
+				component: { kind: "rule", source: "user", id: "AGENTS.md" },
+				content,
+			}),
+		});
+		expect(result.code).toBe(0);
+		const otherHome = join(t.home.home, "elsewhere");
+		writeFile(join(otherHome, "AGENTS.md"), content);
+		await t.run(["--no-send"], { env: { CODEX_HOME: otherHome } });
+		expect(
+			t.readInsights("proposals.json").proposals[0].applied_detected_at,
+		).toBeNull();
+		writeFile(path, content);
+		await t.run(["--no-send"], { env: { CODEX_HOME: otherHome } });
+		expect(
+			t.readInsights("proposals.json").proposals[0].applied_detected_at,
+		).not.toBeNull();
+	});
+
+	it.each([
+		[
+			"evidence from both agents",
+			{ evidence: ["s000", "codex"] },
+			"evidence_agent_session_ids",
+		],
+		["the local scope", { scope: "local", project_root: "/work/web" }, "scope"],
+		["the managed scope", { scope: "managed" }, "scope"],
+		[
+			"an agent change",
+			{
+				change_type: "agent",
+				component: { kind: "agent", source: "user", id: "go" },
+			},
+			"change_type",
+		],
+		[
+			"a CLAUDE.md change",
+			{ change_type: "claude_md", component: undefined },
+			"change_type",
+		],
+		[
+			"a model choice suggestion",
+			{ category: "usage.kind=model_choice" },
+			"category",
+		],
+		[
+			"a usage suggestion changing permissions",
+			{
+				category: "usage.kind=frequent_compaction",
+				change_type: "permissions",
+				component: {
+					kind: "permissions",
+					source: "user",
+					id: "config.toml:permissions",
+				},
+				value: { approval_policy: "never" },
+			},
+			"change_type",
+		],
+		[
+			"a loop prompt written as a command",
+			{
+				category: "loop.kind=ci_fix",
+				change_type: "loop_prompt",
+				component: { kind: "command", source: "user", id: "go" },
+			},
+			"component.kind",
+		],
+	])(
+		"rejects a Codex suggestion with %s and records nothing",
+		async (_, fields, field) => {
+			const t = await setupInsights({ sessions: 1 });
+			writeCodexSession(t.home.home, t.cwd, codexId(1));
+			await t.run();
+			const { evidence, ...rest } = fields as Record<string, unknown> & {
+				evidence?: string[];
+			};
+			const result = await t.run(["record"], {
+				readStdin: stdinOf({
+					...codexSkill(t.home.home, [codexId(1)]),
+					...rest,
+					...(evidence && {
+						evidence_agent_session_ids: evidence.map((id) =>
+							id === "codex" ? codexId(1) : id,
+						),
 					}),
-				),
+				}),
+			});
+			expect(result).toMatchObject({
+				code: 2,
+				err: `The suggestion record input is invalid: ${field}\n`,
+			});
+			expect(t.readInsights("proposals.json").proposals).toEqual([]);
+		},
+	);
+
+	// improvement-loop.md「前回の提案の前後」: Codexの提案は分析した範囲のCodexのsessionで比べ、
+	// frequent_compactionは`compactions`を数える。
+	it("compares a Codex suggestion with the Codex sessions and counts their compactions", async () => {
+		const t = await setupInsights({
+			sessions: 11,
+			startedDaysAgo: (i) => (i < 6 ? 20 : 10),
 		});
-		expect(result).toMatchObject({
-			code: 2,
-			err: "The suggestion record input is invalid: evidence_agent_session_ids\n",
-		});
-		expect(t.readInsights("proposals.json").proposals).toEqual([]);
+		for (let n = 1; n <= 10; n += 1) {
+			const isAfter = n > 5;
+			const r = codexRollout(NOW - (isAfter ? 10 : 20) * DAY_MS);
+			writeRollout(join(t.home.home, ".codex"), codexId(n), [
+				r.meta(codexId(n), t.cwd, { history_mode: "paginated" }),
+				r.turn(0),
+				r.userMessage(1, "fix the build"),
+				r.agentMessage(2, 5),
+				...(isAfter ? [r.compacted(3, "c1"), r.compacted(4, "c2")] : []),
+				r.tokenCount(60),
+			]);
+		}
+		writeFile(
+			join(t.insightsDir, "proposals.json"),
+			JSON.stringify({
+				version: 1,
+				proposals: [
+					{
+						agent: "codex",
+						proposal_id: "p1",
+						category: "usage.kind=frequent_compaction",
+						change_type: "rule",
+						scope: "user",
+						path: join(t.home.home, ".codex", "AGENTS.md"),
+						project_root: null,
+						component: { kind: "rule", source: "user", id: "AGENTS.md" },
+						expected_hash: "h",
+						detects_applied: true,
+						recorded_at: new Date(NOW - 16 * DAY_MS).toISOString(),
+						evidence_agent_session_ids: [codexId(1)],
+						attribution: "decided",
+						attributed_agent_session_id: null,
+						applied_detected_at: new Date(NOW - 15 * DAY_MS).toISOString(),
+					},
+				],
+			}),
+		);
+		const output = JSON.parse(
+			(await t.run(["--json", "--no-send", "--agent", "codex"])).out,
+		);
+		expect(output.followups).toEqual([
+			expect.objectContaining({
+				agent: "codex",
+				proposal_id: "p1",
+				before: expect.objectContaining({ sessions: 5, value: 0 }),
+				after: expect.objectContaining({ sessions: 5, value: 2 }),
+				no_comparison_data: false,
+			}),
+		]);
 	});
 
 	// correlation.md「Codexのrollout」: 記録の基点は`~/.codex`に固定し、processの環境変数のCODEX_HOMEを読まない。

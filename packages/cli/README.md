@@ -384,7 +384,7 @@ The Workspace, the connection URL and the ingest endpoint come from `HARNESSFORC
 
 `harnessforce insights` reads the same transcripts and Codex rollouts as `harnessforce import` and turns each session into an analysis report:
 interventions, loops that could be automated, and MCP server calls. Codex rollouts are analyzed with the same rules and
-vocabulary and sent with `agent: "codex"`, but suggestions are made from Claude Code sessions only (at least 10). Run `harnessforce login` first. The Viewer
+vocabulary and sent with `agent: "codex"`. Suggestions for each agent are made from that agent's sessions only (at least 10). Run `harnessforce login` first. The Viewer
 role cannot use it.
 
 - The categories come from public rules and a public vocabulary (`src/insights/analyze.ts`,
@@ -406,6 +406,10 @@ role cannot use it.
   whether a compaction was automatic, so their auto and manual counts are `null` and only the total
   `compactions` is counted. These values are shown and written to `--json` and
   `~/.harnessforce/insights/analysis.json` only; they are never sent.
+- `harnessforce insights record` stores a proposal for the agent of its evidence sessions, which must all be of one
+  agent. A Codex proposal changes Codex's configuration (`AGENTS.md`, `.agents/skills/<name>/SKILL.md`, `config.toml` or
+  `hooks.json`) at the user or repository scope; agent, command and CLAUDE.md changes and `usage.kind=model_choice`
+  are rejected for Codex. Its application is detected with the Codex configuration collection based in `~/.codex`, not `CODEX_HOME`.
 - `--json` also lists, for each recorded proposal whose application was detected, the value of its
   category in the 14 days before and after the detection time (`followups`). The difference is not
   a cause. Once a `--json` run outputs a follow-up whose after period has ended, later runs omit it.
