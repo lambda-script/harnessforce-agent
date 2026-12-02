@@ -140,14 +140,17 @@ const github = (calls: number): McpServer => ({
 });
 
 function output(
-	sessions: ReturnType<typeof session>[],
+	sessions: (ReturnType<typeof session> & { agent?: string })[],
 	followups: unknown[] = [],
 ) {
 	return {
 		analyzer_version: "1.0.0",
 		parser_version: "1.1.0",
 		session_count: sessions.length,
-		sufficient: sessions.length >= 10,
+		sufficient: {
+			claude_code: sessions.filter((s) => s.agent !== "codex").length >= 10,
+			codex: sessions.filter((s) => s.agent === "codex").length >= 10,
+		},
 		repositories_fetched_at: "2026-09-29T00:00:00.000Z",
 		sessions,
 		followups,
@@ -213,7 +216,14 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 			stderr: "Sending is turned off, so the analysis results are not sent",
 			code: 3,
 		});
-		expect(result.hfArgs).toEqual(["insights", "--json", "--all", "--no-send"]);
+		expect(result.hfArgs).toEqual([
+			"insights",
+			"--json",
+			"--agent",
+			"claude_code",
+			"--all",
+			"--no-send",
+		]);
 		expect(result.code).toBe(3);
 		expect(result.stderr).toBe(
 			"Sending is turned off, so the analysis results are not sent\n",
@@ -260,7 +270,7 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 		});
 		expect(existsSync(planted)).toBe(false);
 		expect(readFileSync(join(dir, "args.txt"), "utf8")).toBe(
-			"insights\n--json\n",
+			"insights\n--json\n--agent\nclaude_code\n",
 		);
 		expect(result.status).toBe(0);
 	});
@@ -571,7 +581,7 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 		const { stdout } = summarize([], {
 			stdout: JSON.stringify({
 				...output(sessions),
-				sufficient: false,
+				sufficient: { claude_code: false, codex: true },
 			}),
 		});
 		expect(stdout).toContain(

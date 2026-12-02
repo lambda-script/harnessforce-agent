@@ -273,6 +273,7 @@ Examples:
 	insights: {
 		summary: "Analyze your past sessions and report counts",
 		text: `Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json]
+                             [--agent claude_code|codex]
        harnessforce insights --quiet [--all]
        harnessforce insights schedule
        harnessforce insights record
@@ -281,7 +282,7 @@ Examples:
 When to use:
   Periodically (or through /harnessforce:insights) to see where human
   intervention, repeated work, and MCP or tool usage could improve.
-  Suggestions need at least 10 Claude Code sessions.
+  Suggestions for an agent need at least 10 of its sessions.
 
 What it does:
   Imports sessions that were not sent yet, analyzes the local Claude Code
@@ -295,6 +296,9 @@ Options:
   --show-report   Print the exact values that would be sent.
   --json          Print the result as one JSON object on stdout. Messages go to
                   stderr.
+  --agent <name>  Limit the not-enough-data lines and the before and after of
+                  previous suggestions to claude_code or codex. Analysis and
+                  sending stay the same.
   --quiet         Analyze and send, writing nothing to stdout (for your OS
                   scheduler). Combines with --all only.
 

@@ -375,7 +375,7 @@ function render(output) {
 	);
 
 	lines.push("", ...renderFollowups(output.followups));
-	if (!output.sufficient) {
+	if (output.sufficient?.claude_code !== true) {
 		lines.push(
 			`Not enough data, so no suggestions are made: ${sessions.length} Claude Code session(s) analyzed. Suggestions need at least ${MINIMUM_SESSIONS} (${MINIMUM_SESSIONS - sessions.length} more needed)`,
 		);
@@ -469,6 +469,9 @@ async function run(args) {
 	const command = await harnessforceCommand([
 		"insights",
 		"--json",
+		// improvement-loop.md「Codexからの入口」: Not enough dataの行と`followups`をClaude Codeのものに限る。
+		"--agent",
+		"claude_code",
 		...new Set(args),
 	]);
 	const hf = command

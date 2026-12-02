@@ -22,8 +22,22 @@ const rows = (
 		),
 	) as { rows: Row[] }
 ).rows;
+// 台帳の行は起動できる形でoptionの値を持つ（`--agent claude_code`）。pluginの起動の一覧はoptionの名前だけを持つため、
+// 値を除いて比べる。
+const withoutValues = (command: string): string => {
+	const tokens = command.split(" ");
+	return tokens
+		.filter(
+			(token, i) =>
+				token.startsWith("--") ||
+				!tokens.slice(0, i).some((t) => t.startsWith("--")),
+		)
+		.join(" ");
+};
+const keyWithoutValues = (row: Row): string =>
+	keyOf({ ...row, command: withoutValues(row.command) });
 const activeKeys = new Set(
-	rows.filter((row) => row.status === "active").map(keyOf),
+	rows.filter((row) => row.status === "active").map(keyWithoutValues),
 );
 
 // 台帳のcommandの書き方。optionだけの起動（`harnessforce --version`）はoptionごとに1行とする。
@@ -58,7 +72,7 @@ describe("the command ledger", () => {
 					row.location.startsWith("plugin:") &&
 					row.versions.last === undefined,
 			)
-			.map(keyOf),
+			.map(keyWithoutValues),
 	)("closes the range of %s unless the plugin still runs it", (key) =>
 		expect(invocations).toContain(key),
 	);

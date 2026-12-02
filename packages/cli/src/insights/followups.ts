@@ -1,6 +1,6 @@
 import type { AnalysisReport } from "@harnessforce/semconv";
 import { median } from "./analyze.js";
-import type { ProposalRecord } from "./proposals.js";
+import type { ProposalAgent, ProposalRecord } from "./proposals.js";
 import {
 	type ClaudeSessionUsage,
 	countsModels,
@@ -26,6 +26,7 @@ type Value = number | ModelShares | null;
 type Period = { from: string; to: string; sessions: number; value: Value };
 
 export type Followup = {
+	agent: ProposalAgent;
 	proposal_id: string;
 	category: string;
 	change_type: string;
@@ -176,6 +177,7 @@ export function computeFollowups(
 		const before = measure(within(beforeFromMs, originMs));
 		const after = measure(within(originMs, afterToMs));
 		followups.push({
+			agent: proposal.agent,
 			proposal_id: proposal.proposal_id,
 			category: proposal.category,
 			change_type: proposal.change_type,

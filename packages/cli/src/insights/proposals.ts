@@ -5,10 +5,13 @@ import { readJsonFile, writeJsonFile } from "./store.js";
 
 export type ChangeType = (typeof PROPOSAL_KINDS)[number];
 export type ProposalComponent = { kind: string; source: string; id: string };
+export type ProposalAgent = "claude_code" | "codex";
 
 // improvement-loop.md「提案の記録」の記録。`evidence_agent_session_ids`は、帰属が決まっていない提案の帰属を
 // 後の分析の実行で決めるために持つ。
 export type ProposalRecord = {
+	// 提案を作ったsessionのagent。提案はそのagentの構成への変更である。
+	agent: ProposalAgent;
 	proposal_id: string;
 	category: string;
 	change_type: ChangeType;
@@ -39,9 +42,11 @@ const isRecord = (value: unknown): value is ProposalRecord =>
 export async function readProposals(path: string): Promise<ProposalRecord[]> {
 	const value = await readJsonFile(path);
 	if (!isObject(value) || !Array.isArray(value.proposals)) return [];
-	// この項目を持たない以前の記録は、まだ出力していないものとして読む。
+	// この項目を持たない以前の記録は、まだ出力していないものとして読む。`agent`を記録する前の版は、Claude Codeの
+	// sessionからだけ提案を記録した。
 	return value.proposals.filter(isRecord).map((record) => ({
 		...record,
+		agent: record.agent === "codex" ? "codex" : "claude_code",
 		followup_output_at: record.followup_output_at ?? null,
 	}));
 }

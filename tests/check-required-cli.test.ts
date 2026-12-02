@@ -104,7 +104,10 @@ describe("the plugin's CLI invocations", () => {
 			{ command: ["config", "set", "send-content", "on"], options: [] },
 			{ command: ["hook"], options: [] },
 			{ command: ["import"], options: [] },
-			{ command: ["insights"], options: ["--all", "--json", "--no-send"] },
+			{
+				command: ["insights"],
+				options: ["--agent", "--all", "--json", "--no-send"],
+			},
 			{ command: ["insights", "record"], options: [] },
 			{ command: ["login"], options: [] },
 			{ command: ["logout"], options: [] },

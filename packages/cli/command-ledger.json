@@ -352,7 +352,17 @@
 			"location": "plugin:skills",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
-				"first": "0.6.0"
+				"first": "0.6.0",
+				"last": "0.8.1"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce insights --agent claude_code --all --json --no-send",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.8.2"
 			},
 			"status": "active"
 		},
