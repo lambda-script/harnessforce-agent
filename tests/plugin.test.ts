@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -61,6 +61,63 @@ describe("plugin skeleton", () => {
 	// Claude Codeはmarketplaceの説明を一覧と`/plugin`の画面に出す。`claude plugin validate --strict`も要求する。
 	it("describes the marketplace, not only the plugin in it", () =>
 		expect(marketplace.description).toEqual(expect.any(String)));
+
+	// correlation.md「Codexのplugin」: CodexはrepositoryのmarketplaceとしてこのfileをClaude Code向けのfileより先に読む。
+	// 2つのagentが同じmarketplaceの名前、plugin、npmのsourceを読むよう、同じ値に保つ。
+	it("gives Codex the same marketplace in .agents/plugins/marketplace.json", () =>
+		expect(read(".agents/plugins/marketplace.json")).toEqual(marketplace));
+
+	// 同じpluginを2つのagentへ配る。
+	it("describes the marketplace and the plugin for both Claude Code and Codex", () => {
+		for (const description of [
+			marketplace.description,
+			marketplace.plugins[0].description,
+			plugin.description,
+			read("plugins/harnessforce/package.json").description,
+		]) {
+			expect(description).toContain("Claude Code");
+			expect(description).toContain("Codex");
+		}
+	});
+});
+
+// correlation.md「Codexのplugin」: Codexだけが読むmanifestを、Claude Codeのmanifestと並べてsourceに置く。
+describe("plugin manifest for Codex", () => {
+	const manifest = read("plugins/harnessforce/.codex-plugin/plugin.json");
+	const skillsDir = new URL("../plugins/harnessforce/skills/", import.meta.url);
+
+	it("names the same plugin as the Claude Code manifest", () =>
+		expect(manifest.name).toBe(
+			read("plugins/harnessforce/.claude-plugin/plugin.json").name,
+		));
+
+	// buildがpackage.jsonの版を書く。Claude Codeのmanifestと同じく、sourceに版を置かない。
+	it("leaves the version to the build", () =>
+		expect(manifest).not.toHaveProperty("version"));
+
+	// propose-improvementsは`/harnessforce:insights`とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
+	// skillを足したら、Codexへ配るかをここで決める。
+	it("lists every skill except propose-improvements", () =>
+		expect(manifest.skills).toEqual(
+			readdirSync(skillsDir, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.map((entry) => entry.name)
+				.filter((skill) => skill !== "propose-improvements")
+				.sort()
+				.map((skill) => `./skills/${skill}`),
+		));
+
+	it("points Codex at a hook file without hooks, an MCP file without servers, and no commands", () => {
+		expect(manifest.hooks).toBe("./codex/hooks.json");
+		expect(read("plugins/harnessforce/codex/hooks.json")).toEqual({
+			hooks: {},
+		});
+		expect(manifest.mcpServers).toBe("./codex/mcp.json");
+		expect(read("plugins/harnessforce/codex/mcp.json")).toEqual({
+			mcpServers: {},
+		});
+		expect(manifest.commands).toEqual([]);
+	});
 });
 
 const readText = (p: string) =>

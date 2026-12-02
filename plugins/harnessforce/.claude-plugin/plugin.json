@@ -1,6 +1,6 @@
 {
 	"name": "harnessforce",
-	"description": "Harnessforce plugin for Claude Code",
+	"description": "Harnessforce plugin for Claude Code and Codex",
 	"author": { "name": "Lambda Script" },
 	"homepage": "https://harnessforce.dev",
 	"repository": "https://github.com/lambda-script/harnessforce-agent",

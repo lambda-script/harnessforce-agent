@@ -1,0 +1,11 @@
+{
+	"name": "harnessforce",
+	"skills": [
+		"./skills/diagram",
+		"./skills/record-session",
+		"./skills/using-harnessforce"
+	],
+	"hooks": "./codex/hooks.json",
+	"mcpServers": "./codex/mcp.json",
+	"commands": []
+}

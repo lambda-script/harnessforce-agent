@@ -3,7 +3,6 @@ import {
 	copyFileSync,
 	cpSync,
 	mkdirSync,
-	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -166,34 +165,18 @@ function copy(from, to) {
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-const CODEX_DIR = "codex";
-
 /**
  * correlation.md「Codexのplugin」: CodexはClaude Codeが読まない`.codex-plugin/plugin.json`を先に読む。
  * 指定が無いとCodexはClaude Code向けの`hooks/hooks.json`、`.mcp.json`、commandを既定で読んで壊れるため、
- * 空のhookとMCP serverのfileを指し、commandを空にして、skillだけを読ませる。
+ * sourceのmanifestは空のhookとMCP serverのfileを指し、commandを空にする。buildはそれらを写し、manifestにだけ版を足す。
  */
 function writeCodexManifest(plugin, version) {
-	const writeJson = (path, value) => {
-		mkdirSync(dirname(join(plugin, path)), { recursive: true });
-		writeFileSync(join(plugin, path), `${JSON.stringify(value, null, 2)}\n`);
-	};
-	const { name } = readJson(join(pluginDir, ".claude-plugin/plugin.json"));
-	// propose-improvementsは`/harnessforce:insights`の出力とClaude Codeの設定を前提とし、Codexに起点のcommandが無い。
-	const skills = readdirSync(join(pluginDir, "skills"))
-		.filter((skill) => skill !== "propose-improvements")
-		.map((skill) => `./skills/${skill}`)
-		.sort();
-	writeJson(`${CODEX_DIR}/hooks.json`, { hooks: {} });
-	writeJson(`${CODEX_DIR}/mcp.json`, { mcpServers: {} });
-	writeJson(".codex-plugin/plugin.json", {
-		name,
-		version,
-		skills,
-		hooks: `./${CODEX_DIR}/hooks.json`,
-		mcpServers: `./${CODEX_DIR}/mcp.json`,
-		commands: [],
-	});
+	cpSync(join(pluginDir, "codex"), join(plugin, "codex"), { recursive: true });
+	mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
+	writeFileSync(
+		join(plugin, ".codex-plugin/plugin.json"),
+		`${JSON.stringify({ ...readJson(join(pluginDir, ".codex-plugin/plugin.json")), version }, null, 2)}\n`,
+	);
 }
 
 /**
@@ -308,10 +291,11 @@ async function buildMarketplace() {
 	const outDir = join(pluginDir, "dist/marketplace");
 	const plugin = join(outDir, "plugins/harnessforce");
 	rmSync(outDir, { recursive: true, force: true });
-	copy(
-		join(repoRoot, ".claude-plugin/marketplace.json"),
-		join(outDir, ".claude-plugin/marketplace.json"),
-	);
+	for (const definition of [
+		".claude-plugin/marketplace.json",
+		".agents/plugins/marketplace.json",
+	])
+		copy(join(repoRoot, definition), join(outDir, definition));
 	cpSync(join(pluginDir, "dist/npm"), plugin, {
 		recursive: true,
 		filter: (from) => !["package.json", "README.md"].includes(basename(from)),

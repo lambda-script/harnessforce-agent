@@ -81,6 +81,13 @@ describe("@harnessforce/claude-code-plugin", () => {
 			readJson(join(npmDir, ".codex-plugin/plugin.json"));
 		const resolve = (path: string) => join(npmDir, path);
 
+		// buildはsourceのmanifestに版を足すだけで、ほかの値を変えない。
+		it("is the source manifest with the package version", () =>
+			expect(codexManifest()).toEqual({
+				...readJson(join(pluginDir, ".codex-plugin/plugin.json")),
+				version: source.version,
+			}));
+
 		it("names the same plugin and version as the Claude Code manifest", () => {
 			const claude = readJson(join(npmDir, ".claude-plugin/plugin.json"));
 			expect(codexManifest()).toMatchObject({

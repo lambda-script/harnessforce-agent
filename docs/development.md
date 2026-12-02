@@ -18,7 +18,8 @@ Windows and Node.js 24, runs the built CLI and hook on Node.js 18, and runs the 
 | --- | --- |
 | `packages/*` | Workspace packages (see [Packages](../README.md#packages)) |
 | `plugins/harnessforce` | Plugin source and its build (`build.mjs`) |
-| `.claude-plugin/marketplace.json` | The `harnessforce-agent` marketplace |
+| `.claude-plugin/marketplace.json` | The `harnessforce-agent` marketplace for Claude Code |
+| `.agents/plugins/marketplace.json` | The same marketplace for Codex, kept identical to the Claude Code one |
 | `scripts/` | Release scripts |
 | `tests/` | Repository-wide contract tests |
 | `docs/runbooks/` | Operator procedures |

@@ -9,6 +9,7 @@
 			"inputs": [
 				"$TURBO_DEFAULT$",
 				"$TURBO_ROOT$/.claude-plugin/marketplace.json",
+				"$TURBO_ROOT$/.agents/plugins/marketplace.json",
 				"$TURBO_ROOT$/LICENSE"
 			],
 			"outputs": ["dist/**"],
