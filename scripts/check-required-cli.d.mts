@@ -15,3 +15,8 @@ export function checkRequiredCli(
 	run: (args: string[]) => Promise<{ code: number; stdout: string }>,
 ): Promise<string[]>;
 export function isNewerVersion(a: string, b: string): boolean;
+export function requiredCliSource(
+	requiredVersion: string,
+	workspaceVersion: string,
+	published: boolean,
+): { from: "npm" | "workspace"; version: string | undefined } | undefined;
