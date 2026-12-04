@@ -120,42 +120,68 @@ function packCli(destination) {
 
 // public（repositoryのcopy）はnpmのCLIを導入する。buildの出力のsetupは、同梱したtarballを導入する。
 const NPM_INSTALL = "npm install -g @harnessforce/cli";
+// A checkout with CRLF line endings (Windows) keeps them, so the block matches either line ending.
+const NPM_INSTALL_BLOCK =
+	/```sh(\r?\n)npm install -g @harnessforce\/cli\r?\n```/;
 
 const CLI_VERSION_CHECK = "### CLI version this plugin needs";
 const SHIPPED_CLI_VERSION_CHECK = `${CLI_VERSION_CHECK}
 
 This build of the plugin installs the CLI from the same build, so it does not check the CLI version. Go on.
 `;
+// Codexのskillには`${CLAUDE_PLUGIN_ROOT}`が無いため、installのcommandの後に、pluginのrootの見つけ方を書く。
+const CODEX_PLUGIN_ROOT = "<plugin root>";
+const CODEX_PLUGIN_ROOT_NOTE = `\n\n\`${CODEX_PLUGIN_ROOT}\` is the root of the plugin: the directory that has \`codex/skills/setup/SKILL.md\` (this skill) and \`cli/\`.`;
 
 /**
  * client-updates.md「pluginが必要とするCLIの版」: 同じbuildのCLIと組で使うbuildは、CLIの版を判定しない。
- * 判定の節の本文だけを置き換え、手順2と3からの参照は残す。
+ * 判定の節の本文だけを置き換え、手順からの参照は残す。
  */
-function withoutCliVersionCheck(source) {
+function withoutCliVersionCheck(source, name) {
 	const start = source.indexOf(CLI_VERSION_CHECK);
 	const end = source.indexOf("\n## ", start);
 	if (start < 0 || end < 0)
 		throw new Error(
-			`commands/setup.md must have "${CLI_VERSION_CHECK}" followed by a step`,
+			`${name} must have "${CLI_VERSION_CHECK}" followed by a step`,
 		);
 	return `${source.slice(0, start)}${SHIPPED_CLI_VERSION_CHECK}${source.slice(end)}`;
 }
 
-function writeSetupCommand(to, tarballs) {
-	const source = readFileSync(join(pluginDir, "commands/setup.md"), "utf8");
-	if (!source.includes(NPM_INSTALL))
-		throw new Error(`commands/setup.md must contain "${NPM_INSTALL}"`);
-	const shipped = tarballs
-		.map((tarball) => `"${PLUGIN_ROOT}/cli/${tarball}"`)
-		.join(" ");
-	mkdirSync(dirname(to), { recursive: true });
-	writeFileSync(
-		to,
-		withoutCliVersionCheck(source).replace(
-			NPM_INSTALL,
-			`npm install -g ${shipped}`,
-		),
-	);
+/**
+ * onboarding.md「Codexの`$harnessforce:setup`」: `commands/setup.md`と`codex/skills/setup/SKILL.md`は、npmのCLIの代わりに
+ * 同じbuildのtarballを導入する。`codex/skills/`の`status`と`import`も版を判定しない。
+ */
+function writeShippedCliSteps(plugin, tarballs) {
+	const install = (root) =>
+		`npm install -g ${tarballs.map((tarball) => `"${root}/cli/${tarball}"`).join(" ")}`;
+	const files = [
+		{ name: "commands/setup.md", install: install(PLUGIN_ROOT) },
+		{
+			name: "codex/skills/setup/SKILL.md",
+			install: install(CODEX_PLUGIN_ROOT),
+			note: CODEX_PLUGIN_ROOT_NOTE,
+		},
+		{ name: "codex/skills/status/SKILL.md" },
+		{ name: "codex/skills/import/SKILL.md" },
+	];
+	for (const { name, install: shipped, note = "" } of files) {
+		const source = readFileSync(join(pluginDir, name), "utf8");
+		if (shipped !== undefined && !NPM_INSTALL_BLOCK.test(source))
+			throw new Error(
+				`${name} must contain "${NPM_INSTALL}" in a sh code block`,
+			);
+		const checked = withoutCliVersionCheck(source, name);
+		writeFileSync(
+			join(plugin, name),
+			shipped === undefined
+				? checked
+				: checked.replace(
+						NPM_INSTALL_BLOCK,
+						(_, eol) =>
+							`\`\`\`sh${eol}${shipped}${eol}\`\`\`${note.replaceAll("\n", eol)}`,
+					),
+		);
+	}
 }
 
 function copy(from, to) {
@@ -285,6 +311,8 @@ async function buildNpmPackage(connection) {
 	);
 }
 
+const LOCAL_PLUGIN_SOURCE = "./plugins/harnessforce";
+
 /**
  * dist/marketplaceに、localのmarketplaceとして登録できるdirectoryを作る
  * （environments.md「接続先」: 開発者はbuildの出力を`/plugin marketplace add`する）。
@@ -294,19 +322,34 @@ async function buildMarketplace() {
 	const outDir = join(pluginDir, "dist/marketplace");
 	const plugin = join(outDir, "plugins/harnessforce");
 	rmSync(outDir, { recursive: true, force: true });
+	// environments.md「接続先」: 名前とentryはrepositoryと同じにし、pluginはnpmでなく同じdirectoryの中のbuildの出力から配る。
 	for (const definition of [
 		".claude-plugin/marketplace.json",
 		".agents/plugins/marketplace.json",
-	])
-		copy(join(repoRoot, definition), join(outDir, definition));
+	]) {
+		const marketplace = readJson(join(repoRoot, definition));
+		const to = join(outDir, definition);
+		mkdirSync(dirname(to), { recursive: true });
+		writeFileSync(
+			to,
+			`${JSON.stringify(
+				{
+					...marketplace,
+					plugins: marketplace.plugins.map((entry) => ({
+						...entry,
+						source: LOCAL_PLUGIN_SOURCE,
+					})),
+				},
+				null,
+				"\t",
+			)}\n`,
+		);
+	}
 	cpSync(join(pluginDir, "dist/npm"), plugin, {
 		recursive: true,
 		filter: (from) => !["package.json", "README.md"].includes(basename(from)),
 	});
-	writeSetupCommand(
-		join(plugin, "commands/setup.md"),
-		packCli(join(plugin, "cli")),
-	);
+	writeShippedCliSteps(plugin, packCli(join(plugin, "cli")));
 }
 
 const connection = connectionUrl();

@@ -204,16 +204,26 @@ const env = (endpoint: string) => ({
 });
 
 describe("built marketplace", () => {
-	it("is a local marketplace that lists the harnessforce plugin", () => {
+	// environments.md「接続先」: 名前とentryはrepositoryと同じにし、pluginはnpmでなく同じdirectoryの中のbuildの出力から配る。
+	const repositoryDefinition = (definition: string) =>
+		readJson(
+			fileURLToPath(new URL(`../../../${definition}`, import.meta.url)),
+		) as { plugins: object[] };
+	const servingBuildOutput = (definition: string) => {
+		const repository = repositoryDefinition(definition);
+		return {
+			...repository,
+			plugins: repository.plugins.map((entry) => ({
+				...entry,
+				source: "./plugins/harnessforce",
+			})),
+		};
+	};
+
+	it("is a local marketplace that lists the harnessforce plugin from the build output", () => {
 		expect(
 			readJson(join(marketplace, ".claude-plugin/marketplace.json")),
-		).toEqual(
-			readJson(
-				fileURLToPath(
-					new URL("../../../.claude-plugin/marketplace.json", import.meta.url),
-				),
-			),
-		);
+		).toEqual(servingBuildOutput(".claude-plugin/marketplace.json"));
 		expect(
 			readJson(
 				join(marketplace, "plugins/harnessforce/.claude-plugin/plugin.json"),
@@ -221,17 +231,11 @@ describe("built marketplace", () => {
 		).toMatchObject({ name: "harnessforce" });
 	});
 
-	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ定義を読ませる。
-	it("gives Codex the repository's marketplace definition", () =>
+	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ名前とentryを読ませる。
+	it("gives Codex the same definition from the build output", () =>
 		expect(
 			readJson(join(marketplace, ".agents/plugins/marketplace.json")),
-		).toEqual(
-			readJson(
-				fileURLToPath(
-					new URL("../../../.agents/plugins/marketplace.json", import.meta.url),
-				),
-			),
-		));
+		).toEqual(servingBuildOutput(".agents/plugins/marketplace.json")));
 
 	// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
 	const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
@@ -434,6 +438,33 @@ describe("built marketplace", () => {
 				"### CLI version this plugin needs\n\nThis build of the plugin installs the CLI from the same build, so it does not check the CLI version. Go on.\n",
 			);
 			expect(shipped).not.toContain("Harnessforce plugin needs CLI");
+		});
+
+		// onboarding.md「Codexの`$harnessforce:setup`」: Codexのsetupも同じbuildのCLIを導入し、`status`と`import`も版を判定しない。
+		it("makes $harnessforce:setup install the shipped CLI, and the Codex skills skip the version check", () => {
+			const shipped = (file: string) =>
+				readFileSync(
+					join(marketplace, "plugins/harnessforce", file),
+					"utf8",
+				).replaceAll("\r\n", "\n");
+			const setup = shipped("codex/skills/setup/SKILL.md");
+			expect(setup).not.toContain("npm install -g @harnessforce/cli\n");
+			expect(setup).toContain(
+				`npm install -g "<plugin root>/cli/${semconvTarball}" "<plugin root>/cli/${cliTarball}"\n`,
+			);
+			expect(setup).toContain(
+				`npm install -g "<plugin root>/cli/${semconvTarball}" "<plugin root>/cli/${cliTarball}"\n\`\`\`\n\n\`<plugin root>\` is the root of the plugin: the directory that has \`codex/skills/setup/SKILL.md\` (this skill) and \`cli/\`.\n`,
+			);
+			for (const file of [
+				"codex/skills/setup/SKILL.md",
+				"codex/skills/status/SKILL.md",
+				"codex/skills/import/SKILL.md",
+			]) {
+				expect(shipped(file)).toContain(
+					"### CLI version this plugin needs\n\nThis build of the plugin installs the CLI from the same build, so it does not check the CLI version. Go on.\n",
+				);
+				expect(shipped(file)).not.toContain("Harnessforce plugin needs CLI");
+			}
 		});
 
 		it("carries the same connection URL as the MCP server", () => {

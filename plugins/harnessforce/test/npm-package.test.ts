@@ -104,6 +104,10 @@ describe("@harnessforce/claude-code-plugin", () => {
 				"./skills/propose-improvements",
 				"./skills/record-session",
 				"./skills/using-harnessforce",
+				"./codex/skills/help",
+				"./codex/skills/import",
+				"./codex/skills/setup",
+				"./codex/skills/status",
 			]);
 			for (const skill of manifest.skills)
 				expect(existsSync(join(resolve(skill), "SKILL.md"))).toBe(true);
@@ -127,9 +131,24 @@ describe("@harnessforce/claude-code-plugin", () => {
 
 	it("does not ship the CLI tarballs, and setup installs the CLI from npm", () => {
 		expect(existsSync(join(npmDir, "cli"))).toBe(false);
-		expect(readFileSync(join(npmDir, "commands/setup.md"), "utf8")).toBe(
-			readFileSync(join(pluginDir, "commands/setup.md"), "utf8"),
-		);
+		for (const file of [
+			"commands/setup.md",
+			"codex/skills/setup/SKILL.md",
+			"codex/skills/status/SKILL.md",
+			"codex/skills/import/SKILL.md",
+		])
+			expect(readFileSync(join(npmDir, file), "utf8")).toBe(
+				readFileSync(join(pluginDir, file), "utf8"),
+			);
+	});
+
+	// correlation.md「Codexのplugin」: `status`、`import`、`help`をmodelが自分で選ぶ一覧から外す設定も配る。
+	it("ships the agents/openai.yaml of the Codex skills", () => {
+		for (const skill of ["status", "import", "help"])
+			expect(
+				existsSync(join(npmDir, `codex/skills/${skill}/agents/openai.yaml`)),
+			).toBe(true);
+		expect(existsSync(join(npmDir, "codex/skills/setup/agents"))).toBe(false);
 	});
 
 	// 実行時のHARNESSFORCE_URLで上書きできる形のまま、CLIと同じbuildの既定の接続先を持つ。

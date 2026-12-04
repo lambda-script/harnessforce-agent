@@ -32,7 +32,7 @@ development. After `pnpm check`, CI also runs two checks that need the network:
 - `node scripts/check-required-cli.mjs` (Linux and macOS) installs `@harnessforce/cli` at the plugin's
   `REQUIRED_CLI_VERSION` from npm and checks, through `--help` only, that it has every command and option
   the plugin's commands, skills and hook run. When the plugin starts using a newer command or option, raise
-  `REQUIRED_CLI_VERSION` (and the version in `commands/setup.md`) to the first CLI release that has it.
+  `REQUIRED_CLI_VERSION` (and the version in `commands/setup.md` and `codex/skills/{setup,status,import}/SKILL.md`) to the first CLI release that has it.
   Until that version is on npm, the check runs the CLI built from the same commit instead: this works when
   `REQUIRED_CLI_VERSION` is newer than the version in `packages/cli/package.json` or, in the release PR and in
   its merge commit on `main` until the publish finishes, equal to it. An unpublished version older than that

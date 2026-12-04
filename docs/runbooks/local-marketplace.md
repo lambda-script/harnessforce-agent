@@ -41,9 +41,12 @@ contains:
   write proposals.
 - `commands/`: `/harnessforce:setup`, `/harnessforce:insights`, `/harnessforce:status`, `/harnessforce:import`
   and `/harnessforce:help`.
+- `codex/skills/`: `$harnessforce:setup`, `$harnessforce:status`, `$harnessforce:import` and
+  `$harnessforce:help`, the skills only Codex reads (`.codex-plugin/plugin.json`).
 - `cli/`: the `@harnessforce/cli` and `@harnessforce/semconv` tarballs from the same build.
-  `/harnessforce:setup` in the build output installs these
-  (`npm install -g <semconv tarball> <cli tarball>`) instead of the CLI on npm.
+  `/harnessforce:setup` and `$harnessforce:setup` in the build output install these
+  (`npm install -g <semconv tarball> <cli tarball>`) instead of the CLI on npm, and the build output's setup,
+  `$harnessforce:status` and `$harnessforce:import` do not check the CLI version.
 
 The copy of the plugin in this repository has no hooks and no MCP server, and its
 `/harnessforce:setup` installs `@harnessforce/cli` from npm.
@@ -62,6 +65,17 @@ In Claude Code:
 `harnessforce login` and `harnessforce import`, shows the remaining workspace steps from `harnessforce status`,
 and asks you to restart Claude Code. Run it again after the restart to
 confirm that the first event arrived.
+
+In Codex:
+
+```sh
+codex plugin marketplace add <absolute path to plugins/harnessforce/dist/marketplace>
+codex plugin add harnessforce@harnessforce-agent
+```
+
+Then type `$harnessforce:setup` in a Codex session. It runs the same steps, asking you to approve each CLI
+command it runs outside Codex's sandbox, and after the restart asks you to trust the hooks and run
+`codex mcp login harnessforce`.
 
 If the environment already registers a `harnessforce-agent` marketplace from another source (for example the
 npm-backed one in the README), `/plugin marketplace add` fails with `its source doesn't match its

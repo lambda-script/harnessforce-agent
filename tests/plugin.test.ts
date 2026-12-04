@@ -85,6 +85,15 @@ describe("plugin skeleton", () => {
 describe("plugin manifest for Codex", () => {
 	const manifest = read("plugins/harnessforce/.codex-plugin/plugin.json");
 	const skillsDir = new URL("../plugins/harnessforce/skills/", import.meta.url);
+	const codexSkillsDir = new URL(
+		"../plugins/harnessforce/codex/skills/",
+		import.meta.url,
+	);
+	const skillDirs = (dir: URL) =>
+		readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name)
+			.sort();
 
 	it("names the same plugin as the Claude Code manifest", () =>
 		expect(manifest.name).toBe(
@@ -97,14 +106,49 @@ describe("plugin manifest for Codex", () => {
 
 	// improvement-loop.md「Codexからの入口」: propose-improvementsもCodexへ配り、`$harnessforce:propose-improvements`の入口とする。
 	// skillを足したら、Codexへ配るかをここで決める。
-	it("lists every skill", () =>
-		expect(manifest.skills).toEqual(
-			readdirSync(skillsDir, { withFileTypes: true })
-				.filter((entry) => entry.isDirectory())
-				.map((entry) => entry.name)
-				.sort()
-				.map((skill) => `./skills/${skill}`),
-		));
+	// correlation.md「Codexのplugin」: `codex/skills/`の4つは、Claude Codeのcommandに当たるCodexだけの入口である。
+	it("lists every skill and every Codex-only skill", () =>
+		expect(manifest.skills).toEqual([
+			...skillDirs(skillsDir).map((skill) => `./skills/${skill}`),
+			...skillDirs(codexSkillsDir).map((skill) => `./codex/skills/${skill}`),
+		]));
+
+	it("has setup, status, import and help as Codex-only skills", () =>
+		expect(skillDirs(codexSkillsDir)).toEqual([
+			"help",
+			"import",
+			"setup",
+			"status",
+		]));
+
+	// 同: `status`、`import`、`help`はClaude Codeのcommandの`disable-model-invocation`と同じく明示の入口とし、`setup`は外さない。
+	it("keeps status, import and help out of the skills the model picks by itself, but not setup", () => {
+		for (const skill of ["status", "import", "help"])
+			expect(
+				readFileSync(
+					new URL(`${skill}/agents/openai.yaml`, codexSkillsDir),
+					"utf8",
+				),
+			).toBe("policy:\n  allow_implicit_invocation: false\n");
+		expect(
+			existsSync(new URL("setup/agents/openai.yaml", codexSkillsDir)),
+		).toBe(false);
+	});
+
+	it("names each Codex-only skill after its directory", () => {
+		for (const skill of skillDirs(codexSkillsDir))
+			expect(
+				splitFrontmatter(
+					readFileSync(new URL(`${skill}/SKILL.md`, codexSkillsDir), "utf8"),
+				).frontmatter.name,
+			).toBe(skill);
+	});
+
+	// 同: `.claude-plugin/plugin.json`は`codex/skills/`を指さず、Claude Codeへはcommandと同じ名前のskillを示さない。
+	it("does not show the Codex-only skills to Claude Code", () =>
+		expect(
+			JSON.stringify(read("plugins/harnessforce/.claude-plugin/plugin.json")),
+		).not.toContain("codex/skills"));
 
 	// 同: `harnessforce insights`を起動して送るskillを、modelが自分で選ぶ一覧に載せない。明示の呼び出しは働く。
 	it("keeps propose-improvements out of the skills the model picks by itself", () =>
@@ -200,6 +244,12 @@ describe("session recording skill", () => {
 	it("says Codex users log in with codex mcp login", () =>
 		expect(body).toMatch(
 			/In Codex, the user logs in once with `codex mcp login harnessforce`/,
+		));
+
+	// correlation.md「skill」: hookが動いていない端末への直し方は、Claude CodeとCodexのどちらもsetupである。
+	it("tells the user once to run setup when the hook is not running", () =>
+		expect(body).toContain(
+			'"The Harnessforce hook is not running, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `$harnessforce:setup`"',
 		));
 
 	it("does not guess a session id missing from the context", () =>
@@ -417,6 +467,167 @@ describe("setup command", () => {
 		);
 		expect(body).toContain("Collection & retention in the Workspace settings");
 		expect(body).toMatch(/exits with code 0/);
+	});
+});
+
+// onboarding.md「Codexの`$harnessforce:setup`」: `/harnessforce:setup`と同じ手順と文言で、Codexの差だけを変える。
+describe("Codex setup skill", () => {
+	const { frontmatter, body } = splitFrontmatter(
+		readText("plugins/harnessforce/codex/skills/setup/SKILL.md"),
+	);
+	const claudeCode = splitFrontmatter(
+		readText("plugins/harnessforce/commands/setup.md"),
+	).body;
+	const section = (text: string, heading: string) => {
+		const start = text.indexOf(heading);
+		return text.slice(start, text.indexOf("\n## ", start + heading.length));
+	};
+	const quotes = (text: string) =>
+		text.split("\n").filter((line) => line.startsWith("> "));
+
+	it("is called setup and is invoked by $harnessforce:setup", () => {
+		expect(frontmatter.name).toBe("setup");
+		expect(frontmatter.description).toMatch(/\$harnessforce:setup/);
+	});
+
+	it("ends only at the endings for Codex", () => {
+		for (const line of [
+			"Harnessforce hooks require Node.js 18 or later. Install Node.js, restart Codex, then run `$harnessforce:setup` again.",
+			"Harnessforce setup stopped at step {n} ({name}). Fix the cause shown above, then run `$harnessforce:setup` again. Steps already done are safe to repeat.",
+			"Harnessforce setup, part 1 of 2, is done. Restart Codex, trust the Harnessforce hooks when Codex asks (or in `/hooks`), then run `$harnessforce:setup` again in the new session. Part 2 checks that the first event arrived.",
+			"Harnessforce setup is complete.",
+		])
+			expect(body).toContain(line);
+		expect(body).not.toContain("/harnessforce:setup` again");
+		expect(body).not.toContain("Restart Claude Code");
+	});
+
+	// 「文言の中の`/harnessforce:setup`は`$harnessforce:setup`に、Claude CodeはCodexに読み替える」。それ以外の示す文は同じ。
+	it("shows the same lines as /harnessforce:setup, read for Codex", () => {
+		const forCodex = (line: string) =>
+			line
+				.replaceAll("/harnessforce:setup", "$harnessforce:setup")
+				.replaceAll("Claude Code", "Codex");
+		const own = new Set(quotes(body));
+		for (const line of quotes(claudeCode).filter(
+			(line) => !line.startsWith("> Harnessforce setup, part 1 of 2"),
+		))
+			expect(own).toContain(forCodex(line));
+	});
+
+	it("presents the same content option, selected by default, before the login", () =>
+		expect(section(body, "## 4. Choose whether to send content")).toContain(
+			quotes(section(claudeCode, "## 4. Choose whether to send content"))[0],
+		));
+
+	it("asks to run the CLI outside the sandbox with a reason, and keeps the version checks inside", () => {
+		const rule = section(body, "## Running outside the sandbox");
+		for (const command of [
+			"`npm install -g`",
+			"`harnessforce login`",
+			"`harnessforce import`",
+			"`harnessforce status --json`",
+		])
+			expect(rule).toContain(command);
+		expect(rule).toMatch(/Before asking, tell the user in one sentence/);
+		expect(rule).toMatch(
+			/Run `node --version` and `harnessforce --version` in the sandbox/,
+		);
+	});
+
+	it("runs the content choice and the login as one command, for one approval", () =>
+		expect(section(body, "## 5. Connect to Harnessforce")).toContain(
+			"`harnessforce config set send-content on && harnessforce login` if selected, or `harnessforce config set send-content off && harnessforce login` if not",
+		));
+
+	// 手順2: Codexのsessionに`HARNESSFORCE_WORKSPACE_ID`は無く、hookが加える行で再起動の後かを決める。
+	it("decides the run after the restart from the session id line the hook adds", () => {
+		const step = section(
+			body,
+			"## 2. Check whether this run is after the restart",
+		);
+		expect(step).toContain("`harnessforce agent_session_id:`");
+		expect(step).not.toContain("HARNESSFORCE_WORKSPACE_ID");
+		expect(step).toMatch(
+			/has a `harnessforce agent_session_id:` line[^\n]*go to step 9/,
+		);
+		expect(step).toMatch(
+			/no such line[^\n]*Skip steps 3 to 7 and go to step 8/,
+		);
+		expect(step).toMatch(
+			/Otherwise go on to step 3[^\n]*every reason `harnessforce status --json` fails/,
+		);
+	});
+
+	it("tells the restart, the hook trust and the MCP login in this order, without the plugin commands", () => {
+		const step = section(body, "## 8. Ask for a restart");
+		const positions = indexesOf(step, [
+			"restart Codex",
+			"`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop`",
+			"`codex mcp login harnessforce`",
+		]);
+		expect(positions.every((position) => position >= 0)).toBe(true);
+		expect(positions).toEqual([...positions].sort((a, b) => a - b));
+		expect(body).not.toContain("codex plugin marketplace add");
+		expect(body).not.toContain("codex plugin add");
+		expect(section(body, "## 5. Connect to Harnessforce")).toMatch(
+			/two commands that install the Harnessforce plugin for Codex and how to pin it\. Do not tell the user those lines/,
+		);
+	});
+
+	it("asks for a Codex restart when the repository is not assigned", () =>
+		expect(body).toContain(
+			"> This repository is not assigned to a project, so its sessions were not imported. After connecting it to the GitHub App and assigning it to a project in Harnessforce, restart Codex and run `$harnessforce:setup` to import them.",
+		));
+
+	// Codexのsessionには`HARNESSFORCE_URL`が無い。HomeのURLは手順5の画面のURLを示す。
+	it("takes the Home URL from the step URLs instead of HARNESSFORCE_URL", () => {
+		expect(section(body, "## The Harnessforce Home")).toMatch(
+			/`url` of step 5 in `steps` of the last `harnessforce status --json` that succeeded in this run[^\n]*has no step 5, leave the URL out/,
+		);
+		for (const step of [
+			"## 7. Show the remaining steps",
+			"## 9. Confirm the first event",
+		])
+			expect(section(body, step)).not.toContain("HARNESSFORCE_URL");
+	});
+
+	it("installs the published CLI from npm in the repository copy", () =>
+		expect(body).toContain("npm install -g @harnessforce/cli\n"));
+});
+
+// onboarding.md「Codexの`$harnessforce:setup`」の最後: `status`、`import`、`help`はClaude Codeの同じ名前のcommandと同じ処理を行う。
+describe("Codex status, import and help skills", () => {
+	const skill = (name: string) =>
+		splitFrontmatter(
+			readText(`plugins/harnessforce/codex/skills/${name}/SKILL.md`),
+		).body;
+
+	it("runs status and import outside the sandbox after saying why", () => {
+		for (const name of ["status", "import"])
+			expect(skill(name)).toMatch(
+				/outside the sandbox \(ask for escalated permissions\)/,
+			);
+		expect(skill("status")).toContain("harnessforce status\n");
+		expect(skill("status")).toContain("harnessforce top --once --json\n");
+		expect(skill("import")).toContain("harnessforce import\n");
+	});
+
+	it("points to $harnessforce:setup when the CLI is missing", () => {
+		for (const name of ["status", "import", "help"])
+			expect(skill(name)).toContain("run `$harnessforce:setup`");
+	});
+
+	it("lists the Codex skills in help, not the Claude Code commands", () => {
+		const help = skill("help");
+		for (const name of [
+			"`$harnessforce:setup`",
+			"`$harnessforce:status`",
+			"`$harnessforce:import`",
+			"`$harnessforce:propose-improvements`",
+		])
+			expect(help).toContain(name);
+		expect(help).not.toMatch(/`\/harnessforce:/);
 	});
 });
 

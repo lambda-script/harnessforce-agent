@@ -49,7 +49,7 @@ If `start_session` returns `forbidden` or `conflict` for the Issue the user pick
 
 ## When the session ID is missing
 
-- If the context has no `harnessforce agent_session_id:` line, do not guess and pass a session ID, and do not call `start_session` or `complete_session`. `get_issue` does not depend on the Session, so continue with it. Tell the user once: "The Harnessforce hook is not running, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `harnessforce login`, restart Codex, and trust the Harnessforce hooks in `/hooks`".
+- If the context has no `harnessforce agent_session_id:` line, do not guess and pass a session ID, and do not call `start_session` or `complete_session`. `get_issue` does not depend on the Session, so continue with it. Tell the user once: "The Harnessforce hook is not running, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `$harnessforce:setup`".
 
 ## What is not recorded
 
