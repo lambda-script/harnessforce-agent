@@ -33,6 +33,10 @@ development. After `pnpm check`, CI also runs two checks that need the network:
   `REQUIRED_CLI_VERSION` from npm and checks, through `--help` only, that it has every command and option
   the plugin's commands, skills and hook run. When the plugin starts using a newer command or option, raise
   `REQUIRED_CLI_VERSION` (and the version in `commands/setup.md`) to the first CLI release that has it.
+  Until that version is on npm, the check runs the CLI built from the same commit instead: this works when
+  `REQUIRED_CLI_VERSION` is newer than the version in `packages/cli/package.json` or, in the release PR and in
+  its merge commit on `main` until the publish finishes, equal to it. An unpublished version older than that
+  one fails the check, because no release will publish it.
 - `npx @anthropic-ai/claude-code@<version> plugin validate --strict` validates the marketplace and the
   built plugin (`plugins/harnessforce/dist/npm`). It needs no login.
 

@@ -187,6 +187,25 @@ export function isNewerVersion(a, b) {
 	return false;
 }
 
+/**
+ * どのCLIで確かめるか。npmにある版はnpmから入れる。未公開の版は、このcommitのbuildの出力（releaseが公開するもの）で確かめる。
+ * それができるのは、このcommitのCLIの版（release PRと、merge直後の公開前のcommit）か、それより新しい版だけである。
+ * それより古い未公開の版は、これから公開もされないため、undefinedを返して失敗させる。
+ * versionは`--version`と比べる版。次の版を求めるcommitのbuildは、まだその版を名乗らないため比べない。
+ */
+export function requiredCliSource(
+	requiredVersion,
+	workspaceVersion,
+	published,
+) {
+	if (published) return { from: "npm", version: requiredVersion };
+	if (requiredVersion === workspaceVersion)
+		return { from: "workspace", version: requiredVersion };
+	if (isNewerVersion(requiredVersion, workspaceVersion))
+		return { from: "workspace", version: undefined };
+	return undefined;
+}
+
 // 無い版はnpmがE404で答える。通信の失敗などは、確かめずに通さないよう失敗させる。
 async function isPublished(version) {
 	try {
@@ -212,7 +231,6 @@ async function main() {
 	const work = mkdtempSync(join(tmpdir(), "hf-required-cli-"));
 	try {
 		// pluginが新しいcommandを使い始める変更では、その版のCLIはpluginと同じreleaseで公開されるまでnpmに無い。
-		// そのときは、同じcommitのbuildの出力（releaseが公開するもの）で確かめ、版の一致は公開の後のCIに任せる。
 		const published = await isPublished(REQUIRED_CLI_VERSION);
 		const workspaceVersion = JSON.parse(
 			readFileSync(
@@ -220,10 +238,15 @@ async function main() {
 				"utf8",
 			),
 		).version;
-		// 未公開の版は、まだ公開していない次の版でなければならない。存在しない版を求めるpluginは、setupを全端末で止める。
-		if (!published && !isNewerVersion(REQUIRED_CLI_VERSION, workspaceVersion)) {
+		// 存在しない版を求めるpluginは、setupを全端末で止める。
+		const source = requiredCliSource(
+			REQUIRED_CLI_VERSION,
+			workspaceVersion,
+			published,
+		);
+		if (source === undefined) {
 			console.error(
-				`REQUIRED_CLI_VERSION ${REQUIRED_CLI_VERSION} is not on npm and is not newer than the CLI ${workspaceVersion} in this commit`,
+				`REQUIRED_CLI_VERSION ${REQUIRED_CLI_VERSION} is not on npm and is older than the CLI ${workspaceVersion} in this commit`,
 			);
 			process.exitCode = 1;
 			return;
@@ -258,11 +281,7 @@ async function main() {
 				(error) => ({ code: error.code ?? 1, stdout: error.stdout ?? "" }),
 			);
 		const invocations = pluginInvocations();
-		const problems = await checkRequiredCli(
-			published ? REQUIRED_CLI_VERSION : undefined,
-			invocations,
-			run,
-		);
+		const problems = await checkRequiredCli(source.version, invocations, run);
 		if (problems.length > 0) {
 			for (const problem of problems) console.error(problem);
 			process.exitCode = 1;

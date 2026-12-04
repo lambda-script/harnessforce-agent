@@ -4,6 +4,7 @@ import {
 	collectInvocations,
 	isNewerVersion,
 	pluginInvocations,
+	requiredCliSource,
 } from "../scripts/check-required-cli.mjs";
 
 describe("collectInvocations", () => {
@@ -218,5 +219,22 @@ describe("isNewerVersion", () => {
 		["0.6.2", "0.7.0", false],
 	])("%s is newer than %s: %s", (a, b, expected) =>
 		expect(isNewerVersion(a, b)).toBe(expected),
+	);
+});
+
+describe("requiredCliSource", () => {
+	it.each([
+		["0.9.0", "0.10.0", true, { from: "npm", version: "0.9.0" }],
+		["0.10.0", "0.10.0", true, { from: "npm", version: "0.10.0" }],
+		["0.11.0", "0.10.0", true, { from: "npm", version: "0.11.0" }],
+		["0.9.0", "0.10.0", false, undefined],
+		["0.10.0", "0.10.0", false, { from: "workspace", version: "0.10.0" }],
+		["0.11.0", "0.10.0", false, { from: "workspace", version: undefined }],
+	])(
+		"required %s, CLI %s in this commit, published %s: %o",
+		(required, workspace, published, expected) =>
+			expect(requiredCliSource(required, workspace, published)).toEqual(
+				expected,
+			),
 	);
 });
