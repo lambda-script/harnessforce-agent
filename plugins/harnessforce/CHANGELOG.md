@@ -1,5 +1,42 @@
 # @harnessforce/claude-code-plugin
 
+## 0.9.0
+
+### Minor Changes
+
+- 8b4ba3f: Codex gets `$harnessforce:propose-improvements`: the plugin lists the `propose-improvements` skill for Codex, keeps it out of
+  the skills Codex's model picks by itself (`agents/openai.yaml`), and the skill runs the same steps as
+  `/harnessforce:insights` with `summarize.mjs --agent codex`, making suggestions for Codex's configuration (`AGENTS.md`,
+  `.agents/skills`, `config.toml`, `hooks.json`) from Codex sessions only. `summarize.mjs` takes `--agent claude_code|codex`
+  (default `claude_code`) and stops with the required CLI version line before running `harnessforce insights` when the CLI
+  is older.
+- 22a8ef0: Codex gets `$harnessforce:setup`, `$harnessforce:status`, `$harnessforce:import` and `$harnessforce:help`, skills
+  under `codex/skills/` that only Codex reads. `$harnessforce:setup` runs the steps of `/harnessforce:setup` for Codex:
+  it asks for approval before each CLI command it runs outside Codex's sandbox, runs `harnessforce config set
+  send-content` and `harnessforce login` as one command, tells you to restart Codex, trust the hooks and run `codex mcp
+  login harnessforce`, and confirms the first event when you run it again in the new session. `status`, `import` and
+  `help` run only when you type them. `record-session` now points Codex users whose hook is not running to
+  `$harnessforce:setup`. Hooks and the MCP server stay where `harnessforce login` writes them in Codex's `config.toml`, so
+  a machine set up before needs no change.
+
+### Patch Changes
+
+- f6c1866: Describe the plugin as a plugin for Claude Code and Codex. The marketplace now also has
+  `.agents/plugins/marketplace.json`, the file Codex reads first, with the same content as
+  `.claude-plugin/marketplace.json`, and the Codex manifest is kept in the repository next to the Claude
+  Code one.
+- 5bebad1: `harnessforce insights` takes `--agent claude_code|codex`, which limits the "Not enough data" lines and the
+  before and after of previous suggestions to that agent. `sufficient` in `--json` is now an object with
+  `claude_code` and `codex`, each `true` when 10 or more sessions of that agent were analyzed, and the
+  "Not enough data" line is shown for each agent ("Suggestions for Claude Code need at least 10", "Suggestions
+  for Codex need at least 10"). The line "Suggestions are made from Claude Code sessions only" is gone. Suggestion
+  records and each element of `followups` now carry `agent`. `/harnessforce:insights` passes
+  `--agent claude_code` and needs CLI 0.10.0 or later.
+- 30fe026: `/harnessforce:insights` no longer says that what the agent reads does not go to Harnessforce. It now says
+  that what the agent reads is not part of the analysis results, and that, like any other work in the
+  session, it is sent to Harnessforce as tool content when the session sends content and the Workspace
+  stores it.
+
 ## 0.8.1
 
 ### Patch Changes
