@@ -189,7 +189,7 @@ export function isNewerVersion(a, b) {
 
 /**
  * どのCLIで確かめるか。npmにある版はnpmから入れる。未公開の版は、このcommitのbuildの出力（releaseが公開するもの）で確かめる。
- * それができるのは、このcommitのCLIの版（release PRと、merge直後の公開前のcommit）か、まだ公開していない次の版だけである。
+ * それができるのは、このcommitのCLIの版（release PRと、merge直後の公開前のcommit）か、それより新しい版だけである。
  * それより古い未公開の版は、これから公開もされないため、undefinedを返して失敗させる。
  * versionは`--version`と比べる版。次の版を求めるcommitのbuildは、まだその版を名乗らないため比べない。
  */
