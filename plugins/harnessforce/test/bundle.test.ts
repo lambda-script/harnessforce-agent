@@ -204,16 +204,26 @@ const env = (endpoint: string) => ({
 });
 
 describe("built marketplace", () => {
-	it("is a local marketplace that lists the harnessforce plugin", () => {
+	// environments.md「接続先」: 名前とentryはrepositoryと同じにし、pluginはnpmでなく同じdirectoryの中のbuildの出力から配る。
+	const repositoryDefinition = (definition: string) =>
+		readJson(
+			fileURLToPath(new URL(`../../../${definition}`, import.meta.url)),
+		) as { plugins: object[] };
+	const servingBuildOutput = (definition: string) => {
+		const repository = repositoryDefinition(definition);
+		return {
+			...repository,
+			plugins: repository.plugins.map((entry) => ({
+				...entry,
+				source: "./plugins/harnessforce",
+			})),
+		};
+	};
+
+	it("is a local marketplace that lists the harnessforce plugin from the build output", () => {
 		expect(
 			readJson(join(marketplace, ".claude-plugin/marketplace.json")),
-		).toEqual(
-			readJson(
-				fileURLToPath(
-					new URL("../../../.claude-plugin/marketplace.json", import.meta.url),
-				),
-			),
-		);
+		).toEqual(servingBuildOutput(".claude-plugin/marketplace.json"));
 		expect(
 			readJson(
 				join(marketplace, "plugins/harnessforce/.claude-plugin/plugin.json"),
@@ -221,17 +231,11 @@ describe("built marketplace", () => {
 		).toMatchObject({ name: "harnessforce" });
 	});
 
-	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ定義を読ませる。
-	it("gives Codex the repository's marketplace definition", () =>
+	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ名前とentryを読ませる。
+	it("gives Codex the same definition from the build output", () =>
 		expect(
 			readJson(join(marketplace, ".agents/plugins/marketplace.json")),
-		).toEqual(
-			readJson(
-				fileURLToPath(
-					new URL("../../../.agents/plugins/marketplace.json", import.meta.url),
-				),
-			),
-		));
+		).toEqual(servingBuildOutput(".agents/plugins/marketplace.json")));
 
 	// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
 	const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");

@@ -311,6 +311,8 @@ async function buildNpmPackage(connection) {
 	);
 }
 
+const LOCAL_PLUGIN_SOURCE = "./plugins/harnessforce";
+
 /**
  * dist/marketplaceに、localのmarketplaceとして登録できるdirectoryを作る
  * （environments.md「接続先」: 開発者はbuildの出力を`/plugin marketplace add`する）。
@@ -320,11 +322,29 @@ async function buildMarketplace() {
 	const outDir = join(pluginDir, "dist/marketplace");
 	const plugin = join(outDir, "plugins/harnessforce");
 	rmSync(outDir, { recursive: true, force: true });
+	// environments.md「接続先」: 名前とentryはrepositoryと同じにし、pluginはnpmでなく同じdirectoryの中のbuildの出力から配る。
 	for (const definition of [
 		".claude-plugin/marketplace.json",
 		".agents/plugins/marketplace.json",
-	])
-		copy(join(repoRoot, definition), join(outDir, definition));
+	]) {
+		const marketplace = readJson(join(repoRoot, definition));
+		const to = join(outDir, definition);
+		mkdirSync(dirname(to), { recursive: true });
+		writeFileSync(
+			to,
+			`${JSON.stringify(
+				{
+					...marketplace,
+					plugins: marketplace.plugins.map((entry) => ({
+						...entry,
+						source: LOCAL_PLUGIN_SOURCE,
+					})),
+				},
+				null,
+				"\t",
+			)}\n`,
+		);
+	}
 	cpSync(join(pluginDir, "dist/npm"), plugin, {
 		recursive: true,
 		filter: (from) => !["package.json", "README.md"].includes(basename(from)),
