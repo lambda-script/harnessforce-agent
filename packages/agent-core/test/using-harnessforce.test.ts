@@ -44,6 +44,14 @@ describe("using-harnessforce body", () => {
 		);
 	});
 
+	// codex-rs/otel/src/tool_result.rs（rust-v0.174.0）: Codexは引数を全量、出力を既定2 KiBまで送り、send-contentでは止まらない。
+	it("says what Codex sends whatever the user chose, and that Harnessforce does not store it after off", () => {
+		expect(usingHarnessforceBody).toContain(
+			"Codex telemetry carries tool arguments in full and tool output up to 2 KiB by default whatever the user chose; after `harnessforce config set send-content off`, Harnessforce does not store them.",
+		);
+		expect(usingHarnessforceBody).not.toContain("results up to 2 KiB");
+	});
+
 	// correlation.md「using-harnessforce」: 第三者のpluginの文として、強調で利用者の指示より強く読ませない。
 	it("states the rules without emphasis", () =>
 		expect(usingHarnessforceBody).not.toMatch(

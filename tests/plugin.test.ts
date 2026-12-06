@@ -306,6 +306,9 @@ describe("session recording skill", () => {
 });
 
 // onboarding.md「チェックリスト」の手順4「自分の端末で設定する」。
+const OTHER_HOOK_ERRORS =
+	"Errors that other plugins' hooks show do not affect setup, so do not stop because of them. Tell the user in one sentence that the error comes from another plugin's hook and not from Harnessforce, and name that plugin when the error shows which one.";
+
 describe("setup command", () => {
 	const { frontmatter, body } = splitFrontmatter(
 		readText("plugins/harnessforce/commands/setup.md"),
@@ -398,6 +401,12 @@ describe("setup command", () => {
 		expect(body).toMatch(
 			/run `harnessforce config set send-content off` and restart Claude Code and Codex. It rewrites the content variables to `0`/,
 		);
+	});
+
+	// 他のpluginのhookのerrorは、止まらずに、Harnessforceのhookでないことを利用者へ伝える。
+	it("goes on past other plugins' hook errors and tells the user they are not from Harnessforce", () => {
+		expect(body).toContain(OTHER_HOOK_ERRORS);
+		expect(body).not.toContain("do not mention them");
 	});
 
 	// onboarding.md「呼び出し」: agentがskillとして呼び出しても動くよう、agentからの呼び出しを禁じない。
@@ -519,6 +528,11 @@ describe("Codex setup skill", () => {
 		expect(section(body, "## 4. Choose whether to send content")).toContain(
 			quotes(section(claudeCode, "## 4. Choose whether to send content"))[0],
 		));
+
+	it("goes on past other plugins' hook errors and tells the user they are not from Harnessforce", () => {
+		expect(body).toContain(OTHER_HOOK_ERRORS);
+		expect(body).not.toContain("do not mention them");
+	});
 
 	it("asks to run the CLI outside the sandbox with a reason, and keeps the version checks inside", () => {
 		const rule = section(body, "## Running outside the sandbox");
