@@ -136,7 +136,8 @@ export const CONFIG_MESSAGES = {
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
-	off: "Content is no longer sent from this machine. Restart Claude Code and Codex to apply",
+	// Codexはtool_resultのlog eventへ引数を全量、出力を既定2 KiBまで載せ、log_user_promptやlog_agent_responsesでは止まらない。
+	off: "Content is no longer sent from Claude Code on this machine. Codex still sends tool arguments in full and tool output up to 2 KiB by default, and Harnessforce does not store them. Restart Claude Code and Codex to apply",
 	// managed settingsは本人が上書きできないため、端末の設定だけでは決まらないことを示す。
 	managed:
 		"Your organization's managed settings also set whether content is sent, and they override this machine's setting. Ask your administrator to change them",
