@@ -15,7 +15,7 @@ Setup ends only at one of the endings below, and the last line of the ending is 
 - End of part 1 (step 8): "Harnessforce setup, part 1 of 2, is done. Restart Claude Code, then run `/harnessforce:setup` again in the new session. Part 2 checks that the first event arrived."
 - End of part 2 (step 9): "Harnessforce setup is complete."
 
-When a command fails, show its output to the user. Whether setup then stops or goes on is written in each step. Errors that other plugins' hooks show do not affect setup: do not stop because of them and do not mention them.
+When a command fails, show its output to the user. Whether setup then stops or goes on is written in each step. Errors that other plugins' hooks show do not affect setup, so do not stop because of them. Tell the user in one sentence that the error comes from another plugin's hook and not from Harnessforce, and name that plugin when the error shows which one.
 
 ## 1. Check Node.js
 

@@ -18,7 +18,7 @@ Setup ends only at one of the endings below, and the last line of the ending is 
 - End of part 1 (step 8): "Harnessforce setup, part 1 of 2, is done. Restart Codex, trust the Harnessforce hooks when Codex asks (or in `/hooks`), then run `$harnessforce:setup` again in the new session. Part 2 checks that the first event arrived."
 - End of part 2 (step 9): "Harnessforce setup is complete."
 
-When a command fails, show its output to the user. Whether setup then stops or goes on is written in each step. Errors that other plugins' hooks show do not affect setup: do not stop because of them and do not mention them.
+When a command fails, show its output to the user. Whether setup then stops or goes on is written in each step. Errors that other plugins' hooks show do not affect setup, so do not stop because of them. Tell the user in one sentence that the error comes from another plugin's hook and not from Harnessforce, and name that plugin when the error shows which one.
 
 ## Running outside the sandbox
 
@@ -70,6 +70,7 @@ Present the option together with the following.
 - Content is stored only when both this setting on the device and the Workspace's storing of that category are in place. If the Workspace stops storing a category, later content is discarded on receipt.
 - Step 5 saves the choice with `harnessforce config set send-content on` (selected) or `harnessforce config set send-content off` (not selected) before `harnessforce login`. The choice is saved on this machine and stays when the user logs in again. A machine that never chose sends content, so running `harnessforce login` without this step has the same result as "send". `harnessforce login` writes the setting for Claude Code and Codex; do not write it yourself. A restart of Codex is needed after `harnessforce login` for the setting to take effect.
 - To stop afterwards, run `harnessforce config set send-content off` and restart Claude Code and Codex. It rewrites the content variables to `0`.
+- Whatever the user chooses, Codex sends tool arguments in full and tool output up to 2 KiB (Codex's default limit) to Harnessforce. When the user does not select the option, Harnessforce does not store them.
 
 Use the following option text as it is.
 

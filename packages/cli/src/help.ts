@@ -95,7 +95,10 @@ When to use:
 What it does:
   get prints "on" or "off". set saves the choice in ~/.harnessforce/config.json
   and rewrites the content settings of Claude Code and Codex. "on" sends only
-  the categories the Workspace stores; "off" stops sending them right away.
+  the categories the Workspace stores; "off" stops Claude Code from sending
+  them after a restart. Codex still sends tool arguments in full and tool
+  output up to 2 KiB (Codex's default limit), and Harnessforce does not store
+  them after "off".
 
 Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
