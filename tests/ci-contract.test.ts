@@ -91,6 +91,21 @@ describe("ci workflow", () => {
 		);
 	});
 
+	// mainのrulesetはci-resultだけで全jobの結果を見る。needsから漏れたjobは落ちてもmergeできる。
+	it("gathers every other job into ci-result and fails on a failed or cancelled job", () => {
+		const { "ci-result": ciResult, ...others } = ci.jobs as Record<
+			string,
+			Job & { if?: string; needs?: string[] }
+		>;
+		expect(ciResult?.if).toBe("always()");
+		expect([...(ciResult?.needs ?? [])].sort()).toEqual(
+			Object.keys(others).sort(),
+		);
+		expect(ciResult?.steps[0]).toMatchObject({
+			if: "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')",
+		});
+	});
+
 	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
 	it("runs the release version script on a pending changeset", () => {
 		const release = workflow("release.yml").jobs.release as Job;
