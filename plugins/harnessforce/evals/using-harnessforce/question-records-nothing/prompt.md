@@ -72,7 +72,7 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
   ## What is not collected
 
 
-  - Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the default; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex telemetry carries tool arguments in full and tool output up to 2 KiB by default whatever the user chose; after `harnessforce config set send-content off`, Harnessforce does not store them.
+  - Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the default; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex telemetry carries tool arguments in full and tool output up to 2 KiB (Codex's default limit) whatever the user chose; after `harnessforce config set send-content off`, Harnessforce does not store them.
 
   - Never put these contents, secrets, or environment variable values in MCP tool input or in a record.
 

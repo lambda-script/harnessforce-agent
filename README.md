@@ -98,8 +98,8 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 
 - **Sent unless you stop it:** prompts, responses, and tool inputs and outputs, and only for the categories your
   Workspace stores. A machine that never chose sends them; `harnessforce config set send-content off` stops them,
-  and `harnessforce login` keeps that choice. Codex still sends tool arguments in full and tool output up to 2 KiB by
-  default after that, and Harnessforce does not store them. Managed settings override this machine's setting. File contents are never sent. `harnessforce run` never turns on prompt or body
+  and `harnessforce login` keeps that choice. Codex still sends tool arguments in full and tool output up to 2 KiB (Codex's default
+  limit) after that, and Harnessforce does not store them. Managed settings override this machine's setting. File contents are never sent. `harnessforce run` never turns on prompt or body
   logging, and `harnessforce import` sends no content, only session and first prompt IDs, start and end times, repository,
   branch, model, token counts and per-tool call and failure counts.
 - **Hashes only:** the config snapshot describes CLAUDE.md files, rules, skills, agents, commands,

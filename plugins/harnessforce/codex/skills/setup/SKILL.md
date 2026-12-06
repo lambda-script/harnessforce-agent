@@ -70,6 +70,7 @@ Present the option together with the following.
 - Content is stored only when both this setting on the device and the Workspace's storing of that category are in place. If the Workspace stops storing a category, later content is discarded on receipt.
 - Step 5 saves the choice with `harnessforce config set send-content on` (selected) or `harnessforce config set send-content off` (not selected) before `harnessforce login`. The choice is saved on this machine and stays when the user logs in again. A machine that never chose sends content, so running `harnessforce login` without this step has the same result as "send". `harnessforce login` writes the setting for Claude Code and Codex; do not write it yourself. A restart of Codex is needed after `harnessforce login` for the setting to take effect.
 - To stop afterwards, run `harnessforce config set send-content off` and restart Claude Code and Codex. It rewrites the content variables to `0`.
+- Whatever the user chooses, Codex sends tool arguments in full and tool output up to 2 KiB (Codex's default limit) to Harnessforce. When the user does not select the option, Harnessforce does not store them.
 
 Use the following option text as it is.
 

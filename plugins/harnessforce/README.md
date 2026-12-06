@@ -111,7 +111,8 @@ repository, branch and commit of `cwd` to `POST <HARNESSFORCE_ENDPOINT>/v1/sessi
 prompt it sends the same registration again with the prompt ID. The hook never sends prompts,
 responses or file contents. Prompts and responses are sent only through the OTel settings that
 `harnessforce login` or managed settings write. `harnessforce config set send-content off` stops them unless
-managed settings set them.
+managed settings set them. Codex also sends tool arguments in full and tool output up to 2 KiB (Codex's default
+limit) whatever that setting says, and Harnessforce does not store them after `off`.
 
 - For an organization, set `HARNESSFORCE_ENDPOINT` (the ingest base URL, `https:`) and
   `HARNESSFORCE_INGEST_KEY` (a Workspace ingest key) in

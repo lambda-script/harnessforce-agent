@@ -23,7 +23,7 @@ const NOW = Date.parse("2026-09-27T00:00:00Z");
 const USAGE =
 	"Usage: harnessforce config get send-content, or harnessforce config set send-content on|off\n";
 const OFF =
-	"Content is no longer sent from Claude Code on this machine. Codex still sends tool arguments in full and tool output up to 2 KiB by default, and Harnessforce does not store them. Restart Claude Code and Codex to apply\n";
+	"Content is no longer sent from Claude Code on this machine. Codex still sends tool arguments in full and tool output up to 2 KiB (Codex's default limit), and Harnessforce does not store them. Restart Claude Code and Codex to apply\n";
 const MANAGED =
 	"Your organization's managed settings also set whether content is sent, and they override this machine's setting. Ask your administrator to change them\n";
 const SAVED_FOR_LOGIN =

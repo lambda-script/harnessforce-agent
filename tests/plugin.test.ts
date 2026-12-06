@@ -305,10 +305,10 @@ describe("session recording skill", () => {
 	});
 });
 
-// onboarding.md「チェックリスト」の手順4「自分の端末で設定する」。
 const OTHER_HOOK_ERRORS =
 	"Errors that other plugins' hooks show do not affect setup, so do not stop because of them. Tell the user in one sentence that the error comes from another plugin's hook and not from Harnessforce, and name that plugin when the error shows which one.";
 
+// onboarding.md「チェックリスト」の手順4「自分の端末で設定する」。
 describe("setup command", () => {
 	const { frontmatter, body } = splitFrontmatter(
 		readText("plugins/harnessforce/commands/setup.md"),
@@ -533,6 +533,11 @@ describe("Codex setup skill", () => {
 		expect(body).toContain(OTHER_HOOK_ERRORS);
 		expect(body).not.toContain("do not mention them");
 	});
+
+	it("says in the content choice that Codex sends tool arguments and output whatever the user chooses", () =>
+		expect(section(body, "## 4. Choose whether to send content")).toContain(
+			"Whatever the user chooses, Codex sends tool arguments in full and tool output up to 2 KiB (Codex's default limit) to Harnessforce. When the user does not select the option, Harnessforce does not store them.",
+		));
 
 	it("asks to run the CLI outside the sandbox with a reason, and keeps the version checks inside", () => {
 		const rule = section(body, "## Running outside the sandbox");
