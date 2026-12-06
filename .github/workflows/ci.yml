@@ -122,3 +122,18 @@ jobs:
       # hookは入力が無くても壊れていても、exit 0で終える。
       - run: node plugins/harnessforce/dist/marketplace/plugins/harnessforce/scripts/harnessforce-hook.cjs session-start < /dev/null
       - run: echo 'not json' | node plugins/harnessforce/dist/marketplace/plugins/harnessforce/scripts/harnessforce-hook.cjs user-prompt-submit
+
+  # mainのrulesetが必須とするcheckはこのjob 1つにまとめる。jobを足したらneedsへ足す。
+  # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
+  ci-result:
+    if: always()
+    needs: [check, version-packages, test, node18-runtime]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "${NEEDS}"
+          exit 1
+        env:
+          NEEDS: ${{ toJSON(needs) }}
