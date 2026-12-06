@@ -29,6 +29,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: exit 1 # 一時: ci-resultが失敗を拾うか確かめる
       - run: pnpm check
       # REQUIRED_CLI_VERSIONを上げ忘れると、古いCLIの端末でsetupやhookが途中で失敗する。
       - run: node scripts/check-required-cli.mjs
