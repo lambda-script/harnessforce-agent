@@ -18,16 +18,24 @@ export type EgressDevice = EgressFixture & {
 		argv: string[],
 		options?: { stdin?: unknown; cwd?: string; env?: Record<string, string> },
 	): ReturnType<typeof runCli>;
-	// loginの後に受け口へ届いた要求。
+	// 手元の受け口のWorkspaceへloginする。
+	login(workspaceId: string): Promise<void>;
+	// 最初のloginの後に受け口へ届いた要求。
 	sessionRequests(): CapturedRequest[];
 	readHome(...segments: string[]): string;
 };
 
 export async function egressDevice(
 	scenario: EgressScenario,
+	// 既定のWorkspaceに足すものと、loginするWorkspaceの順。既定は、既定のWorkspaceへの1回だけ。
+	options: Parameters<typeof egressFixture>[1] & {
+		logins?: readonly string[];
+	} = {},
 ): Promise<EgressDevice> {
-	const fixture = await egressFixture(scenario);
+	const { logins = [CONTEXT.workspaceId], ...extra } = options;
+	const fixture = await egressFixture(scenario, extra);
 	const { hf, home, sessionCwd } = fixture;
+	let loginWorkspaceId = CONTEXT.workspaceId;
 
 	const { keychain } = fakeKeychain();
 	const hookTmpDir = tempDir("hf-egress-tmp-");
@@ -60,7 +68,7 @@ export async function egressDevice(
 				const callback = new URL(
 					authorization.searchParams.get("redirect_uri") ?? "",
 				);
-				callback.searchParams.set("code", hf.loginCode(CONTEXT.workspaceId));
+				callback.searchParams.set("code", hf.loginCode(loginWorkspaceId));
 				callback.searchParams.set(
 					"state",
 					authorization.searchParams.get("state") ?? "",
@@ -70,14 +78,19 @@ export async function egressDevice(
 			},
 		});
 
-	const login = await run(["login"]);
-	if (login.code !== 0)
-		throw new Error(`login to the fake Harnessforce failed: ${login.err}`);
+	const login: EgressDevice["login"] = async (workspaceId) => {
+		loginWorkspaceId = workspaceId;
+		const result = await run(["login"]);
+		if (result.code !== 0)
+			throw new Error(`login to the fake Harnessforce failed: ${result.err}`);
+	};
+	for (const workspaceId of logins) await login(workspaceId);
 	const before = hf.receiver.requests.length;
 
 	return {
 		...fixture,
 		run,
+		login,
 		sessionRequests: () => hf.receiver.requests.slice(before),
 		readHome: (...segments) => readFileSync(join(home, ...segments), "utf8"),
 	};
