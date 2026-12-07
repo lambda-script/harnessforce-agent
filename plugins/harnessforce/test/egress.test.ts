@@ -1,11 +1,12 @@
 import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createGitRunner } from "@harnessforce/agent-core/process/git";
 import {
 	CONTEXT,
 	type EgressDevice,
 	egressDevice,
 } from "@harnessforce/cli/test/egress/device.js";
+import { fixtureRepository } from "@harnessforce/cli/test/egress/fixture.js";
 import {
 	SECOND,
 	secondWorkspace,
@@ -153,15 +154,15 @@ describe.each(EGRESS_SCENARIOS)(
 // client-collection-control.md「Workspaceと端末」: 2つのWorkspaceが割り当てたrepositoryのsessionは、どこへも送らない。
 // 片方のWorkspaceの写しが無い間も、もう片方へ送らない。
 describe("egress of the Claude Code hooks: a repository two workspaces assigned", () => {
-	async function runSession(device: EgressDevice) {
+	async function runSession(device: EgressDevice, cwd = device.sessionCwd) {
 		const deps = claudeHookDeps(device);
 		const pad = scratchpad();
 		const hook = (event: string, input: Record<string, unknown> = {}) =>
 			runHook(
 				event,
 				JSON.stringify({
-					session_id: "egress-claude-two",
-					cwd: device.sessionCwd,
+					session_id: `egress-claude-${basename(cwd)}`,
+					cwd,
 					scratchpad_dir: pad,
 					...input,
 				}),
@@ -172,7 +173,7 @@ describe("egress of the Claude Code hooks: a repository two workspaces assigned"
 		await hook("work-location", {
 			tool_name: "Edit",
 			tool_input: {
-				file_path: join(device.sessionCwd, "src/a.ts"),
+				file_path: join(cwd, "src/a.ts"),
 				old_string: "a",
 				new_string: "b",
 			},
@@ -182,6 +183,26 @@ describe("egress of the Claude Code hooks: a repository two workspaces assigned"
 		await hook("session-end");
 	}
 	const workspaces = [secondWorkspace(CONTEXT, { sharesAllowed: true })];
+
+	// 下の「何も送らない」が、送れない端末で通っていないことの対照。
+	it("sends a session of a repository only the second workspace assigned to that workspace", async () => {
+		const device = await egressDevice(TWO_WORKSPACES, {
+			workspaces,
+			logins: [CONTEXT.workspaceId, SECOND.workspaceId],
+		});
+		const cwd = fixtureRepository(
+			device.workDir,
+			"egress-second-repo",
+			SECOND.remote,
+			"main",
+		);
+		await runSession(device, cwd);
+		const sent = device.hf.allIngestRequests();
+		expect(sent.map((request) => request.path)).toContain("/v1/sessions");
+		expect(device.hf.ingestRequests(SECOND.workspaceId)).toHaveLength(
+			sent.length,
+		);
+	});
 
 	it("sends nothing when both lists are on the machine", async () => {
 		const device = await egressDevice(TWO_WORKSPACES, {
