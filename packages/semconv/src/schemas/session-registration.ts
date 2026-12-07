@@ -11,6 +11,31 @@ import {
 
 export const REGISTRATION_SOURCES = ["hook", "cli", "mcp", "import"] as const;
 
+// client-collection-control.md「metadataだけの構成」: そのsessionで端末が送るものを、端末が自分の構成から書く。
+// serverは端末が送らない構成を推測せず、画面はこの値を根拠に「取得しない」を0件と区別する。
+export const SendConfigurationSchema = Type.Object(
+	{
+		// agentのOTLPのsignalごとに、この端末が送るか。
+		otlp: Type.Object(
+			{
+				logs: Type.Boolean(),
+				traces: Type.Boolean(),
+				metrics: Type.Boolean(),
+			},
+			closed,
+		),
+		// 本文の区分（privacy-and-retention.md「本文データ」）ごとに、この端末が送るか。
+		content: Type.Object(
+			{ prompts: Type.Boolean(), model_and_tools: Type.Boolean() },
+			closed,
+		),
+		// config snapshotと利用の要約を送るか（`omit_config_and_usage`が`on`の端末は偽）。
+		config_and_usage: Type.Boolean(),
+	},
+	closed,
+);
+export type SendConfiguration = Static<typeof SendConfigurationSchema>;
+
 export const registrationProperties = {
 	agent: Agent,
 	agent_session_id: Token(),
@@ -21,6 +46,7 @@ export const registrationProperties = {
 	issue_identifier: Type.Optional(Token(300)),
 	source: Type.Union(REGISTRATION_SOURCES.map((s) => Type.Literal(s))),
 	started_at: Instant,
+	send_configuration: Type.Optional(SendConfigurationSchema),
 };
 
 export const SessionRegistrationSchema = Type.Object(registrationProperties, {
