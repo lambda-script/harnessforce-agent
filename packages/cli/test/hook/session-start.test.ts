@@ -10,6 +10,7 @@ import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../../src/credentials/keychain.js";
+import { allowRepositories, mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // correlation.md「Codex」の「Codexのhook」。CodexのSessionStartのhookが起動する`harnessforce hook session-start`。
@@ -58,9 +59,20 @@ function setup(
 		codexConfig?: string;
 		updateHeader?: string;
 		managedDir?: string;
+		allows?: boolean;
+		agents?: string[];
+		omitsConfigAndUsage?: boolean;
 	} = {},
 ) {
 	const home = tempDir("hf-hook-home-");
+	// 既定は、sessionのrepositoryを許可した端末。
+	if (options.agents || options.omitsConfigAndUsage)
+		mergeDeviceConfig(home, {
+			...(options.agents ? { agents: options.agents } : {}),
+			...(options.omitsConfigAndUsage ? { omit_config_and_usage: true } : {}),
+		});
+	if ((options.allows ?? true) || options.agents)
+		allowRepositories(home, WORKSPACE, ["github.com/acme/web"]);
 	if (options.codexConfig !== undefined) {
 		mkdirSync(join(home, ".codex"), { recursive: true });
 		writeFileSync(join(home, ".codex", "config.toml"), options.codexConfig);
@@ -235,16 +247,20 @@ describe("harnessforce hook session-start", () => {
 			"no workspace and no endpoint",
 			{ HARNESSFORCE_WORKSPACE_ID: "", HARNESSFORCE_ENDPOINT: "" },
 		],
-		["no workspace id", { HARNESSFORCE_WORKSPACE_ID: "" }],
+		// login済みのWorkspaceも、Workspace用のkeyも無い端末。`HARNESSFORCE_WORKSPACE_ID`は送るWorkspaceを決めない。
+		["no logged-in workspace", {}, false],
 		["no endpoint", { HARNESSFORCE_ENDPOINT: "" }],
-	])("warns that sending is not configured with %s", async (_name, env) => {
-		const { run, sent } = setup({ env });
-		const result = await run();
-		expect(result.code).toBe(0);
-		expect(sent).toEqual([]);
-		expect(result.err).toContain(NOT_CONFIGURED);
-		expect(JSON.parse(result.out)).toEqual(warned(NOT_CONFIGURED));
-	});
+	])(
+		"warns that sending is not configured with %s",
+		async (_name, env, allows = true) => {
+			const { run, sent } = setup({ env, allows });
+			const result = await run();
+			expect(result.code).toBe(0);
+			expect(sent).toEqual([]);
+			expect(result.err).toContain(NOT_CONFIGURED);
+			expect(JSON.parse(result.out)).toEqual(warned(NOT_CONFIGURED));
+		},
+	);
 
 	it("warns about an endpoint that is set but not allowed", async () => {
 		const { run, sent } = setup({
@@ -317,8 +333,10 @@ describe("harnessforce hook session-start", () => {
 		};
 		const sent: unknown[] = [];
 		const started = Date.now();
+		const home = tempDir("hf-hook-home-");
+		allowRepositories(home, WORKSPACE, ["github.com/acme/web"]);
 		const result = await runCli(["hook", "session-start"], {
-			homeDir: tempDir("hf-hook-home-"),
+			homeDir: home,
 			env: {
 				HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
 				HARNESSFORCE_ENDPOINT: ENDPOINT,
@@ -350,7 +368,52 @@ describe("harnessforce hook session-start", () => {
 		const { run, sent } = setup({ git: async () => undefined });
 		const result = await run();
 		expect(sent).toEqual([]);
+		// 設定の不備ではないため警告にせず、送らない理由の1行だけを示す。
+		expect(JSON.parse(result.out)).toEqual(
+			warned(
+				"Harnessforce is not sending this session: this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project",
+			),
+		);
+	});
+
+	it("shows why it is not sending in a repository that is not assigned", async () => {
+		const { run, sent } = setup({
+			git: (async (cwd: string, args: readonly string[]) =>
+				args[0] === "remote" && args.length > 1
+					? "git@github.com:acme/other.git"
+					: gitRepo(cwd, args)) as typeof gitRepo,
+		});
+		const result = await run();
+		expect(sent).toEqual([]);
+		expect(JSON.parse(result.out)).toEqual(
+			warned(
+				"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`",
+			),
+		);
+	});
+
+	it("sends from the workspace that assigned the repository, whatever HARNESSFORCE_WORKSPACE_ID says", async () => {
+		const { run, sent } = setup({
+			env: { HARNESSFORCE_WORKSPACE_ID: "ws-other" },
+		});
+		await run();
+		expect(sent.map((s) => s.headers.authorization)).toEqual([`Bearer ${KEY}`]);
+	});
+
+	it("says nothing and sends nothing when Codex is not a selected agent", async () => {
+		const { run, sent } = setup({ allows: false, agents: ["claude_code"] });
+		const result = await run();
+		expect(sent).toEqual([]);
 		expect(JSON.parse(result.out)).toEqual(context("sess-1"));
+	});
+
+	it("sends the registration but no config snapshot when omit-config-and-usage is on", async () => {
+		const { run, sent } = setup({
+			codexConfig: 'model = "gpt-5.5"\n',
+			omitsConfigAndUsage: true,
+		});
+		await run(undefined, { hookTmpDir: tempDir("hf-hook-tmp-") });
+		expect(sent.map((s) => s.url)).toEqual([`${ENDPOINT}/v1/sessions`]);
 	});
 
 	it("on 401 writes the revoked-key message to stderr and as the systemMessage", async () => {
@@ -597,15 +660,14 @@ describe("harnessforce hook session-start config snapshot", () => {
 		expect(JSON.parse(result.out)).toEqual(context("sess-1"));
 	});
 
-	it("sends the snapshot outside a git repository and not on resume", async () => {
+	// client-collection-control.md「hookの送信」: 利用者用のkeyでは、gitのrepositoryの外でconfig snapshotも送らない。
+	it("sends no snapshot outside a git repository and not on resume", async () => {
 		const outside = setup({
 			codexConfig: 'model = "gpt-5.5"\n',
 			git: async () => undefined,
 		});
 		await outside.run(undefined, { hookTmpDir: tempDir("hf-hook-tmp-") });
-		expect(outside.sent.map((s) => s.url)).toEqual([
-			`${ENDPOINT}/v1/config-snapshots`,
-		]);
+		expect(outside.sent).toEqual([]);
 
 		const resumed = setup({
 			codexConfig: 'model = "gpt-5.5"\n',
@@ -623,19 +685,14 @@ describe("harnessforce hook session-start config snapshot", () => {
 
 	it("marks the session unauthorized when the snapshot gets 401 and then skips it", async () => {
 		const tmp = tempDir("hf-hook-tmp-");
-		// gitのrepositoryの外では登録を送らないため、印はsnapshotの401から作られる。
 		const first = setup({
 			codexConfig: 'model = "gpt-5.5"\n',
 			status: 401,
-			git: async () => undefined,
 		});
 		const result = await first.run(undefined, { hookTmpDir: tmp });
 		expect(JSON.parse(result.out)).toEqual(warned(REVOKED));
 
-		const again = setup({
-			codexConfig: 'model = "gpt-5.5"\n',
-			git: async () => undefined,
-		});
+		const again = setup({ codexConfig: 'model = "gpt-5.5"\n' });
 		await again.run(undefined, { hookTmpDir: tmp });
 		expect(snapshotsOf(again.sent)).toEqual([]);
 	});

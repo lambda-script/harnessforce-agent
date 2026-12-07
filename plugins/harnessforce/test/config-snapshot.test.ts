@@ -53,6 +53,25 @@ const ruleComponent = {
 };
 
 describe("config snapshot from SessionStart", () => {
+	// client-collection-control.md「構成によらない選択」: `omit_config_and_usage`が`on`の端末は、登録だけを送る。
+	// Workspace用のkeyの端末には当てない。
+	it("sends the registration without the snapshot when the CLI says this machine omits config and usage", async () => {
+		const h = harness({
+			homeDir: homeWithRule(),
+			managed: null,
+			env: { HARNESSFORCE_ENDPOINT: "https://ingest.example.test" },
+			userKey: {
+				kind: "found",
+				key: "hf_ik_ws1_user",
+				omitsConfigAndUsage: true,
+			},
+		});
+		await start(h);
+		expect(h.requests.map((r) => r.url)).toEqual([
+			"https://ingest.example.test/v1/sessions",
+		]);
+	});
+
 	it("sends one snapshot with the collected components next to the registration", async () => {
 		const h = harness({ homeDir: homeWithRule() });
 		await start(h);

@@ -2,7 +2,21 @@ import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
-import { type AccessMessages, verifyCliAccess } from "../credentials/access.js";
+import type { Agent } from "../allow/choices.js";
+import { deleteCopy, writeCopy } from "../allow/copy.js";
+import type { Decision } from "../allow/decide.js";
+import { notImportedLine } from "../allow/messages.js";
+import {
+	type AllowState,
+	decideRepository,
+	loggedInWorkspaceIds,
+	readAllowState,
+} from "../allow/state.js";
+import {
+	type AccessMessages,
+	type CliAccess,
+	verifyCliAccess,
+} from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
@@ -11,9 +25,10 @@ import {
 	NOT_LOGGED_IN_MESSAGE,
 } from "../shared/messages.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
+import { printable } from "../shared/terminal.js";
 import {
 	fetchSessionImportDays,
-	listConnectedRepositories,
+	listAssignedRepositories,
 	type ReadOutcome,
 } from "./read-api.js";
 import { recordBase } from "./record-base.js";
@@ -170,30 +185,86 @@ const sumNotImported = (a: NotImported, b: NotImported): NotImported => ({
 	notConnected: a.notConnected + b.notConnected,
 });
 
-async function runImport(deps: ImportDeps): Promise<number> {
-	const access = await verifyCliAccess(deps, ACCESS_MESSAGES);
-	// 状態fileの記録は、Workspaceとingestの送信先の組ごとに分ける。
-	const destination: Destination = {
-		workspaceId: access.workspaceId,
-		endpoint: withoutExtras(access.ingest),
-	};
+type WorkspaceAccess = {
+	access: CliAccess;
+	readFetch: Fetch;
+};
+
+// 確かめる順（correlation.md「CLI」）を通し、許可の写しを取得し直す。401では写しを消し、送らない。
+async function openWorkspace(
+	workspaceId: string,
+	deps: ImportDeps,
+): Promise<WorkspaceAccess> {
+	const access = await verifyCliAccess(deps, ACCESS_MESSAGES, workspaceId);
+	// sessionは、access tokenの期限切れと401でrefreshしたtokenへAuthorizationを置き換える。
 	const readFetch = createApiTokenSession({
 		keychain: deps.keychain,
-		workspaceId: access.workspaceId,
+		workspaceId,
 		readBase: access.readApiBase,
 		fetch: deps.fetch,
 		now: deps.now,
 		sleep: deps.sleep,
 		homeDir: deps.homeDir,
 	}).authorizedFetch(deps.fetch);
-	// sessionは、access tokenの期限切れと401でrefreshしたtokenへAuthorizationを置き換える。
-	const connected = unwrap(
-		await listConnectedRepositories(
-			access.readApiBase,
-			access.accessToken,
-			readFetch,
-		),
+	const assigned = await listAssignedRepositories(
+		access.readApiBase,
+		access.accessToken,
+		readFetch,
 	);
+	if (assigned.kind === "unauthorized")
+		await deleteCopy(deps.homeDir, workspaceId).catch(() => undefined);
+	await writeCopy(
+		deps.homeDir,
+		workspaceId,
+		unwrap(assigned),
+		deps.now(),
+	).catch(() => stopWith(MESSAGES.stateFailed));
+	return { access, readFetch };
+}
+
+// このWorkspaceへ送ると判定したrepository。hookと同じ判定関数で、agentごとに決める。
+function sentRepositories(
+	state: AllowState,
+	workspaceId: string,
+	agent: Agent,
+	nowMs: number,
+): Set<string> {
+	const copy = state.workspaces.find(
+		(w) => w.workspaceId === workspaceId,
+	)?.copy;
+	const repositories = [...(copy?.repositories.keys() ?? [])];
+	return new Set(
+		repositories.filter((repository) => {
+			const decision = decideRepository(
+				state,
+				{ repository, upstream: undefined },
+				{ agent, isClientUnsupported: false, nowMs },
+			);
+			return decision.result === "send" && decision.workspaceId === workspaceId;
+		}),
+	);
+}
+
+// repositoryに依らず、この端末から何も送らない理由（構成を選んでいない、対象のagentが無い）。
+function deviceBlock(state: AllowState, nowMs: number): Decision | undefined {
+	const decision = decideRepository(
+		state,
+		{ repository: undefined, upstream: undefined },
+		{ agent: undefined, isClientUnsupported: false, nowMs },
+	);
+	return decision.result === "unidentified" ? undefined : decision;
+}
+
+async function importInto(
+	state: AllowState,
+	{ access, readFetch }: WorkspaceAccess,
+	deps: ImportDeps,
+): Promise<number> {
+	// 状態fileの記録は、Workspaceとingestの送信先の組ごとに分ける。
+	const destination: Destination = {
+		workspaceId: access.workspaceId,
+		endpoint: withoutExtras(access.ingest),
+	};
 	const days = unwrap(
 		await fetchSessionImportDays(
 			access.readApiBase,
@@ -202,17 +273,19 @@ async function runImport(deps: ImportDeps): Promise<number> {
 		),
 	);
 	const sinceMs = deps.now() - days * DAY_MS;
+	const sentBy = (agent: Agent) =>
+		sentRepositories(state, access.workspaceId, agent, deps.now());
 	const claude = await scanSessions({
 		projectsDir: join(await recordBase(deps), "projects"),
 		sinceMs,
-		connected,
+		connected: sentBy("claude_code"),
 		git: deps.git,
 	});
 	// Codexの記録の基点は`~/.codex`に固定する。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
 	const codex = await scanCodexSessions({
 		codexDir: join(deps.homeDir, ".codex"),
 		sinceMs,
-		connected,
+		connected: sentBy("codex"),
 		git: deps.git,
 		...(deps.zstd ? { zstd: deps.zstd } : {}),
 	});
@@ -245,6 +318,12 @@ async function runImport(deps: ImportDeps): Promise<number> {
 				stopWith(MESSAGES.stateFailed),
 			),
 	});
+	// ingestの401: 本人による失効とMembershipの削除を区別できないため、写しを消して送らない。
+	if (result.kind === "unauthorized")
+		await deleteCopy(deps.homeDir, access.workspaceId).catch(() => undefined);
+	const assignedCount =
+		state.workspaces.find((w) => w.workspaceId === access.workspaceId)?.copy
+			?.repositories.size ?? 0;
 	return report(
 		result,
 		{
@@ -257,10 +336,33 @@ async function runImport(deps: ImportDeps): Promise<number> {
 				skippedFiles > 0 ||
 				codex.unextractable > 0 ||
 				codex.compressed > 0,
-			connectedCount: connected.size,
+			connectedCount: assignedCount,
 		},
 		deps,
 	);
+}
+
+/**
+ * 送るWorkspaceは、取り込むsessionのrepositoryごとに、hookと同じ規則で決める（correlation.md「CLI」）。login済みのWorkspaceごとに、
+ * この端末がそのWorkspaceへ送ると判定したrepositoryのsessionだけを取り込む。
+ */
+async function runImport(deps: ImportDeps): Promise<number> {
+	const workspaceIds = await loggedInWorkspaceIds(deps.env, deps.homeDir);
+	// login済みのWorkspaceが無い端末も、keychainを使えない文言と宛先の違いの文言を従来の順で示す。
+	if (workspaceIds.length === 0) await verifyCliAccess(deps, ACCESS_MESSAGES);
+	const opened: WorkspaceAccess[] = [];
+	for (const workspaceId of workspaceIds)
+		opened.push(await openWorkspace(workspaceId, deps));
+	const state = await readAllowState(deps.env, deps.homeDir);
+	const blocked = deviceBlock(state, deps.now());
+	if (blocked) stopWith(notImportedLine(blocked));
+	let code = 0;
+	for (const workspace of opened) {
+		if (opened.length > 1)
+			deps.stdout(`Workspace ${printable(workspace.access.workspaceId)}:\n`);
+		code = Math.max(code, await importInto(state, workspace, deps));
+	}
+	return code;
 }
 
 // correlation.md「session import」の`harnessforce import`。

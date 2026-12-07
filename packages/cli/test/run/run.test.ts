@@ -1,9 +1,9 @@
-import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { describe, expect, it } from "vitest";
 import type { CliDeps } from "../../src/main.js";
 import type { Launch } from "../../src/run/launch.js";
 import { makeHome } from "../login/harness.js";
+import { allowRepositories, fakeGit } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 import {
 	issueBody,
@@ -38,7 +38,12 @@ type Setup = {
 	keychain?: (apiOrigin: string) => CliDeps["keychain"];
 	exitCode?: number;
 	restoredEnv?: Record<string, string>;
+	// falseなら、login済みのWorkspaceも許可の写しも無い端末。
+	allows?: boolean;
+	git?: ReturnType<typeof fakeGit>;
 };
+
+const REMOTE = "git@github.com:Acme/Web.git";
 
 async function runHf(argv: string[], setup: Setup = {}) {
 	const api = await startReadApi({
@@ -49,6 +54,10 @@ async function runHf(argv: string[], setup: Setup = {}) {
 		refresh: setup.refresh,
 	});
 	const home = makeHome(setup.settings);
+	if (setup.allows ?? true)
+		allowRepositories(home.home, "ws1", [
+			{ repository: "github.com/acme/web", project_key: "ENG" },
+		]);
 	const launches: Launch[] = [];
 	// Read APIとingestのどちらにも送っていないことを確かめるため、すべての要求を記録する。
 	const fetched: string[] = [];
@@ -65,9 +74,9 @@ async function runHf(argv: string[], setup: Setup = {}) {
 			fetched.push(String(url));
 			return fetch(url, init);
 		},
-		// repositoryの外（gitの応答なし）で、構成も無い。
+		// `ws1`が割り当てたrepositoryの中で、構成は無い。
 		cwd: home.home,
-		git: async () => undefined,
+		git: (setup.git ?? fakeGit({ [home.home]: REMOTE })) as never,
 		now: () => new Date(0),
 		restoredEnv: setup.restoredEnv ?? {},
 		launch: async (launch) => {
@@ -111,7 +120,9 @@ describe("harnessforce run", () => {
 			HARNESSFORCE_ENDPOINT: INGEST,
 			OTEL_EXPORTER_OTLP_ENDPOINT: INGEST,
 			OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
-			OTEL_RESOURCE_ATTRIBUTES: "hf.issue.identifier=ENG-42",
+			OTEL_RESOURCE_ATTRIBUTES: expect.stringContaining(
+				"hf.issue.identifier=ENG-42",
+			),
 		});
 		expect(launch?.settingsEnv).toMatchObject({
 			HARNESSFORCE_ISSUE: "ENG-42",
@@ -162,7 +173,8 @@ describe("harnessforce run", () => {
 		);
 	});
 
-	it("prefers the shell workspace and endpoint over user settings", async () => {
+	// client-collection-control.md「Workspaceと端末」: `HARNESSFORCE_WORKSPACE_ID`は送るWorkspaceを決めない。
+	it("uses the workspace that assigned the repository and prefers the shell endpoint over user settings", async () => {
 		const r = await runHf(ISSUE_ARGS, {
 			keychain: (apiOrigin) =>
 				pinnedKeychain({
@@ -173,22 +185,21 @@ describe("harnessforce run", () => {
 				})(apiOrigin),
 			env: {
 				HARNESSFORCE_WORKSPACE_ID: "ws2",
-				HARNESSFORCE_ENDPOINT: "https://ingest.ws2.test",
+				HARNESSFORCE_ENDPOINT: `${INGEST}/shell`,
 			},
 			settings: JSON.stringify({
 				env: {
 					HARNESSFORCE_ENDPOINT: INGEST,
-					HARNESSFORCE_WORKSPACE_ID: "ws1",
 				},
 			}),
 		});
 		expect(r.code).toBe(0);
 		expect(r.launches[0]?.settingsEnv).toMatchObject({
-			HARNESSFORCE_WORKSPACE_ID: "ws2",
-			HARNESSFORCE_ENDPOINT: "https://ingest.ws2.test",
+			HARNESSFORCE_WORKSPACE_ID: "ws1",
+			HARNESSFORCE_ENDPOINT: `${INGEST}/shell`,
 		});
 		expect(r.api.requests[0]?.headers.authorization).toBe(
-			"Bearer hf_at_ws2_token",
+			"Bearer hf_at_ws1_token",
 		);
 	});
 
@@ -233,8 +244,9 @@ describe("harnessforce run", () => {
 				KEYCHAIN,
 			],
 			[
-				"2: no workspace, before an invalid Read API URL",
+				"2: no logged-in workspace, before an invalid Read API URL",
 				{
+					allows: false,
 					env: {
 						HARNESSFORCE_WORKSPACE_ID: "",
 						HARNESSFORCE_URL: "http://app.example.test",
@@ -446,6 +458,7 @@ describe("harnessforce run", () => {
 
 	it("reports a launch failure", async () => {
 		const home = makeHome();
+		allowRepositories(home.home, "ws1", ["github.com/acme/web"]);
 		const api = await startReadApi({
 			issue: () => ({ status: 200, body: issueBody("ENG-42") }),
 		});
@@ -457,12 +470,51 @@ describe("harnessforce run", () => {
 			},
 			homeDir: home.home,
 			keychain: pinnedKeychain()(new URL(api.base).origin),
-			cwd: join(home.home, "nowhere"),
-			git: async () => undefined,
+			cwd: home.home,
+			git: fakeGit({ [home.home]: REMOTE }) as never,
 			now: () => new Date(0),
 			launch: async () => ({ kind: "failed" }),
 		});
 		expect(r.code).toBe(1);
 		expect(r.err).toBe("Could not start claude\n");
+	});
+
+	// client-collection-control.md「Issueを指した送信」: Issueの指定は許可を広げない。
+	describe("a repository this machine does not send", () => {
+		it("does not start the agent in a repository that is not assigned", async () => {
+			const r = await runHf(ISSUE_ARGS, {
+				git: fakeGit({}),
+			});
+			expect(r.code).toBe(1);
+			expect(r.launches).toEqual([]);
+			expect(r.err).toContain("The agent was not started: ");
+			// Issueも解決しない。
+			expect(r.api.requests).toEqual([]);
+		});
+
+		it("does not start the agent when the Issue belongs to another project", async () => {
+			const r = await runHf(ISSUE_ARGS, {
+				issue: (id) => ({
+					status: 200,
+					body: { ...issueBody(id), project: { key: "OPS", name: "Ops" } },
+				}),
+			});
+			expect(r.code).toBe(1);
+			expect(r.launches).toEqual([]);
+			expect(r.err).toBe(
+				"The agent was not started: the Issue belongs to Project OPS, but this repository is assigned to Project ENG; choose an Issue of Project ENG\n",
+			);
+		});
+
+		it("starts the agent when the Issue belongs to the project of the repository", async () => {
+			const r = await runHf(ISSUE_ARGS, {
+				issue: (id) => ({
+					status: 200,
+					body: { ...issueBody(id), project: { key: "ENG", name: "Eng" } },
+				}),
+			});
+			expect(r.code).toBe(0);
+			expect(r.launches).toHaveLength(1);
+		});
 	});
 });

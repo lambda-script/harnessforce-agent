@@ -1,7 +1,13 @@
 import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
-import { readSendContent } from "../config/device-settings.js";
+import { parseDeviceChoices } from "../allow/choices.js";
+import { writeCopy } from "../allow/copy.js";
+import {
+	readDeviceSettings,
+	readSendContent,
+	updateDeviceSettings,
+} from "../config/device-settings.js";
 import {
 	parseStoredApiToken,
 	serializeApiToken,
@@ -16,7 +22,11 @@ import {
 	type LoginKeychain,
 	urlOriginAccount,
 } from "../credentials/keychain.js";
-import { readSettingsEnv } from "../destinations.js";
+import {
+	DEVICE_DESTINATION_KEYS,
+	readDeviceDestinations,
+	readSettingsEnv,
+} from "../destinations.js";
 import {
 	codexConfigPath,
 	mergeCodexConfig,
@@ -122,6 +132,7 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 	return runUntilStop(async () => {
 		const {
 			accessToken,
+			workspaceId,
 			codexPath,
 			connection,
 			isKernelKeyring,
@@ -131,15 +142,30 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 		if (connection !== withoutExtras(new URL(deps.defaultUrl)))
 			deps.stdout(`${nonDefaultConnectionMessage(connection)}\n`);
 		// headers_helperを持たない版のCodexはAuthorizationを付けずに送り、ingestに拒否される。
-		const oldCodex = await outdatedCodexVersion(deps.agentVersion);
+		const oldCodex =
+			codexPath === undefined
+				? undefined
+				: await outdatedCodexVersion(deps.agentVersion);
 		// 保存先がdiskに残らないことを知らないと、再起動の後にテレメトリが届かない理由を見つけられない。
 		const lines = [
 			LOGIN_MESSAGES.success,
 			...(isKernelKeyring ? [LOGIN_MESSAGES.savedToKernelKeyring] : []),
 			...(isPluginAutoUpdateOn ? [LOGIN_MESSAGES.pluginAutoUpdateOn] : []),
-			codexNotes(codexPath),
+			...(codexPath === undefined ? [] : [codexNotes(codexPath)]),
 			...(oldCodex === undefined ? [] : [codexTooOldLine(oldCodex)]),
-			await nextStepLine(new URL(connection), accessToken, deps.fetch),
+			// 一覧は、loginしたWorkspaceの許可の写しにもする。書けなくても、次のhookとhelperが取得し直す。
+			await nextStepLine(
+				new URL(connection),
+				accessToken,
+				deps.fetch,
+				(repositories) =>
+					writeCopy(
+						deps.homeDir,
+						workspaceId,
+						repositories,
+						deps.now().getTime(),
+					).catch(() => undefined),
+			),
 		];
 		deps.stdout(`${lines.join("\n")}\n`);
 		return 0;
@@ -153,7 +179,9 @@ async function runLogin(
 	deps: LoginDeps,
 ): Promise<{
 	accessToken: string;
-	codexPath: string;
+	workspaceId: string;
+	// Codexを選んでいない端末は`config.toml`を書かず、undefined。
+	codexPath: string | undefined;
 	connection: string;
 	isKernelKeyring: boolean;
 	isPluginAutoUpdateOn: boolean;
@@ -164,18 +192,27 @@ async function runLogin(
 	// settingsへは送信先と同じくscheme、host、port、pathだけを書き、userinfoを残さない。
 	const recordedUrl = withoutExtras(base);
 	const settingsPath = userSettingsPath(deps.env, deps.homeDir);
-	const store = await openKeychain(
-		deps,
-		(await readSettingsEnv(settingsPath)).HARNESSFORCE_WORKSPACE_ID,
-	);
+	// keyを保存する前に、形の版を持つ`config.json`を書く。新しく導入した端末が途中で止まっても、この仕様より前の端末と
+	// 判定されないためである（client-collection-control.md「loginが聞くこと、書くもの」）。
+	if ((await updateDeviceSettings(deps.homeDir, (current) => current)) !== "ok")
+		stop("deviceSettingsUnwritable");
+	// agentの設定は、対象のagentに選ばれたagentの分だけ書く。
+	const { agents } = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+	// 前回のloginのWorkspaceは`config.json`が正で、この鍵を書かない前の版の端末だけuser settingsから読む。
+	const previousWorkspaceId =
+		(await readDeviceDestinations(deps.homeDir)).HARNESSFORCE_WORKSPACE_ID ??
+		(await readSettingsEnv(settingsPath)).HARNESSFORCE_WORKSPACE_ID;
+	const store = await openKeychain(deps, previousWorkspaceId);
 	const revoke = revokeHashes(store);
 	// 発行した後に保存で失敗し、再実行のたびにkeyを入れ替えることを避けるため、ログインの前に確かめる。
-	const settings = await readUserSettings(settingsPath);
-	if (
-		settings.kind === "invalid" ||
-		!hasWritableMarketplaces(settings.settings)
-	)
-		stop("settingsUnreadable");
+	if (agents.has("claude_code")) {
+		const settings = await readUserSettings(settingsPath);
+		if (
+			settings.kind === "invalid" ||
+			!hasWritableMarketplaces(settings.settings)
+		)
+			stop("settingsUnreadable");
+	}
 	// correlation.md「端末の本文の送信の設定」: 読めない設定は、送らない指示を読み損ねて送らないよう`off`とする。
 	const sendContentSetting = await readSendContent(deps.homeDir);
 	const sendContent = sendContentSetting === true;
@@ -210,7 +247,11 @@ async function runLogin(
 			issued,
 			recordedUrl,
 			settingsPath,
-			{ sendContent, noPluginAutoUpdate: args.noPluginAutoUpdate },
+			{
+				sendContent,
+				noPluginAutoUpdate: args.noPluginAutoUpdate,
+				writesClaudeCode: agents.has("claude_code"),
+			},
 			store,
 			deps,
 		).catch((error: unknown) => {
@@ -224,14 +265,17 @@ async function runLogin(
 		// backupを写せずにstatusLineを残した場合は、次のloginで戻せるよう記録を残す。
 		if (!saved.hasRetiredStatusLine)
 			await removeRetiredUsageLimitsFiles(deps.homeDir);
-		const codexPath = codexConfigPath(deps.env, deps.homeDir);
-		await saveCodexConfig(
-			issued,
-			recordedUrl,
-			codexPath,
-			sendContent,
-			fixedCliContext(deps),
-		).catch(() => stop("codexSaveFailed"));
+		const codexPath = agents.has("codex")
+			? codexConfigPath(deps.env, deps.homeDir)
+			: undefined;
+		if (codexPath !== undefined)
+			await saveCodexConfig(
+				issued,
+				recordedUrl,
+				codexPath,
+				sendContent,
+				fixedCliContext(deps),
+			).catch(() => stop("codexSaveFailed"));
 		completion = "connected";
 		loopback.finish({ status: completion, workspaceId: issued.workspaceId });
 		if (sendContentSetting === "unreadable")
@@ -246,6 +290,7 @@ async function runLogin(
 			deps.stdout(`${CONFIG_MESSAGES.managed}\n`);
 		return {
 			accessToken: issued.apiToken.accessToken,
+			workspaceId: issued.workspaceId,
 			codexPath,
 			connection: recordedUrl,
 			isKernelKeyring: store.isKernelKeyring,
@@ -381,7 +426,11 @@ async function save(
 	issued: Issued,
 	connection: string,
 	settingsPath: string,
-	args: { sendContent: boolean; noPluginAutoUpdate: boolean },
+	args: {
+		sendContent: boolean;
+		noPluginAutoUpdate: boolean;
+		writesClaudeCode: boolean;
+	},
 	store: LoginKeychain,
 	deps: Pick<LoginDeps, "homeDir" | "now" | "platform" | "env">,
 ): Promise<{
@@ -406,6 +455,20 @@ async function save(
 	);
 	// 読み出しはkernelのkeyringを先に選ぶため、Secret Serviceへ保存したら古いkernelのkeyringの項目を残さない。
 	await store.deleteElsewhere(issued.workspaceId);
+	// 接続先と送信先、loginしたWorkspaceは、対象のagentによらず`config.json`へ書く（correlation.md「CLIの宛先の決め方」）。
+	const written = await updateDeviceSettings(deps.homeDir, (device) => ({
+		...device,
+		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
+		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
+		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
+	}));
+	if (written !== "ok") return stop("saveFailed");
+	if (!args.writesClaudeCode)
+		return {
+			isPluginAutoUpdateOn: false,
+			statusLineNotice: undefined,
+			hasRetiredStatusLine: true,
+		};
 	const current = await readUserSettings(settingsPath);
 	if (current.kind === "invalid" || !hasWritableMarketplaces(current.settings))
 		return stop("saveFailed");

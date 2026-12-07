@@ -2,10 +2,12 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { writeTree } from "@harnessforce/test-support/write-tree";
 import { describe, expect, it } from "vitest";
+import { writeSessionDecision } from "../../src/allow/records.js";
 import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../../src/credentials/keychain.js";
+import { allowRepositories } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // correlation.md「Codexのhook」の`harnessforce hook subagent-start`。subagentのthreadを、作業directoryのrepository、branch、
@@ -36,9 +38,39 @@ function subagentStart(
 		managedDir?: string;
 		codexConfig?: string;
 		git?: typeof git;
+		// 親のsessionの、開始時の判定の記録。falseなら記録が無い。
+		isParentAllowed?: boolean;
+		// 親のsessionが送るrepository。
+		parentRepository?: string;
 	} = {},
 ) {
 	const homeDir = tempDir("hf-codex-home-");
+	allowRepositories(homeDir, WORKSPACE, [
+		{ repository: "github.com/acme/web", project_id: "p-web" },
+		{ repository: "github.com/acme/api", project_id: "p-api" },
+	]);
+	const recorded =
+		options.isParentAllowed === false
+			? Promise.resolve()
+			: writeSessionDecision(
+					homeDir,
+					"codex",
+					PARENT,
+					{
+						result: "send",
+						workspaceId: WORKSPACE,
+						project: {
+							id:
+								options.parentRepository === "github.com/acme/api"
+									? "p-api"
+									: "p-web",
+						},
+						repository: options.parentRepository ?? "github.com/acme/web",
+					},
+					NOW.getTime(),
+				);
+	// hookを動かさずに終わるtestでは、homeが消えた後に記録の書き込みが失敗する。失敗は`run`の`await`でだけ受ける。
+	recorded.catch(() => {});
 	if (options.codexConfig !== undefined)
 		writeTree(homeDir, { ".codex/config.toml": options.codexConfig });
 	const sent: { url: string; body: unknown }[] = [];
@@ -48,34 +80,36 @@ function subagentStart(
 			[ingestOriginAccount(WORKSPACE)]: "https://ingest.example.test",
 		},
 	});
-	const result = runCli(["hook", "subagent-start"], {
-		homeDir,
-		env: {
-			HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
-			HARNESSFORCE_ENDPOINT: ENDPOINT,
-			...options.env,
-		},
-		keychain,
-		now: () => NOW,
-		hookGit: (options.git ?? git) as never,
-		hookTmpDir: tempDir("hf-codex-tmp-"),
-		...(options.managedDir ? { managedDir: options.managedDir } : {}),
-		readStdin: async () =>
-			Buffer.from(
-				JSON.stringify({
-					session_id: PARENT,
-					cwd: "/work/web",
-					hook_event_name: "SubagentStart",
-					turn_id: "turn-1",
-					agent_type: "default",
-					...input,
-				}),
-			),
-		fetch: async (url, init) => {
-			sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-			return new Response(null, { status: options.status ?? 202 });
-		},
-	});
+	const result = recorded.then(() =>
+		runCli(["hook", "subagent-start"], {
+			homeDir,
+			env: {
+				HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
+				HARNESSFORCE_ENDPOINT: ENDPOINT,
+				...options.env,
+			},
+			keychain,
+			now: () => NOW,
+			hookGit: (options.git ?? git) as never,
+			hookTmpDir: tempDir("hf-codex-tmp-"),
+			...(options.managedDir ? { managedDir: options.managedDir } : {}),
+			readStdin: async () =>
+				Buffer.from(
+					JSON.stringify({
+						session_id: PARENT,
+						cwd: "/work/web",
+						hook_event_name: "SubagentStart",
+						turn_id: "turn-1",
+						agent_type: "default",
+						...input,
+					}),
+				),
+			fetch: async (url, init) => {
+				sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+				return new Response(null, { status: options.status ?? 202 });
+			},
+		}),
+	);
 	return { result, sent };
 }
 
@@ -155,7 +189,7 @@ describe("harnessforce hook subagent-start", () => {
 	});
 
 	// correlation.md「Codexのhook」: subagentのSessionも構成を受け取る。
-	it("sends the codex config snapshot under the subagent's thread, also outside a repository", async () => {
+	it("sends the codex config snapshot under the subagent's thread, but not outside a repository", async () => {
 		const snapshot = {
 			url: `${ENDPOINT}/v1/config-snapshots`,
 			body: [
@@ -180,8 +214,25 @@ describe("harnessforce hook subagent-start", () => {
 			{ agent_id: CHILD },
 			{ codexConfig: 'model = "gpt-5.5"\n', git: async () => undefined },
 		);
+		// 利用者用のkeyでは、gitのrepositoryの外でconfig snapshotも送らない。
 		await outside.result;
-		expect(outside.sent).toEqual([snapshot]);
+		expect(outside.sent).toEqual([]);
+	});
+
+	// correlation.md「Codexのhook」: 親のsessionの判定が`send`で、subagentの`cwd`の判定が親と同じWorkspaceとProjectの場合だけ送る。
+	it.each([
+		["the parent session has no recorded decision", { isParentAllowed: false }],
+		[
+			"the subagent works in a repository of another project",
+			{ parentRepository: "github.com/acme/api" },
+		],
+	])("sends nothing when %s", async (_name, options) => {
+		const { result, sent } = subagentStart(
+			{ agent_id: CHILD },
+			{ codexConfig: 'model = "gpt-5.5"\n', ...options },
+		);
+		expect(await result).toEqual({ code: 0, out: "", err: "" });
+		expect(sent).toEqual([]);
 	});
 
 	it("writes a failed snapshot to stderr only", async () => {

@@ -461,7 +461,9 @@ describe("harnessforce insights", () => {
 		const isOwnState = (path: string) =>
 			path.startsWith(join(".harnessforce", "insights")) ||
 			path === join(".harnessforce", "import-state.json") ||
-			path === join(".harnessforce", "token.lock");
+			path === join(".harnessforce", "token.lock") ||
+			// 取得した一覧は、許可の写しとして書く（client-collection-control.md「写しの鮮度」）。
+			path.startsWith(join(".harnessforce", "allow", "copies"));
 		const home = snapshotTree(t.home.home, isOwnState);
 		const repo = snapshotTree(t.cwd);
 		await t.run();
@@ -534,7 +536,9 @@ describe("harnessforce insights", () => {
 			err: "",
 		});
 		expect(t.hf.requests).toEqual([]);
-		expect(existsSync(join(t.home.home, ".harnessforce"))).toBe(false);
+		expect(existsSync(join(t.home.home, ".harnessforce", "insights"))).toBe(
+			false,
+		);
 	});
 
 	it("quotes a path that the cron shell would split or expand", async () => {

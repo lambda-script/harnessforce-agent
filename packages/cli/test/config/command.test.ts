@@ -21,7 +21,7 @@ import { fakeKeychain, runCli, untouchableKeychain } from "../support/cli.js";
 
 const NOW = Date.parse("2026-09-27T00:00:00Z");
 const USAGE =
-	"Usage: harnessforce config get send-content, or harnessforce config set send-content on|off\n";
+	"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>\n";
 const OFF =
 	"Content is no longer sent from Claude Code on this machine. Codex still sends tool arguments in full and tool output up to 2 KiB (Codex's default limit), and Harnessforce does not store them. Restart Claude Code and Codex to apply\n";
 const MANAGED =
@@ -152,7 +152,7 @@ describe("harnessforce config set send-content off", () => {
 		});
 
 		expect(r).toEqual({ code: 0, out: OFF, err: "" });
-		expect(readJson(devicePath(home))).toEqual({
+		expect(readJson(devicePath(home))).toMatchObject({
 			send_content: false,
 			top: {},
 		});
@@ -188,7 +188,7 @@ describe("harnessforce config set send-content off", () => {
 			homeDir: home,
 		});
 		expect(r).toEqual({ code: 0, out: OFF, err: "" });
-		expect(readJson(devicePath(home))).toEqual({ send_content: false });
+		expect(readJson(devicePath(home))).toMatchObject({ send_content: false });
 		expect(existsSync(settingsPath(home))).toBe(false);
 		expect(existsSync(codexPath(home))).toBe(false);
 		// WindowsはPOSIXのpermission bitを持たない。
@@ -246,7 +246,7 @@ describe("harnessforce config set send-content off", () => {
 			out: "",
 			err: "Could not write the Claude Code user settings. Run `harnessforce config set send-content off` again\n",
 		});
-		expect(readJson(devicePath(home))).toEqual({ send_content: false });
+		expect(readJson(devicePath(home))).toMatchObject({ send_content: false });
 	});
 
 	it("names the Codex configuration it could not write", async () => {
@@ -290,7 +290,7 @@ describe("harnessforce config set send-content on", () => {
 			});
 
 			expect(r).toEqual({ code: 0, out: SAVED_FOR_LOGIN, err: "" });
-			expect(readJson(devicePath(home))).toEqual({ send_content: true });
+			expect(readJson(devicePath(home))).toMatchObject({ send_content: true });
 			expect(readJson(settingsPath(home))).toEqual({
 				env: { ...env, ...CONTENT_OFF },
 			});
@@ -351,7 +351,7 @@ describe("harnessforce config set send-content on", () => {
 			OTEL_LOG_TOOL_CONTENT: "0",
 		});
 		expect(readText(codexPath(home))).toBe(codexWith(true, false));
-		expect(readJson(devicePath(home))).toEqual({ send_content: true });
+		expect(readJson(devicePath(home))).toMatchObject({ send_content: true });
 	});
 
 	it("writes every variable as 0 when the workspace stores no content", async () => {
@@ -437,7 +437,7 @@ describe("harnessforce config set send-content on", () => {
 			});
 
 			expect(r).toEqual({ code: 1, out: "", err: NOT_READ });
-			expect(readJson(devicePath(home))).toEqual({ send_content: true });
+			expect(readJson(devicePath(home))).toMatchObject({ send_content: true });
 			expect(readJson(settingsPath(home))).toEqual({ env });
 		},
 	);
@@ -485,7 +485,7 @@ describe("harnessforce config set send-content on", () => {
 			out: "",
 			err: `The Harnessforce destination differs from the one saved by \`harnessforce login\`. Run \`harnessforce login\` again\n${NOT_READ}`,
 		});
-		expect(readJson(devicePath(home))).toEqual({ send_content: true });
+		expect(readJson(devicePath(home))).toMatchObject({ send_content: true });
 	});
 
 	it("uses the workspace from the environment first", async () => {

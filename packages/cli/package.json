@@ -37,6 +37,7 @@
 		"lint": "biome check .",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run",
+		"egress:real": "vitest run --config vitest.egress.config.ts",
 		"build": "tsdown && node scripts/build-config.mjs"
 	},
 	"devDependencies": {

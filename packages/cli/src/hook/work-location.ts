@@ -5,12 +5,17 @@ import {
 	type LocationEvent,
 	locationsToSend,
 	observedDirectories,
+	recordDecidedRepositories,
 	recordObservedPairs,
 	sendLocations,
+	undecidedRepositories,
 } from "@harnessforce/agent-core/work-location";
 import { isToken } from "@harnessforce/semconv";
+import { allowedLocations } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
 import {
+	allowDepsOf,
+	forgetUnauthorized,
 	MAX_INPUT_BYTES,
 	resolveDestination,
 	type SessionStartDeps,
@@ -67,18 +72,38 @@ async function observe(
 	if (!locationsToSend(state)) return;
 	if (await isSendingBlocked(deps)) return;
 	// 送信先が無い理由は、SessionStartのhookが警告する。
-	const { destination } = await resolveDestination({
-		...deps,
-		stderr: () => {},
-	});
+	const { destination, workspaceId } = await resolveDestination(
+		{ ...deps, stderr: () => {} },
+		{ sessionId: input.sessionId },
+	);
 	if (!destination) return;
+	// 利用者用のkeyで送る端末は、開始時に許可したsessionの、許可したrepositoryの分だけ送る。
+	const undecided =
+		workspaceId === undefined ? [] : undecidedRepositories(state);
+	const decided =
+		workspaceId === undefined || undecided.length === 0
+			? state
+			: await recordDecidedRepositories(
+					statePath,
+					state,
+					undecided,
+					new Set(
+						await allowedLocations(
+							allowDepsOf(deps),
+							{ agent: "codex", sessionId: input.sessionId, workspaceId },
+							undecided,
+						),
+					),
+				);
 	const sent = await sendLocations(
 		statePath,
-		state,
+		decided,
 		{ agent: "codex", sessionId: input.sessionId },
 		destination,
 		deps.fetch,
 	);
+	if (sent.kind === "sent")
+		await forgetUnauthorized(deps, sent.outcome, workspaceId);
 	if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
 	report(
 		deps,

@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { storedToken } from "@harnessforce/test-support/api-token";
@@ -6,6 +12,7 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { createImportGit } from "../../src/import/repository.js";
+import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain } from "../support/cli.js";
 import {
 	gitRepository,
@@ -87,9 +94,11 @@ describe("harnessforce import record base", () => {
 		const settings = JSON.parse(
 			readFileSync(join(home.home, ".claude", "settings.json"), "utf8"),
 		);
-		expect(
-			await run({ env: { ...settings.env, CLAUDE_CONFIG_DIR: crafted } }),
-		).toMatchObject({ code: 0 });
+		const r = await run({
+			env: { ...settings.env, CLAUDE_CONFIG_DIR: crafted },
+		});
+		expect(r.err).toBe("");
+		expect(r).toMatchObject({ code: 0 });
 		expect(hf.sessionBodies()).toEqual([["s000"]]);
 	});
 
@@ -330,15 +339,25 @@ describe("harnessforce import", () => {
 	});
 
 	it("sends sessions already sent to another workspace to a newly initialized one", async () => {
-		const { hf, run, keychain } = await setup();
+		const { hf, home, run, keychain } = await setup();
 		await run();
+		// `ws2`へloginし直した端末。前のWorkspaceの写しは残らない。
 		const other = initializedKeychain(hf.origin, ["ws1", "ws2"]);
-		expect(
-			await run({
-				keychain: other.keychain,
-				env: { HARNESSFORCE_WORKSPACE_ID: "ws2" },
+		rmSync(join(home.home, ".harnessforce", "allow", "copies", "ws1.json"));
+		writeFileSync(
+			join(home.home, ".claude", "settings.json"),
+			JSON.stringify({
+				env: {
+					HARNESSFORCE_URL: hf.appUrl,
+					HARNESSFORCE_ENDPOINT: `${hf.ingestUrl}/`,
+					HARNESSFORCE_WORKSPACE_ID: "ws2",
+				},
 			}),
-		).toMatchObject({ code: 0, out: "Sessions imported: 1\n" });
+		);
+		expect(await run({ keychain: other.keychain })).toMatchObject({
+			code: 0,
+			out: "Sessions imported: 1\n",
+		});
 		expect(hf.requests.at(-1)?.headers.authorization).toBe(
 			"Bearer hf_ik_ws2_user",
 		);
@@ -878,12 +897,88 @@ describe("harnessforce import", () => {
 
 	it("stops when the state file cannot be saved", async () => {
 		const { home, run } = await setup();
-		// directoryを作れないように、同じ名前のfileを置く。
-		writeFileSync(join(home.home, ".harnessforce"), "");
+		// fileを書けないように、同じ名前のdirectoryを置く。
+		mkdirSync(join(home.home, ".harnessforce", "import-state.json"));
 		expect(await run()).toEqual({
 			code: 1,
 			out: "",
 			err: "Could not save the import state\n",
 		});
+	});
+});
+
+// client-collection-control.md「CLI」: importは、hookと同じ判定の関数で対象のsessionを選ぶ。
+describe("harnessforce import and the decision of this machine", () => {
+	const NOT_ASSIGNED =
+		"Sessions imported: 0\n" +
+		"Sessions not imported: in a repository not assigned to a project 1\n" +
+		"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\n";
+
+	it("does not import the sessions of a repository this machine excluded", async () => {
+		const { hf, home, run } = await setup();
+		mergeDeviceConfig(home.home, {
+			exclude_repositories: { ws1: ["github.com/acme/web"] },
+		});
+		expect(await run()).toEqual({ code: 0, out: NOT_ASSIGNED, err: "" });
+		expect(hf.sessionBodies()).toEqual([]);
+	});
+
+	it("does not import the sessions of a project this machine did not agree to", async () => {
+		const { hf, home, run } = await setup({
+			repositories: () => ({
+				status: 200,
+				body: {
+					items: [
+						{
+							repository: "github.com/acme/web",
+							project_id: "p-eng",
+							project_key: "ENG",
+						},
+					],
+					next_cursor: null,
+				},
+			}),
+		});
+		writeFileSync(
+			join(home.home, ".harnessforce", "config.json"),
+			JSON.stringify({
+				format_version: 1,
+				preset: "team",
+				agents: ["claude_code"],
+				require_link: false,
+				include_projects: { ws1: ["p-other"] },
+			}),
+		);
+		expect((await run()).out).toBe(NOT_ASSIGNED);
+		expect(hf.sessionBodies()).toEqual([]);
+	});
+
+	it("imports nothing and says why on a machine that selected no agent", async () => {
+		const { hf, home, run } = await setup();
+		writeFileSync(
+			join(home.home, ".harnessforce", "config.json"),
+			JSON.stringify({ format_version: 1, preset: "team", agents: [] }),
+		);
+		const result = await run();
+		expect(result.code).not.toBe(0);
+		expect(result.err).toContain("Nothing was imported: ");
+		expect(hf.sessionBodies()).toEqual([]);
+	});
+
+	// 一覧の取得が401で拒否されたWorkspaceの写しは消す（「写しの鮮度」）。
+	it("deletes the copy when the list of repositories is refused with 401", async () => {
+		const { home, run } = await setup({
+			unauthorizedTokens: ["hf_at_ws1_current", "hf_at_ws1_refreshed"],
+		});
+		const copy = join(
+			home.home,
+			".harnessforce",
+			"allow",
+			"copies",
+			"ws1.json",
+		);
+		expect(existsSync(copy)).toBe(true);
+		expect((await run()).code).not.toBe(0);
+		expect(existsSync(copy)).toBe(false);
 	});
 });

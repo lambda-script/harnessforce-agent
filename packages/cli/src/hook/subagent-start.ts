@@ -7,14 +7,18 @@ import { sendCodexConfigSnapshot } from "./codex-config-snapshot.js";
 import {
 	buildRegistration,
 	MAX_INPUT_BYTES,
-	resolveDestination,
+	resolveSubagentDestination,
 	type SessionStartDeps,
 	sendRegistration,
 } from "./session-start.js";
 
-type Input = { agentId: string; cwd: string };
+type Input = {
+	agentId: string;
+	cwd: string;
+	parentSessionId: string | undefined;
+};
 
-// 親のsession_idは使わない。登録するのはsubagentのthread（`agent_id`）である。
+// 登録するのはsubagentのthread（`agent_id`）である。親の`session_id`は、親のsessionの判定の記録を読むためだけに使う。
 function parseInput(raw: string): Input | undefined {
 	let fields: unknown;
 	try {
@@ -23,7 +27,7 @@ function parseInput(raw: string): Input | undefined {
 		return undefined;
 	}
 	if (!isObject(fields)) return undefined;
-	const { agent_id: agentId, cwd } = fields;
+	const { agent_id: agentId, cwd, session_id: parentSessionId } = fields;
 	// 空のcwdで`git -C ""`を呼ぶと現在のdirectoryが対象になるため、絶対pathだけを受け付ける。
 	if (
 		typeof agentId !== "string" ||
@@ -32,7 +36,14 @@ function parseInput(raw: string): Input | undefined {
 		!isAbsolute(cwd)
 	)
 		return undefined;
-	return { agentId, cwd };
+	return {
+		agentId,
+		cwd,
+		parentSessionId:
+			typeof parentSessionId === "string" && isToken(parentSessionId)
+				? parentSessionId
+				: undefined,
+	};
 }
 
 async function registerThread(
@@ -82,15 +93,20 @@ const reportError =
 
 async function register(input: Input, deps: SessionStartDeps): Promise<void> {
 	if (await isSendingBlocked(deps)) return;
-	const { destination } = await resolveDestination(deps);
+	const { destination, omitsConfigSnapshot } = await resolveSubagentDestination(
+		deps,
+		input,
+	);
 	if (!destination) return;
 	await Promise.all([
 		registerThread(input, destination, deps).catch(
 			reportError(deps, "session registration"),
 		),
-		sendSnapshot(input, destination, deps).catch(
-			reportError(deps, "config snapshot"),
-		),
+		omitsConfigSnapshot
+			? undefined
+			: sendSnapshot(input, destination, deps).catch(
+					reportError(deps, "config snapshot"),
+				),
 	]);
 }
 

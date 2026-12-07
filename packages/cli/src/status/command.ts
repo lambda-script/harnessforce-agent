@@ -1,13 +1,14 @@
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { normalizeRepository } from "@harnessforce/semconv";
+import { deleteCopy, writeCopy } from "../allow/copy.js";
 import { type AccessMessages, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
 import { givenTwice, unexpectedArgument } from "../help.js";
 import {
 	fetchOnboarding,
-	listConnectedRepositories,
+	listAssignedRepositories,
 	type OnboardingStep,
 	type ReadOutcome,
 } from "../import/read-api.js";
@@ -24,6 +25,7 @@ import {
 	outdatedAgentLine,
 	readOutdatedAgents,
 } from "./agent-versions.js";
+import { collectionLines, readCollectionStatus } from "./collection.js";
 import { checkHookCli, type HookCliReader } from "./hook-cli.js";
 
 export type StatusDeps = {
@@ -42,6 +44,8 @@ export type StatusDeps = {
 	platform: NodeJS.Platform;
 	// pluginのhookと同じ規則で見つけるCLI（onboarding.md「harnessforce status」の「hookが使うCLI」）。
 	hookCli: HookCliReader;
+	managedDir: string;
+	cliVersion: string;
 };
 
 // onboarding.md「harnessforce status」の文言。ログインの期限切れはharnessforce importと同じ文言。
@@ -73,6 +77,17 @@ function unwrap<T>(outcome: ReadOutcome<T>): T {
 	return stopWith(
 		outcome.kind === "unauthorized" ? MESSAGES.loginExpired : MESSAGES.failed,
 	);
+}
+
+// client-collection-control.md「写しの鮮度」: 一覧の取得が401を返したWorkspaceの写しは消す。
+async function forgetUnauthorizedCopy<T>(
+	homeDir: string,
+	workspaceId: string,
+	outcome: ReadOutcome<T>,
+): Promise<ReadOutcome<T>> {
+	if (outcome.kind === "unauthorized")
+		await deleteCopy(homeDir, workspaceId).catch(() => {});
+	return outcome;
 }
 
 // `origin`のremoteだけを見る（最初のremoteへは代えない）。repositoryの外、originが無い、正規化できないURLはundefined。
@@ -107,25 +122,46 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		await fetchOnboarding(access.readApiBase, access.accessToken, readFetch),
 	);
 	const name = await originRepository(deps.cwd, deps.git);
-	// remoteのURLは送らず、接続済みの一覧（別名を含む）と手元で照らし合わせる。
-	const repository =
+	// remoteのURLは送らず、接続済みの一覧（別名を含む）と手元で照らし合わせる。取得した一覧は許可の写しにして、
+	// 下の判定がこの行と同じ一覧を見るようにする。
+	const assigned =
 		name === undefined
-			? null
-			: {
-					name,
-					connected: unwrap(
-						await listConnectedRepositories(
+			? undefined
+			: unwrap(
+					await forgetUnauthorizedCopy(
+						deps.homeDir,
+						access.workspaceId,
+						await listAssignedRepositories(
 							access.readApiBase,
 							access.accessToken,
 							readFetch,
 						),
-					).has(name),
+					),
+				);
+	if (assigned)
+		await writeCopy(
+			deps.homeDir,
+			access.workspaceId,
+			assigned,
+			deps.now(),
+		).catch(() => {});
+	const repository =
+		name === undefined || assigned === undefined
+			? null
+			: {
+					name,
+					connected: assigned.some((item) => item.repository === name),
 				};
 	const outdated_agents = await outdatedAgents;
 	const hook = await checkHookCli({
 		context: fixedCliContext(deps),
 		cwd: deps.cwd,
 		readHookCli: deps.hookCli,
+	});
+	const collection = await readCollectionStatus({
+		...deps,
+		isClientUnsupported: false,
+		spawnBackground: () => {},
 	});
 	if (json) {
 		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
@@ -137,6 +173,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				outdated_agents,
 				hook_cli: hook.hookCli,
 				otel_headers_helper: hook.otelHeadersHelper,
+				collection: collection.status,
 			})}\n`,
 		);
 		return 0;
@@ -153,6 +190,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			`${printable(onboarding.workspace_name)} (${onboarding.role})`,
 			...lines,
 			...(repositoryLine ? [repositoryLine] : []),
+			...collectionLines(collection.status, collection.decision),
 			...outdated_agents.map(outdatedAgentLine),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,

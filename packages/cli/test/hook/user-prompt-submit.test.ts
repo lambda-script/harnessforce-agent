@@ -4,6 +4,7 @@ import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../../src/credentials/keychain.js";
+import { allowRepositories } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // correlation.md「Codexのhook」の`harnessforce hook user-prompt-submit`。SessionStartの送信が失敗していれば最初のpromptで
@@ -27,6 +28,8 @@ function codexSession(
 ) {
 	const tmp = options.tmp ?? tempDir("hf-codex-tmp-");
 	const home = tempDir("hf-codex-home-");
+	if (options.isConfigured !== false)
+		allowRepositories(home, WORKSPACE, ["github.com/acme/web"]);
 	const gitCalls: string[] = [];
 	const git = async (cwd: string, args: readonly string[]) => {
 		gitCalls.push(args.join(" "));

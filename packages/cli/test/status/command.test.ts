@@ -69,6 +69,24 @@ async function setup(
 	return { hf, run, home: home.home };
 }
 
+const pkg = JSON.parse(
+	readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
+// client-collection-control.md「端末で何が出るかの表示」: 判定の結果と、agentごとに出るもの、選択と出どころ、写しの取得時刻、版。
+const COLLECTION_LINES = [
+	"Collection here: sending (Workspace ws1)",
+	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"Agents: Claude Code, Codex (this machine's choice)",
+	"send-content: on (not chosen)",
+	"require-link: off (this machine's choice)",
+	"omit-config-and-usage: off (this machine's choice)",
+	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
+	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
+	`CLI ${pkg.version}, plugin not seen yet`,
+];
+
 // onboarding.md「harnessforce status」。
 describe("harnessforce status", () => {
 	it("prints the workspace, each step and whether this repository is assigned to a project", async () => {
@@ -83,6 +101,7 @@ describe("harnessforce status", () => {
 				"? Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
@@ -124,6 +143,14 @@ describe("harnessforce status", () => {
 			outdated_agents: [],
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
 			otel_headers_helper: null,
+			collection: expect.objectContaining({
+				decision: expect.objectContaining({
+					result: "not_assigned",
+					repository: "github.com/acme/web",
+					next_command: "harnessforce link",
+				}),
+				cli_version: pkg.version,
+			}),
 		});
 	});
 
@@ -171,6 +198,7 @@ describe("harnessforce status", () => {
 				"✓ Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),

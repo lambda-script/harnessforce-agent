@@ -248,4 +248,85 @@ describe("session work locations from Claude Code", () => {
 		await stop();
 		expect(sent(h)).toHaveLength(2);
 	});
+
+	// client-collection-control.md「hookの送信」: 作業位置は、開始時に許可したsessionの、許可したrepositoryの分だけ送る。
+	describe("with a user key", () => {
+		const WEB = "github.com/acme/web";
+		const OTHER = "github.com/acme/other";
+		const USER = {
+			managed: null,
+			env: { HARNESSFORCE_ENDPOINT: "https://ingest.example.test" },
+		} as const;
+
+		// rootは割り当てたrepository、worktreeの場所には別のrepositoryがある。
+		function mixedSession(userKey: HarnessOptions["userKey"]) {
+			const repo = checkouts();
+			const git: RunGit = async (cwd, args) =>
+				cwd.startsWith(repo.worktree) &&
+				args.join(" ") === "remote get-url origin"
+					? "git@github.com:acme/other.git"
+					: repo.git(cwd, args);
+			const pad = scratchpad();
+			const h = harness({ ...USER, userKey, git });
+			const run = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						session_id: "s-1",
+						cwd: repo.root,
+						scratchpad_dir: pad,
+						...input,
+					}),
+					h.deps,
+				);
+			const edit = () =>
+				run("work-location", {
+					tool_name: "Edit",
+					tool_input: { file_path: join(repo.worktree, "src/a.ts") },
+				});
+			return { ...repo, h, run, edit };
+		}
+
+		it("asks the CLI about each repository once and leaves out the one that is not sent", async () => {
+			const s = mixedSession((request) => ({
+				kind: "found",
+				key: "hf_ik_ws1_user",
+				repositories: (request.repositories ?? []).filter(
+					(repository) => repository === WEB,
+				),
+			}));
+			await s.edit();
+			await s.run("stop");
+			await s.run("stop");
+
+			expect(s.h.allowRequests).toEqual([
+				{
+					cwd: s.root,
+					sessionId: "s-1",
+					starts: false,
+					repositories: expect.arrayContaining([WEB, OTHER]),
+				},
+			]);
+			expect(sent(s.h)).toEqual([
+				[
+					{
+						agent: "claude_code",
+						agent_session_id: "s-1",
+						locations: [pair("main")],
+					},
+				],
+			]);
+			expect(JSON.stringify(sent(s.h))).not.toContain("other");
+		});
+
+		it("sends nothing for a session the CLI did not allow, and does not ask again", async () => {
+			const s = mixedSession({ kind: "notAllowed" });
+			await s.edit();
+			await s.run("stop");
+			await s.run("stop");
+			expect(s.h.requests).toEqual([]);
+			expect(s.h.userKeyReads()).toBe(1);
+			expect(s.h.out()).toBe("");
+		});
+	});
 });

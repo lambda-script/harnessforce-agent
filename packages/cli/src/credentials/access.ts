@@ -39,11 +39,15 @@ export type CliAccess = {
 	accessToken: string;
 };
 
-// correlation.md「CLI」のWorkspaceの決め方と確かめる順、「CLIの宛先の決め方」、送信先の固定。
-// どの終端でもRead APIとingestへ何も送らない。
+/**
+ * correlation.md「CLI」の確かめる順、「CLIの宛先の決め方」、送信先の固定。どの終端でもRead APIとingestへ何も送らない。
+ * decidedWorkspaceIdは、送るWorkspaceの規則（client-collection-control.md「Workspaceと端末」）で決めたWorkspace。
+ * 省くと、直近にloginしたWorkspaceを使う（`harnessforce config`、`harnessforce status`など、repositoryに依らない読み出し）。
+ */
 export async function verifyCliAccess(
 	deps: AccessDeps,
 	messages: AccessMessages,
+	decidedWorkspaceId?: string,
 ): Promise<CliAccess> {
 	const { keychain } = deps;
 	const stop = (message: keyof AccessMessages) => stopWith(messages[message]);
@@ -58,9 +62,11 @@ export async function verifyCliAccess(
 		deps.env,
 		userSettingsPath(deps.env, deps.homeDir),
 		deps.defaultUrl,
+		deps.homeDir,
 	);
 
-	const workspaceId = destinations.workspaceId ?? stop("loginRequired");
+	const workspaceId =
+		decidedWorkspaceId ?? destinations.workspaceId ?? stop("loginRequired");
 	const ingestKey =
 		(await read(ingestKeyAccount(workspaceId))) || stop("loginRequired");
 	const ingestEndpoint = destinations.ingestEndpoint ?? stop("loginRequired");

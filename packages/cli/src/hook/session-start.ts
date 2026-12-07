@@ -28,11 +28,21 @@ import { sessionContext } from "@harnessforce/agent-core/session-context";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveVcs } from "@harnessforce/agent-core/vcs";
 import { isToken, type SessionRegistration } from "@harnessforce/semconv";
+import { parseDeviceChoices } from "../allow/choices.js";
+import { deleteCopy } from "../allow/copy.js";
+import type { Decision } from "../allow/decide.js";
+import {
+	type AllowDeps,
+	decideSessionStart,
+	readSessionStartDecision,
+} from "../allow/engine.js";
+import { notSendingLine } from "../allow/messages.js";
 import {
 	isSendingBlocked,
 	readCliUpdateState,
 	updateStatePath,
 } from "../client-update.js";
+import { readDeviceSettings } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
 	resolveUserDestination,
@@ -65,7 +75,17 @@ export type SessionStartDeps = {
 	hookTmpDir: string;
 	// Codexのsystemの置き場所（agent-telemetry.md「構成の置き場所」）。構成の収集のmanagedの基点。
 	codexManagedDir: string | undefined;
+	sleep: (ms: number) => Promise<void>;
+	// 自身を背景のprocessとして起動する（許可の写しの取得）。
+	spawnBackground: (args: readonly string[]) => void;
 };
+
+// 判定の入力。CLIの版が対応外の間は、呼び出し側が送信を止めている。
+export const allowDepsOf = (deps: SessionStartDeps): AllowDeps => ({
+	...deps,
+	now: () => deps.now().getTime(),
+	isClientUnsupported: false,
+});
 
 // Codexが渡す入力は小さなJSONのobjectである。
 export const MAX_INPUT_BYTES = 1024 * 1024;
@@ -107,7 +127,22 @@ const report = (deps: SessionStartDeps, detail: string) =>
 	deps.stderr(`harnessforce: session registration ${detail}\n`);
 
 // 送れない理由ごとのwarning（correlation.md「hookの警告」「送信の健全性」）。
-type Resolved = { destination?: Destination; warning?: string };
+// noticeは、許可していないrepositoryで送らない理由の1行。設定の不備ではないため、警告として扱わない。
+type Resolved = {
+	destination?: Destination;
+	warning?: string;
+	notice?: string;
+	// 利用者用のkeyで送る場合の、判定で決めたWorkspace。
+	workspaceId?: string;
+	// config snapshotを送らない端末の選択（client-collection-control.md「構成によらない選択」）。
+	omitsConfigSnapshot?: boolean;
+	// 利用者用のkeyで送る場合の、sessionの判定。
+	decision?: Decision;
+};
+
+// 判定するsession。`cwd`があれば、記録が無いときにその場で判定して記録する（sessionの開始）。
+// 無ければ記録だけを読み、記録の無いsessionは送らない。
+export type DestinationRequest = { sessionId: string; cwd?: string };
 
 const SKIPPED_WARNINGS: Record<
 	Extract<UserDestination, { kind: "skipped" }>["reason"],
@@ -120,7 +155,10 @@ const SKIPPED_WARNINGS: Record<
 	"destination not verified": DESTINATION_MISMATCH_WARNING.codex,
 };
 
-function resolveWithinLimit(deps: SessionStartDeps): Promise<UserDestination> {
+function resolveWithinLimit(
+	deps: SessionStartDeps,
+	workspaceId: string,
+): Promise<UserDestination> {
 	let timer: NodeJS.Timeout | undefined;
 	const slow = new Promise<UserDestination>((resolve) => {
 		timer = setTimeout(
@@ -129,10 +167,13 @@ function resolveWithinLimit(deps: SessionStartDeps): Promise<UserDestination> {
 		);
 	});
 	return Promise.race([
-		resolveUserDestination({
-			...deps,
-			keychain: deps.keychain.withTimeout(KEYCHAIN_READ_TIMEOUT_MS),
-		}).catch(
+		resolveUserDestination(
+			{
+				...deps,
+				keychain: deps.keychain.withTimeout(KEYCHAIN_READ_TIMEOUT_MS),
+			},
+			workspaceId,
+		).catch(
 			(): UserDestination => ({
 				kind: "skipped",
 				reason: "keychain unreadable",
@@ -165,16 +206,50 @@ async function resolveWorkspaceDestination(
 	};
 }
 
+const readDecision = (
+	deps: SessionStartDeps,
+	{ sessionId, cwd }: DestinationRequest,
+): Promise<Decision | undefined> =>
+	cwd === undefined
+		? readSessionStartDecision(deps, { agent: "codex", sessionId })
+		: decideSessionStart(allowDepsOf(deps), {
+				agent: "codex",
+				sessionId,
+				cwd,
+			});
+
+/**
+ * 送信先を決める。Workspace用のkeyを配った端末には判定を当てない。利用者用のkeyで送る端末は、sessionの判定が`send`の場合だけ、
+ * 判定で決めたWorkspaceのkeyで送る（client-collection-control.md「hookの送信」）。
+ */
 export async function resolveDestination(
 	deps: SessionStartDeps,
+	request: DestinationRequest,
 ): Promise<Resolved> {
 	const workspace = await resolveWorkspaceDestination(deps);
 	if (workspace) return workspace;
-	const resolved = await resolveWithinLimit(deps);
-	if (resolved.kind === "ok") return { destination: resolved.destination };
-	if (resolved.kind === "none") {
+	const decision = await readDecision(deps, request);
+	if (!decision) return {};
+	// 送信が未設定: login済みのWorkspaceも、Workspace用のkeyも無い。
+	if (decision.result === "not_logged_in") {
 		report(deps, "skipped (not configured)");
 		return { warning: notConfiguredWarning("codex") };
+	}
+	const { workspaceId } = decision;
+	if (decision.result !== "send" || workspaceId === undefined)
+		// 選ばれていないagentのhookは、何も送らず何も示さない。
+		return decision.result === "agent_not_selected"
+			? {}
+			: { notice: notSendingLine(decision) };
+	const resolved = await resolveWithinLimit(deps, workspaceId);
+	if (resolved.kind === "ok") {
+		const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+		return {
+			destination: resolved.destination,
+			workspaceId,
+			omitsConfigSnapshot: choices.omitConfigAndUsage,
+			decision,
+		};
 	}
 	// stderrの終端はcorrelation.md「hook」の共通の規則の文言とし、keychainを読めない場合もkeyが無いと書く。
 	const detail =
@@ -183,6 +258,55 @@ export async function resolveDestination(
 			: resolved.reason;
 	report(deps, `skipped (${detail})`);
 	return { warning: SKIPPED_WARNINGS[resolved.reason] };
+}
+
+const projectOf = (decision: Decision) =>
+	decision.project?.id ?? decision.project?.key;
+
+/**
+ * subagentのthreadの送信先（correlation.md「Codexのhook」）。利用者用のkeyで送るのは、親のsessionの判定の記録が`send`で、
+ * かつsubagentの`cwd`の判定が`send`で親と同じWorkspaceとProjectになる場合だけである。親の同意の範囲の外へ、
+ * subagentの作業だけが送られないためである。
+ */
+export async function resolveSubagentDestination(
+	deps: SessionStartDeps,
+	request: {
+		parentSessionId: string | undefined;
+		agentId: string;
+		cwd: string;
+	},
+): Promise<Resolved> {
+	const workspace = await resolveWorkspaceDestination(deps);
+	if (workspace) return workspace;
+	const parent =
+		request.parentSessionId === undefined
+			? undefined
+			: await readSessionStartDecision(deps, {
+					agent: "codex",
+					sessionId: request.parentSessionId,
+				});
+	if (parent?.result !== "send") return {};
+	const resolved = await resolveDestination(deps, {
+		sessionId: request.agentId,
+		cwd: request.cwd,
+	});
+	const own = resolved.decision;
+	const isSameScope =
+		own !== undefined &&
+		own.workspaceId === parent.workspaceId &&
+		projectOf(own) === projectOf(parent);
+	return isSameScope ? resolved : {};
+}
+
+// 利用者用のkeyの401: 本人による失効とMembershipの削除を区別できないため、そのWorkspaceの写しを消し、以後送らない
+// （client-collection-control.md「写しの鮮度」）。
+export async function forgetUnauthorized(
+	deps: Pick<SessionStartDeps, "homeDir">,
+	outcome: SendOutcome | undefined,
+	workspaceId: string | undefined,
+): Promise<void> {
+	if (outcome?.kind === "unauthorized" && workspaceId !== undefined)
+		await deleteCopy(deps.homeDir, workspaceId).catch(() => undefined);
 }
 
 // Workspace用のkeyではsource=cliを名乗らない（control-plane.md「認証の種類と信頼」）。
@@ -242,6 +366,7 @@ export async function sendRegistration(
 type Registered = {
 	sent?: { outcome: SendOutcome; keyKind: KeyKind };
 	warning?: string;
+	notice?: string;
 };
 
 async function registerSession(
@@ -290,19 +415,24 @@ async function register(
 	input: Input,
 	deps: SessionStartDeps,
 ): Promise<Registered> {
-	const { destination, warning } = await resolveDestination(deps);
-	if (!destination) return { warning };
+	const { destination, warning, notice, workspaceId, omitsConfigSnapshot } =
+		await resolveDestination(deps, input);
+	if (!destination) return { warning, notice };
 	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
 	const [registration, snapshot] = await Promise.all([
 		registerSession(input, destination, state, deps),
-		sendSnapshot(input, destination, state, deps),
+		omitsConfigSnapshot
+			? undefined
+			: sendSnapshot(input, destination, state, deps),
 	]);
 	// 401は登録とsnapshotのどちらで受けても同じ警告にする。登録の失敗の警告は登録の結果だけで決める。
 	const outcome = snapshot?.kind === "unauthorized" ? snapshot : registration;
+	await forgetUnauthorized(deps, outcome, workspaceId);
 	return outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {};
 }
 
-// correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、clientの更新の期限、新しい版がある。
+// correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、許可していないrepositoryで送らない理由、
+// clientの更新の期限、新しい版がある。
 async function selectWarning(
 	registered: Registered,
 	deps: SessionStartDeps,
@@ -316,6 +446,7 @@ async function selectWarning(
 		registered.warning ??
 		(sent?.outcome.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined);
 	if (sending !== undefined) return sending;
+	if (registered.notice !== undefined) return registered.notice;
 	if (!state) return undefined;
 	return noticeLine("cli", updateStatePath(deps.homeDir), state, {
 		now: deps.now(),

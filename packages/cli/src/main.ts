@@ -5,12 +5,24 @@ import {
 } from "@harnessforce/agent-core/client-update";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Fetch } from "@harnessforce/agent-core/types";
+import type { AgentProcess } from "./allow/agent-process.js";
+import {
+	allowCommand,
+	checkCommand,
+	parseAllowArgs,
+	parseCheckArgs,
+} from "./allow/command.js";
+import { migrateDeviceSettings } from "./allow/migrate.js";
 import {
 	isSendingBlocked,
 	noticeUpdate,
 	readCliUpdateState,
 	updateStatePath,
 } from "./client-update.js";
+import {
+	collectionConfig,
+	parseCollectionConfigArgs,
+} from "./config/collection.js";
 import { configGet, configSet, parseConfigArgs } from "./config/command.js";
 import {
 	EXIT_USAGE,
@@ -71,6 +83,10 @@ export type CliDeps = LoginDeps &
 		agentVersion: AgentVersionReader;
 		// `harnessforce status`が、pluginのhookと同じ規則でCLIを探して版を読む。
 		hookCli: HookCliReader;
+		// 自身を、端末から切り離した背景のprocessとして起動する（許可の写しの取得）。
+		spawnBackground: (args: readonly string[]) => void;
+		// 自身の祖先のagentのprocess。`harnessforce otel-headers`が判定を再利用する単位。
+		agentProcess: () => Promise<AgentProcess | undefined>;
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -84,6 +100,8 @@ const EXIT_CLIENT_UNSUPPORTED = 5;
 const EXIT_OTEL_HEADERS_OTHER = 1;
 // hookの引数の誤り。agentのhookはexit 2を処理を止める合図として扱うため、2を使わない。
 const EXIT_HOOK_USAGE = 1;
+// hookが呼ぶ判定のcommandの引数の誤りも、同じ理由で2を使わない。
+const EXIT_ALLOW_USAGE = 1;
 
 // 受け付けない引数の理由。
 type ArgError = { error: string };
@@ -232,6 +250,17 @@ export async function run(
 		await noticeUpdate(updateDeps);
 		return code;
 	};
+	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
+	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。
+	await migrateDeviceSettings(deps.env, deps.homeDir).catch(() => undefined);
+	// 判定の入力。hookとhelperはsessionのrepositoryのdirectoryで動くため、gitはhookと同じ解決を使う。
+	const allowDeps = async () => ({
+		...cli,
+		fetch: gatedFetch,
+		git: cli.hookGit,
+		now: () => cli.now().getTime(),
+		isClientUnsupported: await unsupported(),
+	});
 	// 引数を取らないcommandに余分な引数がある。
 	const [extra] = rest;
 	if ((command === "import" || command === "logout") && extra !== undefined)
@@ -243,13 +272,22 @@ export async function run(
 		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをClaude CodeとCodexのOTLPへ渡し続けないためである。
 		if (await unsupported()) return EXIT_CLIENT_UNSUPPORTED;
 		if (otelArgs.agent === "codex") return codexOtelHeaders(cli);
-		return otelHeaders(
-			cli.env,
-			cli.managedDir,
-			cli.keychain,
-			cli.stdout,
-			cli.stderr,
-			cli.endStdout,
+		return otelHeaders(await allowDeps());
+	}
+	if (command === "allow") {
+		const allowArgs = parseAllowArgs(rest);
+		if ("error" in allowArgs)
+			return fail(usageError(command, allowArgs.error), EXIT_ALLOW_USAGE);
+		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをhookへ渡し続けないためである。
+		if (allowArgs.kind !== "refresh" && (await unsupported()))
+			return EXIT_CLIENT_UNSUPPORTED;
+		return allowCommand(allowArgs, await allowDeps());
+	}
+	if (command === "check") {
+		const checkArgs = parseCheckArgs(rest);
+		if ("error" in checkArgs) return fail(usageError(command, checkArgs.error));
+		return noticed(async () =>
+			checkCommand(checkArgs, { ...(await allowDeps()), git: cli.git }),
 		);
 	}
 	if (command === "import")
@@ -271,6 +309,10 @@ export async function run(
 	if (command === "config") {
 		// correlation.md「端末の本文の送信の設定」: 引数の誤りは、何も変えずにこの1行で答える。
 		const configArgs = parseConfigArgs(rest);
+		const collectionArgs = configArgs
+			? undefined
+			: parseCollectionConfigArgs(rest);
+		if (collectionArgs) return collectionConfig(collectionArgs, cli);
 		if (!configArgs) return fail(`${CONFIG_MESSAGES.usage}\n`);
 		if (configArgs.kind === "get") return configGet(cli);
 		return noticed(() =>
@@ -290,6 +332,7 @@ export async function run(
 				...cli,
 				git: cli.importGit,
 				now: () => cli.now().getTime(),
+				cliVersion: version,
 			}),
 		);
 	}
@@ -318,6 +361,8 @@ export async function run(
 			defaultUrl: cli.defaultUrl,
 			hookTmpDir: cli.hookTmpDir,
 			codexManagedDir: cli.codexManagedDir,
+			sleep: cli.sleep,
+			spawnBackground: cli.spawnBackground,
 		};
 		const hookUsage = (reason: string) =>
 			fail(usageError("hook", reason), EXIT_HOOK_USAGE);

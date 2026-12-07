@@ -1,6 +1,8 @@
-import { chmodSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { writeAllowCopy } from "../support/allow.js";
+import { runCli } from "../support/cli.js";
 import {
 	fakeKeychain,
 	LOGGED_IN_CODEX,
@@ -76,7 +78,54 @@ describe("harnessforce logout", () => {
 		expect(files.settings()).toEqual(LOGGED_OUT_SETTINGS);
 		expect(files.codex()).toBe(LOGGED_OUT_CODEX);
 		// 端末の本文の送信の設定は、次のloginが使うため残す。
-		expect(JSON.parse(files.device() ?? "")).toEqual({ send_content: true });
+		const device = JSON.parse(files.device() ?? "");
+		expect(device).toMatchObject({ send_content: true });
+		// correlation.md「harnessforce logout」: loginが書いた宛先の3つの鍵は消す。
+		expect(device).not.toHaveProperty("url");
+		expect(device).not.toHaveProperty("ingest_endpoint");
+		expect(device).not.toHaveProperty("workspace_id");
+	});
+
+	// correlation.md「harnessforce logout」: 宛先の3つの鍵とすべてのWorkspaceの許可の写しを消し、紐付けと同意は残す。
+	// 次のloginの後に、同じ紐付けと同意で送るためである。
+	it("removes the destination keys and every allow copy, and keeps the links and the agreements", async () => {
+		const ws1 = await startRevokeServer("ws1");
+		const kept = {
+			format_version: 1,
+			preset: "team",
+			agents: ["claude_code"],
+			include_projects: { ws1: ["p-eng"] },
+			exclude_repositories: { ws1: ["github.com/acme/notes"] },
+			links: { "github.com/acme/web": { workspace_id: "ws1" } },
+			require_link: true,
+			omit_config_and_usage: false,
+			future_key: 1,
+		};
+		const files = logoutHome({
+			settings: loggedInSettings(),
+			device: {
+				...kept,
+				url: ws1.origin,
+				ingest_endpoint: "https://ingest.example.test",
+				workspace_id: "ws1",
+			},
+		});
+		writeAllowCopy(files.home, "ws1", ["github.com/acme/web"]);
+		writeAllowCopy(files.home, "ws2", []);
+
+		const r = await runLogout({
+			homeDir: files.home,
+			keychain: fakeKeychain({ items: workspaceItems("ws1", ws1.origin) })
+				.keychain,
+		});
+
+		expect(r.code).toBe(0);
+		expect(JSON.parse(files.device() ?? "")).toEqual(kept);
+		expect(
+			existsSync(join(files.home, ".harnessforce", "allow", "copies")),
+		).toBe(false);
+		const check = await runCli(["check", "--json"], { homeDir: files.home });
+		expect(JSON.parse(check.out).result).toBe("not_logged_in");
 	});
 
 	it("sends an empty hash list when the workspace has no ingest key", async () => {

@@ -135,6 +135,7 @@ async function isLoggedIn(deps: ConfigDeps): Promise<boolean> {
 		deps.env,
 		userSettingsPath(deps.env, deps.homeDir),
 		deps.defaultUrl,
+		deps.homeDir,
 	);
 	if (!workspaceId) return false;
 	if (!(await deps.keychain.isAvailable().catch(() => false))) return false;

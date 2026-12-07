@@ -47,8 +47,10 @@ import {
 	type LocationEvent,
 	locationsToSend,
 	observedDirectories,
+	recordDecidedRepositories,
 	recordObservedPairs,
 	sendLocations,
+	undecidedRepositories,
 } from "@harnessforce/agent-core/work-location";
 import type {
 	ConfigSnapshot,
@@ -76,7 +78,7 @@ import {
 	type UsageStore,
 	usageStoreOf,
 } from "./usage/store.js";
-import type { UserKeyRead } from "./user-key.js";
+import type { AllowRead, AllowRequest } from "./user-key.js";
 
 export type HookDeps = {
 	env: Env;
@@ -89,8 +91,8 @@ export type HookDeps = {
 	stderr: (text: string) => void;
 	homeDir: string;
 	managedDir: string;
-	// `harnessforce otel-headers`を起動してkeychainの利用者用IngestKeyを読む。
-	readUserKey: (cwd: string) => Promise<UserKeyRead>;
+	// `harnessforce allow`を起動して、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読む。
+	readAllowance: (request: AllowRequest) => Promise<AllowRead>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
 	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
@@ -114,7 +116,7 @@ const pluginStatePath = (env: Env) =>
 	env.CLAUDE_PLUGIN_DATA && isAbsolute(env.CLAUDE_PLUGIN_DATA)
 		? join(env.CLAUDE_PLUGIN_DATA, "update-status.json")
 		: undefined;
-// CLIが自身の状態を置くfile。`harnessforce otel-headers`が終了コード5で終わったときに確かめ直す。
+// CLIが自身の状態を置くfile。`harnessforce allow`が終了コード5で終わったときに確かめ直す。
 const cliStatePath = (homeDir: string) =>
 	join(homeDir, ".harnessforce", "update-status.json");
 const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
@@ -132,48 +134,86 @@ const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
 // keyを得られなかった理由ごとの警告（correlation.md「送信の健全性」）。
-const KEY_WARNINGS: Partial<Record<UserKeyRead["kind"], string>> = {
+const KEY_WARNINGS: Partial<Record<AllowRead["kind"], string>> = {
 	missing: CLI_NOT_FOUND_WARNING,
 	absent: keyMissingWarning("claude_code"),
 	withheld: DESTINATION_MISMATCH_WARNING.claude_code,
 	unreadable: keyUnreadableWarning("claude_code"),
 };
 
-// 利用者用のkeyは、`harnessforce otel-headers`が送信先の固定を確かめたうえで返す。
-async function selectUserKey(
-	deps: Deps,
-	cwd: string,
-): Promise<{ key?: string; warning?: string; isCliUnsupported?: boolean }> {
-	if (!deps.env.HARNESSFORCE_WORKSPACE_ID) return {};
-	const read = await deps.readUserKey(cwd);
-	if (read.kind === "found") return { key: read.key };
-	if (read.kind !== "missing")
-		deps.stderr("harnessforce: no user key in keychain or read failed\n");
-	return {
-		warning: KEY_WARNINGS[read.kind],
-		isCliUnsupported: read.kind === "cliUnsupported",
-	};
-}
-
-// 表示する1行と、その順位を決める種類（correlation.md「hookの警告」）。sendingは送信の設定と失敗の警告。
+// 表示する1行と、その順位を決める種類（correlation.md「hookの警告」）。sendingは送信の設定と失敗の警告と、
+// 許可していないrepositoryで送らない理由の1行。
 type Notice = {
 	kind: "revoked" | "clientUnsupported" | "sending";
 	message: string;
 };
 
-// 送れない理由が利用者の設定にあるときだけwarningを返す（correlation.md「hookの警告」）。
-type Resolved = { destination?: Destination; warning?: Notice };
+// 送れない理由が利用者の設定にあるとき、または許可していないsessionのときだけwarningを返す（correlation.md「hookの警告」）。
+type Resolved = {
+	destination?: Destination;
+	warning?: Notice;
+	// 利用者用のkeyで送る端末の選択: config snapshotと利用の要約を送らない。
+	omitsConfigAndUsage?: boolean;
+	// 利用者用のkeyで送る端末の、送ってよいrepository。
+	allowedRepositories?: ReadonlySet<string>;
+	// 許可していないsession。
+	isNotAllowed?: boolean;
+};
 
 const sendingNotice = (message: string | undefined): Notice | undefined =>
 	message === undefined ? undefined : { kind: "sending", message };
 
-// Workspace用のkeyとその送信先はmanaged settingsのfileからだけ読む。processの環境変数はrepositoryのsettingsが書けるためである。
-// Workspace用のkeyが無ければ、processの環境変数の送信先と利用者用のkeyを使う。
-// 送信先の判定をkeyの判定より先に行い、両方が無ければ送信先の終端だけを書く。警告は、未設定を送信先の不正より先に判定する。
-// withUserKeyが偽なら、Workspace用のkeyが無いときは何も書かずに送らない。
+const NOT_CONFIGURED: Resolved = {
+	warning: { kind: "sending", message: notConfiguredWarning("claude_code") },
+};
+
+// 利用者用のkeyは、`harnessforce allow`がsessionを判定し、送信先の固定を確かめたうえで返す。
+async function resolveUserDestination(
+	deps: Deps,
+	request: AllowRequest,
+	ingestBase: URL | undefined,
+): Promise<Resolved> {
+	const read = await deps.readAllowance(request);
+	// 送信が未設定: login済みのWorkspaceもWorkspace用のkeyも無い。送信先の不正より先に判定する。
+	if (read.kind === "notLoggedIn") {
+		report(deps, "session registration", "skipped (not configured)");
+		return NOT_CONFIGURED;
+	}
+	if (!ingestBase) {
+		report(deps, "session registration", "skipped (invalid endpoint)");
+		return { warning: sendingNotice(INVALID_ENDPOINT_WARNING) };
+	}
+	if (read.kind === "found")
+		return {
+			destination: { ingestBase, key: read.key, keyKind: "user" },
+			omitsConfigAndUsage: read.omitsConfigAndUsage,
+			allowedRepositories: new Set(read.repositories),
+		};
+	// 許可していないsessionは、設定の不備ではない。送らない理由の1行だけを示す。
+	if (read.kind === "notAllowed")
+		return { warning: sendingNotice(read.message), isNotAllowed: true };
+	if (read.kind !== "missing")
+		deps.stderr("harnessforce: no user key in keychain or read failed\n");
+	report(deps, "session registration", "skipped (no ingest key)");
+	// clientの版が対応外の警告は、送信の設定の警告より先に示す（correlation.md「hookの警告」）。
+	if (read.kind === "cliUnsupported") {
+		await recheckCliStatus(deps, ingestBase);
+		return {
+			warning: { kind: "clientUnsupported", message: CLI_UNSUPPORTED_WARNING },
+		};
+	}
+	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
+}
+
+/**
+ * Workspace用のkeyとその送信先はmanaged settingsのfileからだけ読む。processの環境変数はrepositoryのsettingsが書けるためである。
+ * Workspace用のkeyの端末には判定を当てない。Workspace用のkeyが無ければ、processの環境変数の送信先と、`harnessforce allow`が
+ * 判定で決めたWorkspaceの利用者用のkeyを使う。送信先が無ければ、CLIを起動せずに未設定とする。
+ * withUserKeyが偽なら、Workspace用のkeyが無いときは何も書かずに送らない。
+ */
 async function resolveDestination(
 	deps: Deps,
-	cwd: string,
+	request: AllowRequest,
 	withUserKey = true,
 ): Promise<Resolved> {
 	const managed = await readManagedEnv(deps.managedDir, [
@@ -185,47 +225,19 @@ async function resolveDestination(
 	const endpoint = workspaceKey
 		? managed.HARNESSFORCE_ENDPOINT
 		: deps.env.HARNESSFORCE_ENDPOINT;
-	const notConfigured =
-		!endpoint || !(workspaceKey || deps.env.HARNESSFORCE_WORKSPACE_ID);
 	const ingestBase = ingestBaseFrom(endpoint);
+	if (!endpoint) {
+		report(deps, "session registration", "skipped (invalid endpoint)");
+		return NOT_CONFIGURED;
+	}
+	if (!workspaceKey) return resolveUserDestination(deps, request, ingestBase);
 	if (!ingestBase) {
 		report(deps, "session registration", "skipped (invalid endpoint)");
-		return {
-			warning: sendingNotice(
-				notConfigured
-					? notConfiguredWarning("claude_code")
-					: INVALID_ENDPOINT_WARNING,
-			),
-		};
+		return { warning: sendingNotice(INVALID_ENDPOINT_WARNING) };
 	}
-	if (workspaceKey)
-		return {
-			destination: { ingestBase, key: workspaceKey, keyKind: "workspace" },
-		};
-	const {
-		key: userKey,
-		warning,
-		isCliUnsupported,
-	} = await selectUserKey(deps, cwd);
-	if (!userKey) {
-		report(deps, "session registration", "skipped (no ingest key)");
-		// clientの版が対応外の警告は、送信の設定の警告より先に示す（correlation.md「hookの警告」）。
-		if (isCliUnsupported) {
-			await recheckCliStatus(deps, ingestBase);
-			return {
-				warning: {
-					kind: "clientUnsupported",
-					message: CLI_UNSUPPORTED_WARNING,
-				},
-			};
-		}
-		return {
-			warning: sendingNotice(
-				notConfigured ? notConfiguredWarning("claude_code") : warning,
-			),
-		};
-	}
-	return { destination: { ingestBase, key: userKey, keyKind: "user" } };
+	return {
+		destination: { ingestBase, key: workspaceKey, keyKind: "workspace" },
+	};
 }
 
 // CLIの状態のfileを、そのCLIの版で確かめ直す。CLIのcommandを実行しない利用者でも、最小対応版の誤りを直した後に戻るためである。
@@ -422,11 +434,20 @@ async function sendSessionStart(
 	if (!registers && !usage) return undefined;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
 		return undefined;
-	const { destination, warning } = await resolveDestination(deps, input.cwd);
+	const { destination, warning, omitsConfigAndUsage } =
+		await resolveDestination(deps, {
+			cwd: input.cwd,
+			sessionId: input.sessionId,
+			starts: registers,
+		});
 	// 警告は登録を送るsourceだけに出す（correlation.md「hookの警告」）。
 	if (!destination) return registers ? warning : undefined;
+	// config snapshotと利用の要約を送らない端末では、状態のfileも作らない。
+	const recordsUsage = omitsConfigAndUsage ? undefined : usage;
+	const sendsSnapshot = registers && !omitsConfigAndUsage;
 	// resumeとcompactはsnapshotを送らないが、状態のfileを作るなら識別子のために構成を集める。
-	const collects = registers || (usage && !(await readState(usage)));
+	const collects =
+		sendsSnapshot || (recordsUsage && !(await readState(recordsUsage)));
 	const collected = collects
 		? collectComponents(input, deps)
 		: Promise.resolve(undefined);
@@ -443,7 +464,7 @@ async function sendSessionStart(
 			registers
 				? registerSession(input, destination, deps).catch(logError(deps))
 				: undefined,
-			registers
+			sendsSnapshot
 				? collected
 						.then((components) =>
 							components
@@ -452,7 +473,9 @@ async function sendSessionStart(
 						)
 						.catch(logError(deps))
 				: undefined,
-			usage ? startUsage(usage, destination, collected, deps) : undefined,
+			recordsUsage
+				? startUsage(recordsUsage, destination, collected, deps)
+				: undefined,
 			isConfigured,
 			isHelperRunnable,
 		]);
@@ -557,7 +580,7 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
-	// `harnessforce otel-headers`を起動するかによらず、登録を送るsourceで並行して起動する。
+	// `harnessforce allow`を起動するかによらず、登録を送るsourceで並行して起動する。
 	const cliLine = registers
 		? cliVersionLine(input, deps).catch(() => undefined)
 		: Promise.resolve(undefined);
@@ -600,7 +623,13 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 	if (await isPluginBlocked(deps, false)) return;
 	const saved = await loadRegistration(pad);
 	if (!saved || (await isFirstPromptSent(pad))) return;
-	const { destination } = await resolveDestination(deps, input.cwd);
+	// 開始時の判定の記録があればそれに従う。SessionStartのhookが記録より前に終わったsessionだけ、このhookの`cwd`で
+	// SessionStartと同じに判定して記録する（correlation.md「hook」: 代わりの登録のkeyの選び方はSessionStartと同じ）。
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: true,
+	});
 	if (!destination || !(await claimFirstPrompt(pad))) return;
 	const outcome = await send(
 		destination,
@@ -618,14 +647,18 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
-// SessionEndは`harnessforce otel-headers`を起動せず、Workspace用のkeyを選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
+// SessionEndは`harnessforce allow`を起動せず、Workspace用のkeyを選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
 		return;
 	if (await isPluginBlocked(deps, false)) return;
-	const { destination } = await resolveDestination(deps, input.cwd, false);
+	const { destination } = await resolveDestination(
+		deps,
+		{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
+		false,
+	);
 	if (!destination) return;
 	const outcome = await sendSessionUsage(
 		usage,
@@ -678,15 +711,32 @@ const onLocationEvent =
 		);
 		const state = await recordObservedPairs(statePath, directories, deps);
 		if (event !== "stop" || !input.scratchpad) return;
-		// 送る組が無いturnでは、`harnessforce otel-headers`の起動を伴う送信先の解決をしない。
+		// 送る組が無いturnでは、`harnessforce allow`の起動を伴う送信先の解決をしない。
 		if (!locationsToSend(state)) return;
 		if (await isMarkedUnauthorized(input.scratchpad)) return;
 		if (await isPluginBlocked(deps, false)) return;
-		const { destination } = await resolveDestination(deps, input.cwd);
+		// 開始時に許可したsessionの、許可したrepositoryの分だけ送る。判定の結果は記録し、同じrepositoryを判定し直さない。
+		const undecided = undecidedRepositories(state);
+		const { destination, allowedRepositories, isNotAllowed } =
+			await resolveDestination(deps, {
+				cwd: input.cwd,
+				sessionId: input.sessionId,
+				starts: false,
+				repositories: undecided,
+			});
+		const decided =
+			allowedRepositories || isNotAllowed
+				? await recordDecidedRepositories(
+						statePath,
+						state,
+						undecided,
+						allowedRepositories ?? new Set(),
+					)
+				: state;
 		if (!destination) return;
 		const sent = await sendLocations(
 			statePath,
-			state,
+			decided,
 			{ agent: "claude_code", sessionId: input.sessionId },
 			destination,
 			deps.fetch,

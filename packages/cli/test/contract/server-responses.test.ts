@@ -13,7 +13,7 @@ import {
 	fetchOnboarding,
 	fetchSessionImportDays,
 	fetchWorkspaceContent,
-	listConnectedRepositories,
+	listAssignedRepositories,
 } from "../../src/import/read-api.js";
 import { sendSessions } from "../../src/import/send.js";
 import { sendReports } from "../../src/insights/send.js";
@@ -126,16 +126,14 @@ describe("server responses", () => {
 		const { fetch, urls } = server((url) =>
 			url.searchParams.has("cursor") ? last : first,
 		);
-		expect(await listConnectedRepositories(BASE, "hf_at_token", fetch)).toEqual(
-			{
-				kind: "ok",
-				value: new Set([
-					"github.com/acme/web",
-					"github.com/acme/api",
-					"github.com/acme/docs",
-				]),
-			},
-		);
+		const listed = await listAssignedRepositories(BASE, "hf_at_token", fetch);
+		expect(
+			listed.kind === "ok" && listed.value.map((item) => item.repository),
+		).toEqual([
+			"github.com/acme/web",
+			"github.com/acme/api",
+			"github.com/acme/docs",
+		]);
 		expect(urls).toEqual([
 			"https://app.example.test/api/v1/repositories",
 			"https://app.example.test/api/v1/repositories?cursor=WyIyMDI2LTExLTAxVDAwOjAwOjAwLjAwMFoiLCJhY21lLWFwaSJd",

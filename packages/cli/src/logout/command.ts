@@ -2,6 +2,8 @@ import { access } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl } from "@harnessforce/agent-core/url";
+import { deleteAllCopies, listCopyWorkspaces } from "../allow/copy.js";
+import { updateDeviceSettings } from "../config/device-settings.js";
 import { parseStoredApiToken } from "../credentials/api-token.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import {
@@ -13,7 +15,11 @@ import {
 	urlOriginAccount,
 	workspaceIdOf,
 } from "../credentials/keychain.js";
-import { readSettingsEnv } from "../destinations.js";
+import {
+	DEVICE_DESTINATION_KEYS,
+	readDeviceDestinations,
+	readSettingsEnv,
+} from "../destinations.js";
 import {
 	codexConfigPath,
 	isCodexConfigReadable,
@@ -81,8 +87,12 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 		stopWith(LOGOUT_MESSAGES.codexUnreadable);
 
 	// 手順2: 列挙できないkernelのkeyringからは、前回のloginのWorkspaceの項目だけを読む。
-	const { HARNESSFORCE_WORKSPACE_ID: workspaceId } =
-		await readSettingsEnv(settingsPath);
+	const workspaceId =
+		(await readDeviceDestinations(deps.homeDir)).HARNESSFORCE_WORKSPACE_ID ??
+		(await readSettingsEnv(settingsPath)).HARNESSFORCE_WORKSPACE_ID;
+	const hasDeviceLogin =
+		Object.keys(await readDeviceDestinations(deps.homeDir)).length > 0 ||
+		(await listCopyWorkspaces(deps.homeDir)).length > 0;
 	const store =
 		(await keychain
 			.openForLogout(workspaceId)
@@ -92,6 +102,7 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	const recognize = recognizers(fixedCliContext(deps));
 	if (
 		workspaces.size === 0 &&
+		!hasDeviceLogin &&
 		!hasLoginSettings(settings.settings, recognize.isLoginHelper) &&
 		!hasCodexSettings(codexText, recognize.isOurHead)
 	) {
@@ -119,6 +130,20 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	await removeSettings(settingsPath, codexPath, recognize).catch(() =>
 		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
 	);
+
+	// `config.json`の宛先の3つの鍵と、すべてのWorkspaceの許可の写しを消す。紐付けと同意（端末の選択）は残す。
+	const cleared = await updateDeviceSettings(deps.homeDir, (current) => {
+		const names: readonly string[] = Object.values(DEVICE_DESTINATION_KEYS);
+		if (!names.some((name) => name in current)) return undefined;
+		return Object.fromEntries(
+			Object.entries(current).filter(([key]) => !names.includes(key)),
+		);
+	});
+	await deleteAllCopies(deps.homeDir).catch(() =>
+		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
+	);
+	// 読めない`config.json`は宛先として読まれないため、消せなくても止めない。
+	if (cleared === "writeFailed") stopWith(LOGOUT_MESSAGES.settingsRemoveFailed);
 
 	// 手順6。managed settingsと`~/.harnessforce/`の他のfileには触れない。
 	const lines = [

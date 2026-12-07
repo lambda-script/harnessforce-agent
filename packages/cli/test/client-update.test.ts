@@ -6,6 +6,7 @@ import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../src/credentials/keychain.js";
+import { allowRepositories } from "./support/allow.js";
 import { fakeKeychain, runCli } from "./support/cli.js";
 
 // client-updates.md「clientの扱い」のCLIの側。
@@ -36,6 +37,8 @@ function home(state?: State) {
 			},
 		}),
 	);
+	// sessionのrepositoryを許可した端末。
+	allowRepositories(dir, WORKSPACE, ["github.com/acme/web"]);
 	if (state) {
 		mkdirSync(join(dir, ".harnessforce"), { recursive: true });
 		writeFileSync(
@@ -259,6 +262,8 @@ describe("harnessforce otel-headers", () => {
 		const result = await runCli(["otel-headers"], {
 			homeDir: dir,
 			env: { HARNESSFORCE_WORKSPACE_ID: WORKSPACE },
+			cwd: "/work/web",
+			hookGit: gitRepo as never,
 			keychain: keychain(),
 		});
 		expect(result).toEqual({

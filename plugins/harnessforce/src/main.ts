@@ -20,8 +20,8 @@ import {
 import { runHook } from "./hook.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
+	createAllowReader,
 	createCliVersionReader,
-	createUserKeyReader,
 	execHf,
 } from "./user-key.js";
 
@@ -66,6 +66,7 @@ async function main(): Promise<void> {
 		processCwd: process.cwd(),
 		homeDir: homedir(),
 		execPath: process.execPath,
+		pluginVersion: __HF_PLUGIN_VERSION__,
 	};
 	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
 	const userSettingsPath = join(
@@ -88,7 +89,7 @@ async function main(): Promise<void> {
 		stderr: (text) => process.stderr.write(text),
 		homeDir: homedir(),
 		managedDir,
-		readUserKey: createUserKeyReader(hfOptions),
+		readAllowance: createAllowReader(hfOptions),
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		isTelemetryConfigured: () =>

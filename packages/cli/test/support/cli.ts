@@ -147,6 +147,8 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		endStdout: async () => {},
 		top: fakeTty({ isTty: false }).io,
 		agentVersion: async () => undefined,
+		spawnBackground: () => {},
+		agentProcess: async () => undefined,
 		hookCli: async () => ({
 			path: "/usr/local/bin/harnessforce",
 			version: "0.8.0",

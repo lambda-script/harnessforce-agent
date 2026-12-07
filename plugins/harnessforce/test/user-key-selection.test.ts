@@ -69,18 +69,51 @@ describe("hook key selection", () => {
 		});
 	});
 
-	it("does not start harnessforce without HARNESSFORCE_WORKSPACE_ID", async () => {
+	// client-collection-control.md「Workspaceと端末」: 送るWorkspaceはCLIの判定が決め、`HARNESSFORCE_WORKSPACE_ID`は決めない。
+	it("asks the CLI for the decision even without HARNESSFORCE_WORKSPACE_ID", async () => {
 		const h = harness({
 			...noManaged,
 			env: { ...userEnv, HARNESSFORCE_WORKSPACE_ID: undefined },
 			userKey,
 		});
 		await start(h);
-		expect(h.userKeyReads()).toBe(0);
+		expect(h.allowRequests).toEqual([
+			{ cwd: REPO.cwd, sessionId: "s-1", starts: true },
+		]);
+		expect(h.requests[0]?.init.headers).toMatchObject({
+			authorization: "Bearer hf_ik_ws1_user",
+		});
+	});
+
+	it("sends nothing and shows the reason when the CLI does not allow the session", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: {
+				kind: "notAllowed",
+				message:
+					"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`",
+			},
+		});
+		await start(h, { scratchpad_dir: scratchpad() });
 		expect(h.requests).toEqual([]);
-		expect(h.err()).toBe(
-			"harnessforce: session registration skipped (no ingest key)\n",
+		expect(h.out()).toBe(
+			sessionContextLine({
+				systemMessage:
+					"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`",
+			}),
 		);
+	});
+
+	it("says nothing and sends nothing when the agent is not selected on this machine", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: { kind: "notAllowed" },
+		});
+		await start(h, { scratchpad_dir: scratchpad() });
+		expect(h.requests).toEqual([]);
+		expect(h.out()).toBe(sessionContextLine({}));
 	});
 
 	it("checks the endpoint before reading the user key", async () => {

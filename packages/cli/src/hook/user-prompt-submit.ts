@@ -11,6 +11,7 @@ import {
 } from "./codex-registration-state.js";
 import {
 	buildRegistration,
+	forgetUnauthorized,
 	MAX_INPUT_BYTES,
 	resolveDestination,
 	type SessionStartDeps,
@@ -47,10 +48,12 @@ async function resend(input: Input, deps: SessionStartDeps): Promise<void> {
 	if (!(await claimMark(state.firstPromptSent))) return;
 	if (await isSendingBlocked(deps)) return;
 	// 送信先が無い理由は、SessionStartのhookが警告する。
-	const { destination } = await resolveDestination({
-		...deps,
-		stderr: () => {},
-	});
+	// 開始時の判定の記録があればそれに従う。SessionStartのhookが記録より前に終わったsessionだけ、このhookの`cwd`で
+	// SessionStartと同じに判定して記録する（correlation.md「hook」: 代わりの登録のkeyの選び方はSessionStartと同じ）。
+	const { destination, workspaceId } = await resolveDestination(
+		{ ...deps, stderr: () => {} },
+		input,
+	);
 	if (!destination) return;
 	const registration =
 		(await loadRegistration(state)) ??
@@ -62,6 +65,7 @@ async function resend(input: Input, deps: SessionStartDeps): Promise<void> {
 		state,
 		deps,
 	);
+	await forgetUnauthorized(deps, outcome, workspaceId);
 	// `async`のhookの`systemMessage`も警告として示される（agent-telemetry.md「UserPromptSubmitの入力」）。
 	if (outcome.kind === "unauthorized")
 		deps.stdout(

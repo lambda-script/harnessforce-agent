@@ -9,6 +9,12 @@
 			"project": ["src/**", "test/**", "*.ts"]
 		},
 		"packages/cli": {
+			// 送信の実物の回帰testのうち実物のagentを起動するもの（`pnpm egress:real`）は、既定のtestの設定の外にある。
+			"entry": [
+				"tsdown.egress.config.ts",
+				"test/egress/real/bin.ts",
+				"test/egress/real/*.real.ts"
+			],
 			"project": ["src/**", "scripts/**", "test/**", "*.ts"]
 		},
 		"packages/semconv": {

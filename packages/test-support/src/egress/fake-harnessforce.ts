@@ -86,7 +86,7 @@ function credentialsReply(
 const contentOf = (workspace: FakeWorkspace) => ({
 	prompts: workspace.content?.prompts ?? false,
 	model_and_tools: workspace.content?.modelAndTools ?? false,
-	visibility: "members",
+	visibility: "all_members",
 	retention_days: 30,
 });
 
@@ -134,6 +134,12 @@ export async function startFakeHarnessforce(
 				? json(401, { code: "unauthorized" })
 				: undefined;
 		}
+		// `harnessforce login`が最初に読むauthorization server metadata（RFC 8414）。
+		if (request.path === "/.well-known/oauth-authorization-server")
+			return json(200, {
+				issuer: receiver.url,
+				authorization_endpoint: `${receiver.url}/oauth/authorize`,
+			});
 		if (request.path === "/api/v1/cli/credentials")
 			return credentialsReply(request, workspaces, receiver.url);
 		if (request.path === "/api/v1/cli/credentials/revoke") return undefined;

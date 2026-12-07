@@ -11,6 +11,8 @@ import {
 	observedDirectories,
 	observePair,
 	readLocationState,
+	recordDecidedRepositories,
+	undecidedRepositories,
 	withObservedPair,
 	writeLocationState,
 } from "../src/work-location.js";
@@ -281,6 +283,70 @@ describe("location state", () => {
 				unauthorized: true,
 			}),
 		).toBe(undefined);
+	});
+
+	// client-collection-control.md「hookの送信」: 作業位置は許可したrepositoryの分だけ送る。
+	describe("repositories this machine does not send", () => {
+		const other = { repository: "github.com/acme/other", branch: "main" };
+		const both = () =>
+			withObservedPair(
+				withObservedPair(emptyLocationState(), pair("main")),
+				other,
+			);
+
+		it("lists each observed repository until it is decided", async () => {
+			const path = join(tempDir("hf-state-"), "locations-s.json");
+			const observed = withObservedPair(both(), pair("topic"));
+			expect(undecidedRepositories(observed)).toEqual([
+				"github.com/acme/web",
+				"github.com/acme/other",
+			]);
+			const decided = await recordDecidedRepositories(
+				path,
+				observed,
+				undecidedRepositories(observed),
+				new Set(["github.com/acme/web"]),
+			);
+			expect(decided.allowed).toEqual(["github.com/acme/web"]);
+			expect(decided.withheld).toEqual(["github.com/acme/other"]);
+			expect(undecidedRepositories(decided)).toEqual([]);
+			// 判定はsessionの間変えないため、fileに残す。
+			expect(await readLocationState(path)).toEqual(decided);
+		});
+
+		it("leaves the withheld repository out of what is sent and keeps it recorded", () => {
+			const state = { ...both(), withheld: ["github.com/acme/other"] };
+			expect(locationsToSend(state)).toEqual([pair("main")]);
+			expect(state.pairs).toContainEqual(other);
+			// 送る組が変わらなければ、許可外の組が増えても送らない。
+			expect(locationsToSend({ ...state, sent: [pair("main")] })).toBe(
+				undefined,
+			);
+		});
+
+		it("sends nothing when every observed repository is withheld", () =>
+			expect(
+				locationsToSend({
+					...both(),
+					withheld: ["github.com/acme/web", "github.com/acme/other"],
+				}),
+			).toBe(undefined));
+
+		it("reads a state file written before the decision was recorded", async () => {
+			const path = join(tempDir("hf-state-"), "locations-s.json");
+			writeFileSync(
+				path,
+				JSON.stringify({
+					pairs: [pair("main")],
+					sent: [],
+					unauthorized: false,
+				}),
+			);
+			expect(await readLocationState(path)).toEqual({
+				...emptyLocationState(),
+				pairs: [pair("main")],
+			});
+		});
 	});
 
 	it("reads back what it wrote and treats a broken file as empty", async () => {

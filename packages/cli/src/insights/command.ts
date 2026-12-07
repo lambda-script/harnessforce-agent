@@ -4,12 +4,14 @@ import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
 import type { AnalysisReport, SessionImport } from "@harnessforce/semconv";
+import { deleteCopy, writeCopy } from "../allow/copy.js";
+import { decideRepository, readAllowState } from "../allow/state.js";
 import { type CliAccess, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
 	fetchSessionImportDays,
-	listConnectedRepositories,
+	listAssignedRepositories,
 } from "../import/read-api.js";
 import { readTrustedEnv } from "../import/record-base.js";
 import { sendSessions } from "../import/send.js";
@@ -138,11 +140,26 @@ async function resolveList(
 		sleep: deps.sleep,
 		homeDir: deps.homeDir,
 	}).authorizedFetch(deps.fetch);
-	const repositories = await listConnectedRepositories(
+	const assigned = await listAssignedRepositories(
 		access.readApiBase,
 		access.accessToken,
 		readFetch,
 	);
+	// 取得した一覧は許可の写しにもする。sessionを選ぶ判定が、hookと同じ写しを読むためである。
+	if (assigned.kind === "ok")
+		await writeCopy(
+			deps.homeDir,
+			access.workspaceId,
+			assigned.value,
+			deps.now(),
+		).catch(() => undefined);
+	const repositories =
+		assigned.kind === "ok"
+			? ({
+					kind: "ok",
+					value: new Set(assigned.value.map((item) => item.repository)),
+				} as const)
+			: assigned;
 	const days =
 		repositories.kind === "ok"
 			? await fetchSessionImportDays(
@@ -166,6 +183,7 @@ async function resolveList(
 	if (repositories.kind === "unauthorized" || days.kind === "unauthorized") {
 		await writeUnsent(paths.unsent, destination, []).catch(() => {});
 		await deleteSavedList(paths.repositories, destination).catch(() => {});
+		await deleteCopy(deps.homeDir, access.workspaceId).catch(() => {});
 		notices.add("noList", INSIGHTS_MESSAGES.noList);
 		notices.add("loginExpired", INSIGHTS_MESSAGES.loginExpired, 3);
 		return undefined;
@@ -467,10 +485,23 @@ async function analyzeUnderLock(
 			git: deps.git,
 		})),
 	].sort(byStart);
+	// 分析して送るsessionは、hookと同じ判定関数で選ぶ: この端末が、このWorkspaceへ送ると判定したrepositoryのsessionである。
+	const allowState = await readAllowState(deps.env, deps.homeDir);
+	const isSentHere = (s: InsightsSession, repository: string) => {
+		const decision = decideRepository(
+			allowState,
+			{ repository, upstream: undefined },
+			{ agent: s.agent, isClientUnsupported: false, nowMs },
+		);
+		return (
+			decision.result === "send" && decision.workspaceId === access.workspaceId
+		);
+	};
 	const connected = (s: InsightsSession) =>
 		list !== undefined &&
 		s.repository !== null &&
-		list.repositories.has(s.repository);
+		list.repositories.has(s.repository) &&
+		isSentHere(s, s.repository);
 	const inScope = isLimited
 		? all.filter(
 				(s) => Date.parse(s.session.startedAt) >= rangeSinceMs && connected(s),

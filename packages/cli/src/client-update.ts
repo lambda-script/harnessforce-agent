@@ -46,6 +46,7 @@ export async function isSendingBlocked(deps: CliUpdateDeps): Promise<boolean> {
 		deps.env,
 		userSettingsPath(deps.env, deps.homeDir),
 		deps.defaultUrl,
+		deps.homeDir,
 	);
 	const ingestBase = ingestBaseFrom(ingestEndpoint);
 	const checked = ingestBase

@@ -1,0 +1,349 @@
+import { join } from "node:path";
+import { readDeviceSettings } from "../config/device-settings.js";
+import { createApiTokenSession } from "../credentials/api-token-session.js";
+import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
+import { resolveIssue } from "../run/issues.js";
+import { printable } from "../shared/terminal.js";
+import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
+import { allowDir } from "./copy.js";
+import type { Decision } from "./decide.js";
+import {
+	type AllowDeps,
+	allowedLocations,
+	decideHere,
+	decideSessionStart,
+	readSessionStartDecision,
+} from "./engine.js";
+import { decisionJson, explain, notSendingLine } from "./messages.js";
+import { readBaseOf, refreshAllCopies } from "./refresh.js";
+import { readUserKey } from "./user-key.js";
+
+// correlation.md「CLI」の終了コード。判定のcommandは、許可しないことを、keyが無い場合（3）、送信先を確かめられない場合（4）、
+// 送信の停止（5）と区別できる専用の終了コードで返す。hookはこの終了コードを警告にしない。
+export const EXIT_NOT_ALLOWED = 6;
+export const EXIT_KEY_MISSING = 3;
+export const EXIT_WITHHELD = 4;
+const EXIT_FAILED = 1;
+
+// 送信先の値はrepositoryが書いたものでありうるため、含めない。
+export const WITHHELD_LINE =
+	"harnessforce: user key withheld (destination not verified)\n";
+
+type Output = {
+	stdout: (text: string) => void;
+	stderr: (text: string) => void;
+};
+
+export type AllowCommandDeps = AllowDeps &
+	Output & {
+		// commandを実行したdirectory。
+		cwd: string;
+	};
+
+// --- harnessforce check ---
+
+export type CheckArgs = { json: boolean; issue: string | undefined };
+
+export function parseCheckArgs(
+	args: readonly string[],
+): CheckArgs | { error: string } {
+	let json = false;
+	let issue: string | undefined;
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i] as string;
+		if (arg === "--json") {
+			if (json) return { error: `"${arg}" was given more than once` };
+			json = true;
+			continue;
+		}
+		if (arg === "--issue") {
+			if (issue !== undefined)
+				return { error: `"${arg}" was given more than once` };
+			const value = args[i + 1];
+			if (value === undefined)
+				return { error: '"--issue" needs an Issue identifier' };
+			issue = value;
+			i += 1;
+			continue;
+		}
+		return {
+			error: arg.startsWith("-")
+				? `unknown option "${arg}"`
+				: `unexpected argument "${arg}"`,
+		};
+	}
+	return { json, issue };
+}
+
+// session registrationの`issue_identifier`の制約（空白を含まない1〜300文字）。
+const ISSUE_IDENTIFIER = /^\S{1,300}$/;
+
+type IssueCheck =
+	| { kind: "decided"; decision: Decision }
+	// Issueを解決できなかった（通信の失敗、loginの期限切れ）。判定の結果ではない。
+	| { kind: "unresolved"; message: string };
+
+/**
+ * client-collection-control.md「Issueを指した送信」: `send`の判定に加えてIssueを解決し、IssueのProjectとrepositoryのProjectを比べる。
+ * Issueの解決にだけserverへ問い合わせる。`harnessforce run --issue`も同じ関数を使う。
+ */
+async function checkIssue(
+	deps: AllowDeps,
+	decision: Decision,
+	identifier: string,
+): Promise<IssueCheck> {
+	const { workspaceId } = decision;
+	if (decision.result !== "send" || workspaceId === undefined)
+		return { kind: "decided", decision };
+	const unresolved = (message: string): IssueCheck => ({
+		kind: "unresolved",
+		message,
+	});
+	if (!ISSUE_IDENTIFIER.test(identifier))
+		return unresolved("The Issue identifier is invalid");
+	const readBase = await readBaseOf(workspaceId, deps).catch(() => undefined);
+	if (!readBase) return unresolved(ISSUE_MESSAGES.notLoggedIn);
+	const outcome = await createApiTokenSession({
+		keychain: deps.keychain,
+		workspaceId,
+		readBase,
+		fetch: deps.fetch,
+		now: deps.now,
+		sleep: deps.sleep,
+		homeDir: deps.homeDir,
+	}).withToken(
+		(accessToken) =>
+			resolveIssue(readBase, identifier, accessToken, deps.fetch),
+		(resolution) => resolution.kind === "unauthorized",
+	);
+	if (outcome.kind === "missing") return unresolved(ISSUE_MESSAGES.notLoggedIn);
+	if (outcome.kind === "expired") return unresolved(ISSUE_MESSAGES.expired);
+	const resolution = outcome.value;
+	if (resolution.kind === "candidates")
+		return {
+			kind: "decided",
+			decision: { ...decision, result: "issue_not_found" },
+		};
+	if (resolution.kind !== "resolved") return unresolved(ISSUE_MESSAGES.failed);
+	const issueProject = resolution.projectKey;
+	const repositoryProject = decision.project?.key;
+	// Projectの欄を返さないserverの一覧では、repositoryのProjectが分からず、比べられない。
+	const isMismatch =
+		issueProject !== undefined &&
+		repositoryProject !== undefined &&
+		issueProject !== repositoryProject;
+	return {
+		kind: "decided",
+		decision: isMismatch
+			? {
+					...decision,
+					result: "issue_project_mismatch",
+					issueProjectKey: issueProject,
+				}
+			: decision,
+	};
+}
+
+const ISSUE_MESSAGES = {
+	notLoggedIn:
+		"Could not resolve the Issue because you are not logged in to Harnessforce. Run `harnessforce login`",
+	expired:
+		"Could not resolve the Issue because your login has expired. Run `harnessforce login`",
+	failed: "Could not resolve the Issue. Check the connection and try again",
+} as const;
+
+// `harnessforce check [--json] [--issue <ID>]`。`send`なら0、送らない結果なら専用の終了コードで終わる。
+export async function checkCommand(
+	args: CheckArgs,
+	deps: AllowCommandDeps,
+): Promise<number> {
+	const here = await decideHere(deps, deps.cwd);
+	const checked: IssueCheck =
+		args.issue === undefined
+			? { kind: "decided", decision: here }
+			: await checkIssue(deps, here, args.issue);
+	if (checked.kind === "unresolved") {
+		deps.stderr(`${checked.message}\n`);
+		return EXIT_FAILED;
+	}
+	const { decision } = checked;
+	if (args.json) deps.stdout(`${JSON.stringify(decisionJson(decision))}\n`);
+	else deps.stdout(checkText(decision));
+	return decision.result === "send" ? 0 : EXIT_NOT_ALLOWED;
+}
+
+function checkText(decision: Decision): string {
+	const { reason, nextCommand } = explain(decision);
+	const lines = [
+		`${decision.result}: ${reason}`,
+		...(decision.repository
+			? [`Repository: ${printable(decision.repository)}`]
+			: []),
+		...(decision.workspaceId
+			? [`Workspace: ${printable(decision.workspaceId)}`]
+			: []),
+		...(nextCommand ? [`Next: ${nextCommand}`] : []),
+	];
+	return `${lines.join("\n")}\n`;
+}
+
+// --- harnessforce allow（hookが送る前に呼ぶ判定） ---
+
+export type AllowArgs =
+	| { kind: "refresh" }
+	| { kind: "session-start"; agent: Agent; sessionId: string; cwd: string }
+	| {
+			kind: "session";
+			agent: Agent;
+			sessionId: string;
+			repositories: string[];
+	  };
+
+const isAgent = (value: string | undefined): value is Agent =>
+	(AGENTS as readonly string[]).includes(value ?? "");
+
+export function parseAllowArgs(
+	args: readonly string[],
+): AllowArgs | { error: string } {
+	if (args.length === 1 && args[0] === "--refresh") return { kind: "refresh" };
+	// `--session-start`が無い呼び出しは、sessionの後のhookが開始時の記録を読む呼び出しである。
+	let starts = false;
+	const values: Record<string, string> = {};
+	const repositories: string[] = [];
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i] as string;
+		if (arg === "--session-start") {
+			if (starts) return { error: `"${arg}" was given more than once` };
+			starts = true;
+			continue;
+		}
+		if (
+			arg !== "--agent" &&
+			arg !== "--session-id" &&
+			arg !== "--cwd" &&
+			arg !== "--repository"
+		)
+			return { error: `unexpected argument "${arg}"` };
+		const value = args[i + 1];
+		if (value === undefined) return { error: `"${arg}" needs a value` };
+		i += 1;
+		if (arg === "--repository") repositories.push(value);
+		else if (values[arg] !== undefined)
+			return { error: `"${arg}" was given more than once` };
+		else values[arg] = value;
+	}
+	const agent = values["--agent"];
+	const sessionId = values["--session-id"];
+	const cwd = values["--cwd"];
+	if (!isAgent(agent)) return { error: 'missing or unknown "--agent"' };
+	if (!sessionId) return { error: 'missing "--session-id"' };
+	if (!starts) {
+		if (cwd !== undefined) return { error: 'unexpected argument "--cwd"' };
+		return { kind: "session", agent, sessionId, repositories };
+	}
+	if (!cwd) return { error: 'missing "--cwd"' };
+	if (repositories.length > 0)
+		return { error: 'unexpected argument "--repository"' };
+	return { kind: "session-start", agent, sessionId, cwd };
+}
+
+// hookが自身の版を渡す環境変数（client-collection-control.md「hookの送信」）。
+const PLUGIN_VERSION_ENV = "HARNESSFORCE_PLUGIN_VERSION";
+const VERSION_SHAPE = /^[0-9A-Za-z.+-]{1,64}$/;
+const pluginVersionPath = (homeDir: string) =>
+	join(allowDir(homeDir), "plugin-version.json");
+
+// `harnessforce status`が示す、最後にhookを実行したpluginの版。
+export async function readPluginVersion(
+	homeDir: string,
+): Promise<string | undefined> {
+	const value = await readJsonFile(pluginVersionPath(homeDir));
+	const version = (value as { version?: unknown } | undefined)?.version;
+	return typeof version === "string" && VERSION_SHAPE.test(version)
+		? version
+		: undefined;
+}
+
+async function recordPluginVersion(deps: AllowCommandDeps): Promise<void> {
+	const version = deps.env[PLUGIN_VERSION_ENV];
+	if (!version || !VERSION_SHAPE.test(version)) return;
+	if ((await readPluginVersion(deps.homeDir)) === version) return;
+	await ensureDir(allowDir(deps.homeDir));
+	await writeJsonFile(pluginVersionPath(deps.homeDir), { version });
+}
+
+// 許可しない結果。SessionStartのhookは`message`を1行で示し、警告にはしない。選ばれていないagentには何も示さない。
+function refuse(decision: Decision | undefined, deps: Output): number {
+	const isSilent =
+		decision === undefined ||
+		decision.result === "agent_not_selected" ||
+		decision.result === "not_logged_in";
+	const message = isSilent ? undefined : notSendingLine(decision);
+	deps.stdout(
+		`${JSON.stringify({
+			result: decision?.result ?? null,
+			...(message === undefined ? {} : { message }),
+		})}\n`,
+	);
+	// login済みのWorkspaceが無い端末は、keyが無い端末と同じ終了コードにする。hookが「送信が未設定」の警告を選ぶためである。
+	return decision?.result === "not_logged_in"
+		? EXIT_KEY_MISSING
+		: EXIT_NOT_ALLOWED;
+}
+
+// 許可した結果。決めたWorkspaceの利用者用IngestKeyを、固定した送信先へだけ出す。
+async function permit(
+	decision: Decision,
+	repositories: readonly string[],
+	deps: AllowCommandDeps,
+): Promise<number> {
+	const workspaceId = decision.workspaceId as string;
+	const key = await readUserKey(deps.env, deps.keychain, workspaceId);
+	if (key.kind === "missing") return EXIT_KEY_MISSING;
+	if (key.kind === "failed") return EXIT_FAILED;
+	if (key.kind === "withheld") {
+		deps.stderr(WITHHELD_LINE);
+		return EXIT_WITHHELD;
+	}
+	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+	deps.stdout(
+		`${JSON.stringify({
+			result: "send",
+			authorization: `Bearer ${key.key}`,
+			workspace_id: workspaceId,
+			omit_config_and_usage: choices.omitConfigAndUsage,
+			repositories,
+		})}\n`,
+	);
+	return 0;
+}
+
+export async function allowCommand(
+	args: AllowArgs,
+	deps: AllowCommandDeps,
+): Promise<number> {
+	if (args.kind === "refresh") {
+		await refreshAllCopies(deps);
+		return 0;
+	}
+	await recordPluginVersion(deps).catch(() => undefined);
+	if (args.kind === "session-start") {
+		const decision = await decideSessionStart(deps, args);
+		if (decision.result !== "send") return refuse(decision, deps);
+		return permit(
+			decision,
+			decision.repository ? [decision.repository] : [],
+			deps,
+		);
+	}
+	const decision = await readSessionStartDecision(deps, args);
+	const workspaceId = decision?.workspaceId;
+	if (decision?.result !== "send" || workspaceId === undefined)
+		return refuse(decision, deps);
+	const repositories = await allowedLocations(
+		deps,
+		{ ...args, workspaceId },
+		args.repositories,
+	);
+	return permit(decision, repositories, deps);
+}

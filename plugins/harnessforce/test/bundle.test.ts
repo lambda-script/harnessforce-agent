@@ -183,13 +183,13 @@ function runBundle(
 	});
 }
 
-// `harnessforce otel-headers`の代わりのscript。keychainには触れず、固定のkeyを返す。
+// `harnessforce allow`の代わりのscript。keychainには触れず、固定のkeyを返す。
 function hfReturning(key: string): string {
 	const dir = tempDir("hf-bin-");
 	const hf = join(dir, "harnessforce");
 	writeFileSync(
 		hf,
-		`#!/bin/sh\n[ "$1" = otel-headers ] && printf '{"Authorization":"Bearer ${key}"}'\n`,
+		`#!/bin/sh\n[ "$1" = allow ] && printf '{"authorization":"Bearer ${key}","omit_config_and_usage":false,"repositories":[]}'\n`,
 	);
 	chmodSync(hf, 0o755);
 	return dir;
@@ -586,13 +586,13 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 			expect(result.elapsedMs).toBeLessThan(4000);
 		}, 10_000);
 
-		// `harnessforce otel-headers`の代わりのscript。keychainには触れない。
+		// `harnessforce allow`の代わりのscript。keychainには触れない。
 		function fakeHfOnPath(): string {
 			const dir = tempDir("hf-bin-");
 			const hf = join(dir, "harnessforce");
 			writeFileSync(
 				hf,
-				`#!/bin/sh\n[ "$1" = otel-headers ] && printf '{"Authorization":"Bearer hf_ik_%s_user"}' "$HARNESSFORCE_WORKSPACE_ID"\n`,
+				`#!/bin/sh\n[ "$1" = allow ] && printf '{"authorization":"Bearer hf_ik_%s_user","omit_config_and_usage":false,"repositories":[]}' "$HARNESSFORCE_WORKSPACE_ID"\n`,
 			);
 			chmodSync(hf, 0o755);
 			return dir;
@@ -636,7 +636,7 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 			const hf = join(dir, "harnessforce");
 			writeFileSync(
 				hf,
-				`#!/bin/sh\ncase "$HARNESSFORCE_ENDPOINT" in\n  ${pinnedOrigin}/*) printf '{"Authorization":"Bearer hf_ik_ws1_user"}' ;;\n  *) echo "harnessforce: user key withheld (destination not verified)" >&2; exit 4 ;;\nesac\n`,
+				`#!/bin/sh\ncase "$HARNESSFORCE_ENDPOINT" in\n  ${pinnedOrigin}/*) printf '{"authorization":"Bearer hf_ik_ws1_user","omit_config_and_usage":false,"repositories":[]}' ;;\n  *) echo "harnessforce: user key withheld (destination not verified)" >&2; exit 4 ;;\nesac\n`,
 			);
 			chmodSync(hf, 0o755);
 			return dir;
@@ -684,7 +684,7 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 				const hfDir = tempDir("hf-bin-");
 				writeFileSync(
 					join(hfDir, "harnessforce"),
-					`#!/usr/bin/env node\nif (process.argv[2] === "otel-headers") process.stdout.write(JSON.stringify({ Authorization: "Bearer hf_ik_ws1_user" }));\n`,
+					`#!/usr/bin/env node\nif (process.argv[2] === "allow") process.stdout.write(JSON.stringify({ authorization: "Bearer hf_ik_ws1_user", omit_config_and_usage: false, repositories: [] }));\n`,
 				);
 				chmodSync(join(hfDir, "harnessforce"), 0o755);
 				const result = await runBundle(
@@ -737,7 +737,7 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 				const envOut = join(hfDir, "env.txt");
 				writeFileSync(
 					join(hfDir, "harnessforce"),
-					`#!/bin/sh\nenv > "${envOut}"\nprintf '{"Authorization":"Bearer hf_ik_ws1_user"}'\n`,
+					`#!/bin/sh\nenv > "${envOut}"\nprintf '{"authorization":"Bearer hf_ik_ws1_user","omit_config_and_usage":false,"repositories":[]}'\n`,
 				);
 				chmodSync(join(hfDir, "harnessforce"), 0o755);
 				const runtime = {
@@ -857,19 +857,32 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 			);
 		});
 
-		it("sends only the config snapshot outside a git repository", async () => {
+		// client-collection-control.md「hookの送信」: config snapshotは、gitのrepositoryの外でも送らない。
+		// 利用者用のkeyの端末では、CLIの判定（gitの外は`unidentified`）が許可しない。
+		it("sends nothing outside a git repository when the CLI does not allow the session", async () => {
 			const cwd = realpathSync(tempDir("hf-plain-"));
 			writeFileSync(join(cwd, "CLAUDE.md"), "plain\n");
+			const hfDir = tempDir("hf-bin-");
+			writeFileSync(
+				join(hfDir, "harnessforce"),
+				`#!/bin/sh\n[ "$1" = allow ] && printf '{"result":"unidentified"}' && exit 6\n`,
+			);
+			chmodSync(join(hfDir, "harnessforce"), 0o755);
 			const ingest = await startIngest("accept");
 			const result = await runBundle(
 				"session-start",
 				{ session_id: "s-1", cwd, source: "startup" },
-				env(ingest.endpoint),
+				{
+					...env(ingest.endpoint),
+					PATH: `${hfDir}:${process.env.PATH ?? ""}`,
+				},
 			);
-			expect(result).toMatchObject({ code: 0, stdout: SESSION_CONTEXT });
-			expect(ingest.received.map((r) => r.url)).toEqual([
-				"/base/v1/config-snapshots",
-			]);
+			expect(result).toMatchObject({
+				code: 0,
+				stdout: SESSION_CONTEXT,
+				stderr: "",
+			});
+			expect(ingest.received).toEqual([]);
 		});
 
 		// 利用者用のkeyではSessionEndは送らず、次のsessionの開始が他のsessionの送れていない要約を送る。

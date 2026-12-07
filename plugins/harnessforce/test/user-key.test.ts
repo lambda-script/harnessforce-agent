@@ -5,16 +5,39 @@ import type { LookupFileSystem } from "@harnessforce/agent-core/process/lookup";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
+	createAllowReader,
 	createCliVersionReader,
-	createUserKeyReader,
 	type ExecHf,
 	execHf,
 } from "../src/user-key.js";
 
 type Call = { file: string; args: readonly string[]; verbatim: boolean };
 
+// `harnessforce allow`が、送るsessionで出力する形。
 const header = (key: string) =>
-	JSON.stringify({ Authorization: `Bearer ${key}` });
+	JSON.stringify({
+		authorization: `Bearer ${key}`,
+		omit_config_and_usage: false,
+		repositories: [],
+	});
+const found = (key: string) => ({
+	kind: "found",
+	key,
+	omitsConfigAndUsage: false,
+	repositories: [],
+});
+const PLUGIN_VERSION = "1.2.3";
+// sessionの開始の判定の引数。
+const startArgs = (cwd = "/work/web") => [
+	"allow",
+	"--agent",
+	"claude_code",
+	"--session-start",
+	"--session-id",
+	"s-1",
+	"--cwd",
+	cwd,
+];
 
 type ExecResult = Awaited<ReturnType<ExecHf>>;
 
@@ -48,16 +71,31 @@ function memoryFs(
 	};
 }
 
+// cmd.exeへ渡す形。値が空白や`&`で分かれないよう、引数を1つずつ引用符で囲む。
+const quotedStartArgs = (cwd: string) =>
+	startArgs(cwd)
+		.map((word) => `"${word}"`)
+		.join(" ");
+
 // CLIの固定の場所に何も無い端末。
 const NO_FIXED_CLI = { homeDir: "/nonexistent-home", execPath: "/hook/node" };
 
+const startReader =
+	(options: Parameters<typeof createAllowReader>[0]) => (cwd: string) =>
+		createAllowReader(options)({ cwd, sessionId: "s-1", starts: true });
 const reader = (
 	options: Omit<
-		Parameters<typeof createUserKeyReader>[0],
-		"processCwd" | "homeDir" | "execPath"
+		Parameters<typeof createAllowReader>[0],
+		"processCwd" | "homeDir" | "execPath" | "pluginVersion"
 	>,
 	processCwd = "/claude-cwd",
-) => createUserKeyReader({ processCwd, ...NO_FIXED_CLI, ...options });
+) =>
+	startReader({
+		processCwd,
+		pluginVersion: PLUGIN_VERSION,
+		...NO_FIXED_CLI,
+		...options,
+	});
 
 describe("resolving harnessforce on PATH", () => {
 	it("starts npm's harnessforce with the hook's node instead of env searching PATH", async () => {
@@ -68,11 +106,11 @@ describe("resolving harnessforce on PATH", () => {
 			fs: memoryFs({ "/usr/local/bin/harnessforce": "#!/usr/bin/env node\n" }),
 			exec,
 		});
-		expect(await read("/work/web")).toEqual({ kind: "found", key: "k" });
+		expect(await read("/work/web")).toEqual(found("k"));
 		expect(calls).toEqual([
 			{
 				file: process.execPath,
-				args: ["/usr/local/bin/harnessforce", "otel-headers"],
+				args: ["/usr/local/bin/harnessforce", ...startArgs()],
 				verbatim: false,
 			},
 		]);
@@ -90,12 +128,12 @@ describe("resolving harnessforce on PATH", () => {
 			}),
 			exec,
 		});
-		expect(await read("/work/web")).toEqual({ kind: "found", key: "k" });
+		expect(await read("/work/web")).toEqual(found("k"));
 		// 相対pathのdirectoryはcwdで解決されるため探さない。
 		expect(calls).toEqual([
 			{
 				file: "/opt/hf/bin/harnessforce",
-				args: ["otel-headers"],
+				args: [...startArgs()],
 				verbatim: false,
 			},
 		]);
@@ -179,11 +217,11 @@ describe("resolving harnessforce on PATH", () => {
 				}),
 				exec,
 			});
-			expect(await read("C:\\work")).toEqual({ kind: "found", key: "k" });
+			expect(await read("C:\\work")).toEqual(found("k"));
 			expect(calls).toEqual([
 				{
 					file: `${npmDir}\\harnessforce.EXE`,
-					args: ["otel-headers"],
+					args: [...startArgs("C:\\work")],
 					verbatim: false,
 				},
 			]);
@@ -204,13 +242,13 @@ describe("resolving harnessforce on PATH", () => {
 				),
 				exec,
 			});
-			expect(await read("C:\\repo")).toEqual({ kind: "found", key: "k" });
+			expect(await read("C:\\repo")).toEqual(found("k"));
 			expect(calls).toEqual([
 				{
 					file: process.execPath,
 					args: [
 						`${npmDir}\\node_modules\\@harnessforce\\cli\\dist\\bin.js`,
-						"otel-headers",
+						...startArgs("C:\\repo"),
 					],
 					verbatim: false,
 				},
@@ -227,7 +265,7 @@ describe("resolving harnessforce on PATH", () => {
 				}),
 				exec,
 			});
-			expect(await read("C:\\work")).toEqual({ kind: "found", key: "k" });
+			expect(await read("C:\\work")).toEqual(found("k"));
 			expect(calls).toEqual([
 				{
 					file: "C:\\Windows\\system32\\cmd.exe",
@@ -235,7 +273,7 @@ describe("resolving harnessforce on PATH", () => {
 						"/d",
 						"/s",
 						"/c",
-						`""${npmDir}\\harnessforce.CMD" otel-headers"`,
+						`""${npmDir}\\harnessforce.CMD" ${quotedStartArgs("C:\\work")}"`,
 					],
 					verbatim: true,
 				},
@@ -259,10 +297,28 @@ describe("resolving harnessforce on PATH", () => {
 				await read("C:\\work");
 				expect(calls[0]?.file).toBe("C:\\Windows\\System32\\cmd.exe");
 				expect(calls[0]?.args.at(-1)).toBe(
-					'""C:\\tools\\harnessforce.BAT" otel-headers"',
+					`""C:\\tools\\harnessforce.BAT" ${quotedStartArgs("C:\\work")}"`,
 				);
 			}
 		});
+
+		// 引用符で囲んでも、cmd.exeは%と!を展開する。sessionのdirectoryの名前でcommandを組み立てさせない。
+		it.each(["%", "!"])(
+			"does not start a .cmd for a session directory whose path contains %s",
+			async (mark) => {
+				const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
+				const read = reader({
+					platform: "win32",
+					env,
+					fs: memoryFs({
+						[`${npmDir}\\harnessforce.cmd`]: "@echo off\r\nnode x.js %*\r\n",
+					}),
+					exec,
+				});
+				expect(await read(`C:\\work${mark}calc`)).toEqual({ kind: "missing" });
+				expect(calls).toEqual([]);
+			},
+		);
 
 		it.each(["%", "!"])(
 			"does not start a .cmd whose path contains %s",
@@ -282,7 +338,7 @@ describe("resolving harnessforce on PATH", () => {
 	});
 });
 
-describe("reading the harnessforce otel-headers output", () => {
+describe("reading the harnessforce allow output", () => {
 	const readWith = (result: ExecResult) =>
 		reader({
 			platform: "linux",
@@ -313,9 +369,9 @@ describe("reading the harnessforce otel-headers output", () => {
 		["a timeout", { ok: false, stdout: header("k") }],
 		["output that is not JSON", { ok: true, stdout: "Bearer k" }],
 		["a JSON array", { ok: true, stdout: "[]" }],
-		["another header", { ok: true, stdout: '{"X-Key":"Bearer k"}' }],
-		["a non-Bearer value", { ok: true, stdout: '{"Authorization":"Basic k"}' }],
-		["an empty key", { ok: true, stdout: '{"Authorization":"Bearer "}' }],
+		["another field", { ok: true, stdout: '{"x-key":"Bearer k"}' }],
+		["a non-Bearer value", { ok: true, stdout: '{"authorization":"Basic k"}' }],
+		["an empty key", { ok: true, stdout: '{"authorization":"Bearer "}' }],
 	])("reports %s as an unreadable key", async (_, result) =>
 		expect(await readWith(result)).toEqual({ kind: "unreadable" }),
 	);
@@ -334,12 +390,95 @@ describe("reading the harnessforce otel-headers output", () => {
 				PATH: "/bin",
 				HARNESSFORCE_WORKSPACE_ID: "ws1",
 				HARNESSFORCE_NO_MIGRATE: "1",
+				HARNESSFORCE_PLUGIN_VERSION: PLUGIN_VERSION,
 			},
+		]);
+	});
+
+	// client-collection-control.md「hookの送信」: 送らない結果は専用の終了コード6で、理由の1行をJSONで受け取る。
+	it("reports exit code 6 as a session that is not allowed, with the line to show", async () =>
+		expect(
+			await readWith({
+				ok: false,
+				stdout: JSON.stringify({ result: "not_assigned", message: "why" }),
+				exitCode: 6,
+			}),
+		).toEqual({ kind: "notAllowed", message: "why" }));
+
+	it("reports exit code 6 without a message as not allowed with nothing to show", async () =>
+		expect(
+			await readWith({
+				ok: false,
+				stdout: JSON.stringify({ result: "agent_not_selected" }),
+				exitCode: 6,
+			}),
+		).toEqual({ kind: "notAllowed" }));
+
+	it("reports exit code 3 with not_logged_in as a machine that is not logged in", async () =>
+		expect(
+			await readWith({
+				ok: false,
+				stdout: JSON.stringify({ result: "not_logged_in" }),
+				exitCode: 3,
+			}),
+		).toEqual({ kind: "notLoggedIn" }));
+
+	it("reads the repositories the CLI allows and whether config and usage are omitted", async () =>
+		expect(
+			await readWith({
+				ok: true,
+				stdout: JSON.stringify({
+					authorization: "Bearer k",
+					omit_config_and_usage: true,
+					repositories: ["github.com/acme/web", 1],
+				}),
+			}),
+		).toEqual({
+			kind: "found",
+			key: "k",
+			omitsConfigAndUsage: true,
+			repositories: ["github.com/acme/web"],
+		}));
+
+	// 欄を読めない出力は、送らない側で読む。
+	it("omits config and usage when the output does not say", async () =>
+		expect(
+			await readWith({ ok: true, stdout: '{"authorization":"Bearer k"}' }),
+		).toMatchObject({ kind: "found", omitsConfigAndUsage: true }));
+
+	it("reads the record of a started session and asks about each working tree's repository", async () => {
+		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
+		await createAllowReader({
+			platform: "linux",
+			env: { PATH: "/bin" },
+			fs: memoryFs({ "/bin/harnessforce": "" }),
+			exec,
+			processCwd: "/claude-cwd",
+			pluginVersion: PLUGIN_VERSION,
+			...NO_FIXED_CLI,
+		})({
+			cwd: "/work/web",
+			sessionId: "s-1",
+			starts: false,
+			repositories: ["github.com/acme/web", "github.com/acme/api"],
+		});
+		expect(calls.map((call) => call.args)).toEqual([
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--repository",
+				"github.com/acme/web",
+				"--repository",
+				"github.com/acme/api",
+			],
 		]);
 	});
 });
 
-// client-updates.md「pluginが必要とするCLIの版」: 見つけ方と子プロセスの環境は`harnessforce otel-headers`と同じとする。
+// client-updates.md「pluginが必要とするCLIの版」: 見つけ方と子プロセスの環境は`harnessforce allow`と同じとする。
 describe("reading the harnessforce --version output", () => {
 	const versionReader = (
 		exec: ExecHf,
@@ -347,6 +486,7 @@ describe("reading the harnessforce --version output", () => {
 	) => {
 		const dir = options.dir ?? "/bin";
 		return createCliVersionReader({
+			pluginVersion: PLUGIN_VERSION,
 			platform: options.platform ?? "linux",
 			env: { PATH: dir, PATHEXT: ".CMD", SystemRoot: "C:\\Windows" },
 			fs: memoryFs({
@@ -359,7 +499,7 @@ describe("reading the harnessforce --version output", () => {
 		});
 	};
 
-	it("runs harnessforce --version within 1 second with the otel-headers environment", async () => {
+	it("runs harnessforce --version within 1 second with the environment of harnessforce allow", async () => {
 		const { exec, calls, envs } = fakeExec({ ok: true, stdout: "0.3.0\n" });
 		expect(await versionReader(exec)("/work/web")).toBe("0.3.0\n");
 		expect(calls).toEqual([
@@ -371,6 +511,7 @@ describe("reading the harnessforce --version output", () => {
 				PATHEXT: ".CMD",
 				SystemRoot: "C:\\Windows",
 				HARNESSFORCE_NO_MIGRATE: "1",
+				HARNESSFORCE_PLUGIN_VERSION: PLUGIN_VERSION,
 			},
 		]);
 	});
@@ -417,7 +558,8 @@ describe.skipIf(process.platform === "win32")(
 		}
 
 		const realReader = (dir: string) => {
-			const read = createUserKeyReader({
+			const read = startReader({
+				pluginVersion: PLUGIN_VERSION,
 				platform: process.platform,
 				env: { PATH: dir, HARNESSFORCE_WORKSPACE_ID: "ws1" },
 				exec: execHf,
@@ -429,12 +571,9 @@ describe.skipIf(process.platform === "win32")(
 
 		it("passes the environment and reads the key", async () => {
 			const dir = writeHf(
-				'[ "$1" = otel-headers ] && printf \'{"Authorization":"Bearer hf_ik_%s_user"}\' "$HARNESSFORCE_WORKSPACE_ID"',
+				'[ "$1" = allow ] && printf \'{"authorization":"Bearer hf_ik_%s_user","omit_config_and_usage":false,"repositories":[]}\' "$HARNESSFORCE_PLUGIN_VERSION"',
 			);
-			expect(await realReader(dir)()).toEqual({
-				kind: "found",
-				key: "hf_ik_ws1_user",
-			});
+			expect(await realReader(dir)()).toEqual(found("hf_ik_1.2.3_user"));
 		});
 
 		it.each([
@@ -485,7 +624,8 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 	it("runs the CLI in cli.json with the hook's node when PATH has no harnessforce", async () => {
 		const { homeDir, entry } = await homeWithFixedCli();
 		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
-		const read = createUserKeyReader({
+		const read = startReader({
+			pluginVersion: PLUGIN_VERSION,
 			platform: process.platform,
 			env: { PATH: join(homeDir, "nonexistent-bin") },
 			exec,
@@ -494,16 +634,21 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 			execPath: "/hook/node",
 		});
 
-		expect(await read("/work")).toEqual({ kind: "found", key: "k" });
+		expect(await read("/work")).toEqual(found("k"));
 		expect(calls).toEqual([
-			{ file: "/hook/node", args: [entry, "otel-headers"], verbatim: false },
+			{
+				file: "/hook/node",
+				args: [entry, ...startArgs("/work")],
+				verbatim: false,
+			},
 		]);
 	});
 
 	it("does not find the CLI when cli.json points at a removed Node.js version", async () => {
 		const { homeDir } = await homeWithFixedCli(false);
 		const { exec, calls } = fakeExec({ ok: true, stdout: header("k") });
-		const read = createUserKeyReader({
+		const read = startReader({
+			pluginVersion: PLUGIN_VERSION,
 			platform: process.platform,
 			env: { PATH: join(homeDir, "nonexistent-bin") },
 			exec,
@@ -520,6 +665,7 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 		const { homeDir } = await homeWithFixedCli();
 		const { exec, calls } = fakeExec({ ok: true, stdout: "0.8.0\n" });
 		const read = createCliVersionReader({
+			pluginVersion: PLUGIN_VERSION,
 			platform: "linux",
 			env: { PATH: "/bin" },
 			fs: memoryFs({ "/bin/harnessforce": "" }),

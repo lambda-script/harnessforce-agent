@@ -16,6 +16,7 @@ import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { codeChallenge } from "../../src/login/pkce.js";
+import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain, untouchableKeychain } from "../support/cli.js";
 import {
 	fakeBrowser,
@@ -41,6 +42,8 @@ const M = {
 	tooManyCredentials:
 		"There are too many ingest keys or login entries in the keychain, so `harnessforce login` cannot run",
 	settings: "Cannot read the Claude Code user settings",
+	deviceSettingsUnwritable:
+		"Cannot read or write the device settings (`~/.harnessforce/config.json`). Fix or remove the file, then run `harnessforce login` again",
 	network:
 		"Communication with Harnessforce failed. Run `harnessforce login` again",
 	listen: "Could not start waiting for the login",
@@ -979,7 +982,8 @@ describe("harnessforce login", () => {
 			return {
 				result,
 				home,
-				env: JSON.parse(home.read() ?? "").env,
+				env: JSON.parse(home.read() ?? "{}").env,
+				// loginは宛先の鍵と形の版を足し、他の鍵を変えない。
 				device: existsSync(devicePath)
 					? readFileSync(devicePath, "utf8")
 					: undefined,
@@ -1051,23 +1055,26 @@ describe("harnessforce login", () => {
 				prompts: true,
 				model_and_tools: true,
 			});
-			expect(device).toBe(ON);
+			expect(JSON.parse(device ?? "")).toMatchObject({ send_content: true });
 			expect(env).toMatchObject({ OTEL_LOG_USER_PROMPTS: "1" });
 		});
 
-		it("writes 0 for every variable and says so when the setting cannot be read", async () => {
-			const { result, home, env, device } = await send("{not json", {
-				prompts: true,
-				model_and_tools: true,
-			});
-			expect(result).toEqual({
-				code: 0,
-				out: `${M.deviceSettingsUnreadable}\n${M.contentNotSent}\n${afterContentNotice(home.home)}`,
-				err: "",
-			});
-			expect(env).toMatchObject(NO_CONTENT_ENV);
-			expect(device).toBe("{not json");
-		});
+		// 送信を決める鍵と宛先を書けない端末では、keyを発行する前に止め、何も変えない。
+		it.each([
+			["text that is not JSON", "{not json"],
+			["an array", "[]"],
+		])(
+			"stops before logging in when the device settings are %s",
+			async (_name, text) => {
+				const { result, home, device } = await send(text, {
+					prompts: true,
+					model_and_tools: true,
+				});
+				expect(result).toEqual(failed(M.deviceSettingsUnwritable));
+				expect(home.read()).toBeUndefined();
+				expect(device).toBe(text);
+			},
+		);
 
 		// 一度も選んでいない端末は送る。loginは端末の設定のfileを作らず、変えない。
 		it.each([
@@ -1090,7 +1097,12 @@ describe("harnessforce login", () => {
 				OTEL_LOG_TOOL_DETAILS: "1",
 				OTEL_LOG_TOOL_CONTENT: "1",
 			});
-			expect(device).toBe(seed);
+			expect(JSON.parse(device ?? "")).toMatchObject(JSON.parse(seed ?? "{}"));
+			expect(JSON.parse(device ?? "")).toMatchObject({
+				format_version: 1,
+				workspace_id: issued.workspace_id,
+				ingest_endpoint: issued.ingest_endpoint,
+			});
 		});
 
 		it("writes 0 for every variable when the setting is off", async () => {
@@ -1105,27 +1117,27 @@ describe("harnessforce login", () => {
 				err: "",
 			});
 			expect(env).toMatchObject(NO_CONTENT_ENV);
-			expect(device).toBe('{"send_content":false}');
+			expect(JSON.parse(device ?? "")).toMatchObject({ send_content: false });
 		});
 
-		it.each([
-			["a send_content that is a string", '{"send_content":"off"}'],
-			["an array", "[]"],
-		])("writes 0 for every variable with %s", async (_name, text) => {
-			const { result, home, env } = await send(
-				text,
-				{ prompts: true, model_and_tools: true },
-				'{"env":{"OTEL_LOG_USER_PROMPTS":"1"}}',
-			);
-			expect(result).toEqual({
-				code: 0,
-				out: `${M.deviceSettingsUnreadable}\n${M.contentNotSent}\n${afterContentNotice(home.home)}`,
-				err: "",
-			});
-			expect(env).toMatchObject(NO_CONTENT_ENV);
-		});
+		it.each([["a send_content that is a string", '{"send_content":"off"}']])(
+			"writes 0 for every variable with %s",
+			async (_name, text) => {
+				const { result, home, env } = await send(
+					text,
+					{ prompts: true, model_and_tools: true },
+					'{"env":{"OTEL_LOG_USER_PROMPTS":"1"}}',
+				);
+				expect(result).toEqual({
+					code: 0,
+					out: `${M.deviceSettingsUnreadable}\n${M.contentNotSent}\n${afterContentNotice(home.home)}`,
+					err: "",
+				});
+				expect(env).toMatchObject(NO_CONTENT_ENV);
+			},
+		);
 
-		it("writes 0 for every variable when it has no permission to read the setting", async () => {
+		it("stops before logging in when it has no permission to read the setting", async () => {
 			// WindowsはPOSIXのpermission bitを持たず、rootはmodeによらず読める。
 			if (process.platform === "win32" || process.getuid?.() === 0) return;
 			const server = await startCredentialsServer({
@@ -1147,10 +1159,8 @@ describe("harnessforce login", () => {
 				defaultUrl: server.base,
 				openBrowser: fakeBrowser().open,
 			});
-			expect(result.out).toBe(
-				`${M.deviceSettingsUnreadable}\n${M.contentNotSent}\n${afterContentNotice(home.home)}`,
-			);
-			expect(JSON.parse(home.read() ?? "").env).toMatchObject(NO_CONTENT_ENV);
+			expect(result).toEqual(failed(M.deviceSettingsUnwritable));
+			expect(home.read()).toBeUndefined();
 		});
 
 		// managed settingsは本人が上書きできないため、止め方の文だけでは止まらないことを示す。
@@ -1992,5 +2002,112 @@ describe("harnessforce login and the next step", () => {
 		const { home, result } = await login(server, browser);
 		expect(result).toEqual({ code: 0, out: finished(home), err: "" });
 		expect(await browser.pages[0]).toMatchObject({ status: 303 });
+	});
+});
+
+// client-collection-control.md「設定のfileの形」「端末の選択」: loginは、対象のagentによらず宛先を`config.json`に保存し、
+// 選ばれたagentの設定だけを書く。完了時に許可の写しを取得する（「写しの鮮度」）。
+describe("harnessforce login and the device settings", () => {
+	const deviceOf = (home: string) =>
+		JSON.parse(
+			readFileSync(join(home, ".harnessforce", "config.json"), "utf8"),
+		) as Record<string, unknown>;
+	const copyPath = (home: string) =>
+		join(home, ".harnessforce", "allow", "copies", "ws1.json");
+
+	async function login(
+		agents: string[] | undefined,
+		repositories?: Parameters<typeof startCredentialsServer>[0],
+	) {
+		const server = await startCredentialsServer(repositories);
+		const { keychain, items } = fakeKeychain();
+		const home = makeHome();
+		if (agents) mergeDeviceConfig(home.home, { preset: "team", agents });
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+		});
+		return { server, home, items, result };
+	}
+
+	it("saves the three destination keys and the format version whatever agents are selected", async () => {
+		for (const agents of [undefined, [], ["codex"], ["claude_code"]]) {
+			const { server, home, result } = await login(agents);
+			expect(result.code).toBe(0);
+			expect(deviceOf(home.home)).toMatchObject({
+				format_version: 1,
+				url: server.base,
+				ingest_endpoint: issued.ingest_endpoint,
+				workspace_id: issued.workspace_id,
+			});
+		}
+	});
+
+	// 新しく導入した端末は、構成を選ぶまで（A3、A4）agentの設定を持たず、何も送らない。
+	it("writes no agent settings on a machine that selected no agent, and still stores the key", async () => {
+		const { home, items, result } = await login(undefined);
+		expect(result.code).toBe(0);
+		expect(items.get("ws1:ingest-key")).toBe(issued.ingest_key);
+		expect(home.read()).toBeUndefined();
+		expect(existsSync(join(home.home, ".codex", "config.toml"))).toBe(false);
+	});
+
+	it("writes the Claude Code user settings only when Claude Code is selected", async () => {
+		const codexOnly = await login(["codex"]);
+		expect(codexOnly.home.read()).toBeUndefined();
+		expect(
+			readFileSync(join(codexOnly.home.home, ".codex", "config.toml"), "utf8"),
+		).toContain("[otel]");
+
+		const claudeOnly = await login(["claude_code"]);
+		expect(JSON.parse(claudeOnly.home.read() ?? "").env).toMatchObject({
+			HARNESSFORCE_URL: claudeOnly.server.base,
+			HARNESSFORCE_ENDPOINT: issued.ingest_endpoint,
+		});
+		expect(
+			existsSync(join(claudeOnly.home.home, ".codex", "config.toml")),
+		).toBe(false);
+	});
+
+	it("writes the list of assigned repositories as the copy when it finishes", async () => {
+		const { home } = await login(["claude_code"], {
+			repositories: [
+				{
+					status: 200,
+					body: {
+						items: [
+							{
+								repository: "github.com/acme/web",
+								project_id: "p1",
+								project_key: "ENG",
+							},
+						],
+						next_cursor: null,
+					},
+				},
+			],
+		});
+		expect(JSON.parse(readFileSync(copyPath(home.home), "utf8"))).toMatchObject(
+			{
+				format_version: 1,
+				workspace_id: "ws1",
+				repositories: [
+					{
+						repository: "github.com/acme/web",
+						project_id: "p1",
+						project_key: "ENG",
+					},
+				],
+			},
+		);
+	});
+
+	it("writes no copy when the list cannot be read", async () => {
+		const { home, result } = await login(["claude_code"]);
+		expect(result.code).toBe(0);
+		expect(existsSync(copyPath(home.home))).toBe(false);
 	});
 });

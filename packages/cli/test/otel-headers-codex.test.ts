@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { allowRepositories, fakeGit } from "./support/allow.js";
 import { fakeKeychain, runCli } from "./support/cli.js";
 
 // correlation.md「Codexのheaders helper」。Codexが`CODEX_HOME`を現在のdirectoryとして起動する。
@@ -286,18 +287,25 @@ describe("harnessforce otel-headers --agent codex", () => {
 	});
 
 	// Claude Codeの`otelHeadersHelper`の出力は変えない。
-	it("leaves the header out of harnessforce otel-headers without --agent codex", async () =>
+	it("leaves the header out of harnessforce otel-headers without --agent codex", async () => {
+		const allowedHome = home("ws1", '{"send_content":false}');
+		allowRepositories(allowedHome, "ws1", ["github.com/acme/web"]);
 		expect(
 			await runCli(["otel-headers"], {
 				env: { HARNESSFORCE_WORKSPACE_ID: "ws1" },
-				homeDir: home("ws1", '{"send_content":false}'),
+				homeDir: allowedHome,
+				cwd: "/work/web",
+				hookGit: fakeGit({
+					"/work/web": "git@github.com:Acme/Web.git",
+				}) as never,
 				keychain: pinned().keychain,
 			}),
 		).toEqual({
 			code: 0,
 			out: `${JSON.stringify({ Authorization: "Bearer hf_ik_ws1_user" })}\n`,
 			err: "",
-		}));
+		});
+	});
 
 	// correlation.md「CLI」の`harnessforce otel-headers`と同じに、kernelのkeyringからSecret Serviceへ移す。
 	it("moves the kernel keyring items after closing stdout", async () => {
