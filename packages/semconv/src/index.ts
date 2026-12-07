@@ -32,6 +32,8 @@ export * from "./schemas/ingest-items.js";
 export * from "./schemas/session-import.js";
 export {
 	REGISTRATION_SOURCES,
+	type SendConfiguration,
+	SendConfigurationSchema,
 	type SessionRegistration,
 	SessionRegistrationSchema,
 } from "./schemas/session-registration.js";

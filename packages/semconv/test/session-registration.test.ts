@@ -27,6 +27,35 @@ describe("session registration", () => {
 			check({ ...sessionRegistration, issue_identifier: "x".repeat(300) }),
 		).toBe(true));
 
+	// client-collection-control.md「metadataだけの構成」: 送信の構成。
+	const sendConfiguration = {
+		otlp: { logs: true, traces: true, metrics: true },
+		content: { prompts: false, model_and_tools: false },
+		config_and_usage: true,
+	};
+
+	it("accepts a registration with the send configuration", () =>
+		expect(
+			check({ ...sessionRegistration, send_configuration: sendConfiguration }),
+		).toBe(true));
+
+	it.each([
+		["a missing signal", { otlp: { logs: true, traces: true } }],
+		["a missing content category", { content: { prompts: false } }],
+		["a missing config_and_usage", { config_and_usage: undefined }],
+		["a non-boolean value", { config_and_usage: "off" }],
+		["an unknown key", { session_context: "minimal" }],
+	])("rejects a send configuration with %s", (_, patch) =>
+		expect(
+			check({
+				...sessionRegistration,
+				send_configuration: JSON.parse(
+					JSON.stringify({ ...sendConfiguration, ...patch }),
+				),
+			}),
+		).toBe(false),
+	);
+
 	it.each([
 		["a 301-character issue identifier", { issue_identifier: "x".repeat(301) }],
 		["an issue identifier with spaces", { issue_identifier: "ENG 42" }],

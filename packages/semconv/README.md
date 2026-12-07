@@ -45,6 +45,9 @@ Each schema is a plain JSON Schema object (built with TypeBox) with a static Typ
 | `session-usage-summary` | `SessionUsageSummarySchema` | `SessionUsageSummary` |
 | `ingest-event` | `IngestEventSchema` | `IngestEvent` |
 
+A session registration and a session import may carry `send_configuration` (`SendConfigurationSchema`, type
+`SendConfiguration`): what the machine sends for that session.
+
 Compile them with the JSON Schema validator of your choice. The schemas use the `date-time`, `date`
 and `uri` formats, so enable format validation. On runtimes that forbid code generation, such as
 Cloudflare Workers, pick a validator that does not generate code.

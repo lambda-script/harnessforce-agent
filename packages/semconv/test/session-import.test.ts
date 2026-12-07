@@ -25,6 +25,19 @@ describe("session import", () => {
 		expect(check({ ...sessionImport, ...patch })).toBe(false),
 	);
 
+	// control-plane.md「外部連携と関係」: 端末の登録（hook、cli、import）が送信の構成を送る。
+	it("accepts the send configuration of the machine", () =>
+		expect(
+			check({
+				...sessionImport,
+				send_configuration: {
+					otlp: { logs: true, traces: true, metrics: true },
+					content: { prompts: false, model_and_tools: false },
+					config_and_usage: true,
+				},
+			}),
+		).toBe(true));
+
 	it("accepts a codex tool call without failures", () =>
 		expect(
 			check({
