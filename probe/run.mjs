@@ -787,10 +787,24 @@ scene("hook-timeout", async () => {
 		.filter((line) => line.includes("started the forwarder"))
 		.map((line) => /hook:\w+\[\d+\].*\(\+\d+ ms\)/.exec(line)?.[0]);
 	info("hook-timeout.launch-cost", hookTimes.join(" | "));
+	info(
+		"hook-timeout.later-hooks-of-the-same-run",
+		`forwarders launched in the run of the timed-out hook: ${JSON.stringify(listening)}; hooks that logged: ${[...new Set(lines.map((line) => /hook:(\w+)\[/.exec(line)?.[1]).filter(Boolean))].join(",")}`,
+	);
+	// 次のCodexのhookが起動し直し、recordが届くこと。
+	sink.length = 0;
+	const next = await codexExec();
+	await settle();
+	const restarted = forwarderPid();
 	check(
 		"hook-timeout.next-hook-restarts",
-		listening.length >= 2 && (await isUp()),
-		`forwarders ${JSON.stringify(listening)}, now ${forwarderPid()}`,
+		next.finished && restarted !== first && pidAlive(restarted) && (await isUp()),
+		`forwarder ${restarted} after ${first}; logs ${JSON.stringify(names("logs"))}`,
+	);
+	check(
+		"hook-timeout.next-run-sends",
+		(names("logs")["codex.user_prompt"] ?? 0) >= 1,
+		JSON.stringify(names("logs")),
 	);
 	login();
 	for (let i = 0; i < 100 && !(await isUp()); i += 1) await sleep(100);
