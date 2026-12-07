@@ -26,7 +26,8 @@ export type EgressDevice = EgressFixture & {
 export async function egressDevice(
 	scenario: EgressScenario,
 ): Promise<EgressDevice> {
-	const { hf, home, sessionCwd, otherCwd } = await egressFixture(scenario);
+	const fixture = await egressFixture(scenario);
+	const { hf, home, sessionCwd } = fixture;
 
 	const { keychain } = fakeKeychain();
 	const hookTmpDir = tempDir("hf-egress-tmp-");
@@ -75,10 +76,7 @@ export async function egressDevice(
 	const before = hf.receiver.requests.length;
 
 	return {
-		hf,
-		home,
-		sessionCwd,
-		otherCwd,
+		...fixture,
 		run,
 		sessionRequests: () => hf.receiver.requests.slice(before),
 		readHome: (...segments) => readFileSync(join(home, ...segments), "utf8"),

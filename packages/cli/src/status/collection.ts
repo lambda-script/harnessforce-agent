@@ -92,10 +92,12 @@ function withCodexTelemetry(
 	agent: Agent,
 	decision: Decision,
 	sends: Sends,
+	sendsContent: boolean,
 ): Sends {
 	if (agent !== "codex") return sends;
 	const telemetry = !REPOSITORY_INDEPENDENT.has(decision.result);
-	return { ...sends, telemetry, content: telemetry && sends.content };
+	// 本文も同じOTLPに載るため、repositoryで止まらない。
+	return { ...sends, telemetry, content: telemetry && sendsContent };
 }
 
 export async function readCollectionStatus(
@@ -131,6 +133,7 @@ export async function readCollectionStatus(
 								choices.omitConfigAndUsage,
 								sendsContent,
 							),
+							sendsContent,
 						),
 			]),
 		),

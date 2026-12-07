@@ -3,6 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type FakeHarnessforce,
+	type FakeIssue,
+	type FakeRepository,
+	type FakeWorkspace,
 	startFakeHarnessforce,
 } from "@harnessforce/test-support/egress/fake-harnessforce";
 import type {
@@ -25,10 +28,11 @@ export const CONTEXT: ScenarioContext = {
 	repository: "github.com/egress-allowed-owner/egress-allowed-name",
 };
 
-function repository(
+export function fixtureRepository(
 	parent: string,
 	name: string,
-	remote: string,
+	// undefinedなら、remoteの無いrepositoryになる。
+	remote: string | undefined,
 	branch: string,
 ) {
 	const dir = join(parent, name);
@@ -39,7 +43,7 @@ function repository(
 	const git = (...args: string[]) =>
 		execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
 	execFileSync("git", ["init", "-q", "-b", branch, dir]);
-	git("remote", "add", "origin", remote);
+	if (remote !== undefined) git("remote", "add", "origin", remote);
 	git(
 		"-c",
 		"user.name=egress",
@@ -60,12 +64,21 @@ export type EgressFixture = {
 	// sessionを起動するrepositoryと、作業位置として観測させるもう一方のrepository。
 	sessionCwd: string;
 	otherCwd: string;
+	// repositoryを置いたdirectory。組み合わせに無い場面のrepositoryを足す場所。
+	workDir: string;
 };
 
 export async function egressFixture(
 	scenario: EgressScenario,
+	// 既定のWorkspaceに足すrepositoryとIssue、ほかのWorkspace。
+	extra: {
+		repositories?: FakeRepository[];
+		issues?: FakeIssue[];
+		workspaces?: FakeWorkspace[];
+	} = {},
 ): Promise<EgressFixture> {
 	const hf = await startFakeHarnessforce([
+		...(extra.workspaces ?? []),
 		{
 			id: CONTEXT.workspaceId,
 			repositories: [
@@ -74,7 +87,9 @@ export async function egressFixture(
 					project_id: CONTEXT.projectId,
 					project_key: "EGR",
 				},
+				...(extra.repositories ?? []),
 			],
+			...(extra.issues ? { issues: extra.issues } : {}),
 			content: { prompts: true, modelAndTools: true },
 		},
 	]);
@@ -88,13 +103,13 @@ export async function egressFixture(
 	);
 
 	const work = tempDir("hf-egress-work-");
-	const allowed = repository(
+	const allowed = fixtureRepository(
 		work,
 		"egress-allowed-repo",
 		"git@github.com:egress-allowed-owner/egress-allowed-name.git",
 		"main",
 	);
-	const disallowed = repository(
+	const disallowed = fixtureRepository(
 		work,
 		DISALLOWED_REPOSITORY.directoryName,
 		DISALLOWED_REPOSITORY.remote,
@@ -106,5 +121,6 @@ export async function egressFixture(
 		home,
 		sessionCwd: isAllowed ? allowed : disallowed,
 		otherCwd: isAllowed ? disallowed : allowed,
+		workDir: work,
 	};
 }

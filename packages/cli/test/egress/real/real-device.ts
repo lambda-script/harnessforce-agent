@@ -39,6 +39,8 @@ export type RealDevice = EgressFixture & {
 			timeoutMs?: number;
 		},
 	): Promise<Finished>;
+	// 手元の受け口のWorkspaceへloginする。
+	login(workspaceId: string): Promise<void>;
 	// loginの後に、Harnessforceのingestへ届いた要求。
 	ingestRequests(): CapturedRequest[];
 	sessionRequests(): CapturedRequest[];
@@ -60,8 +62,9 @@ function executable(dir: string, name: string, content: string) {
 
 export async function realDevice(
 	scenario: EgressScenario,
+	extra: Parameters<typeof egressFixture>[1] = {},
 ): Promise<RealDevice> {
-	const fixture = await egressFixture(scenario);
+	const fixture = await egressFixture(scenario, extra);
 	const bin = tempDir("hf-egress-bin-");
 	executable(
 		bin,
@@ -76,7 +79,6 @@ export async function realDevice(
 		LANG: "C.UTF-8",
 		TERM: "xterm-256color",
 		HARNESSFORCE_EGRESS_KEYCHAIN: join(fixture.home, "egress-keychain.json"),
-		EGRESS_LOGIN_CODE: fixture.hf.loginCode(CONTEXT.workspaceId),
 	};
 	const run: RealDevice["spawn"] = (command, args, options = {}) =>
 		new Promise((resolve, reject) => {
@@ -101,24 +103,36 @@ export async function realDevice(
 			);
 		});
 
-	const login = await run("harnessforce", [
-		"login",
-		"--url",
-		fixture.hf.url,
-		// 既定のport（8080）がこの端末で使われていても動くよう、空いたportで待ち受ける。
-		"--port",
-		String(await freePort()),
-	]);
-	if (login.code !== 0)
-		throw new Error(
-			`login to the fake Harnessforce failed: ${login.stdout}${login.stderr}`,
+	const login: RealDevice["login"] = async (workspaceId) => {
+		const result = await run(
+			"harnessforce",
+			[
+				"login",
+				"--url",
+				fixture.hf.url,
+				// 既定のport（8080）がこの端末で使われていても動くよう、空いたportで待ち受ける。
+				"--port",
+				String(await freePort()),
+			],
+			{ env: { EGRESS_LOGIN_CODE: fixture.hf.loginCode(workspaceId) } },
 		);
+		if (result.code !== 0)
+			throw new Error(
+				`login to the fake Harnessforce failed: ${result.stdout}${result.stderr}`,
+			);
+	};
+	for (const workspace of [
+		...(extra.workspaces ?? []),
+		{ id: CONTEXT.workspaceId },
+	])
+		await login(workspace.id);
 	const before = fixture.hf.receiver.requests.length;
 	const sessionRequests = () => fixture.hf.receiver.requests.slice(before);
 	return {
 		...fixture,
 		env,
 		spawn: run,
+		login,
 		sessionRequests,
 		ingestRequests: () =>
 			sessionRequests().filter(
