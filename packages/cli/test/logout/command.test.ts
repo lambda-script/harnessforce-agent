@@ -108,6 +108,7 @@ describe("harnessforce logout", () => {
 				url: ws1.origin,
 				ingest_endpoint: "https://ingest.example.test",
 				workspace_id: "ws1",
+				logged_in_workspaces: ["ws1", "ws2"],
 			},
 		});
 		writeAllowCopy(files.home, "ws1", ["github.com/acme/web"]);

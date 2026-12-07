@@ -84,7 +84,7 @@ const rejectedDir = (homeDir: string) => join(allowDir(homeDir), "rejected");
 const rejectedPath = (homeDir: string, workspaceId: string) =>
 	join(rejectedDir(homeDir), fileNameOf(workspaceId));
 
-const isKeyRejected = (homeDir: string, workspaceId: string) =>
+export const isKeyRejected = (homeDir: string, workspaceId: string) =>
 	stat(rejectedPath(homeDir, workspaceId)).then(
 		() => true,
 		() => false,

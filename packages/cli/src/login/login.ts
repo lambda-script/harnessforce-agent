@@ -1,8 +1,10 @@
 import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
+import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { parseDeviceChoices } from "../allow/choices.js";
 import { acceptCopies, writeCopy } from "../allow/copy.js";
+import { loggedInWorkspaceIds } from "../allow/state.js";
 import {
 	readDeviceSettings,
 	readSendContent,
@@ -24,6 +26,7 @@ import {
 } from "../credentials/keychain.js";
 import {
 	DEVICE_DESTINATION_KEYS,
+	LOGGED_IN_WORKSPACES_KEY,
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
@@ -138,6 +141,8 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			isKernelKeyring,
 			isPluginAutoUpdateOn,
 		} = await runLogin(args, deps);
+		// 新しいkeyを保存したので、前のkeyが401で拒否された印を外す。一覧を取得できないloginの後も、背景の取得が写しを書ける。
+		await acceptCopies(deps.homeDir, workspaceId).catch(() => undefined);
 		// 既定の本番以外へ向けた端末で、利用者が接続先に気づけるようにする。既定のときは何も足さない。
 		if (connection !== withoutExtras(new URL(deps.defaultUrl)))
 			deps.stdout(`${nonDefaultConnectionMessage(connection)}\n`);
@@ -158,18 +163,13 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 				new URL(connection),
 				accessToken,
 				deps.fetch,
-				// 新しいkeyを保存したので、前のkeyが401で拒否された印を外してから書く。
 				(repositories) =>
-					acceptCopies(deps.homeDir, workspaceId)
-						.then(() =>
-							writeCopy(
-								deps.homeDir,
-								workspaceId,
-								repositories,
-								deps.now().getTime(),
-							),
-						)
-						.catch(() => undefined),
+					writeCopy(
+						deps.homeDir,
+						workspaceId,
+						repositories,
+						deps.now().getTime(),
+					).catch(() => undefined),
 			),
 		];
 		deps.stdout(`${lines.join("\n")}\n`);
@@ -424,6 +424,24 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 	}
 }
 
+// 除外は「この端末から出さない」として、login済みのすべてのWorkspaceに書かれる。後からloginしたWorkspaceにも同じ除外を付ける。
+// 付けなければ、除外したrepositoryを、新しくloginしたWorkspaceが割り当てていると送る。形の読めない除外には触れない
+// （判定は、読めない除外をすべてのrepositoryの除外として読む）。
+function withExclusionsOfOtherWorkspaces(
+	device: Readonly<Record<string, unknown>>,
+	workspaceId: string,
+): { exclude_repositories?: Record<string, unknown> } {
+	const excluded = device.exclude_repositories;
+	if (!isObject(excluded)) return {};
+	const lists = Object.values(excluded);
+	if (!lists.every(Array.isArray)) return {};
+	const names = lists.flat().filter((name) => typeof name === "string");
+	if (names.length === 0) return {};
+	return {
+		exclude_repositories: { ...excluded, [workspaceId]: [...new Set(names)] },
+	};
+}
+
 // correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
 // originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
 // pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
@@ -460,12 +478,18 @@ async function save(
 	);
 	// 読み出しはkernelのkeyringを先に選ぶため、Secret Serviceへ保存したら古いkernelのkeyringの項目を残さない。
 	await store.deleteElsewhere(issued.workspaceId);
+	// これまでにloginしたWorkspace。一覧を書く前のloginの分（写し、直近のlogin）は、`workspace_id`を上書きする前に一覧へ移す。
+	const loggedIn = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	// 接続先と送信先、loginしたWorkspaceは、対象のagentによらず`config.json`へ書く（correlation.md「CLIの宛先の決め方」）。
 	const written = await updateDeviceSettings(deps.homeDir, (device) => ({
 		...device,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
+		...withExclusionsOfOtherWorkspaces(device, issued.workspaceId),
+		[LOGGED_IN_WORKSPACES_KEY]: [
+			...new Set([...loggedIn, issued.workspaceId]),
+		].sort(),
 	}));
 	if (written !== "ok") return stop("saveFailed");
 	if (!args.writesClaudeCode)

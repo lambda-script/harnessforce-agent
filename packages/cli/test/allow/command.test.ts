@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -105,6 +105,49 @@ describe("harnessforce check", () => {
 			out: `not_assigned: this repository is not assigned to a Project\nRepository: ${OTHER}\nNext: harnessforce link\n`,
 			err: "",
 		}));
+
+	// client-collection-control.md「Workspaceと端末」: login済みのWorkspaceは、写しが無くても数える。数えなければ、
+	// 2つのWorkspaceが割り当てたrepositoryが、写しの残った片方へ送られる。
+	it("does not send while a workspace this machine logged in to has no copy", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { logged_in_workspaces: ["ws0", "ws1"] });
+		expect(
+			(await run(["check"], { homeDir: home, cwd: "/work/web" })).out,
+		).toContain("copy_stale");
+	});
+
+	it("does not send when the list of the workspaces this machine logged in to is unreadable", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { logged_in_workspaces: "ws1" });
+		expect(
+			(await run(["check"], { homeDir: home, cwd: "/work/web" })).out,
+		).toContain("not_logged_in");
+	});
+
+	// keyを拒否されたWorkspaceの写しは、次のloginまで取得されない。helperは、来ない写しを待たない。
+	it("waits for a first copy only of a workspace whose key the ingest did not refuse", async () => {
+		const waits = async (isRejected: boolean) => {
+			const home = allowedHome();
+			mergeDeviceConfig(home, { logged_in_workspaces: ["ws0", "ws1"] });
+			if (isRejected) {
+				const dir = join(home, ".harnessforce", "allow", "rejected");
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, "ws0.json"), "");
+			}
+			let slept = 0;
+			const helper = await run(["otel-headers"], {
+				homeDir: home,
+				cwd: "/work/web",
+				sleep: async () => {
+					slept += 1;
+				},
+			});
+			expect(helper.code).toBe(6);
+			return slept;
+		};
+		expect(await waits(false)).toBeGreaterThan(0);
+		expect(await waits(true)).toBe(0);
+	});
 
 	it("prints one JSON object for --json", async () => {
 		const home = allowedHome([

@@ -2018,11 +2018,13 @@ describe("harnessforce login and the device settings", () => {
 	async function login(
 		agents: string[] | undefined,
 		repositories?: Parameters<typeof startCredentialsServer>[0],
+		device: Record<string, unknown> = {},
 	) {
 		const server = await startCredentialsServer(repositories);
 		const { keychain, items } = fakeKeychain();
 		const home = makeHome();
 		if (agents) mergeDeviceConfig(home.home, { preset: "team", agents });
+		mergeDeviceConfig(home.home, device);
 		const result = await runLogin([], {
 			homeDir: home.home,
 			defaultUrl: server.base,
@@ -2042,8 +2044,28 @@ describe("harnessforce login and the device settings", () => {
 				url: server.base,
 				ingest_endpoint: issued.ingest_endpoint,
 				workspace_id: issued.workspace_id,
+				logged_in_workspaces: [issued.workspace_id],
 			});
 		}
+	});
+
+	// client-collection-control.md「Workspaceと端末」: login済みのWorkspaceを数え落とすと、2つのWorkspaceが割り当てたrepositoryが
+	// 片方へ送られる。loginは、これまでにloginしたWorkspaceを残して足す。
+	it("adds the workspace to the workspaces this machine logged in to before", async () => {
+		const added = await login(undefined, undefined, {
+			logged_in_workspaces: ["ws0", "ws2"],
+		});
+		expect(deviceOf(added.home.home).logged_in_workspaces).toEqual([
+			"ws0",
+			issued.workspace_id,
+			"ws2",
+		]);
+		// 一覧を書く前のloginのWorkspaceは、`workspace_id`を上書きする前に一覧へ移す。
+		const moved = await login(undefined, undefined, { workspace_id: "ws0" });
+		expect(deviceOf(moved.home.home).logged_in_workspaces).toEqual([
+			"ws0",
+			issued.workspace_id,
+		]);
 	});
 
 	// 新しく導入した端末は、構成を選ぶまで（A3、A4）agentの設定を持たず、何も送らない。

@@ -25,6 +25,8 @@ export type FakeWorkspace = {
 	content?: { prompts: boolean; modelAndTools: boolean };
 	// trueの間、このWorkspaceのRead APIとingestは401を返す（失効したkeyとApiToken）。
 	isRevoked?: boolean;
+	// trueの間、このWorkspaceの`GET /api/v1/repositories`は503を返す（serverの障害）。
+	isListUnavailable?: boolean;
 };
 
 export type FakeHarnessforce = {
@@ -96,7 +98,9 @@ function readApiReply(
 ): Reply | undefined {
 	const { pathname } = new URL(request.path, "http://egress.invalid");
 	if (pathname === "/api/v1/repositories")
-		return json(200, { items: workspace.repositories, next_cursor: null });
+		return workspace.isListUnavailable
+			? json(503, { code: "unavailable" })
+			: json(200, { items: workspace.repositories, next_cursor: null });
 	if (pathname === "/api/v1/workspace")
 		return json(200, {
 			session_import_days: 30,
@@ -139,7 +143,11 @@ export async function startFakeHarnessforce(
 			return json(200, {
 				issuer: receiver.url,
 				authorization_endpoint: `${receiver.url}/oauth/authorize`,
+				token_endpoint: `${receiver.url}/oauth/token`,
 			});
+		// 発行したApiTokenは期限が遠く、refreshされるのは失効した後だけである。失効したtokenは交換できない。
+		if (request.path === "/oauth/token")
+			return json(400, { error: "invalid_grant" });
 		if (request.path === "/api/v1/cli/credentials")
 			return credentialsReply(request, workspaces, receiver.url);
 		if (request.path === "/api/v1/cli/credentials/revoke") return undefined;
