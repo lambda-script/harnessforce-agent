@@ -1,4 +1,5 @@
 import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
+import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { parseDeviceChoices } from "../allow/choices.js";
@@ -423,6 +424,24 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 	}
 }
 
+// 除外は「この端末から出さない」として、login済みのすべてのWorkspaceに書かれる。後からloginしたWorkspaceにも同じ除外を付ける。
+// 付けなければ、除外したrepositoryを、新しくloginしたWorkspaceが割り当てていると送る。形の読めない除外には触れない
+// （判定は、読めない除外をすべてのrepositoryの除外として読む）。
+function withExclusionsOfOtherWorkspaces(
+	device: Readonly<Record<string, unknown>>,
+	workspaceId: string,
+): { exclude_repositories?: Record<string, unknown> } {
+	const excluded = device.exclude_repositories;
+	if (!isObject(excluded)) return {};
+	const lists = Object.values(excluded);
+	if (!lists.every(Array.isArray)) return {};
+	const names = lists.flat().filter((name) => typeof name === "string");
+	if (names.length === 0) return {};
+	return {
+		exclude_repositories: { ...excluded, [workspaceId]: [...new Set(names)] },
+	};
+}
+
 // correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
 // originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
 // pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
@@ -467,6 +486,7 @@ async function save(
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
+		...withExclusionsOfOtherWorkspaces(device, issued.workspaceId),
 		[LOGGED_IN_WORKSPACES_KEY]: [
 			...new Set([...loggedIn, issued.workspaceId]),
 		].sort(),
