@@ -4,6 +4,7 @@ import https from "node:https";
 import { gunzipSync } from "node:zlib";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import type { AgentProcess, ReadProcess } from "../allow/agent-process.js";
+import { rejectCopy } from "../allow/copy.js";
 import { readProcessSessions } from "../allow/records.js";
 import { readDeviceSettings } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
@@ -74,6 +75,9 @@ const FLUSH_LIMIT_MS = 5_000;
 // `trace_id`からsessionを引く対応の件数の上限。古いものから捨てる。
 const MAX_TRACES = 20_000;
 const MAX_VERDICTS = 2_000;
+// 認証もTLSも済む前の接続が起動させる、相手のprocessの検索の同時数と、覚える接続の数の上限。
+const MAX_PEER_LOOKUPS = 8;
+const MAX_PEERS = 512;
 const PROTOBUF = "application/x-protobuf";
 
 const SIGNALS: Record<string, Signal> = {
@@ -192,7 +196,20 @@ function serve(
 		};
 	};
 
+	let runningLookups = 0;
 	const lookUpPeer = async (remotePort: number): Promise<Peer | undefined> => {
+		// 検索はprocessの起動か`/proc`の走査を伴う。上限を超える接続の相手は引かず、3段目で決めない。
+		if (runningLookups >= MAX_PEER_LOOKUPS) return undefined;
+		runningLookups += 1;
+		try {
+			return await lookUpPeerNow(remotePort);
+		} finally {
+			runningLookups -= 1;
+		}
+	};
+	const lookUpPeerNow = async (
+		remotePort: number,
+	): Promise<Peer | undefined> => {
 		const candidates = [...sources.values()].map((source) => source.pid);
 		const pid = await deps
 			.peerLookup(remotePort, port, candidates)
@@ -216,16 +233,30 @@ function serve(
 	};
 
 	// 3段目: 相手のprocessが共有のdaemonでなく、生涯で記録したsessionが1つだけの場合の、そのsession。
-	const sessionOfPeer = async (peer: Peer | undefined) => {
+	// 同じ相手のprocessの記録は、drainの間隔の内は読み直さない。
+	const peerSessions = new Map<
+		string,
+		{ readAtMs: number; sessions: Promise<string[]> }
+	>();
+	const sessionOfPeer = async (peer: Peer | undefined, nowMs: number) => {
 		if (!peer || peer.isDaemon) return undefined;
-		const sessions = await readProcessSessions(homeDir, peer);
+		const key = `${peer.pid}:${peer.startedAt}`;
+		let entry = peerSessions.get(key);
+		if (!entry || nowMs - entry.readAtMs >= DRAIN_INTERVAL_MS) {
+			entry = {
+				readAtMs: nowMs,
+				sessions: readProcessSessions(homeDir, peer),
+			};
+			remember(peerSessions, key, entry, MAX_PEERS);
+		}
+		const sessions = await entry.sessions;
 		return sessions.length === 1 ? sessions[0] : undefined;
 	};
 
-	const sessionOf = async ({ record, peer }: Held) =>
+	const sessionOf = async ({ record, peer }: Held, nowMs: number) =>
 		record.conversationId ??
 		(record.traceId === undefined ? undefined : traces.get(record.traceId)) ??
-		(await sessionOfPeer(peer));
+		(await sessionOfPeer(peer, nowMs));
 
 	const verdictFor = async (sessionId: string) => {
 		const known = verdicts.get(sessionId);
@@ -256,6 +287,12 @@ function serve(
 				body: Buffer.from(body),
 				signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
 			});
+			if (response.status === 401) {
+				// 本人による失効とMembershipの削除を区別できないため、そのWorkspaceの写しを消し、以後送らない。
+				await rejectCopy(homeDir, workspaceId).catch(() => undefined);
+				verdicts.clear();
+				upstreams.delete(workspaceId);
+			}
 			if (!response.ok)
 				await say(`sending ${signal} was answered with ${response.status}`);
 			else await upstream.migrate();
@@ -280,10 +317,19 @@ function serve(
 				{ workspaceId: string; signal: Signal; records: OtlpRecord[] }
 			>();
 			const kept: Held[] = [];
+			// 同じdrainの中では、同じsessionと同じ相手のprocessの判定を、fileから読み直さない。
+			const memo = new Map<string, Promise<Verdict | undefined>>();
+			const verdictOnce = (sessionId: string) => {
+				const known = memo.get(sessionId);
+				if (known) return known;
+				const reading = verdictFor(sessionId);
+				memo.set(sessionId, reading);
+				return reading;
+			};
 			for (const item of held) {
-				const sessionId = await sessionOf(item).catch(() => undefined);
+				const sessionId = await sessionOf(item, nowMs).catch(() => undefined);
 				const verdict =
-					sessionId === undefined ? undefined : await verdictFor(sessionId);
+					sessionId === undefined ? undefined : await verdictOnce(sessionId);
 				if (!verdict) {
 					if (!isLast && nowMs - item.receivedAtMs < HOLD_MS) kept.push(item);
 					continue;
@@ -409,7 +455,7 @@ function serve(
 		server.on("connection", (socket) => {
 			const remotePort = socket.remotePort;
 			if (remotePort === undefined) return;
-			peers.set(remotePort, lookUpPeer(remotePort));
+			remember(peers, remotePort, lookUpPeer(remotePort), MAX_PEERS);
 			socket.once("close", () => {
 				setTimeout(() => peers.delete(remotePort), HOLD_MS).unref();
 			});
@@ -436,6 +482,8 @@ function serve(
 		const stop = async (reason: string, flushes: boolean) => {
 			clearInterval(drainTimer);
 			clearInterval(exitTimer);
+			// 送信待ちを送り切る間に、新しい接続元を登録しないよう、先に受け口を閉じる。
+			server.close();
 			if (flushes) {
 				// 送信待ちを送り切り、sessionが決まらずに保持しているrecordは送らずに捨てる。
 				await drain(true).catch(() => undefined);

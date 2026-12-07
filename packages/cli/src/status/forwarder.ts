@@ -24,8 +24,9 @@ export async function forwarderLine(
 			return `Codex forwarder: running on 127.0.0.1:${eligibility.port}`;
 		case "absent":
 			return "Codex forwarder: not running. It starts with the next Codex session";
-		case "untrusted":
 		case "refused":
+			return "Codex forwarder: running, but it refused the token of this device. Run `harnessforce login` again";
+		case "untrusted":
 			return `Codex forwarder: port ${eligibility.port} is used by another process. Run \`harnessforce login\` again to choose another port`;
 	}
 }

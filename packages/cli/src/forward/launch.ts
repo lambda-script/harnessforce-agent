@@ -89,11 +89,14 @@ function launchDetached(
 	args: readonly string[],
 ): boolean {
 	try {
-		spawn(launch.self.execPath, [...args], {
+		const child = spawn(launch.self.execPath, [...args], {
 			detached: true,
 			stdio: "ignore",
 			env: launch.env,
-		}).unref();
+		});
+		// 起動できない場合の`error`は非同期に届く。listenerが無いとhelperが例外で落ちる。
+		child.on("error", () => {});
+		child.unref();
 		return true;
 	} catch {
 		return false;

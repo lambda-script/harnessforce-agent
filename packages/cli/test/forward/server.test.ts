@@ -10,6 +10,7 @@ import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isKeyRejected } from "../../src/allow/copy.js";
 import { writeSessionDecision } from "../../src/allow/records.js";
 import {
 	ingestKeyAccount,
@@ -133,6 +134,7 @@ type Boot = {
 	platform?: NodeJS.Platform;
 	idleMs?: number;
 	pinnedOrigin?: string;
+	upstreamStatus?: number;
 	workspaces?: Record<string, { key: string; origin: string }>;
 };
 
@@ -215,7 +217,7 @@ async function boot(options: Boot = {}) {
 				headers: init.headers as Record<string, string>,
 				body: init.body as Buffer,
 			});
-			return new Response(null, { status: 200 });
+			return new Response(null, { status: options.upstreamStatus ?? 200 });
 		},
 		now: () => new Date(clock.ms),
 		// 待ち時間は進めない。送信待ちの完了を待つ競争で、sleepが先に勝たないようにする。
@@ -734,6 +736,19 @@ describe("runForwarder: the request to Harnessforce", () => {
 		expect(harness.calls).toHaveLength(1);
 		expect(harness.calls[0]?.headers.Authorization).toBe(`Bearer ${OTHER_KEY}`);
 		expect(sentSessions(harness)).toEqual([LATE]);
+	});
+});
+
+describe("runForwarder: a Workspace that refuses the key", () => {
+	it("forgets the copy of the Workspace and sends nothing more after a 401", async () => {
+		const harness = await boot({ upstreamStatus: 401 });
+		await harness.decide(SEND, "send");
+
+		await harness.post("/v1/logs", logs(logRecord("codex.user_prompt", SEND)));
+		await waitFor(() => harness.calls.length >= 1);
+		await pause(300);
+
+		expect(await isKeyRejected(harness.home, WORKSPACE)).toBe(true);
 	});
 });
 

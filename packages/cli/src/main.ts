@@ -58,7 +58,7 @@ import {
 	runIssue,
 	runWithoutHarnessforce,
 } from "./run/run.js";
-import { CONFIG_MESSAGES } from "./shared/messages.js";
+import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
 import type { HookCliReader } from "./status/hook-cli.js";
@@ -319,7 +319,10 @@ export async function run(
 		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをClaude CodeとCodexのOTLPへ渡し続けないためである。
 		if (await unsupported()) return EXIT_CLIENT_UNSUPPORTED;
 		// 前の版の`config.toml`がkeyを直接Codexへ渡すために書いたcommand。keychainを読まず、Codexはkeyを受け取らずに送信を止める。
-		if (otelArgs.kind === "retired") return EXIT_KEY_MISSING;
+		if (otelArgs.kind === "retired") {
+			cli.stderr(`${LOGIN_MESSAGES.codexRetiredHelper}\n`);
+			return EXIT_KEY_MISSING;
+		}
 		if (otelArgs.kind === "local")
 			return localOtelHeaders({
 				env: cli.env,

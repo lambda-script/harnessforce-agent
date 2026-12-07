@@ -25,7 +25,7 @@
 				"stdout": "",
 				"behavior": "keychainを読まず常に終了コード3で終わる。前の版のconfig.tomlのまま起動していたCodexのprocessがhelperを呼んでも、keyを受け取らずに送信を止める"
 			},
-			"migration": "新しいCLIの最初の実行か`harnessforce login`の再実行が、`[otel]`のexporterと`headers_helper`を転送口へ向ける値（`harnessforce otel-headers --local`）に置き換える"
+			"migration": "`harnessforce login`の再実行が、`[otel]`のexporterと`headers_helper`を転送口へ向ける値（`harnessforce otel-headers --local`）に置き換える。それまでは、helperがstderrへ再実行を促す1行を出す"
 		},
 		{
 			"command": "harnessforce otel-headers --local",

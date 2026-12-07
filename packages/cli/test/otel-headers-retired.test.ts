@@ -7,7 +7,10 @@ describe("harnessforce otel-headers --agent codex", () => {
 		const r = await runCli(["otel-headers", "--agent", "codex"], {
 			env: { HARNESSFORCE_WORKSPACE_ID: "ws1" },
 		});
-		expect(r).toEqual({ code: 3, out: "", err: "" });
+		expect(r.code).toBe(3);
+		expect(r.out).toBe("");
+		// 前の版が書いた設定で動くCodexの利用者へ、再実行を促す。
+		expect(r.err).toContain("harnessforce login");
 	});
 
 	it("still rejects an unknown agent", async () => {

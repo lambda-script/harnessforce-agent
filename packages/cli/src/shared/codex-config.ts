@@ -238,10 +238,17 @@ function plain(value: unknown): unknown {
 function isForwarderExporter(value: unknown): boolean {
 	const otlp = isObject(value) ? value["otlp-http"] : undefined;
 	const endpoint = isObject(otlp) ? otlp.endpoint : undefined;
+	const ca =
+		isObject(otlp) && isObject(otlp.tls)
+			? otlp.tls["ca-certificate"]
+			: undefined;
 	try {
+		// 利用者自身の`127.0.0.1`のcollectorは、転送口のCAを信頼させる`tls`を持たない。
 		return (
 			typeof endpoint === "string" &&
-			new URL(endpoint).hostname === FORWARD_HOST
+			new URL(endpoint).hostname === FORWARD_HOST &&
+			typeof ca === "string" &&
+			/[\\/]forward[\\/]ca\.pem$/.test(ca)
 		);
 	} catch {
 		return false;

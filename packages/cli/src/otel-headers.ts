@@ -91,8 +91,6 @@ async function respond(
 	return 0;
 }
 
-const _KEYCHAIN_READ_TIMEOUT_MS = 1_000;
-
 async function selectKey(deps: OtelHeadersDeps): Promise<KeySelection> {
 	const { env } = deps;
 	// managed settingsのfileが配るWorkspace用のkeyを優先し、テレメトリとsession registrationのkeyを揃える。
