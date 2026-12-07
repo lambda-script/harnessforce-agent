@@ -41,6 +41,23 @@ export const DEVICE_DESTINATION_KEYS = {
 	HARNESSFORCE_WORKSPACE_ID: "workspace_id",
 } as const satisfies Record<Name, string>;
 
+// `harnessforce login`が、loginしたWorkspaceのidを足していく`config.json`の鍵。送るWorkspaceは、ここにあるWorkspaceのすべての
+// 許可の写しで決める（client-collection-control.md「Workspaceと端末」）。写しの有無でlogin済みかを数えると、写しを取得できなかった、
+// または401で消したWorkspaceが抜け、2つのWorkspaceが割り当てたrepositoryが残った片方へ送られる。
+export const LOGGED_IN_WORKSPACES_KEY = "logged_in_workspaces";
+
+// 鍵が無い端末（この鍵を書く前のlogin）は空。文字列の配列でない値は、送るWorkspaceを決められないため`invalid`。
+export function parseLoggedInWorkspaces(
+	settings: Readonly<Record<string, unknown>>,
+): readonly string[] | "invalid" {
+	const value = settings[LOGGED_IN_WORKSPACES_KEY];
+	if (value === undefined) return [];
+	return Array.isArray(value) &&
+		value.every((item) => typeof item === "string" && item !== "")
+		? (value as string[])
+		: "invalid";
+}
+
 // 読めない`config.json`と、文字列でない値は、値を持たないものとして扱う。
 export async function readDeviceDestinations(
 	homeDir: string,

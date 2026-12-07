@@ -2042,6 +2042,7 @@ describe("harnessforce login and the device settings", () => {
 				url: server.base,
 				ingest_endpoint: issued.ingest_endpoint,
 				workspace_id: issued.workspace_id,
+				logged_in_workspaces: [issued.workspace_id],
 			});
 		}
 	});

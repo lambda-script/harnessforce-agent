@@ -3,7 +3,11 @@ import type { Env } from "@harnessforce/agent-core/types";
 import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import { normalizeRepository } from "@harnessforce/semconv";
 import { readDeviceSettings } from "../config/device-settings.js";
-import { readDeviceDestinations, readSettingsEnv } from "../destinations.js";
+import {
+	DEVICE_DESTINATION_KEYS,
+	parseLoggedInWorkspaces,
+	readSettingsEnv,
+} from "../destinations.js";
 import { userSettingsPath } from "../shared/settings.js";
 import {
 	type Agent,
@@ -22,8 +26,10 @@ export type AllowState = {
 };
 
 /**
- * login済みのWorkspace。写しのあるWorkspace、直近にloginしたWorkspace（`config.json`）、この仕様より前のloginがuser settingsに
- * 書いたWorkspaceを合わせる。processの環境変数はrepositoryのsettingsが書けるため読まない。keychainは読まない
+ * login済みのWorkspace。`harnessforce login`が`config.json`に足していった一覧を正とし、この一覧を書く前のloginの分として、
+ * 写しのあるWorkspace、直近にloginしたWorkspace（`config.json`）、この仕様より前のloginがuser settingsに書いたWorkspaceを合わせる。
+ * 一覧を読めない端末は、どのWorkspaceが割り当てているかを確かめられないため、login済みのWorkspaceが無いものとして何も送らない。
+ * processの環境変数はrepositoryのsettingsが書けるため読まない。keychainは読まない
  * （hookとhelperの判定を、keychainの解錠の確認で待たせないためである）。
  */
 export async function loggedInWorkspaceIds(
@@ -32,12 +38,18 @@ export async function loggedInWorkspaceIds(
 ): Promise<string[]> {
 	const [copies, device, settings] = await Promise.all([
 		listCopyWorkspaces(homeDir),
-		readDeviceDestinations(homeDir),
+		readDeviceSettings(homeDir),
 		readSettingsEnv(userSettingsPath(env, homeDir)),
 	]);
+	if (device.kind === "unreadable") return [];
+	const recorded = parseLoggedInWorkspaces(device.value);
+	if (recorded === "invalid") return [];
+	const latest =
+		device.value[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID];
 	const ids = [
+		...recorded,
 		...copies,
-		device.HARNESSFORCE_WORKSPACE_ID,
+		typeof latest === "string" ? latest : undefined,
 		settings.HARNESSFORCE_WORKSPACE_ID,
 	].filter((id): id is string => Boolean(id));
 	return [...new Set(ids)].sort();
