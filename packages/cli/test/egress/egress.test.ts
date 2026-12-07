@@ -1,0 +1,184 @@
+import { join } from "node:path";
+import { EGRESS_SCENARIOS } from "@harnessforce/test-support/egress/scenarios";
+import {
+	BODY_MARKERS,
+	CONTENT_MARKERS,
+	DISALLOWED_MARKERS,
+	findLeaks,
+	SECRET_MARKERS,
+	SECRET_SHAPED,
+} from "@harnessforce/test-support/egress/sensitive";
+import { describe, expect, it } from "vitest";
+import { CONTEXT, egressDevice } from "./device.js";
+
+// client-collection-control.md「送信の実物の回帰test」: 組み合わせごとに、CLIが書く設定と、CLIのhook（Codex）と
+// helper（Claude Code）が端末から出すものを、手元の受け口が受けた要求で確かめる。
+describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
+	const { isSessionSent, isConfigAndUsageSent } = scenario.expects;
+	const config = scenario.config(CONTEXT);
+
+	it("points every setting the CLI writes at the destination of the login, with the chosen content", async () => {
+		const device = await egressDevice(scenario);
+		const origin = new URL(device.hf.url).origin;
+
+		const { env } = JSON.parse(device.readHome(".claude", "settings.json")) as {
+			env: Record<string, string>;
+		};
+		const urls = Object.entries(env).filter(([, value]) =>
+			/^https?:/.test(value),
+		);
+		expect(urls.map(([name]) => name)).toEqual(
+			expect.arrayContaining([
+				"HARNESSFORCE_URL",
+				"HARNESSFORCE_ENDPOINT",
+				"OTEL_EXPORTER_OTLP_ENDPOINT",
+			]),
+		);
+		for (const [, value] of urls) expect(new URL(value).origin).toBe(origin);
+		const content = config.send_content === true ? "1" : "0";
+		expect(env).toMatchObject({
+			OTEL_LOG_USER_PROMPTS: content,
+			OTEL_LOG_ASSISTANT_RESPONSES: content,
+			OTEL_LOG_TOOL_DETAILS: content,
+			OTEL_LOG_TOOL_CONTENT: content,
+		});
+
+		const codex = device.readHome(".codex", "config.toml");
+		const codexUrls = codex.match(/https?:\/\/[^"\s]+/g) ?? [];
+		expect(codexUrls.length).toBeGreaterThan(0);
+		for (const value of codexUrls) expect(new URL(value).origin).toBe(origin);
+		expect(codex).toContain(
+			`log_user_prompt = ${config.send_content === true}`,
+		);
+
+		expect(
+			JSON.parse(device.readHome(".harnessforce", "config.json")),
+		).toMatchObject({
+			...config,
+			url: device.hf.url,
+			ingest_endpoint: device.hf.ingestEndpoint,
+			workspace_id: CONTEXT.workspaceId,
+		});
+	});
+
+	it("sends from the Codex hooks only what the decision allows", async () => {
+		const device = await egressDevice(scenario);
+		const session = { session_id: "egress-codex-1", cwd: device.sessionCwd };
+		const hook = async (event: string, input: Record<string, unknown>) => {
+			const result = await device.run(["hook", event], {
+				stdin: { ...session, ...input },
+			});
+			expect(result.code).toBe(0);
+			return result;
+		};
+
+		await hook("session-start", {
+			source: "startup",
+			hook_event_name: "SessionStart",
+		});
+		await hook("user-prompt-submit", {
+			hook_event_name: "UserPromptSubmit",
+			turn_id: "turn-1",
+			prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+		});
+		// もう一方のrepositoryのfileも編集する。許可していないrepositoryの作業位置は送らない。
+		await hook("post-tool-use", {
+			hook_event_name: "PostToolUse",
+			tool_name: "apply_patch",
+			tool_input: {
+				command: [
+					"*** Begin Patch",
+					`*** Update File: ${join(device.sessionCwd, "src/a.ts")}`,
+					"@@",
+					`-${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.password}`,
+					`+${SECRET_SHAPED.awsAccessKey}`,
+					`*** Update File: ${join(device.otherCwd, "src/b.ts")}`,
+					"@@",
+					`-${SECRET_SHAPED.privateKeyHeader}`,
+					"*** End Patch",
+				].join("\n"),
+			},
+			tool_response: CONTENT_MARKERS.toolOutput,
+		});
+		await hook("stop", {
+			hook_event_name: "Stop",
+			last_assistant_message: CONTENT_MARKERS.response,
+		});
+
+		const requests = device.sessionRequests();
+		expect(
+			findLeaks(requests, [
+				...SECRET_MARKERS,
+				...BODY_MARKERS,
+				...DISALLOWED_MARKERS,
+			]),
+		).toEqual([]);
+		const paths = device.hf
+			.ingestRequests(CONTEXT.workspaceId)
+			.map((request) => request.path);
+		if (!isSessionSent) {
+			expect(device.hf.allIngestRequests()).toEqual([]);
+			return;
+		}
+		expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+		expect(paths).toContain("/v1/sessions");
+		expect(paths).toContain("/v1/sessions/locations");
+		expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
+		const locations = device.hf
+			.ingestRequests(CONTEXT.workspaceId)
+			.filter((request) => request.path === "/v1/sessions/locations")
+			.flatMap(
+				(request) => JSON.parse(request.body) as { locations: unknown }[],
+			)
+			.flatMap((item) => item.locations);
+		expect(locations).toEqual([
+			{ repository: CONTEXT.repository, branch: "main" },
+		]);
+	});
+
+	it("gives the key to the Claude Code helper and hook only when the decision allows", async () => {
+		const device = await egressDevice(scenario);
+		const key = device.hf.ingestKey(CONTEXT.workspaceId);
+
+		const helper = await device.run(["otel-headers"]);
+		const allow = await device.run([
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-start",
+			"--session-id",
+			"egress-claude-1",
+			"--cwd",
+			device.sessionCwd,
+		]);
+		const later = await device.run([
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			"egress-claude-1",
+		]);
+
+		if (isSessionSent) {
+			expect(helper.code).toBe(0);
+			expect(JSON.parse(helper.out)).toEqual({
+				Authorization: `Bearer ${key}`,
+			});
+			for (const result of [allow, later]) {
+				expect(result.code).toBe(0);
+				expect(JSON.parse(result.out)).toMatchObject({
+					authorization: `Bearer ${key}`,
+					omit_config_and_usage: !isConfigAndUsageSent,
+				});
+			}
+		} else {
+			for (const result of [helper, allow, later]) {
+				expect(result.code).toBe(6);
+				expect(result.out).not.toContain(key);
+				expect(result.err).not.toContain(key);
+			}
+		}
+		// 判定は端末の記録だけで行い、serverへ問い合わせない。
+		expect(device.sessionRequests()).toEqual([]);
+	});
+});

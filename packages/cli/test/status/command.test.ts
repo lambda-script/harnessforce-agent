@@ -15,6 +15,7 @@ import {
 	NOW,
 	startImportServer,
 } from "../import/harness.js";
+import { mergeDeviceConfig } from "../support/allow.js";
 import { runCli } from "../support/cli.js";
 
 const STATUS_FAILED =
@@ -69,6 +70,24 @@ async function setup(
 	return { hf, run, home: home.home };
 }
 
+const pkg = JSON.parse(
+	readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
+// client-collection-control.md「端末で何が出るかの表示」: 判定の結果と、agentごとに出るもの、選択と出どころ、写しの取得時刻、版。
+const COLLECTION_LINES = [
+	"Collection here: sending (Workspace ws1)",
+	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"Agents: Claude Code, Codex (this machine's choice)",
+	"send-content: on (not chosen)",
+	"require-link: off (this machine's choice)",
+	"omit-config-and-usage: off (this machine's choice)",
+	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
+	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
+	`CLI ${pkg.version}, plugin not seen yet`,
+];
+
 // onboarding.md「harnessforce status」。
 describe("harnessforce status", () => {
 	it("prints the workspace, each step and whether this repository is assigned to a project", async () => {
@@ -83,6 +102,7 @@ describe("harnessforce status", () => {
 				"? Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
@@ -124,6 +144,14 @@ describe("harnessforce status", () => {
 			outdated_agents: [],
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
 			otel_headers_helper: null,
+			collection: expect.objectContaining({
+				decision: expect.objectContaining({
+					result: "not_assigned",
+					repository: "github.com/acme/web",
+					next_command: "harnessforce link",
+				}),
+				cli_version: pkg.version,
+			}),
 		});
 	});
 
@@ -171,6 +199,7 @@ describe("harnessforce status", () => {
 				"✓ Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
@@ -481,5 +510,114 @@ describe("harnessforce status: the CLI the hooks use", () => {
 
 		expect(settingsOf(home).otelHeadersHelper).toBe("/usr/bin/my-helper");
 		expect(JSON.parse(result.out).otel_headers_helper).toBeNull();
+	});
+});
+
+// client-collection-control.md「端末で何が出るかの表示」: 送らない理由、送信の種類ごとの扱い、値の出どころ。
+describe("harnessforce status and what this machine sends", () => {
+	const configOf = (home: string) => join(home, ".harnessforce", "config.json");
+	const linesOf = (out: string) => out.split("\n");
+	const NOTHING_SENT =
+		"session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces not sent, content not sent";
+
+	it("says why nothing is sent and the next command when the repository is excluded", async () => {
+		const { run, home } = await setup();
+		mergeDeviceConfig(home, {
+			exclude_repositories: { ws1: ["github.com/acme/web"] },
+		});
+		const result = await run();
+		expect(result.code).toBe(0);
+		const lines = linesOf(result.out);
+		expect(lines).toContain(
+			"Collection here: not sending: this repository is excluded on this machine. Run `harnessforce config remove exclude-repository acme/web`",
+		);
+		expect(lines).toContain(`Claude Code: ${NOTHING_SENT}`);
+		// Codexのテレメトリは、userの`config.toml`の`[otel]`が直接送る。端末で止めるのは後の単位（転送口）であり、
+		// 止めていないものを止めたと示さない。
+		expect(lines).toContain(
+			"Codex: session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
+		);
+		const json = JSON.parse((await run(["--json"])).out);
+		expect(json.collection.decision).toMatchObject({
+			result: "excluded",
+			next_command: "harnessforce config remove exclude-repository acme/web",
+		});
+		expect(json.collection.sends.codex).toMatchObject({
+			hooks: false,
+			telemetry: true,
+			content: true,
+		});
+	});
+
+	it("shows what the restrictions stop and tells not to go back to an older CLI", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				omit_config_and_usage: true,
+			}),
+		);
+		const lines = linesOf((await run()).out);
+		expect(lines).toEqual(
+			expect.arrayContaining([
+				"Claude Code: session registration and work locations sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
+				"omit-config-and-usage: on (this machine's choice)",
+			]),
+		);
+		expect(lines.filter((line) => /older|downgrade/i.test(line))).toHaveLength(
+			1,
+		);
+	});
+
+	it("marks the values of a machine from before this spec as the earlier default", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				format_version: 1,
+				send_content: true,
+				agents: ["claude_code", "codex"],
+				include_projects: { ws1: "all" },
+				require_link: false,
+				omit_config_and_usage: false,
+				legacy_defaults: [
+					"send_content",
+					"agents",
+					"include_projects",
+					"require_link",
+					"omit_config_and_usage",
+				],
+			}),
+		);
+		const out = (await run()).out;
+		expect(out).toContain("Collection here: sending (Workspace ws1)\n");
+		const sources = linesOf(out).filter((line) =>
+			/^(Agents|send-content|require-link|omit-config-and-usage|Projects this machine)/.test(
+				line,
+			),
+		);
+		expect(sources).toHaveLength(5);
+		const [label] = new Set(
+			sources.map((line) => /\(([^)]*)\)$/.exec(line)?.[1]),
+		);
+		expect(
+			new Set(sources.map((line) => /\(([^)]*)\)$/.exec(line)?.[1])).size,
+		).toBe(1);
+		expect(label).not.toBe("this machine's choice");
+	});
+
+	it("sends nothing from an agent this machine did not select", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				agents: ["claude_code"],
+			}),
+		);
+		const lines = linesOf((await run()).out);
+		expect(lines).toContain(`Codex: ${NOTHING_SENT}`);
+		expect(lines).toContain("Agents: Claude Code (this machine's choice)");
 	});
 });

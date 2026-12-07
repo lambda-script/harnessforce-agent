@@ -1,0 +1,646 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { storedToken } from "@harnessforce/test-support/api-token";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { describe, expect, it } from "vitest";
+import { REFRESH_ARGS } from "../../src/allow/engine.js";
+import type { CliDeps } from "../../src/main.js";
+import {
+	initializedHome,
+	initializedKeychain,
+	NOW,
+	startImportServer,
+} from "../import/harness.js";
+import { issueBody, startReadApi, TOKEN_EXPIRY } from "../run/read-api.js";
+import {
+	allowRepositories,
+	fakeGit,
+	mergeDeviceConfig,
+	recordSentSession,
+	writeAllowCopy,
+} from "../support/allow.js";
+import { fakeKeychain, runCli } from "../support/cli.js";
+
+// client-collection-control.md「CLI」「hookの送信」「判定の結果」: 判定のcommand。
+
+const WEB = "github.com/acme/web";
+const OTHER = "github.com/acme/other";
+const DIRS = {
+	"/work/web": "git@github.com:Acme/Web.git",
+	"/work/other": "git@github.com:acme/other.git",
+	"/work/gitlab": "git@gitlab.com:acme/web.git",
+};
+const ENV = { HARNESSFORCE_ENDPOINT: "https://ingest.example.test/base" };
+const NOT_ASSIGNED_LINE =
+	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
+
+const keychain = () =>
+	fakeKeychain({
+		items: {
+			"ws1:ingest-key": "hf_ik_ws1_user",
+			"ws1:ingest-origin": "https://ingest.example.test",
+		},
+	}).keychain;
+
+function allowedHome(
+	repositories: Parameters<typeof allowRepositories>[2] = [WEB],
+) {
+	const home = tempDir("hf-allow-home-");
+	allowRepositories(home, "ws1", repositories);
+	return home;
+}
+
+const run = (argv: string[], deps: Partial<CliDeps> = {}) =>
+	runCli(argv, {
+		env: ENV,
+		git: fakeGit(DIRS) as never,
+		hookGit: fakeGit(DIRS) as never,
+		keychain: keychain(),
+		...deps,
+	});
+
+const start = (home: string, cwd: string, deps: Partial<CliDeps> = {}) =>
+	run(
+		[
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-start",
+			"--session-id",
+			"s-1",
+			"--cwd",
+			cwd,
+		],
+		{ homeDir: home, ...deps },
+	);
+
+const later = (home: string, repositories: string[] = [], sessionId = "s-1") =>
+	run(
+		[
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			sessionId,
+			...repositories.flatMap((repository) => ["--repository", repository]),
+		],
+		{ homeDir: home },
+	);
+
+describe("harnessforce check", () => {
+	it("prints the result, the repository and the workspace of a repository that is sent", async () =>
+		expect(
+			await run(["check"], { homeDir: allowedHome(), cwd: "/work/web" }),
+		).toEqual({
+			code: 0,
+			out: `send: sending\nRepository: ${WEB}\nWorkspace: ws1\n`,
+			err: "",
+		}));
+
+	it("exits with 6 and names the next command for a repository that is not sent", async () =>
+		expect(
+			await run(["check"], { homeDir: allowedHome(), cwd: "/work/other" }),
+		).toEqual({
+			code: 6,
+			out: `not_assigned: this repository is not assigned to a Project\nRepository: ${OTHER}\nNext: harnessforce link\n`,
+			err: "",
+		}));
+
+	it("prints one JSON object for --json", async () => {
+		const home = allowedHome([
+			{ repository: WEB, project_id: "p1", project_key: "ENG" },
+		]);
+		const sent = await run(["check", "--json"], {
+			homeDir: home,
+			cwd: "/work/web",
+		});
+		expect(sent.code).toBe(0);
+		expect(JSON.parse(sent.out)).toEqual({
+			result: "send",
+			workspace: "ws1",
+			project: "ENG",
+			repository: WEB,
+			reason: "sending to Project ENG",
+			next_command: null,
+		});
+		const refused = await run(["check", "--json"], {
+			homeDir: home,
+			cwd: "/work/gitlab",
+		});
+		expect(refused.code).toBe(6);
+		expect(JSON.parse(refused.out)).toEqual({
+			result: "unidentified",
+			workspace: null,
+			project: null,
+			repository: "gitlab.com/acme/web",
+			reason:
+				"this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project",
+			next_command: null,
+		});
+	});
+
+	// serverへ問い合わせず、keychainも読まない。
+	it("decides from the copy and this machine's records only", async () => {
+		const result = await runCli(["check"], {
+			homeDir: allowedHome(),
+			cwd: "/work/web",
+			git: fakeGit(DIRS) as never,
+			fetch: async () => {
+				throw new Error("must not fetch");
+			},
+		});
+		expect(result.code).toBe(0);
+	});
+
+	it.each([
+		[
+			"a machine that is not logged in",
+			() => tempDir("hf-allow-home-"),
+			"not_logged_in",
+		],
+		[
+			"a machine that chose no preset",
+			() => {
+				const home = tempDir("hf-allow-home-");
+				mergeDeviceConfig(home, { agents: ["claude_code"] });
+				writeAllowCopy(home, "ws1", [WEB]);
+				return home;
+			},
+			"no_preset",
+		],
+		[
+			"a copy older than 7 days",
+			() => {
+				const home = tempDir("hf-allow-home-");
+				allowRepositories(
+					home,
+					"ws1",
+					[WEB],
+					new Date(Date.now() - 8 * 86_400_000),
+				);
+				return home;
+			},
+			"copy_stale",
+		],
+		[
+			"an excluded repository",
+			() => {
+				const home = allowedHome();
+				mergeDeviceConfig(home, { exclude_repositories: { ws1: [WEB] } });
+				return home;
+			},
+			"excluded",
+		],
+	])("returns the row of the table for %s", async (_name, home, result) => {
+		const checked = await run(["check", "--json"], {
+			homeDir: home(),
+			cwd: "/work/web",
+		});
+		expect(checked.code).toBe(6);
+		expect(JSON.parse(checked.out).result).toBe(result);
+	});
+
+	it("names the command that removes the exclusion", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { exclude_repositories: { ws1: [WEB] } });
+		expect(
+			(await run(["check"], { homeDir: home, cwd: "/work/web" })).out,
+		).toContain(
+			"Next: harnessforce config remove exclude-repository acme/web\n",
+		);
+	});
+
+	it.each([
+		[["--verbose"], 'unknown option "--verbose"'],
+		[["now"], 'unexpected argument "now"'],
+		[["--issue"], '"--issue" needs an Issue identifier'],
+		[["--json", "--json"], '"--json" was given more than once'],
+	])("rejects %j", async (args, reason) => {
+		const result = await run(["check", ...args], { homeDir: allowedHome() });
+		expect(result.code).not.toBe(0);
+		expect(result.out).toBe("");
+		expect(result.err).toContain(reason);
+	});
+
+	// client-collection-control.md「Issueを指した送信」: Issueの解決にだけserverへ問い合わせる。
+	describe("--issue", () => {
+		async function setup(issue: Parameters<typeof startReadApi>[0] = {}) {
+			const api = await startReadApi(issue);
+			const home = allowedHome([
+				{ repository: WEB, project_id: "p1", project_key: "ENG" },
+			]);
+			const check = (cwd = "/work/web") =>
+				run(["check", "--json", "--issue", "ENG-42"], {
+					homeDir: home,
+					cwd,
+					env: { ...ENV, HARNESSFORCE_URL: api.base },
+					keychain: fakeKeychain({
+						items: {
+							"ws1:api-token": storedToken("ws1", "token", TOKEN_EXPIRY),
+							"ws1:url-origin": new URL(api.base).origin,
+						},
+					}).keychain,
+				});
+			return { api, check };
+		}
+
+		it("sends when the Issue belongs to the project of the repository", async () => {
+			const { check } = await setup({
+				issue: (id) => ({
+					status: 200,
+					body: { ...issueBody(id), project: { key: "ENG", name: "Eng" } },
+				}),
+			});
+			const result = await check();
+			expect(result.code).toBe(0);
+			expect(JSON.parse(result.out).result).toBe("send");
+		});
+
+		it("returns issue_project_mismatch for an Issue of another project", async () => {
+			const { check } = await setup({
+				issue: (id) => ({
+					status: 200,
+					body: { ...issueBody(id), project: { key: "OPS", name: "Ops" } },
+				}),
+			});
+			const result = await check();
+			expect(result.code).toBe(6);
+			expect(JSON.parse(result.out)).toMatchObject({
+				result: "issue_project_mismatch",
+				reason:
+					"the Issue belongs to Project OPS, but this repository is assigned to Project ENG; choose an Issue of Project ENG",
+			});
+		});
+
+		it("returns issue_not_found when the Workspace has no such Issue", async () => {
+			const { check } = await setup();
+			const result = await check();
+			expect(result.code).toBe(6);
+			expect(JSON.parse(result.out).result).toBe("issue_not_found");
+		});
+
+		// Issueの指定は許可を広げない。送らないrepositoryでは、Issueを解決しない。
+		it("does not resolve the Issue in a repository that is not sent", async () => {
+			const { api, check } = await setup();
+			const result = await check("/work/other");
+			expect(result.code).toBe(6);
+			expect(JSON.parse(result.out).result).toBe("not_assigned");
+			expect(api.requests).toEqual([]);
+		});
+	});
+});
+
+describe("harnessforce allow", () => {
+	it("prints the key of the Workspace the session is sent to and records the decision", async () => {
+		const home = allowedHome();
+		const started = await start(home, "/work/web");
+		expect(started.code).toBe(0);
+		expect(JSON.parse(started.out)).toEqual({
+			result: "send",
+			authorization: "Bearer hf_ik_ws1_user",
+			workspace_id: "ws1",
+			omit_config_and_usage: false,
+			repositories: [WEB],
+		});
+		expect(started.err).toBe("");
+	});
+
+	it("says whether this machine omits the config snapshot and the usage summary", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, { omit_config_and_usage: true });
+		allowRepositories(home, "ws1", [WEB]);
+		expect(
+			JSON.parse((await start(home, "/work/web")).out).omit_config_and_usage,
+		).toBe(true);
+	});
+
+	it("exits with 6 and the line to show, without reading the keychain", async () => {
+		const result = await start(allowedHome(), "/work/other", {
+			keychain: undefined as never,
+		});
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toEqual({
+			result: "not_assigned",
+			message: NOT_ASSIGNED_LINE,
+		});
+	});
+
+	it("shows nothing for an agent this machine did not select", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, { agents: ["codex"] });
+		allowRepositories(home, "ws1", [WEB]);
+		const result = await start(home, "/work/web");
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toEqual({ result: "agent_not_selected" });
+	});
+
+	// hookは、login済みのWorkspaceが無い端末を、keyが無い端末と同じく「送信が未設定」として警告する。
+	it("exits with 3 on a machine that is not logged in", async () => {
+		const result = await start(tempDir("hf-allow-home-"), "/work/web");
+		expect(result.code).toBe(3);
+		expect(JSON.parse(result.out)).toEqual({ result: "not_logged_in" });
+	});
+
+	it.each([
+		["3 when the keychain has no key", {}, 3, ""],
+		[
+			"4 when the destination is not the pinned origin",
+			{
+				"ws1:ingest-key": "hf_ik_ws1_user",
+				"ws1:ingest-origin": "https://elsewhere.example.test",
+			},
+			4,
+			"harnessforce: user key withheld (destination not verified)\n",
+		],
+	])("exits with %s", async (_name, items, code, err) => {
+		const result = await start(allowedHome(), "/work/web", {
+			keychain: fakeKeychain({ items }).keychain,
+		});
+		expect(result).toEqual({ code, out: "", err });
+	});
+
+	// sessionの途中から送り始めたり、止まったりしない。
+	describe("the later hooks of a session", () => {
+		it("keep the decision of the session start when the list changes", async () => {
+			const home = allowedHome();
+			await start(home, "/work/web");
+			writeAllowCopy(home, "ws1", []);
+			const again = await start(home, "/work/web");
+			expect(again.code).toBe(0);
+			expect(JSON.parse(again.out).repositories).toEqual([WEB]);
+			expect((await later(home)).code).toBe(0);
+
+			const refusedHome = allowedHome([]);
+			await start(refusedHome, "/work/web");
+			writeAllowCopy(refusedHome, "ws1", [WEB]);
+			expect((await start(refusedHome, "/work/web")).code).toBe(6);
+			expect((await later(refusedHome)).code).toBe(6);
+		});
+
+		it("send nothing for a session without a recorded decision", async () => {
+			const result = await later(allowedHome(), [WEB], "unknown");
+			expect(result.code).toBe(6);
+			expect(JSON.parse(result.out)).toEqual({ result: null });
+		});
+
+		it("return only the working trees whose repository is sent to the same Workspace", async () => {
+			const home = allowedHome([WEB, "github.com/acme/api"]);
+			await start(home, "/work/web");
+			const result = await later(home, [OTHER, "github.com/acme/api", WEB]);
+			expect(result.code).toBe(0);
+			expect(JSON.parse(result.out).repositories).toEqual([
+				"github.com/acme/api",
+				WEB,
+			]);
+		});
+
+		it("return no working tree once the copy is too old to use", async () => {
+			const home = allowedHome();
+			await start(home, "/work/web");
+			writeAllowCopy(home, "ws1", [WEB], new Date(Date.now() - 8 * 86_400_000));
+			const result = await later(home, [WEB]);
+			expect(result.code).toBe(0);
+			expect(JSON.parse(result.out).repositories).toEqual([]);
+		});
+	});
+
+	// 写しをまだ取得していない端末の最初の判定は、背景の取得が終われば変わるため記録しない。
+	it("does not record the decision while the first copy is still missing", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, {
+			preset: "team",
+			agents: ["claude_code"],
+			require_link: false,
+			include_projects: { ws1: "all" },
+			workspace_id: "ws1",
+		});
+		const spawned: (readonly string[])[] = [];
+		const first = await start(home, "/work/web", {
+			spawnBackground: (args) => spawned.push(args),
+		});
+		expect(first.code).toBe(6);
+		expect(JSON.parse(first.out).result).toBe("copy_stale");
+		expect(spawned).toEqual([REFRESH_ARGS]);
+		writeAllowCopy(home, "ws1", [WEB]);
+		expect((await start(home, "/work/web")).code).toBe(0);
+	});
+
+	it("starts one background refresh when the copy is older than 1 hour, and not again within 5 minutes", async () => {
+		const home = tempDir("hf-allow-home-");
+		allowRepositories(home, "ws1", [WEB], new Date(Date.now() - 2 * 3_600_000));
+		const spawned: (readonly string[])[] = [];
+		const deps = {
+			spawnBackground: (args: readonly string[]) => spawned.push(args),
+		};
+		expect((await start(home, "/work/web", deps)).code).toBe(0);
+		await later(home);
+		expect(spawned).toEqual([REFRESH_ARGS]);
+
+		const fresh = allowedHome();
+		const none: unknown[] = [];
+		await start(fresh, "/work/web", {
+			spawnBackground: (args) => none.push(args),
+		});
+		expect(none).toEqual([]);
+	});
+
+	it("records the version of the plugin that ran the hook", async () => {
+		const home = allowedHome();
+		await start(home, "/work/web", {
+			env: { ...ENV, HARNESSFORCE_PLUGIN_VERSION: "0.11.0" },
+		});
+		expect(
+			JSON.parse(
+				readFileSync(
+					join(home, ".harnessforce", "allow", "plugin-version.json"),
+					"utf8",
+				),
+			),
+		).toEqual({ version: "0.11.0" });
+	});
+
+	it.each([
+		[
+			["--agent", "claude_code", "--session-id", "s-1", "--cwd", "/work/web"],
+			'unexpected argument "--cwd"',
+		],
+		[
+			[
+				"--agent",
+				"gemini",
+				"--session-start",
+				"--session-id",
+				"s",
+				"--cwd",
+				"/w",
+			],
+			'missing or unknown "--agent"',
+		],
+		[
+			["--agent", "codex", "--session-start", "--cwd", "/w"],
+			'missing "--session-id"',
+		],
+		[
+			["--agent", "codex", "--session-start", "--session-id", "s"],
+			'missing "--cwd"',
+		],
+		[
+			[
+				"--agent",
+				"codex",
+				"--session-start",
+				"--session-id",
+				"s",
+				"--cwd",
+				"/w",
+				"--repository",
+				WEB,
+			],
+			'unexpected argument "--repository"',
+		],
+		[["--refresh", "--agent", "codex"], 'unexpected argument "--refresh"'],
+	])("rejects %j", async (args, reason) => {
+		const result = await run(["allow", ...args], { homeDir: allowedHome() });
+		expect(result.code).not.toBe(0);
+		expect(result.out).toBe("");
+		expect(result.err).toContain(reason);
+	});
+});
+
+// client-collection-control.md「写しの鮮度」。
+describe("harnessforce allow --refresh", () => {
+	async function setup(options: Parameters<typeof startImportServer>[0] = {}) {
+		const hf = await startImportServer(options);
+		const home = initializedHome({
+			HARNESSFORCE_URL: hf.appUrl,
+			HARNESSFORCE_ENDPOINT: `${hf.ingestUrl}/`,
+			HARNESSFORCE_WORKSPACE_ID: "ws1",
+		});
+		const refresh = () =>
+			runCli(["allow", "--refresh"], {
+				homeDir: home.home,
+				keychain: initializedKeychain(hf.origin).keychain,
+				now: () => new Date(NOW),
+			});
+		const copyPath = join(
+			home.home,
+			".harnessforce",
+			"allow",
+			"copies",
+			"ws1.json",
+		);
+		return { hf, home, refresh, copyPath };
+	}
+
+	it("writes the list of every page as the copy, with the fetch time", async () => {
+		const { refresh, copyPath } = await setup({
+			repositories: (cursor) =>
+				cursor === null
+					? {
+							status: 200,
+							body: {
+								items: [
+									{ repository: WEB, project_id: "p1", project_key: "ENG" },
+								],
+								next_cursor: "c2",
+							},
+						}
+					: {
+							status: 200,
+							body: { items: [{ repository: OTHER }], next_cursor: null },
+						},
+		});
+		expect(await refresh()).toEqual({ code: 0, out: "", err: "" });
+		expect(JSON.parse(readFileSync(copyPath, "utf8"))).toEqual({
+			format_version: 1,
+			workspace_id: "ws1",
+			fetched_at: new Date(NOW).toISOString(),
+			repositories: [
+				{ repository: WEB, project_id: "p1", project_key: "ENG" },
+				{ repository: OTHER },
+			],
+		});
+	});
+
+	// 本人によるApiTokenの失効とMembershipの削除を区別できないため、401では写しを消して送らない。
+	it("deletes the copy when the list is refused with 401", async () => {
+		const { refresh, copyPath } = await setup({
+			unauthorizedTokens: ["hf_at_ws1_current", "hf_at_ws1_refreshed"],
+		});
+		expect(existsSync(copyPath)).toBe(true);
+		expect((await refresh()).code).toBe(0);
+		expect(existsSync(copyPath)).toBe(false);
+	});
+
+	// client-collection-control.md「serverでの出来事」: hookがingestから受けて渡した401。一覧の取得はApiTokenで通りうるため、
+	// 写しを消すだけでは背景の更新が戻し、失効したkeyで送り続ける。
+	describe("after a hook reports that ingest refused the user key", () => {
+		const report = (home: string, sessionId: string) =>
+			runCli(
+				[
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-id",
+					sessionId,
+					"--unauthorized",
+				],
+				{ homeDir: home },
+			);
+
+		it("deletes the copy of the Workspace of that session and does not fetch it again", async () => {
+			const { home, refresh, copyPath } = await setup();
+			await recordSentSession(home.home, "claude_code", "s-1", "ws1", WEB);
+			expect(await report(home.home, "s-1")).toEqual({
+				code: 0,
+				out: "",
+				err: "",
+			});
+			expect(existsSync(copyPath)).toBe(false);
+			await refresh();
+			expect(existsSync(copyPath)).toBe(false);
+		});
+
+		it("leaves the copy for a session without a recorded decision", async () => {
+			const { home, copyPath } = await setup();
+			expect((await report(home.home, "unknown")).code).toBe(0);
+			expect(existsSync(copyPath)).toBe(true);
+		});
+
+		it("rejects --unauthorized together with the options of a decision", async () => {
+			const { home } = await setup();
+			const result = await runCli(
+				[
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-id",
+					"s-1",
+					"--unauthorized",
+					"--repository",
+					WEB,
+				],
+				{ homeDir: home.home },
+			);
+			expect(result.code).not.toBe(0);
+		});
+	});
+
+	it("keeps the last copy while the server cannot be reached", async () => {
+		const { refresh, copyPath } = await setup({
+			repositories: () => ({ status: 503 }),
+		});
+		const before = readFileSync(copyPath, "utf8");
+		expect((await refresh()).code).toBe(0);
+		expect(readFileSync(copyPath, "utf8")).toBe(before);
+	});
+
+	it("keeps the last copy when the list is not in the shape it knows", async () => {
+		const { refresh, copyPath } = await setup({
+			repositories: () => ({ status: 200, body: { items: [{ name: "x" }] } }),
+		});
+		const before = readFileSync(copyPath, "utf8");
+		await refresh();
+		expect(readFileSync(copyPath, "utf8")).toBe(before);
+	});
+});

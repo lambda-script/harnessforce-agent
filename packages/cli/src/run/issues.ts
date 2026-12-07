@@ -6,7 +6,8 @@ export type IssueCandidate = { identifier: string; title: string };
 
 // correlation.md「CLI」の`harnessforce run`の手順1の結果。
 export type IssueResolution =
-	| { kind: "resolved" }
+	// `projectKey`はIssueが属するProjectのkey。応答に無ければundefined。
+	| { kind: "resolved"; projectKey: string | undefined }
 	| { kind: "candidates"; candidates: IssueCandidate[] }
 	| { kind: "unauthorized" }
 	| { kind: "failed" };
@@ -63,6 +64,14 @@ function parseCandidates(
 	return candidates;
 }
 
+// read-api.md `GET /api/v1/issues/{identifier}`の`project`（`key`と`name`）。
+function projectKeyOf(
+	body: Record<string, unknown> | undefined,
+): string | undefined {
+	const key = (body?.project as { key?: unknown } | null | undefined)?.key;
+	return typeof key === "string" ? key : undefined;
+}
+
 async function fetchCandidates(
 	base: URL,
 	identifier: string,
@@ -93,7 +102,8 @@ export async function resolveIssue(
 			`api/v1/issues/${encodeURIComponent(identifier)}`,
 		);
 		const answer = await get(url, apiToken, fetchImpl, timeoutMs);
-		if (answer?.status === 200) return { kind: "resolved" };
+		if (answer?.status === 200)
+			return { kind: "resolved", projectKey: projectKeyOf(answer.body) };
 		if (answer?.status === 401) return { kind: "unauthorized" };
 		// 候補の取得へ進むのは404だけ。それ以外は候補も取得しない。
 		if (answer?.status !== 404) return { kind: "failed" };

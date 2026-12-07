@@ -58,9 +58,15 @@ const PENDING_PER_REQUEST = 20;
 type Pending = { sessionId: string; state: UsageState; mtimeMs: number };
 type Sent = Pending & { record: UsageRecord; summary: SessionUsageSummary };
 
+// 利用者用のkeyでは、判定を通った印のある状態だけを送る。判定より前の版は、許可していないrepositoryのsessionにも
+// 状態のfileを作っていた（client-collection-control.md「hookの送信」: 開始時に許可したsessionの分だけ送る）。
+// Workspace用のkeyの端末は判定の対象外である。
 async function pendingSessions(
 	store: UsageStore,
-	workspaceId: string,
+	{
+		workspaceId,
+		requiresAllowed,
+	}: { workspaceId: string; requiresAllowed: boolean },
 	nowMs: number,
 ): Promise<Pending[]> {
 	const pending: Pending[] = [];
@@ -69,6 +75,7 @@ async function pendingSessions(
 		const change = await recordChangeOf(store, sessionId);
 		if (!change || nowMs - change.mtimeMs < PENDING_IDLE_MS) continue;
 		const state = await readState(store, sessionId);
+		if (requiresAllowed && state?.allowed !== true) continue;
 		if (state?.workspaceId === workspaceId && change.size > state.sentLength)
 			pending.push({ sessionId, state, mtimeMs: change.mtimeMs });
 	}
@@ -88,7 +95,7 @@ export async function sendUnsentUsage(
 	const batch: Sent[] = [];
 	for (const pending of await pendingSessions(
 		store,
-		workspaceId,
+		{ workspaceId, requiresAllowed: destination.keyKind === "user" },
 		deps.now().getTime(),
 	)) {
 		if (batch.length === PENDING_PER_REQUEST) break;

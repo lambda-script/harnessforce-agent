@@ -58,6 +58,10 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
    `@harnessforce/test-support`) are never published and need none.
 2. Merging to `main` makes the `Release` workflow open or update the "chore: version packages" pull
    request, which bumps the versions and writes the changelogs.
+   Before merging it, run `pnpm egress:real` on a machine that has Claude Code and Codex, and write the
+   result (the tests passed and failed per file, and the agent versions the run prints) in the body of that
+   pull request. It starts the real agents in a temporary home against a local receiver and fails when
+   something a combination must not send leaves the machine. Do not merge the version pull request without it.
 3. Merging that pull request runs `pnpm run release` (`turbo run build && changeset publish`), which
    publishes the new versions with provenance through trusted publishing.
 4. The workflow then runs `scripts/verify-published.mjs`, which fails unless every published version

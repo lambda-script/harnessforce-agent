@@ -1,9 +1,14 @@
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
+import type { Agent } from "../allow/choices.js";
+import type { Decision } from "../allow/decide.js";
+import { decideHereWithCopies } from "../allow/engine.js";
+import { notStartedLine } from "../allow/messages.js";
 import { type AccessMessages, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
+import { keychainUnavailableMessage } from "../shared/messages.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import { resolveLaunchContext } from "./context.js";
@@ -61,10 +66,50 @@ const ACCESS_MESSAGES: AccessMessages = {
 	apiTokenMissing: RUN_MESSAGES.issueLoginRequired,
 };
 
+// agentのcommandのbasenameから、判定するagentを決める。どちらでもないcommandは、agentに依らない判定にする。
+function agentOf(command: string): Agent | undefined {
+	const name = (command.split(/[\\/]/).pop() ?? "")
+		.toLowerCase()
+		.replace(/\.(exe|cmd)$/, "");
+	if (name === "claude") return "claude_code";
+	return name === "codex" ? "codex" : undefined;
+}
+
+// 現在のdirectoryのrepositoryを、hookとhelperと同じ規則で判定する。`send`でなければagentを起動しない
+// （client-collection-control.md「Issueを指した送信」: Issueの指定は許可を広げない）。
+async function decideOrStop(
+	args: RunArgs,
+	deps: RunDeps,
+): Promise<Decision & { workspaceId: string }> {
+	if (!(await deps.keychain.isAvailable().catch(() => false)))
+		stopWith(
+			keychainUnavailableMessage(
+				deps.keychain,
+				RUN_MESSAGES.keychainUnavailable,
+			),
+		);
+	const decision = await decideHereWithCopies(
+		{
+			...deps,
+			now: () => deps.now().getTime(),
+			isClientUnsupported: false,
+			spawnBackground: () => {},
+		},
+		deps.cwd,
+		agentOf(args.agent),
+	);
+	const { workspaceId } = decision;
+	if (decision.result === "not_logged_in") stop("loginRequired");
+	if (decision.result !== "send" || workspaceId === undefined)
+		return stopWith(notStartedLine(decision));
+	return { ...decision, workspaceId };
+}
+
 async function prepareLaunch(args: RunArgs, deps: RunDeps): Promise<Launch> {
-	// correlation.md「CLI」の確かめる順1〜8。
+	const decision = await decideOrStop(args, deps);
+	// correlation.md「CLI」の確かめる順。Workspaceは、判定で決めたものを使う。
 	const { workspaceId, ingestEndpoint, readApiBase, accessToken } =
-		await verifyCliAccess(deps, ACCESS_MESSAGES);
+		await verifyCliAccess(deps, ACCESS_MESSAGES, decision.workspaceId);
 
 	// 手順1: Issueの解決。
 	if (!isIssueIdentifier(args.issue)) stop("invalidIssue");
@@ -91,6 +136,21 @@ async function prepareLaunch(args: RunArgs, deps: RunDeps): Promise<Launch> {
 		if (resolution.candidates.length === 0) stop("noMatch");
 		stopWith(candidateList(resolution.candidates));
 	}
+	if (resolution.kind !== "resolved") return stop("issueFailed");
+	// IssueのProjectが、repositoryの割り当てられたProjectと違えば起動しない。
+	const repositoryProject = decision.project?.key;
+	if (
+		resolution.projectKey !== undefined &&
+		repositoryProject !== undefined &&
+		resolution.projectKey !== repositoryProject
+	)
+		stopWith(
+			notStartedLine({
+				...decision,
+				result: "issue_project_mismatch",
+				issueProjectKey: resolution.projectKey,
+			}),
+		);
 
 	// 手順2: 起動する前に分かる値。
 	const context = await resolveLaunchContext({

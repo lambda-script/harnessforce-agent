@@ -11,6 +11,11 @@ import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
 import { importStatePath } from "../../src/import/state.js";
 import type { CliDeps } from "../../src/main.js";
+import {
+	mergeDeviceConfig,
+	SELECTED,
+	writeAllowCopy,
+} from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 export const NOW = Date.parse("2026-09-27T00:00:00Z");
@@ -220,6 +225,13 @@ export function initializedHome(
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, `${id}.jsonl`), content);
 	}
+	// 構成を選び、両方のagentを対象にして、Workspaceのすべてのprojectへ同意した端末。loginが書いた許可の写しを持つ。
+	mergeDeviceConfig(home, {
+		...SELECTED,
+		include_projects: { ws1: "all", ws2: "all" },
+	});
+	if (env.HARNESSFORCE_WORKSPACE_ID)
+		writeAllowCopy(home, env.HARNESSFORCE_WORKSPACE_ID, []);
 	const statePath = importStatePath(home);
 	return {
 		home,

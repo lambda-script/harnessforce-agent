@@ -2,6 +2,7 @@ import {
 	appendFileSync,
 	existsSync,
 	readdirSync,
+	readFileSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -158,6 +159,50 @@ describe("unsent session usage summaries at SessionStart", () => {
 		expect(
 			h.requests.find((r) => r.url.endsWith("/v1/session-usage"))?.init,
 		).toMatchObject({ headers: { authorization: "Bearer hf_ik_ws1_user" } });
+	});
+
+	// client-collection-control.md「hookの送信」: 判定より前の版は、許可していないrepositoryのsessionにも状態のfileを作っていた。
+	it("does not send with a user key a session whose state an earlier version wrote without the decision", async () => {
+		const data = pluginData();
+		const userKey = {
+			managed: null,
+			env: {
+				HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+				HARNESSFORCE_WORKSPACE_ID: "ws1",
+			},
+			userKey: { kind: "found", key: "hf_ik_ws1_user" },
+		} as const;
+		await unsentSession(data, "s-old", T0, userKey);
+		await unsentSession(data, "s-new", T0, userKey);
+		const stateFile = join(data, "usage/s-old.json");
+		const { allowed, ...earlier } = JSON.parse(
+			readFileSync(stateFile, "utf8"),
+		) as { allowed?: boolean };
+		expect(allowed).toBe(true);
+		writeFileSync(stateFile, JSON.stringify(earlier));
+		const h = await startAt(data, T0 + 11 * MINUTE, userKey);
+		expect(sentSessions(h)).toEqual([["s-new"]]);
+	});
+
+	it("reports a 401 of the user key to the CLI, and not one of a Workspace key", async () => {
+		const reject = {
+			statusFor: (url: string) =>
+				url.endsWith("/v1/sessions") ? 401 : undefined,
+		};
+		const withUserKey = await startAt(pluginData(), T0, {
+			...reject,
+			managed: null,
+			env: {
+				HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+				HARNESSFORCE_WORKSPACE_ID: "ws1",
+			},
+			userKey: { kind: "found", key: "hf_ik_ws1_user" },
+		});
+		expect(withUserKey.unauthorizedReports).toEqual([
+			{ cwd: REPO.cwd, sessionId: "current" },
+		]);
+		const withWorkspaceKey = await startAt(pluginData(), T0, reject);
+		expect(withWorkspaceKey.unauthorizedReports).toEqual([]);
 	});
 
 	it("sends only the sessions recorded for the Workspace of the key", async () => {

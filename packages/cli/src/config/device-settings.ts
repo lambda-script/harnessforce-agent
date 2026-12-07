@@ -10,12 +10,17 @@ export const deviceSettingsPath = (homeDir: string) =>
 const isMissing = (error: unknown) =>
 	(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
-type DeviceSettings =
+export type DeviceSettings =
 	| { kind: "ok"; value: Record<string, unknown> }
 	| { kind: "unreadable" };
 
+// client-collection-control.md「設定のfileの形」: `config.json`の形の版。この版で、送信を決める鍵と宛先の鍵を足した。
+const CONFIG_FORMAT_VERSION = 1;
+
 // fileが無ければ空のobject。読めない、JSONのobjectでないfileはunreadable。
-async function readDeviceSettings(homeDir: string): Promise<DeviceSettings> {
+export async function readDeviceSettings(
+	homeDir: string,
+): Promise<DeviceSettings> {
 	let text: string;
 	try {
 		text = await readFile(deviceSettingsPath(homeDir), "utf8");
@@ -43,19 +48,50 @@ export async function readSendContent(
 	return typeof sendContent === "boolean" ? sendContent : "unreadable";
 }
 
-// 他の鍵は残して`send_content`だけを書き換える。
-export async function writeSendContent(
+export type DeviceSettingsWrite = "ok" | "unreadable" | "writeFailed";
+
+/**
+ * 今の値からupdateが返した値へ書き換える。知らない鍵を消さないよう、updateは受け取った値を広げて返す
+ * （client-collection-control.md「設定のfileの形」）。updateがundefinedを返せば書かない。書くときは形の版を必ず持たせる。
+ */
+export async function updateDeviceSettings(
 	homeDir: string,
-	sendContent: boolean,
-): Promise<"ok" | "unreadable" | "writeFailed"> {
+	update: (
+		current: Readonly<Record<string, unknown>>,
+	) => Record<string, unknown> | undefined,
+): Promise<DeviceSettingsWrite> {
 	const settings = await readDeviceSettings(homeDir);
 	if (settings.kind === "unreadable") return "unreadable";
+	const next = update(settings.value);
+	if (next === undefined) return "ok";
 	const path = deviceSettingsPath(homeDir);
 	try {
 		await ensureDir(dirname(path));
-		await writeJsonFile(path, { ...settings.value, send_content: sendContent });
+		await writeJsonFile(path, withFormatVersion(next));
 		return "ok";
 	} catch {
 		return "writeFailed";
 	}
 }
+
+// 新しい版のCLIが書いた、より大きい形の版は下げない。
+function withFormatVersion(
+	value: Record<string, unknown>,
+): Record<string, unknown> {
+	const current = value.format_version;
+	const isNewer =
+		typeof current === "number" &&
+		Number.isInteger(current) &&
+		current > CONFIG_FORMAT_VERSION;
+	return isNewer ? value : { ...value, format_version: CONFIG_FORMAT_VERSION };
+}
+
+// 他の鍵は残して`send_content`だけを書き換える。
+export const writeSendContent = (
+	homeDir: string,
+	sendContent: boolean,
+): Promise<DeviceSettingsWrite> =>
+	updateDeviceSettings(homeDir, (current) => ({
+		...current,
+		send_content: sendContent,
+	}));

@@ -26,7 +26,14 @@ describe("resolveCliDestinations", () => {
 				HARNESSFORCE_WORKSPACE_ID: "ws-settings",
 			},
 		});
-		expect(await resolveCliDestinations({}, path, DEFAULT_URL)).toEqual({
+		expect(
+			await resolveCliDestinations(
+				{},
+				path,
+				DEFAULT_URL,
+				"/nonexistent/hf-home",
+			),
+		).toEqual({
 			readApiUrl: "https://settings.example.test/app",
 			ingestEndpoint: "https://ingest.settings.test",
 			workspaceId: "ws-settings",
@@ -40,6 +47,7 @@ describe("resolveCliDestinations", () => {
 				},
 				path,
 				DEFAULT_URL,
+				"/nonexistent/hf-home",
 			),
 		).toEqual({
 			readApiUrl: "https://shell.example.test",
@@ -50,7 +58,12 @@ describe("resolveCliDestinations", () => {
 
 	it("falls back to the build default for the Read API only", async () =>
 		expect(
-			await resolveCliDestinations({}, missingSettings, DEFAULT_URL),
+			await resolveCliDestinations(
+				{},
+				missingSettings,
+				DEFAULT_URL,
+				"/nonexistent/hf-home",
+			),
 		).toEqual({
 			readApiUrl: DEFAULT_URL,
 			ingestEndpoint: undefined,
@@ -67,6 +80,7 @@ describe("resolveCliDestinations", () => {
 				},
 				missingSettings,
 				DEFAULT_URL,
+				"/nonexistent/hf-home",
 			),
 		).toMatchObject({
 			readApiUrl: "http://app.example.test",
@@ -79,6 +93,7 @@ describe("resolveCliDestinations", () => {
 				{ HARNESSFORCE_WORKSPACE_ID: "" },
 				settingsFile({ env: { HARNESSFORCE_WORKSPACE_ID: "ws-settings" } }),
 				DEFAULT_URL,
+				"/nonexistent/hf-home",
 			),
 		).toMatchObject({ workspaceId: "ws-settings" }));
 
@@ -86,7 +101,12 @@ describe("resolveCliDestinations", () => {
 		"treats unreadable user settings (%j) as having no values",
 		async (content) =>
 			expect(
-				await resolveCliDestinations({}, settingsFile(content), DEFAULT_URL),
+				await resolveCliDestinations(
+					{},
+					settingsFile(content),
+					DEFAULT_URL,
+					"/nonexistent/hf-home",
+				),
 			).toEqual({
 				readApiUrl: DEFAULT_URL,
 				ingestEndpoint: undefined,
@@ -100,6 +120,7 @@ describe("resolveCliDestinations", () => {
 				{},
 				settingsFile({ env: { HARNESSFORCE_ENDPOINT: 1 } }),
 				DEFAULT_URL,
+				"/nonexistent/hf-home",
 			),
 		).toMatchObject({ ingestEndpoint: undefined }));
 });

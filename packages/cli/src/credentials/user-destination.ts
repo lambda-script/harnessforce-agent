@@ -17,10 +17,9 @@ export type UserDestinationDeps = {
 	keychain: Keychain;
 };
 
-// `none`はWorkspaceも送信先も無い端末。`skipped`は設定はあるが、送れない端末。`not configured`はWorkspaceと送信先の片方だけが無い場合。
+// `skipped`は送れない端末。`not configured`は送信先が無い場合。
 export type UserDestination =
 	| { kind: "ok"; destination: Destination }
-	| { kind: "none" }
 	| {
 			kind: "skipped";
 			reason:
@@ -31,18 +30,19 @@ export type UserDestination =
 				| "destination not verified";
 	  };
 
-// 利用者用のkeyは、`harnessforce login`が固定した送信先のoriginへだけ出す（correlation.md「CLI」の送信先の固定）。
+// 判定で決めたWorkspaceの利用者用のkeyを、`harnessforce login`が固定した送信先のoriginへだけ出す
+// （correlation.md「CLI」の送信先の固定）。環境変数とuser settingsの`HARNESSFORCE_WORKSPACE_ID`は、送るWorkspaceを決めない。
 export async function resolveUserDestination(
 	deps: UserDestinationDeps,
+	workspaceId: string,
 ): Promise<UserDestination> {
-	const { workspaceId, ingestEndpoint } = await resolveCliDestinations(
+	const { ingestEndpoint } = await resolveCliDestinations(
 		deps.env,
 		userSettingsPath(deps.env, deps.homeDir),
 		"",
+		deps.homeDir,
 	);
-	if (!workspaceId && !ingestEndpoint) return { kind: "none" };
-	if (!workspaceId || !ingestEndpoint)
-		return { kind: "skipped", reason: "not configured" };
+	if (!ingestEndpoint) return { kind: "skipped", reason: "not configured" };
 	const ingestBase = ingestBaseFrom(ingestEndpoint);
 	if (!ingestBase) return { kind: "skipped", reason: "invalid endpoint" };
 	if (!(await deps.keychain.isAvailable()))

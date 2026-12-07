@@ -102,6 +102,16 @@ describe("the plugin's CLI invocations", () => {
 	it("are the ones the required CLI version is checked against", () =>
 		expect(pluginInvocations()).toEqual([
 			{ command: [], options: ["--help", "--version"] },
+			{
+				command: ["allow"],
+				options: [
+					"--agent",
+					"--cwd",
+					"--session-id",
+					"--session-start",
+					"--unauthorized",
+				],
+			},
 			{ command: ["config", "set", "send-content", "off"], options: [] },
 			{ command: ["config", "set", "send-content", "on"], options: [] },
 			{ command: ["hook"], options: [] },

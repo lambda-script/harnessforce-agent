@@ -15,6 +15,7 @@
 		"typecheck:root": "tsc -p tsconfig.json",
 		"test": "turbo run test test:root",
 		"test:root": "vitest run",
+		"egress:real": "turbo run build && pnpm --filter @harnessforce/cli egress:real",
 		"build": "turbo run build",
 		"check": "turbo run lint lint:root knip typecheck typecheck:root test test:root build",
 		"version-packages": "changeset version",

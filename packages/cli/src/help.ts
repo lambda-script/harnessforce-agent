@@ -84,39 +84,101 @@ Examples:
 `,
 	},
 	config: {
-		summary: "Turn sending prompts and responses on or off",
+		summary: "Choose what this machine sends",
 		text: `Usage: harnessforce config get send-content
        harnessforce config set send-content on|off
+       harnessforce config get|set require-link|omit-config-and-usage [on|off]
+       harnessforce config add|remove include-project <project key> [--workspace <id>]
+       harnessforce config add|remove exclude-repository <owner/name>
 
 When to use:
-  To choose whether this machine sends the prompts you type, model responses
-  and tool input and output. The choice stays when you log in again.
+  To choose what this machine sends. The choices stay when you log in again.
+
+Settings:
+  send-content           Send the prompts you type, model responses and tool
+                         input and output.
+  require-link           Send only repositories linked on this machine.
+  omit-config-and-usage  Do not send the config snapshot and the usage summary.
 
 What it does:
-  get prints "on" or "off". set saves the choice in ~/.harnessforce/config.json
-  and rewrites the content settings of Claude Code and Codex. "on" sends only
-  the categories the Workspace stores; "off" stops Claude Code from sending
-  them after a restart. Codex still sends tool arguments in full and tool
-  output up to 2 KiB (Codex's default limit), and Harnessforce does not store
-  them after "off".
+  get prints "on" or "off". set saves the choice in ~/.harnessforce/config.json.
+  "set send-content" also rewrites the content settings of Claude Code and
+  Codex: "on" sends only the categories the Workspace stores; "off" stops
+  Claude Code from sending them after a restart. Codex still sends tool
+  arguments in full and tool output up to 2 KiB (Codex's default limit), and
+  Harnessforce does not store them after "off".
+
+  "add include-project" agrees to send the repositories assigned to that
+  Project, and "remove" withdraws it. "add exclude-repository" stops sending
+  one repository of a Project you agreed to. This machine can only narrow what
+  the Workspace assigned: it cannot add a repository the Workspace did not
+  assign to a Project.
+
+  Older CLI versions ignore require-link and omit-config-and-usage, so do not
+  downgrade the CLI while either is on.
 
 Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
   Workspace. Nothing else is sent.
 
 Does not send:
-  Anything for "get" and "set send-content off".
+  Anything for every other form.
 
 Exit codes:
   0  Done.
-  1  The settings could not be read or written, or the Workspace settings could
-     not be read.
+  1  The settings could not be read or written, the Workspace settings could
+     not be read, or the Project is not in the list of a logged-in Workspace.
   2  Bad arguments.
 
 Examples:
-  harnessforce config set send-content on
   harnessforce config set send-content off
-  harnessforce config get send-content
+  harnessforce config add include-project ENG
+  harnessforce config add exclude-repository acme/private-notes
+  harnessforce config set require-link on
+`,
+	},
+	check: {
+		summary: "Show whether this directory's repository is sent, and why",
+		text: `Usage: harnessforce check [--json] [--issue <identifier>]
+
+When to use:
+  To see whether sessions started in this directory are sent, the reason when
+  they are not, and the command to run next.
+
+What it does:
+  Decides from the files on this machine only: the list of repositories
+  assigned to Projects that login fetched, and ~/.harnessforce/config.json.
+  Hooks and "harnessforce otel-headers" use the same decision. With --issue it
+  also resolves the Issue and compares its Project with the repository's.
+
+Options:
+  --json                 Print one JSON object: result, workspace, project,
+                         repository, reason, next_command.
+  --issue <identifier>   Also check that the Issue belongs to the Project of
+                         this repository.
+
+Results:
+  send, not_logged_in, client_unsupported, no_preset, agent_not_selected,
+  unidentified, copy_stale, assignment_requested, fork_of_assigned,
+  workspace_ambiguous, not_assigned, not_consented, excluded, not_linked,
+  issue_not_found, issue_project_mismatch.
+
+Sends:
+  Nothing without --issue. With --issue, one request that reads the Issue.
+
+Does not send:
+  Anything else.
+
+Exit codes:
+  0  The result is "send".
+  6  Any other result. The reason is printed.
+  1  The Issue could not be resolved (not logged in, or communication failed).
+  2  Bad arguments.
+
+Examples:
+  harnessforce check
+  harnessforce check --json
+  harnessforce check --issue ENG-42
 `,
 	},
 	import: {
@@ -199,8 +261,11 @@ When to use:
 
 What it does:
   Prints {"Authorization": "Bearer <key>"} as JSON on stdout. The key is the
-  Workspace key from the managed settings file if it has one, otherwise the
-  ingest key from the keychain.
+  Workspace key from the managed settings file if it has one. Otherwise it
+  decides, as "harnessforce check" does, whether the repository of the current
+  directory (where the session started) is sent, and prints the ingest key of
+  the Workspace it is sent to. The first decision is kept for the agent
+  process, so a session does not start or stop sending part-way.
 
   With --agent codex, the key is the ingest key from the keychain, for the
   Workspace in HARNESSFORCE_WORKSPACE_ID or else in the Claude Code user
@@ -230,6 +295,8 @@ Exit codes:
      OTLP/HTTP exporter, or an empty endpoint has no OTEL_EXPORTER_OTLP_*
      variable to fall back on.
   5  This CLI version is unsupported. The keychain is not read.
+  6  The repository of the current directory is not sent. The reason is printed
+     to stderr; "harnessforce check" shows it too. Not with --agent codex.
   1  Any other failure (keychain unavailable, read failed, timed out, or bad
      arguments).
   Nothing is printed to stdout unless the exit code is 0.
@@ -237,6 +304,53 @@ Exit codes:
 Examples:
   harnessforce otel-headers
   harnessforce otel-headers --agent codex
+`,
+	},
+	allow: {
+		summary: "Decide whether a session is sent (used by the plugin hooks)",
+		text: `Usage: harnessforce allow --agent <claude_code|codex> --session-start --session-id <id> --cwd <dir>
+       harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
+       harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
+       harnessforce allow --refresh
+
+When to use:
+  You normally never run it. The plugin hooks call it before they send
+  anything. "harnessforce check" shows the same decision for people.
+
+What it does:
+  --session-start decides whether the session that starts in <dir> is sent,
+  with the same decision as "harnessforce check", and records the result for
+  that session ID. Without --session-start it reads that record for the later
+  hooks of the session and does not decide again; each --repository is a
+  working tree the session touched, and only the allowed ones are returned.
+  When the session is
+  sent, it prints one JSON object with the Authorization header of the
+  Workspace the session is sent to. --unauthorized tells the CLI that ingest
+  refused the key of that session with 401: the CLI deletes the list of the
+  Workspace of the session and sends nothing to it until the next
+  "harnessforce login". --refresh fetches the list of repositories
+  assigned to Projects for every Workspace this machine is logged in to.
+
+Sends:
+  Nothing, except --refresh, which reads the list from each Workspace.
+
+Does not send:
+  Anything else. Do not paste its output into chats or logs: it contains the
+  key.
+
+Exit codes:
+  0  The session is sent. The JSON object is printed.
+  6  The session is not sent (repository not allowed, or no record for the
+     session). A JSON object with the result is printed. Not a failure.
+  3  No key: this machine is not logged in, or the keychain item of the
+     Workspace is gone.
+  4  The destination was not verified: it differs from the origin login pinned.
+  5  This CLI version is unsupported. The keychain is not read.
+  1  Any other failure (keychain unavailable, read failed, timed out, or bad
+     arguments).
+
+Examples:
+  harnessforce allow --agent claude_code --session-start --session-id <id> --cwd "$PWD"
 `,
 	},
 	run: {
@@ -427,6 +541,7 @@ const YOUR_COMMANDS: readonly OverviewRow[] = [
 	row("import"),
 	row("status"),
 	row("run"),
+	row("check"),
 	row("insights"),
 	row("top"),
 	row("config"),
@@ -435,6 +550,7 @@ const YOUR_COMMANDS: readonly OverviewRow[] = [
 // 利用者が打たないcommand。keyを出すotel-headersも何であるかを読めるよう、隠さずに別枠で示す。
 const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("otel-headers"),
+	row("allow"),
 	row("hook"),
 	{
 		name: "insights record",

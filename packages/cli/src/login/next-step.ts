@@ -1,7 +1,8 @@
 import type { Fetch } from "@harnessforce/agent-core/types";
 import {
+	type AssignedRepository,
 	fetchOnboarding,
-	listConnectedRepositories,
+	listAssignedRepositories,
 } from "../import/read-api.js";
 import {
 	assignRepositoriesNextMessage,
@@ -15,13 +16,16 @@ export async function nextStepLine(
 	base: URL,
 	accessToken: string,
 	fetchImpl: Fetch,
+	// 取得できた一覧。loginしたWorkspaceの許可の写しにする。
+	onAssigned: (repositories: AssignedRepository[]) => Promise<void>,
 ): Promise<string> {
-	const repositories = await listConnectedRepositories(
+	const repositories = await listAssignedRepositories(
 		base,
 		accessToken,
 		fetchImpl,
 	);
-	if (repositories.kind !== "ok" || repositories.value.size > 0)
+	if (repositories.kind === "ok") await onAssigned(repositories.value);
+	if (repositories.kind !== "ok" || repositories.value.length > 0)
 		return LOGIN_MESSAGES.next;
 	const onboarding = await fetchOnboarding(base, accessToken, fetchImpl);
 	// 未接続のGitHub App（手順2）を先に示す。割り当てるrepositoryがまだ無いため。

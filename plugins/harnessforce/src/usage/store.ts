@@ -46,6 +46,8 @@ export type UsageState = {
 	identifiers: Identifiers;
 	// 送った記録の長さ（byte数）。未送信なら0。
 	sentLength: number;
+	// 送ってよいかの判定を通ったsessionの状態である印。判定より前の版が作ったfileには無い。
+	allowed?: true;
 };
 
 export function identifiersOf(

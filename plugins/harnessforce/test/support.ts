@@ -10,7 +10,20 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import type { HookDeps } from "../src/hook.js";
-import type { UserKeyRead } from "../src/user-key.js";
+import type {
+	AllowRead,
+	AllowRequest,
+	UnauthorizedReport,
+} from "../src/user-key.js";
+
+type UserKeyAnswer =
+	| Exclude<AllowRead, { kind: "found" }>
+	| {
+			kind: "found";
+			key: string;
+			omitsConfigAndUsage?: boolean;
+			repositories?: string[];
+	  };
 
 // 送信内容を、本体が検証に使う公開schemaで確かめる。
 export const isRegistration = compileSchema(SessionRegistrationSchema);
@@ -52,8 +65,9 @@ export type HarnessOptions = {
 	fetchError?: Error;
 	// 応答を返さず、要求のsignalが中断したらその理由で失敗するfetch。
 	hang?: boolean;
-	// `harnessforce otel-headers`でkeychainを読んだ結果。無ければ`harnessforce`がPATHに無い場合とする。
-	userKey?: UserKeyRead;
+	// `harnessforce allow`の結果。無ければ`harnessforce`がPATHに無い場合とする。`found`で省いた欄は、
+	// config snapshotと利用の要約を送り、尋ねたrepositoryをすべて許可する結果とする。
+	userKey?: UserKeyAnswer | ((request: AllowRequest) => UserKeyAnswer);
 	// `harnessforce login`が書いたテレメトリの設定があるか。既定はある。
 	telemetryConfigured?: boolean;
 	otelHeadersHelperRunnable?: boolean;
@@ -89,6 +103,8 @@ export function harness(options: HarnessOptions = {}) {
 	const out: string[] = [];
 	const err: string[] = [];
 	let userKeyReads = 0;
+	const allowRequests: AllowRequest[] = [];
+	const unauthorizedReports: UnauthorizedReport[] = [];
 	let cliVersionReads = 0;
 	const deps: HookDeps = {
 		// processの環境変数。repositoryのsettingsが書けるため、Workspace用のkeyには使われない。
@@ -136,15 +152,31 @@ export function harness(options: HarnessOptions = {}) {
 		isTelemetryConfigured: async () => options.telemetryConfigured ?? true,
 		isOtelHeadersHelperRunnable: async () =>
 			options.otelHeadersHelperRunnable ?? true,
-		readUserKey: async () => {
+		reportUnauthorized: async (report) => {
+			unauthorizedReports.push(report);
+		},
+		readAllowance: async (request) => {
 			userKeyReads += 1;
-			return options.userKey ?? { kind: "missing" };
+			allowRequests.push(request);
+			const answer =
+				typeof options.userKey === "function"
+					? options.userKey(request)
+					: (options.userKey ?? { kind: "missing" });
+			return answer.kind === "found"
+				? {
+						omitsConfigAndUsage: false,
+						repositories: [...(request.repositories ?? [])],
+						...answer,
+					}
+				: answer;
 		},
 	};
 	return {
 		deps,
 		requests,
 		userKeyReads: () => userKeyReads,
+		allowRequests,
+		unauthorizedReports,
 		cliVersionReads: () => cliVersionReads,
 		bodies: () =>
 			requests.map((r) => JSON.parse(String(r.init.body)) as unknown[]),

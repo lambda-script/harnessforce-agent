@@ -1,0 +1,146 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createGitRunner } from "@harnessforce/agent-core/process/git";
+import {
+	CONTEXT,
+	type EgressDevice,
+	egressDevice,
+} from "@harnessforce/cli/test/egress/device.js";
+import { EGRESS_SCENARIOS } from "@harnessforce/test-support/egress/scenarios";
+import {
+	BODY_MARKERS,
+	CONTENT_MARKERS,
+	DISALLOWED_MARKERS,
+	findLeaks,
+	SECRET_MARKERS,
+	SECRET_SHAPED,
+} from "@harnessforce/test-support/egress/sensitive";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { describe, expect, it } from "vitest";
+import { type HookDeps, runHook } from "../src/hook.js";
+import { createAllowReader } from "../src/user-key.js";
+import { harness, PLUGIN_VERSION, scratchpad } from "./support.js";
+
+// client-collection-control.md「送信の実物の回帰test」: Claude Codeのhookを、本物の`harnessforce allow`（CLIのsource）と
+// 本物のgitで動かし、手元の受け口が受けた要求で確かめる。HTTPは差し替えない。
+function claudeHookDeps(device: EgressDevice): HookDeps {
+	// hookは`harnessforce`をPATHから解決する。見つけたfileの代わりに、同じ引数と環境変数でCLIのsourceを動かす。
+	const bin = tempDir("hf-egress-bin-");
+	// Windowsは、拡張子の無いfileをcommandとして解決しない。`.exe`は、cmd.exeを介さずそのまま起動する形である。
+	const file = join(
+		bin,
+		process.platform === "win32" ? "harnessforce.exe" : "harnessforce",
+	);
+	writeFileSync(file, "#!/bin/sh\n");
+	chmodSync(file, 0o755);
+	const env = { PATH: bin };
+	// Claude Codeは、user settingsの`env`をhookのprocessへ渡す。
+	const settings = JSON.parse(device.readHome(".claude", "settings.json")) as {
+		env: Record<string, string>;
+	};
+	return {
+		...harness({ managed: null }).deps,
+		env: { ...settings.env, ...env },
+		homeDir: device.home,
+		now: () => new Date(),
+		processStartMs: Date.now(),
+		git: createGitRunner({
+			platform: process.platform,
+			env: process.env,
+			processCwd: process.cwd(),
+			excludeTarget: true,
+		}),
+		fetch: (url, init) => fetch(url, init),
+		readAllowance: createAllowReader({
+			platform: process.platform,
+			env,
+			processCwd: process.cwd(),
+			homeDir: device.home,
+			execPath: process.execPath,
+			pluginVersion: PLUGIN_VERSION,
+			exec: async (_file, args, options) => {
+				const result = await device.run([...args], {
+					env: options.env as Record<string, string>,
+				});
+				return {
+					ok: result.code === 0,
+					stdout: result.out,
+					exitCode: result.code,
+				};
+			},
+		}),
+	};
+}
+
+describe.each(EGRESS_SCENARIOS)(
+	"egress of the Claude Code hooks: $name",
+	(scenario) => {
+		const { isSessionSent, isConfigAndUsageSent } = scenario.expects;
+
+		it("sends only what the decision of the CLI allows", async () => {
+			const device = await egressDevice(scenario);
+			const deps = claudeHookDeps(device);
+			const pad = scratchpad();
+			const hook = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						session_id: "egress-claude-1",
+						cwd: device.sessionCwd,
+						scratchpad_dir: pad,
+						...input,
+					}),
+					deps,
+				);
+
+			await hook("session-start", { source: "startup" });
+			await hook("user-prompt-submit", {
+				prompt_id: "prompt-1",
+				prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+			});
+			// もう一方のrepositoryのfileも編集する。許可していないrepositoryの作業位置は送らない。
+			for (const [cwd, secret] of [
+				[device.sessionCwd, SECRET_SHAPED.awsAccessKey],
+				[device.otherCwd, SECRET_SHAPED.privateKeyHeader],
+			] as const)
+				await hook("work-location", {
+					tool_name: "Edit",
+					tool_input: {
+						file_path: join(cwd, "src/a.ts"),
+						old_string: `${CONTENT_MARKERS.toolInput} ${secret}`,
+						new_string: SECRET_SHAPED.password,
+					},
+					tool_response: CONTENT_MARKERS.toolOutput,
+				});
+			await hook("stop", { last_assistant_message: CONTENT_MARKERS.response });
+			await hook("session-end");
+
+			const requests = device.sessionRequests();
+			expect(
+				findLeaks(requests, [
+					...SECRET_MARKERS,
+					...BODY_MARKERS,
+					...DISALLOWED_MARKERS,
+				]),
+			).toEqual([]);
+			const ingest = device.hf.ingestRequests(CONTEXT.workspaceId);
+			const paths = ingest.map((request) => request.path);
+			if (!isSessionSent) {
+				expect(device.hf.allIngestRequests()).toEqual([]);
+				return;
+			}
+			expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+			expect(paths).toContain("/v1/sessions");
+			expect(paths).toContain("/v1/sessions/locations");
+			expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
+			expect(
+				ingest
+					.filter((request) => request.path === "/v1/sessions/locations")
+					.flatMap(
+						(request) => JSON.parse(request.body) as { locations: unknown }[],
+					)
+					.flatMap((item) => item.locations),
+			).toEqual([{ repository: CONTEXT.repository, branch: "main" }]);
+		});
+	},
+);

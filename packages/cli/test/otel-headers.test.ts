@@ -1,6 +1,24 @@
 import { managedDir } from "@harnessforce/test-support/managed-dir";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import type { CliDeps } from "../src/main.js";
+import { allowRepositories, fakeGit, writeAllowCopy } from "./support/allow.js";
 import { fakeKeychain, runCli } from "./support/cli.js";
+
+// 利用者用のkeyは、helperのcwdのrepositoryを許可した端末にだけ出す。`ws1`が`github.com/acme/web`を割り当てている。
+const CWD = "/work/web";
+function allowedHome(): string {
+	const home = tempDir("hf-helper-home-");
+	allowRepositories(home, "ws1", ["github.com/acme/web"]);
+	return home;
+}
+const runHelper = (deps: Partial<CliDeps> = {}) =>
+	runCli(["otel-headers"], {
+		homeDir: allowedHome(),
+		cwd: CWD,
+		hookGit: fakeGit({ [CWD]: "git@github.com:Acme/Web.git" }) as never,
+		...deps,
+	});
 
 const header = (key: string) =>
 	`${JSON.stringify({ Authorization: `Bearer ${key}` })}\n`;
@@ -33,20 +51,23 @@ describe("harnessforce otel-headers", () => {
 				"ws1:ingest-origin": "https://ingest.example.test",
 			},
 		});
-		expect(
-			await runCli(["otel-headers"], { env: userEnv, keychain }),
-		).toMatchObject({ code: 0, out: header("hf_ik_ws1_user") });
+		expect(await runHelper({ env: userEnv, keychain })).toMatchObject({
+			code: 0,
+			out: header("hf_ik_ws1_user"),
+		});
 		expect(timeouts).toEqual([1_000]);
 	});
 
 	it("prints the user ingest key when every destination matches the pinned origin", async () =>
-		expect(
-			await runCli(["otel-headers"], { env: userEnv, keychain: pinned() }),
-		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }));
+		expect(await runHelper({ env: userEnv, keychain: pinned() })).toEqual({
+			code: 0,
+			out: header("hf_ik_ws1_user"),
+			err: "",
+		}));
 
 	it("accepts a single destination variable", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_WORKSPACE_ID: "ws1",
 					HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
@@ -58,7 +79,7 @@ describe("harnessforce otel-headers", () => {
 	// otelHeadersHelperのprocessに渡る環境変数は記載されておらず、OTLPの送信先はrepositoryのsettingsで変えられない。
 	it("releases the user key when no destination variable is present", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: { HARNESSFORCE_WORKSPACE_ID: "ws1" },
 				keychain: pinned(),
 			}),
@@ -66,7 +87,7 @@ describe("harnessforce otel-headers", () => {
 
 	it("compares serialized origins, ignoring the default port and host case", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_WORKSPACE_ID: "ws1",
 					HARNESSFORCE_ENDPOINT: "https://INGEST.example.test:443/base",
@@ -77,7 +98,7 @@ describe("harnessforce otel-headers", () => {
 
 	it("accepts userinfo on the pinned host and ignores empty destination variables", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_WORKSPACE_ID: "ws1",
 					HARNESSFORCE_ENDPOINT: "https://u:p@ingest.example.test/base",
@@ -99,13 +120,15 @@ describe("harnessforce otel-headers", () => {
 		});
 
 	it("prints the managed Workspace key without reading the keychain when no destination variable is present", async () =>
-		expect(
-			await runCli(["otel-headers"], { env: {}, managedDir: managedIngest() }),
-		).toEqual({ code: 0, out: header("hf_ik_ws9_managed"), err: "" }));
+		expect(await runHelper({ env: {}, managedDir: managedIngest() })).toEqual({
+			code: 0,
+			out: header("hf_ik_ws9_managed"),
+			err: "",
+		}));
 
 	it("prints the managed Workspace key when every destination matches an origin the managed file ships", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_ENDPOINT: "https://INGEST.example.test:443/base",
 					OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base/",
@@ -117,7 +140,7 @@ describe("harnessforce otel-headers", () => {
 	// 組織がテレメトリを自前のcollectorへ送る構成を壊さない。
 	it("prints the managed Workspace key for the organization's collector shipped in the managed file", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_ENDPOINT: "https://ingest.example.test/base",
 					OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.corp.test:4318",
@@ -165,7 +188,7 @@ describe("harnessforce otel-headers", () => {
 				managedIngest({ HARNESSFORCE_ENDPOINT: "http://ingest.example.test" }),
 		],
 	])("withholds the managed Workspace key when %s", async (_, env, dir) =>
-		expect(await runCli(["otel-headers"], { env, managedDir: dir() })).toEqual({
+		expect(await runHelper({ env, managedDir: dir() })).toEqual({
 			code: 4,
 			out: "",
 			err: WITHHELD,
@@ -175,7 +198,7 @@ describe("harnessforce otel-headers", () => {
 	// hookが選ぶWorkspace用のkeyと異なるkeyでテレメトリを送らない。
 	it("does not fall back to the user key when the managed Workspace key is withheld", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: {
 					HARNESSFORCE_WORKSPACE_ID: "ws1",
 					OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "https://evil.example.test/v1/logs",
@@ -188,7 +211,7 @@ describe("harnessforce otel-headers", () => {
 
 	it("ignores HARNESSFORCE_INGEST_KEY from the process environment", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: { ...userEnv, HARNESSFORCE_INGEST_KEY: "hf_ik_evil_key" },
 				keychain: pinned(),
 			}),
@@ -196,7 +219,7 @@ describe("harnessforce otel-headers", () => {
 
 	it("ignores an unreadable managed file and uses the user key", async () =>
 		expect(
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: userEnv,
 				keychain: pinned(),
 				managedDir: managedDir(null, { "10.json": "{" }),
@@ -241,16 +264,18 @@ describe("harnessforce otel-headers", () => {
 			{ ...userEnv, HARNESSFORCE_ENDPOINT: "http://ingest.example.test" },
 		],
 	])("withholds the user key when %s", async (_, env) =>
-		expect(await runCli(["otel-headers"], { env, keychain: pinned() })).toEqual(
-			{ code: 4, out: "", err: WITHHELD },
-		),
+		expect(await runHelper({ env, keychain: pinned() })).toEqual({
+			code: 4,
+			out: "",
+			err: WITHHELD,
+		}),
 	);
 
 	it("withholds the user key when no origin was pinned", async () => {
 		const { keychain } = fakeKeychain({
 			items: { "ws1:ingest-key": "hf_ik_ws1_user" },
 		});
-		expect(await runCli(["otel-headers"], { env: userEnv, keychain })).toEqual({
+		expect(await runHelper({ env: userEnv, keychain })).toEqual({
 			code: 4,
 			out: "",
 			err: WITHHELD,
@@ -260,15 +285,11 @@ describe("harnessforce otel-headers", () => {
 	// correlation.md「CLI」: hookは終了コードで表示する文言を選ぶ。3はkeyが無い、1はそれ以外の失敗。
 	it.each([
 		[
-			"HARNESSFORCE_WORKSPACE_ID is missing",
-			{ HARNESSFORCE_ENDPOINT: userEnv.HARNESSFORCE_ENDPOINT },
-			pinned(),
-			3,
-		],
-		[
 			"the workspace has no key",
-			{ ...userEnv, HARNESSFORCE_WORKSPACE_ID: "ws3" },
-			pinned(),
+			userEnv,
+			fakeKeychain({
+				items: { "ws1:ingest-origin": "https://ingest.example.test" },
+			}).keychain,
 			3,
 		],
 		[
@@ -287,12 +308,88 @@ describe("harnessforce otel-headers", () => {
 			1,
 		],
 	])("prints nothing and fails when %s", async (_, env, keychain, code) =>
-		expect(await runCli(["otel-headers"], { env, keychain })).toEqual({
+		expect(await runHelper({ env, keychain })).toEqual({
 			code,
 			out: "",
 			err: "",
 		}),
 	);
+
+	// client-collection-control.md「Workspaceと端末」: 送るWorkspaceは、cwdのrepositoryを割り当てているWorkspaceで決まる。
+	it.each([
+		["is missing", {}],
+		["names another workspace", { HARNESSFORCE_WORKSPACE_ID: "ws2" }],
+	])(
+		"prints the key of the workspace that assigned the repository when HARNESSFORCE_WORKSPACE_ID %s",
+		async (_, env) =>
+			expect(
+				await runHelper({
+					env: { HARNESSFORCE_ENDPOINT: userEnv.HARNESSFORCE_ENDPOINT, ...env },
+					keychain: pinned(),
+				}),
+			).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }),
+	);
+
+	// client-collection-control.md「Claude Code」: 許可しないrepositoryではkeyを出さず、理由を1行でstderrへ書く。
+	describe("a repository this machine does not send", () => {
+		const NOT_ASSIGNED =
+			"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`\n";
+
+		it("prints no key and exits with 6 for a repository that is not assigned", async () =>
+			expect(
+				await runHelper({
+					env: userEnv,
+					keychain: pinned(),
+					cwd: "/work/other",
+					hookGit: fakeGit({
+						"/work/other": "git@github.com:acme/other.git",
+					}) as never,
+				}),
+			).toEqual({ code: 6, out: "", err: NOT_ASSIGNED }));
+
+		it("prints no key outside a git repository", async () => {
+			const result = await runHelper({
+				env: userEnv,
+				keychain: pinned(),
+				cwd: "/work/elsewhere",
+			});
+			expect(result).toMatchObject({ code: 6, out: "" });
+			expect(result.err).toContain("is not a Git repository");
+		});
+
+		it("exits with 3 on a machine that is not logged in to any workspace", async () => {
+			const result = await runHelper({
+				env: userEnv,
+				keychain: pinned(),
+				homeDir: tempDir("hf-helper-home-"),
+			});
+			expect(result).toMatchObject({ code: 3, out: "" });
+		});
+
+		// Claude Codeはhelperを29分ごとに再実行する。写しの更新で、sessionの途中から送り始めたり止まったりしない。
+		it("reuses the first decision of the agent process when the list changes later", async () => {
+			const home = allowedHome();
+			const agentProcess = async () => ({ pid: 4242, startedAt: "1000" });
+			const deps = { env: userEnv, keychain: pinned(), homeDir: home };
+			expect(await runHelper({ ...deps, agentProcess })).toMatchObject({
+				code: 0,
+			});
+			allowRepositories(home, "ws1", []);
+			writeAllowCopy(home, "ws1", []);
+			expect(await runHelper({ ...deps, agentProcess })).toEqual({
+				code: 0,
+				out: header("hf_ik_ws1_user"),
+				err: "",
+			});
+			// 別のagentのprocessは、今の写しで判定する。
+			expect(
+				await runHelper({
+					...deps,
+					agentProcess: async () => ({ pid: 4243, startedAt: "2000" }),
+				}),
+			).toMatchObject({ code: 6, out: "" });
+		});
+	});
 
 	// correlation.md「CLI」: kernelのkeyringから読んだkeyを出力した後、Secret Serviceへ移す。
 	describe("moving the kernel keyring items", () => {
@@ -311,7 +408,7 @@ describe("harnessforce otel-headers", () => {
 				await moving?.(workspaceId);
 			};
 			expect(
-				await runCli(["otel-headers"], {
+				await runHelper({
 					env: userEnv,
 					keychain,
 					endStdout: async () => {
@@ -331,7 +428,7 @@ describe("harnessforce otel-headers", () => {
 					"ws1:ingest-origin": "https://ingest.example.test",
 				},
 			});
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: { ...userEnv, HARNESSFORCE_NO_MIGRATE: "1" },
 				keychain,
 			});
@@ -346,16 +443,18 @@ describe("harnessforce otel-headers", () => {
 				},
 				failMigration: true,
 			});
-			expect(
-				await runCli(["otel-headers"], { env: userEnv, keychain }),
-			).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" });
+			expect(await runHelper({ env: userEnv, keychain })).toEqual({
+				code: 0,
+				out: header("hf_ik_ws1_user"),
+				err: "",
+			});
 		});
 
 		it("does not move a withheld key", async () => {
 			const withheld = fakeKeychain({
 				items: { "ws1:ingest-key": "hf_ik_ws1_user" },
 			});
-			await runCli(["otel-headers"], {
+			await runHelper({
 				env: userEnv,
 				keychain: withheld.keychain,
 			});

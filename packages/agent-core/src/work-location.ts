@@ -123,12 +123,17 @@ export type LocationState = {
 	sent: WorkLocationPair[];
 	// 作業位置の送信で401を受けた。以後このsessionでは送らない。
 	unauthorized: boolean;
+	// 利用者用のkeyで送る端末が、判定したrepository。allowedは送ってよい、withheldは送らない。
+	allowed: string[];
+	withheld: string[];
 };
 
 export const emptyLocationState = (): LocationState => ({
 	pairs: [],
 	sent: [],
 	unauthorized: false,
+	allowed: [],
+	withheld: [],
 });
 
 const pairKey = (pair: WorkLocationPair) =>
@@ -144,17 +149,64 @@ export function withObservedPair(
 	return { ...state, pairs: [...state.pairs, pair] };
 }
 
-/** 記録した組の集合が、最後に送った集合と異なる場合だけ送る組。401を受けた後のsessionでは送らない。 */
+/**
+ * 記録した組のうち送ってよい組の集合が、最後に送った集合と異なる場合だけ送る組。401を受けた後のsessionでは送らない。
+ * 許可していないrepositoryの組（withheld）は記録に残し、送る集合からだけ除く
+ * （client-collection-control.md「hookの送信」: 作業位置は許可したrepositoryの分だけ送る）。
+ */
 export function locationsToSend(
 	state: LocationState,
 ): WorkLocationPair[] | undefined {
-	if (state.unauthorized || state.pairs.length === 0) return undefined;
+	if (state.unauthorized) return undefined;
+	const withheld = new Set(state.withheld);
+	const pairs = state.pairs.filter((pair) => !withheld.has(pair.repository));
+	if (pairs.length === 0) return undefined;
 	const sent = new Set(state.sent.map(pairKey));
 	const isSame =
-		sent.size === state.pairs.length &&
-		state.pairs.every((pair) => sent.has(pairKey(pair)));
-	return isSame ? undefined : state.pairs;
+		sent.size === pairs.length &&
+		pairs.every((pair) => sent.has(pairKey(pair)));
+	return isSame ? undefined : pairs;
 }
+
+/** まだ判定していないrepository。判定はsessionの間変えないため、1度判定したrepositoryは判定し直さない。 */
+export const undecidedRepositories = (state: LocationState): string[] => {
+	const decided = new Set([...state.withheld, ...state.allowed]);
+	return [
+		...new Set(
+			state.pairs
+				.map((pair) => pair.repository)
+				.filter((repository) => !decided.has(repository)),
+		),
+	];
+};
+
+/** 判定の結果を記録する。allowedに無いrepositoryは、このsessionでは送らない。 */
+export async function recordDecidedRepositories(
+	statePath: string,
+	state: LocationState,
+	decided: readonly string[],
+	allowed: ReadonlySet<string>,
+): Promise<LocationState> {
+	if (decided.length === 0) return state;
+	const next: LocationState = {
+		...state,
+		allowed: [
+			...state.allowed,
+			...decided.filter((repository) => allowed.has(repository)),
+		],
+		withheld: [
+			...state.withheld,
+			...decided.filter((repository) => !allowed.has(repository)),
+		],
+	};
+	await writeLocationState(statePath, next);
+	return next;
+}
+
+const stringsOf = (value: unknown): string[] =>
+	Array.isArray(value)
+		? value.filter((item): item is string => typeof item === "string")
+		: [];
 
 const isPair = (value: unknown): value is WorkLocationPair =>
 	isObject(value) &&
@@ -175,6 +227,8 @@ export async function readLocationState(path: string): Promise<LocationState> {
 			pairs: saved.pairs.filter(isPair),
 			sent: saved.sent.filter(isPair),
 			unauthorized: saved.unauthorized === true,
+			allowed: stringsOf(saved.allowed),
+			withheld: stringsOf(saved.withheld),
 		};
 	} catch {
 		return emptyLocationState();

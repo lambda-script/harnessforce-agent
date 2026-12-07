@@ -79,6 +79,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		);
 	it("finds the commands that send an ApiToken", () => {
 		expect(sendingDirs.sort()).toEqual([
+			"allow",
 			"config",
 			"import",
 			"insights",
@@ -87,9 +88,13 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			"status",
 		]);
 	});
-	// ApiTokenを送る呼び出し。`config`は`set`だけが送りうる。
+	// ApiTokenを送る呼び出し。`config`は`set`だけが、`allow`は写しを取得する`--refresh`だけが送りうる。
 	const sendingArgv = (dir: string) =>
-		dir === "config" ? ["config", "set", "send-content", "on"] : [dir];
+		dir === "config"
+			? ["config", "set", "send-content", "on"]
+			: dir === "allow"
+				? ["allow", "--refresh"]
+				: [dir];
 	it.each(sendingDirs)(
 		"relaunches harnessforce %s, which sends an ApiToken",
 		async (command) => {
@@ -105,6 +110,18 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		},
 	);
 
+	it("relaunches harnessforce check --issue, which sends an ApiToken to resolve the Issue", async () => {
+		expect(
+			await relaunchHf(["check", "--issue", "ENG-42"], {
+				platform: "linux",
+				env: { NODE_OPTIONS: "--x" },
+				spawnSelf: exitingWith(0),
+				stdout: () => {},
+				stderr: () => {},
+			}),
+		).toBe(0);
+	});
+
 	// insightsの`record`、`clear`、`--no-send`を付けた分析、誤った引数は通信を行わない。
 	// `config get`は通信を行わない。
 	it.each([
@@ -116,6 +133,10 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		["insights", "--no-send"],
 		["insights", "--json", "--no-send"],
 		["insights", "--unknown"],
+		// 写しと端末の記録だけで決める判定は、通信を行わない。
+		["allow", "--agent", "claude_code", "--session-start"],
+		["check"],
+		["check", "--json"],
 		["--version"],
 		[],
 	])("does not relaunch %j", async (...argv) => {

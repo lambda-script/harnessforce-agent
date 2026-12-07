@@ -7,6 +7,7 @@ import type { TokenExpiry } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
 import type { CliDeps } from "../../src/main.js";
+import { selectAgents } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 export const sha256 = (value: string) =>
@@ -197,8 +198,13 @@ export function makeHome(settings?: string) {
 
 export async function runLogin(
 	argv: string[],
-	deps: Partial<CliDeps> & { homeDir: string },
+	{
+		selectsAgents,
+		...deps
+	}: Partial<CliDeps> & { homeDir: string; selectsAgents?: boolean },
 ) {
+	// 対象のagentを選んでいない端末は、agentの設定を書かない。既定では両方を選んだ端末にする。
+	if (selectsAgents ?? true) selectAgents(deps.homeDir);
 	return runCli(["login", ...argv], {
 		keychain: fakeKeychain().keychain,
 		callbackTimeoutMs: 5000,

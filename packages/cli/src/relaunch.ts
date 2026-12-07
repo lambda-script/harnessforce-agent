@@ -20,6 +20,9 @@ const SENDING_COMMANDS = new Set([
 const isSending = (argv: readonly string[]) =>
 	SENDING_COMMANDS.has(argv[0] ?? "") ||
 	(argv[0] === "config" && argv[1] === "set") ||
+	// 許可の写しの取得と、`check --issue`のIssueの解決はApiTokenを送る。写しと端末の記録だけで決める判定は起動し直さない。
+	(argv[0] === "allow" && argv.includes("--refresh")) ||
+	(argv[0] === "check" && argv.includes("--issue")) ||
 	(argv[0] === "insights" && canInsightsSend(argv.slice(1)));
 const HOOK_RESTART_FAILED =
 	"harnessforce: session registration skipped (restart failed)";

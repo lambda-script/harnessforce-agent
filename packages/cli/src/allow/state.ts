@@ -1,0 +1,116 @@
+import type { RunGit } from "@harnessforce/agent-core/process/git";
+import type { Env } from "@harnessforce/agent-core/types";
+import { resolveRepository } from "@harnessforce/agent-core/vcs";
+import { normalizeRepository } from "@harnessforce/semconv";
+import { readDeviceSettings } from "../config/device-settings.js";
+import { readDeviceDestinations, readSettingsEnv } from "../destinations.js";
+import { userSettingsPath } from "../shared/settings.js";
+import {
+	type Agent,
+	type DeviceChoices,
+	parseDeviceChoices,
+} from "./choices.js";
+import { isCopyDueForRefresh, listCopyWorkspaces, readCopy } from "./copy.js";
+import { type CandidateWorkspace, type Decision, decide } from "./decide.js";
+
+// 判定の入力（client-collection-control.md「CLI」: 許可の写しと端末の記録だけ）を端末から読む。serverへ問い合わせない。
+
+export type AllowState = {
+	choices: DeviceChoices;
+	// login済みのWorkspaceと、その写し。
+	workspaces: readonly CandidateWorkspace[];
+};
+
+/**
+ * login済みのWorkspace。写しのあるWorkspace、直近にloginしたWorkspace（`config.json`）、この仕様より前のloginがuser settingsに
+ * 書いたWorkspaceを合わせる。processの環境変数はrepositoryのsettingsが書けるため読まない。keychainは読まない
+ * （hookとhelperの判定を、keychainの解錠の確認で待たせないためである）。
+ */
+export async function loggedInWorkspaceIds(
+	env: Env,
+	homeDir: string,
+): Promise<string[]> {
+	const [copies, device, settings] = await Promise.all([
+		listCopyWorkspaces(homeDir),
+		readDeviceDestinations(homeDir),
+		readSettingsEnv(userSettingsPath(env, homeDir)),
+	]);
+	const ids = [
+		...copies,
+		device.HARNESSFORCE_WORKSPACE_ID,
+		settings.HARNESSFORCE_WORKSPACE_ID,
+	].filter((id): id is string => Boolean(id));
+	return [...new Set(ids)].sort();
+}
+
+export async function readAllowState(
+	env: Env,
+	homeDir: string,
+): Promise<AllowState> {
+	const [settings, ids] = await Promise.all([
+		readDeviceSettings(homeDir),
+		loggedInWorkspaceIds(env, homeDir),
+	]);
+	const workspaces = await Promise.all(
+		ids.map(async (workspaceId) => ({
+			workspaceId,
+			copy: await readCopy(homeDir, workspaceId),
+		})),
+	);
+	return { choices: parseDeviceChoices(settings), workspaces };
+}
+
+export type Identified = {
+	repository: string | undefined;
+	upstream: string | undefined;
+};
+
+// 「repositoryの同定」: session registrationと同じ関数（`origin`、無ければ最初のremote）で決める。
+// `upstream`は、forkの`origin`で本体が割り当て済みであることを示すためだけに読む。
+export async function identifyRepository(
+	cwd: string,
+	git: RunGit,
+): Promise<Identified> {
+	const repository = await resolveRepository(cwd, git);
+	if (repository === undefined)
+		return { repository: undefined, upstream: undefined };
+	const url = await git(cwd, ["remote", "get-url", "upstream"]);
+	const upstream = url === undefined ? undefined : normalizeRepository(url);
+	return {
+		repository,
+		upstream: upstream === repository ? undefined : upstream,
+	};
+}
+
+export type DecideOptions = {
+	agent: Agent | undefined;
+	isClientUnsupported: boolean;
+	nowMs: number;
+};
+
+export const decideRepository = (
+	state: AllowState,
+	identified: Identified,
+	options: DecideOptions,
+): Decision =>
+	decide({
+		...options,
+		...identified,
+		choices: state.choices,
+		workspaces: state.workspaces,
+	});
+
+// 写しが無い、または取得から1時間を過ぎたWorkspace。
+export const workspacesDueForRefresh = (
+	state: AllowState,
+	nowMs: number,
+): string[] =>
+	state.workspaces
+		.filter(({ copy }) => !copy || isCopyDueForRefresh(copy, nowMs))
+		.map(({ workspaceId }) => workspaceId);
+
+// 一度も取得していない（または消した）写しを持つWorkspace。
+export const workspacesWithoutCopy = (state: AllowState): string[] =>
+	state.workspaces
+		.filter(({ copy }) => !copy)
+		.map(({ workspaceId }) => workspaceId);

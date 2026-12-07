@@ -38,6 +38,9 @@ export const LOGIN_MESSAGES = {
 	tooManyCredentials:
 		"There are too many ingest keys or login entries in the keychain, so `harnessforce login` cannot run",
 	settingsUnreadable: "Cannot read the Claude Code user settings",
+	// 送信を決める鍵と宛先を書けない端末では、keyを発行する前に止める。
+	deviceSettingsUnwritable:
+		"Cannot read or write the device settings (`~/.harnessforce/config.json`). Fix or remove the file, then run `harnessforce login` again",
 	network:
 		"Communication with Harnessforce failed. Run `harnessforce login` again",
 	listenFailed: "Could not start waiting for the login",
@@ -132,7 +135,7 @@ export function contentEnabledMessage(content: ContentSettings): string {
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config get send-content, or harnessforce config set send-content on|off",
+		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",

@@ -2,7 +2,7 @@ import type { Fetch } from "@harnessforce/agent-core/types";
 import { describe, expect, it } from "vitest";
 import {
 	fetchSessionImportDays,
-	listConnectedRepositories,
+	listAssignedRepositories,
 } from "../../src/import/read-api.js";
 
 const BASE = new URL("https://app.example.test/base/");
@@ -28,19 +28,20 @@ const page = (repositories: string[], next: string | null) =>
 		next_cursor: next,
 	});
 
-describe("listConnectedRepositories", () => {
+describe("listAssignedRepositories", () => {
 	it("follows the cursor through every page with the api token", async () => {
 		const { fetch, requests } = fakeFetch((url) =>
 			url.searchParams.get("cursor") === "c2"
 				? page(["github.com/acme/api"], null)
 				: page(["github.com/acme/web"], "c2"),
 		);
-		expect(await listConnectedRepositories(BASE, "hf_at_token", fetch)).toEqual(
-			{
-				kind: "ok",
-				value: new Set(["github.com/acme/web", "github.com/acme/api"]),
-			},
-		);
+		expect(await listAssignedRepositories(BASE, "hf_at_token", fetch)).toEqual({
+			kind: "ok",
+			value: [
+				{ repository: "github.com/acme/web" },
+				{ repository: "github.com/acme/api" },
+			],
+		});
 		expect(requests.map((r) => r.url)).toEqual([
 			"https://app.example.test/base/api/v1/repositories",
 			"https://app.example.test/base/api/v1/repositories?cursor=c2",
@@ -56,7 +57,7 @@ describe("listConnectedRepositories", () => {
 		const { fetch } = fakeFetch((url) =>
 			url.searchParams.has("cursor") ? json(401, {}) : page([], "c2"),
 		);
-		expect(await listConnectedRepositories(BASE, "t", fetch)).toEqual({
+		expect(await listAssignedRepositories(BASE, "t", fetch)).toEqual({
 			kind: "unauthorized",
 		});
 	});
@@ -93,7 +94,7 @@ describe("listConnectedRepositories", () => {
 		],
 	])("fails on %s", async (_, reply) => {
 		expect(
-			await listConnectedRepositories(BASE, "t", fakeFetch(reply).fetch),
+			await listAssignedRepositories(BASE, "t", fakeFetch(reply).fetch),
 		).toEqual({
 			kind: "failed",
 		});

@@ -48,8 +48,12 @@ const VALID_ENDPOINT = { HARNESSFORCE_ENDPOINT: "https://ingest.example.test" };
 const USER_ENV = { ...VALID_ENDPOINT, HARNESSFORCE_WORKSPACE_ID: "ws1" };
 
 describe("SessionStart hook warning", () => {
-	it("warns that sending is not configured when neither a workspace key nor a workspace id exists", async () => {
-		const h = harness({ managed: null, env: VALID_ENDPOINT });
+	it("warns that sending is not configured when neither a workspace key nor a logged-in workspace exists", async () => {
+		const h = harness({
+			managed: null,
+			env: VALID_ENDPOINT,
+			userKey: { kind: "notLoggedIn" },
+		});
 		await start(h);
 		expect(warned(h)).toEqual(warning(NOT_CONFIGURED));
 		expect(h.requests).toEqual([]);

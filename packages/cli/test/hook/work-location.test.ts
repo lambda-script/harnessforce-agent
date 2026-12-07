@@ -7,6 +7,7 @@ import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../../src/credentials/keychain.js";
+import { allowRepositories, recordSentSession } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // correlation.md「Codexのhook」「sessionの作業位置」。
@@ -14,7 +15,14 @@ const WORKSPACE = "019f0000-0000-7000-8000-000000000001";
 const ENDPOINT = "https://ingest.example.test/base";
 const KEY = "hf_ik_secretkeyvalue";
 
-function codexSession(statusOf: () => number = () => 202, managed?: string) {
+function codexSession(
+	statusOf: () => number = () => 202,
+	managed?: string,
+	// falseなら、開始時の判定の記録が無いsession。
+	isSessionAllowed = true,
+	// worktreeのremote。省くと、rootと同じrepositoryのworktreeになる。
+	worktreeRemote = "git@github.com:Acme/Web.git",
+) {
 	const root = tempDir("hf-codex-root-");
 	const worktree = join(root, ".worktrees", "eng-42-login");
 	mkdirSync(join(worktree, "src"), { recursive: true });
@@ -31,7 +39,8 @@ function codexSession(statusOf: () => number = () => 202, managed?: string) {
 		const key = args.join(" ");
 		if (key === "rev-parse --is-inside-work-tree") return "true";
 		if (key === "remote") return "origin";
-		if (key === "remote get-url origin") return "git@github.com:Acme/Web.git";
+		if (key === "remote get-url origin")
+			return tree === worktree ? worktreeRemote : "git@github.com:Acme/Web.git";
 		if (key === "symbolic-ref --quiet --short HEAD") return branches.get(tree);
 		if (key === "rev-parse --verify --quiet HEAD") return "a".repeat(40);
 		return undefined;
@@ -43,9 +52,24 @@ function codexSession(statusOf: () => number = () => 202, managed?: string) {
 			[ingestOriginAccount(WORKSPACE)]: "https://ingest.example.test",
 		},
 	});
-	const run = (event: string, input: Record<string, unknown>) =>
-		runCli(["hook", event], {
-			homeDir: tempDir("hf-codex-home-"),
+	// 開始時に許可したsession。後続のhookは、端末の記録だけを読む。
+	const home = tempDir("hf-codex-home-");
+	allowRepositories(home, WORKSPACE, ["github.com/acme/web"]);
+	const recorded = isSessionAllowed
+		? recordSentSession(
+				home,
+				"codex",
+				"sess-1",
+				WORKSPACE,
+				"github.com/acme/web",
+			)
+		: Promise.resolve();
+	// hookを動かさずに終わるtestでは、homeが消えた後に記録の書き込みが失敗する。失敗は`run`の`await`でだけ受ける。
+	recorded.catch(() => {});
+	const run = async (event: string, input: Record<string, unknown>) => {
+		await recorded;
+		return runCli(["hook", event], {
+			homeDir: home,
 			env: {
 				HARNESSFORCE_WORKSPACE_ID: WORKSPACE,
 				HARNESSFORCE_ENDPOINT: ENDPOINT,
@@ -68,6 +92,7 @@ function codexSession(statusOf: () => number = () => 202, managed?: string) {
 				return new Response(null, { status: statusOf() });
 			},
 		});
+	};
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
 	return { root, worktree, run, sent, keychainWithTimeoutCalls };
@@ -280,5 +305,43 @@ describe("harnessforce hook post-tool-use and stop", () => {
 		});
 		expect(result).toEqual({ code: 0, out: "{}\n", err: "" });
 		expect(s.sent).toEqual([]);
+	});
+
+	// client-collection-control.md「hookの送信」: 作業位置は、開始時に許可したsessionの、許可したrepositoryの分だけ送る。
+	it("sends nothing for a session without a recorded decision", async () => {
+		const s = codexSession(() => 202, undefined, false);
+		await s.run("stop", {});
+		expect(s.sent).toEqual([]);
+	});
+
+	it("leaves out the working tree of a repository that is not assigned", async () => {
+		const s = codexSession(
+			() => 202,
+			undefined,
+			true,
+			"git@github.com:acme/other.git",
+		);
+		await s.run("post-tool-use", {
+			hook_event_name: "PostToolUse",
+			tool_name: "apply_patch",
+			tool_input: {
+				command: [
+					"*** Begin Patch",
+					`*** Update File: ${join(s.worktree, "src/a.ts")}`,
+					"*** End Patch",
+				].join("\n"),
+			},
+		});
+		await s.run("stop", { hook_event_name: "Stop" });
+		await s.run("stop", { hook_event_name: "Stop" });
+		expect(s.sent).toMatchObject([
+			{
+				body: [
+					{
+						locations: [{ repository: "github.com/acme/web", branch: "main" }],
+					},
+				],
+			},
+		]);
 	});
 });

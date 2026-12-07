@@ -8,17 +8,40 @@ import {
 } from "@harnessforce/agent-core/process/lookup";
 import type { Env } from "@harnessforce/agent-core/types";
 
-// `harnessforce otel-headers`でkeychainの利用者用IngestKeyを読んだ結果（correlation.md「実行環境」）。
-// missingはhookがCLIを見つけられない場合（PATHにも、CLIの固定の場所にも無い）。absent、withheld、unreadableは`harnessforce otel-headers`の
-// 終了コード3、4、それ以外の失敗で、hookが表示する文言を分ける（correlation.md「送信の健全性」）。
+// `harnessforce allow`で、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読んだ結果
+// （client-collection-control.md「hookの送信」、correlation.md「実行環境」）。
+// missingはhookがCLIを見つけられない場合（PATHにも、CLIの固定の場所にも無い）。absent、withheld、unreadableは終了コード3、4、
+// それ以外の失敗で、hookが表示する文言を分ける（correlation.md「送信の健全性」）。
 // cliUnsupportedは終了コード5で、CLIの版が対応外のためkeyを出さなかった場合（client-updates.md「送信の停止」）。
-export type UserKeyRead =
-	| { kind: "found"; key: string }
+// notAllowedは終了コード6で、許可していないsession。設定の不備ではないため警告にしない。messageは送らない理由の1行。
+// notLoggedInは、login済みのWorkspaceが無い端末。
+export type AllowRead =
+	| {
+			kind: "found";
+			key: string;
+			omitsConfigAndUsage: boolean;
+			// 送ってよいrepository（正規化した名前）。
+			repositories: string[];
+	  }
+	| { kind: "notAllowed"; message?: string }
+	| { kind: "notLoggedIn" }
 	| { kind: "missing" }
 	| { kind: "absent" }
 	| { kind: "withheld" }
 	| { kind: "cliUnsupported" }
 	| { kind: "unreadable" };
+
+// startsは、sessionの開始の判定（判定して記録する）。偽なら、開始時の記録だけを読む。
+export type AllowRequest = {
+	cwd: string;
+	sessionId: string;
+	starts: boolean;
+	// 作業位置のrepository。開始時に許可したsessionで、送ってよいものだけが返る。
+	repositories?: readonly string[];
+};
+
+// ingestが利用者用のkeyを401で拒否したsession。CLIが、そのWorkspaceの許可の写しを消す。
+export type UnauthorizedReport = { cwd: string; sessionId: string };
 
 // 終了コード0で上限時間内に終わったときだけokとする。exitCodeは上限時間内に0以外で終わったときの終了コード。
 export type ExecHf = (
@@ -27,27 +50,60 @@ export type ExecHf = (
 	options: { timeoutMs: number; windowsVerbatimArguments: boolean; env: Env },
 ) => Promise<{ ok: boolean; stdout: string; exitCode?: number }>;
 
+const EXIT_KEY_MISSING = 3;
+const EXIT_NOT_ALLOWED = 6;
+
 // 送信の上限時間（2秒）とは別に数える起動の上限時間。
 const HF_TIMEOUT_MS = 1000;
 const HF_OUTPUT_LIMIT_BYTES = 64 * 1024;
 const BEARER = /^Bearer (\S+)$/;
-const FAILURES: Record<number, UserKeyRead> = {
-	3: { kind: "absent" },
+const FAILURES: Record<number, AllowRead> = {
+	[EXIT_KEY_MISSING]: { kind: "absent" },
 	4: { kind: "withheld" },
 	5: { kind: "cliUnsupported" },
 };
 
-function parseKey(stdout: string): string | undefined {
+function parseOutput(stdout: string): Record<string, unknown> | undefined {
 	try {
 		const value: unknown = JSON.parse(stdout);
-		if (!isObject(value)) return undefined;
-		const authorization = value.Authorization;
-		return typeof authorization === "string"
-			? BEARER.exec(authorization)?.[1]
-			: undefined;
+		return isObject(value) ? value : undefined;
 	} catch {
 		return undefined;
 	}
+}
+
+function parseFound(stdout: string): AllowRead | undefined {
+	const output = parseOutput(stdout);
+	const authorization = output?.authorization;
+	const key =
+		typeof authorization === "string"
+			? BEARER.exec(authorization)?.[1]
+			: undefined;
+	if (!output || !key) return undefined;
+	const { repositories } = output;
+	return {
+		kind: "found",
+		key,
+		// 真偽値でない値は、送らない側で読む。
+		omitsConfigAndUsage: output.omit_config_and_usage !== false,
+		repositories: Array.isArray(repositories)
+			? repositories.filter((item): item is string => typeof item === "string")
+			: [],
+	};
+}
+
+function parseRefusal(exitCode: number, stdout: string): AllowRead | undefined {
+	const output = parseOutput(stdout);
+	if (exitCode === EXIT_KEY_MISSING)
+		return output?.result === "not_logged_in"
+			? { kind: "notLoggedIn" }
+			: undefined;
+	if (exitCode !== EXIT_NOT_ALLOWED) return undefined;
+	const message = output?.message;
+	return {
+		kind: "notAllowed",
+		...(typeof message === "string" ? { message } : {}),
+	};
 }
 
 type ReaderOptions = {
@@ -59,6 +115,8 @@ type ReaderOptions = {
 	// CLIの固定の場所を求めるhome directoryと、そのCLIを起動するhook自身のNode.js（correlation.md「実行環境」）。
 	homeDir: string;
 	execPath: string;
+	// このpluginの版。CLIへ環境変数で渡す（client-collection-control.md「hookの送信」）。
+	pluginVersion: string;
 	fs?: LookupFileSystem;
 };
 
@@ -73,6 +131,7 @@ function createHfRunner({
 	fs,
 	homeDir,
 	execPath,
+	pluginVersion,
 }: ReaderOptions): (
 	cwd: string,
 	args: readonly string[],
@@ -96,32 +155,83 @@ function createHfRunner({
 		const fromPath =
 			file === undefined
 				? undefined
-				: await commandLineFor(file, args, context, { quoteArgs: false });
+				: // 値を持つ引数（sessionの`cwd`、session ID、repository）は、cmd.exeが空白や`&`で分けないよう引用符で囲む。
+					// 引用符で守れない文字（%、!、"、改行）を含む場合は起動しない。
+					await commandLineFor(file, args, context, {
+						quoteArgs: args.length > 1,
+					});
 		const command = fromPath ?? (await fixedCommandLine(args));
 		if (!command) return undefined;
 		// hookの上限時間を、kernelのkeyringからSecret Serviceへ移す処理で使わせない（correlation.md「CLI」）。
 		return exec(command.file, command.args, {
 			timeoutMs: HF_TIMEOUT_MS,
 			windowsVerbatimArguments: command.verbatim,
-			env: { ...env, HARNESSFORCE_NO_MIGRATE: "1" },
+			env: {
+				...env,
+				HARNESSFORCE_NO_MIGRATE: "1",
+				HARNESSFORCE_PLUGIN_VERSION: pluginVersion,
+			},
 		});
 	};
 }
 
-export function createUserKeyReader(
+export function createAllowReader(
 	options: ReaderOptions,
-): (cwd: string) => Promise<UserKeyRead> {
+): (request: AllowRequest) => Promise<AllowRead> {
 	const run = createHfRunner(options);
-	return async (cwd) => {
-		const result = await run(cwd, ["otel-headers"]);
+	return async (request) => {
+		const { cwd, sessionId } = request;
+		const repositories = (request.repositories ?? []).flatMap((repository) => [
+			"--repository",
+			repository,
+		]);
+		// 引数を配列の定数で書くのは、scripts/check-required-cli.mjsがpluginの起動するcommandとoptionをここから読むためである。
+		const result = request.starts
+			? await run(cwd, [
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-start",
+					"--session-id",
+					sessionId,
+					"--cwd",
+					cwd,
+				])
+			: await run(cwd, [
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-id",
+					sessionId,
+					...repositories,
+				]);
 		if (!result) return { kind: "missing" };
-		const key = result.ok ? parseKey(result.stdout) : undefined;
-		if (key) return { kind: "found", key };
+		const found = result.ok ? parseFound(result.stdout) : undefined;
+		if (found) return found;
+		const { exitCode } = result;
 		return (
-			(result.exitCode !== undefined && FAILURES[result.exitCode]) || {
+			(exitCode !== undefined &&
+				(parseRefusal(exitCode, result.stdout) ?? FAILURES[exitCode])) || {
 				kind: "unreadable",
 			}
 		);
+	};
+}
+
+// client-collection-control.md「serverでの出来事」: hookがingestから受けた401をCLIへ渡す。結果は使わない。
+export function createUnauthorizedReporter(
+	options: ReaderOptions,
+): (report: UnauthorizedReport) => Promise<void> {
+	const run = createHfRunner(options);
+	return async ({ cwd, sessionId }) => {
+		await run(cwd, [
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			sessionId,
+			"--unauthorized",
+		]);
 	};
 }
 
