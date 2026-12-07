@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -37,11 +37,9 @@ jobs:
         run: sudo apt-get install --yes tmux
       - if: runner.os == 'Windows'
         run: python -m pip install pywinpty
-      - if: runner.os == 'Windows'
-        run: python probe/win/variants.py direct ps-waited-start-process ps-waited-dotnet cmd-start-b cmd-start-min cmd-waited-start-min
       - name: Run the probe
         shell: bash
         run: |
           export CODEX_JS="$(npm root --global)/@openai/codex/bin/codex.js"
           export PROBE_TMP="$RUNNER_TEMP"
-          PROBE_ONLY=none node probe/run.mjs
+          node probe/run.mjs

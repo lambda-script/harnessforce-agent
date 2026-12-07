@@ -185,6 +185,7 @@ const run = (file, args, options = {}) =>
 			env: options.env ?? env,
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
+			windowsVerbatimArguments: options.windowsVerbatim === true,
 		});
 		const timer = setTimeout(
 			() => child.kill("SIGKILL"),
@@ -665,19 +666,18 @@ scene("permissions", async () => {
 	if (IS_WINDOWS) {
 		const acl = execFileSync("icacls", [stateDir], { encoding: "utf8" });
 		const tokenAcl = execFileSync("icacls", [p.token], { encoding: "utf8" });
+		// `<path> <account>:(<rights>)`の行と、続きの`<account>:(<rights>)`の行から、accountを取り出す。
 		const entries = (text) =>
-			text
-				.split(/\r?\n/)
-				.map((line) => line.replace(stateDir, "").replace(p.token, "").trim())
-				.filter((line) => /:\(/.test(line));
+			[...text.matchAll(/([^\s\\]+\\[^\s\\:]+|[A-Z ]+\\[^:]+):\(/g)].map(
+				(match) => match[1].trim(),
+			);
 		const user =
 			`${process.env.USERDOMAIN}\\${process.env.USERNAME}`.toLowerCase();
+		const accounts = [...entries(acl), ...entries(tokenAcl)];
 		check(
 			"permissions.only-the-user",
-			[...entries(acl), ...entries(tokenAcl)].every((line) =>
-				line.toLowerCase().startsWith(user),
-			),
-			`${entries(acl).join(" ; ")} | token: ${entries(tokenAcl).join(" ; ")}`,
+			accounts.length >= 2 && accounts.every((account) => account.toLowerCase() === user),
+			`${acl.trim().replace(/\r?\n/g, " ; ")} | ${tokenAcl.trim().replace(/\r?\n/g, " ; ")}`,
 		);
 	} else {
 		const modes = [stateDir, p.token, p.caKey, p.key].map((path) =>
@@ -885,10 +885,11 @@ scene("launch-surfaces", async () => {
 			shell === "cmd.exe"
 				? quoted.join(" ")
 				: `${shell.includes("p") && IS_WINDOWS ? "& " : ""}${quoted.join(" ")}`;
+		const isCmd = shell === "cmd.exe";
 		const result = await codexExec({
 			file: shell,
-			args: [...flags, line],
-			windowsVerbatim: true,
+			args: isCmd ? ["/d", "/s", "/c", `"${line}"`] : [...flags, line],
+			windowsVerbatim: isCmd,
 		});
 		await settle();
 		const logs = names("logs");

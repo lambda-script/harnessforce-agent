@@ -291,10 +291,13 @@ export async function acquireLock(stateDir, limitMs = 6_000) {
 }
 
 // 転送口を、新しいsession（Unixは`setsid`）で、stdioをnull deviceにして起動し、終わりを待たない。
-// Windowsでは、PowerShellの`Start-Process`（ShellExecute）を介して起動する。Node.jsの`spawn`は継承できるhandleを
-// すべて子へ渡すため、直接起動した転送口は、Codexのstdoutとstderrのpipeを握り続け、Codexの出力を読む側が終わらなくなる。
-// ShellExecuteで起動したprocessはhandleを受け継がない。窓は出さない（`-WindowStyle Hidden`）。
-export function spawnForwarder(stateDir, launchedBy) {
+// Windowsでは、PowerShellから.NETの`Process.Start`（`UseShellExecute`）で起動し、PowerShellの終わりを待つ。
+// Node.jsの`spawn`も`cmd.exe`の`start`も、継承できるhandleをすべて子へ渡すため、そうして起動した転送口は、
+// Codexのstdoutとstderrのpipeを握り続け、Codexの出力を読む側が終わらなくなる（runnerで確かめた）。
+// ShellExecuteで起動したprocessはhandleを受け継がない。窓は出さない（`WindowStyle`の`Hidden`）。
+// PowerShellを待つのは、Node.jsがdetachedでない子を自身のjob objectへ入れ、自身の終了で殺すためである。
+// detachedで起動したPowerShellは、consoleが無く、processを起動できなかった（同）。
+export async function spawnForwarder(stateDir, launchedBy) {
 	// `direct-spawn`のfileは、直接の起動で何が起きるかを比べるための試作の切り替え。
 	if (IS_WINDOWS && !existsSync(join(stateDir, "direct-spawn"))) {
 		const child = spawn(
@@ -303,10 +306,9 @@ export function spawnForwarder(stateDir, launchedBy) {
 				"-NoProfile",
 				"-NonInteractive",
 				"-Command",
-				"Start-Process -WindowStyle Hidden -FilePath $env:HF_FORWARD_NODE -ArgumentList $env:HF_FORWARD_ARGS",
+				"$i = New-Object System.Diagnostics.ProcessStartInfo; $i.FileName = $env:HF_FORWARD_NODE; $i.Arguments = $env:HF_FORWARD_ARGS; $i.UseShellExecute = $true; $i.WindowStyle = 'Hidden'; [System.Diagnostics.Process]::Start($i) | Out-Null",
 			],
 			{
-				detached: true,
 				stdio: "ignore",
 				windowsHide: true,
 				env: {
@@ -318,13 +320,16 @@ export function spawnForwarder(stateDir, launchedBy) {
 				},
 			},
 		);
-		child.unref();
-		return `via powershell ${child.pid}`;
+		const code = await new Promise((resolve) => {
+			child.on("exit", resolve);
+			child.on("error", () => resolve(-1));
+		});
+		return `via powershell (exit ${code})`;
 	}
 	const child = spawn(
 		process.execPath,
 		[FORWARD_SCRIPT, stateDir, launchedBy],
-		{ detached: true, stdio: "ignore" },
+		{ detached: true, stdio: "ignore", windowsHide: true },
 	);
 	child.unref();
 	return child.pid;

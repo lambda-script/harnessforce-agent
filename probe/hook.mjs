@@ -49,7 +49,7 @@ async function ensureForwarder() {
 	if (!release) return say("could not take the lock");
 	try {
 		if ((await health(stateDir, undefined)).kind !== "absent") return;
-		say(`started the forwarder ${spawnForwarder(stateDir, `hook:${event}`)}`);
+		say(`started the forwarder ${await spawnForwarder(stateDir, `hook:${event}`)}`);
 	} finally {
 		release();
 	}

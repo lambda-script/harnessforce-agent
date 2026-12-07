@@ -57,7 +57,7 @@ async function main() {
 	try {
 		let state = await health(stateDir, agent);
 		if (state.kind === "absent") {
-			const pid = spawnForwarder(stateDir, "helper");
+			const pid = await spawnForwarder(stateDir, "helper");
 			say(`started the forwarder ${pid}`);
 			const until = Date.now() + 5_000;
 			while (state.kind === "absent" && Date.now() < until) {

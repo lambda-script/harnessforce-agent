@@ -32,7 +32,7 @@ async function launch() {
 	if (!release) return;
 	try {
 		if ((await health(stateDir, undefined)).kind !== "absent") return;
-		log(stateDir, "login", `started the forwarder ${spawnForwarder(stateDir, "login")}`);
+		log(stateDir, "login", `started the forwarder ${await spawnForwarder(stateDir, "login")}`);
 	} finally {
 		release();
 	}
