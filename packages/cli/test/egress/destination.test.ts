@@ -219,4 +219,33 @@ describe("egress of the CLI: a repository two workspaces assigned", () => {
 		);
 		expect(sent).not.toContain(CONTEXT.repository);
 	});
+
+	// 除外は「この端末から出さない」であり、除外した後にloginしたWorkspaceが割り当てていても送らない。
+	it("keeps a repository excluded for a workspace the machine logs in to later", async () => {
+		const device = await twoWorkspaceDevice([CONTEXT.workspaceId]);
+		const excluded = await device.run([
+			"config",
+			"add",
+			"exclude-repository",
+			SECOND.repository,
+		]);
+		expect(excluded.code).toBe(0);
+		await device.login(SECOND.workspaceId);
+
+		const cwd = fixtureRepository(
+			device.workDir,
+			"egress-second-repo",
+			SECOND.remote,
+			"main",
+		);
+		const check = await device.run(["check", "--json"], { cwd });
+		expect(JSON.parse(check.out)).toMatchObject({ result: "excluded" });
+		await codexHook(device, "session-start", {
+			session_id: "excluded-codex",
+			cwd,
+			source: "startup",
+			hook_event_name: "SessionStart",
+		});
+		expect(device.hf.allIngestRequests()).toEqual([]);
+	});
 });
