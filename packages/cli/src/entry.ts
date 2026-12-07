@@ -22,6 +22,8 @@ import {
 	sessionBusAddress,
 } from "./credentials/secret-service-lock.js";
 import { createSecretServiceProcess } from "./credentials/secret-service-process.js";
+import { createPeerLookup } from "./forward/peer.js";
+import { isPortFree } from "./forward/port.js";
 import { codexManagedDirFor } from "./hook/codex-config.js";
 import { createImportGit } from "./import/repository.js";
 import { openBrowser } from "./login/browser.js";
@@ -141,6 +143,13 @@ export async function main(
 				excludeTarget: true,
 			}),
 			hookTmpDir: tmpdir(),
+			isPortFree,
+			forwardSelf: {
+				execPath: process.execPath,
+				args: [...process.execArgv, process.argv[1] as string],
+			},
+			readProcess: createProcessReader(process.platform, process.env),
+			peerLookup: createPeerLookup(process.platform, process.env),
 			spawnBackground: (args) => {
 				try {
 					// 親のprocess（hookやhelper）の終了を待たせないよう、端末と入出力から切り離す。

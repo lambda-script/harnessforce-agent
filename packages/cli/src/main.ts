@@ -5,10 +5,11 @@ import {
 } from "@harnessforce/agent-core/client-update";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Fetch } from "@harnessforce/agent-core/types";
-import type { AgentProcess } from "./allow/agent-process.js";
+import type { AgentProcess, ReadProcess } from "./allow/agent-process.js";
 import {
 	allowCommand,
 	checkCommand,
+	EXIT_KEY_MISSING,
 	parseAllowArgs,
 	parseCheckArgs,
 } from "./allow/command.js";
@@ -24,6 +25,12 @@ import {
 	parseCollectionConfigArgs,
 } from "./config/collection.js";
 import { configGet, configSet, parseConfigArgs } from "./config/command.js";
+import {
+	ensureForwarderOnWindows,
+	localOtelHeaders,
+} from "./forward/helper.js";
+import type { PeerLookup } from "./forward/peer.js";
+import { type ForwardDeps, runForwarder } from "./forward/server.js";
 import {
 	EXIT_USAGE,
 	givenTwice,
@@ -44,7 +51,7 @@ import {
 } from "./insights/insights.js";
 import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
-import { codexOtelHeaders, otelHeaders } from "./otel-headers.js";
+import { otelHeaders } from "./otel-headers.js";
 import {
 	type RunArgs,
 	type RunDeps,
@@ -87,6 +94,9 @@ export type CliDeps = LoginDeps &
 		spawnBackground: (args: readonly string[]) => void;
 		// 自身の祖先のagentのprocess。`harnessforce otel-headers`が判定を再利用する単位。
 		agentProcess: () => Promise<AgentProcess | undefined>;
+		// 転送口が、processの開始の時刻と接続の相手のprocessを読む。
+		readProcess: ReadProcess;
+		peerLookup: PeerLookup;
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -111,18 +121,37 @@ const needsValue = (flag: string): ArgError => ({
 	error: `"${flag}" needs a value`,
 });
 
-// `harnessforce otel-headers`の引数。`--agent codex`はCodexの`headers_helper`（correlation.md「Codexのheaders helper」）。
+// `harnessforce otel-headers`の引数。`--local`はCodexの`headers_helper`（correlation.md「Codexのheaders helper」）。
+// `--agent codex`は前の版の`config.toml`が書いたcommandで、常に終了コード3で終わる。
 function parseOtelHeadersArgs(
 	args: readonly string[],
-): { agent: "claude_code" | "codex" } | ArgError {
+): { kind: "claude_code" | "local" | "retired" } | ArgError {
 	const [first, value, extra] = args;
-	if (first === undefined) return { agent: "claude_code" };
+	if (first === undefined) return { kind: "claude_code" };
+	if (first === "--local") {
+		if (value !== undefined) return { error: unexpectedArgument(value) };
+		return { kind: "local" };
+	}
 	if (first !== "--agent") return { error: unexpectedArgument(first) };
 	if (value === undefined) return needsValue(first);
 	if (value !== "codex") return { error: unexpectedArgument(value) };
 	if (extra === "--agent") return twice(extra);
 	if (extra !== undefined) return { error: unexpectedArgument(extra) };
-	return { agent: "codex" };
+	return { kind: "retired" };
+}
+
+// `harnessforce forward`の引数。`--started-by`は起動した経路で、健全性の確かめの応答に含める。
+function parseForwardArgs(
+	args: readonly string[],
+): { startedBy: string } | ArgError {
+	const [flag, value, extra] = args;
+	if (flag === undefined) return { startedBy: "manual" };
+	if (flag !== "--started-by") return { error: unexpectedArgument(flag) };
+	if (value === undefined) return needsValue(flag);
+	if (!/^[A-Za-z][A-Za-z ]{0,31}$/.test(value))
+		return { error: '"--started-by" has an unsupported value' };
+	if (extra !== undefined) return { error: unexpectedArgument(extra) };
+	return { startedBy: value };
 }
 
 // `harnessforce login`の引数。--portの値は1〜65535の整数（correlation.md「CLI」）。
@@ -182,7 +211,25 @@ function parseRunArgs(args: readonly string[]): RunArgs | ArgError {
 	return { issue, agent, agentArgs };
 }
 
+// 転送口の起動した経路としてlogと`harnessforce status`に示す、Codexのhookのevent名。
+const HOOK_EVENT_NAMES = {
+	"session-start": "SessionStart",
+	"user-prompt-submit": "UserPromptSubmit",
+	"subagent-start": "SubagentStart",
+	"post-tool-use": "PostToolUse",
+	stop: "Stop",
+} as const;
+
 const isArgError = (parsed: object): parsed is ArgError => "error" in parsed;
+
+// 祖先のprocessの読み取りは、Windowsでは1段ごとにPowerShellを起動する。1回の実行で1度だけ辿る。
+const once = <T>(read: () => Promise<T>) => {
+	let result: Promise<T> | undefined;
+	return () => {
+		result ??= read();
+		return result;
+	};
+};
 
 export async function run(
 	argv: readonly string[],
@@ -271,8 +318,43 @@ export async function run(
 			return fail(usageError(command, otelArgs.error), EXIT_OTEL_HEADERS_OTHER);
 		// 状態のfileを読むだけで通信しない。古いCLIが利用者用のIngestKeyをClaude CodeとCodexのOTLPへ渡し続けないためである。
 		if (await unsupported()) return EXIT_CLIENT_UNSUPPORTED;
-		if (otelArgs.agent === "codex") return codexOtelHeaders(cli);
+		// 前の版の`config.toml`がkeyを直接Codexへ渡すために書いたcommand。keychainを読まず、Codexはkeyを受け取らずに送信を止める。
+		if (otelArgs.kind === "retired") return EXIT_KEY_MISSING;
+		if (otelArgs.kind === "local")
+			return localOtelHeaders({
+				env: cli.env,
+				homeDir: cli.homeDir,
+				platform: cli.platform,
+				now: cli.now,
+				sleep: cli.sleep,
+				agentProcess: cli.agentProcess,
+				self: cli.forwardSelf,
+				stdout: cli.stdout,
+			});
 		return otelHeaders(await allowDeps());
+	}
+	if (command === "forward") {
+		const forwardArgs = parseForwardArgs(rest);
+		if ("error" in forwardArgs)
+			return fail(
+				usageError(command, forwardArgs.error),
+				EXIT_OTEL_HEADERS_OTHER,
+			);
+		const forwardDeps: ForwardDeps = {
+			env: cli.env,
+			homeDir: cli.homeDir,
+			defaultUrl: cli.defaultUrl,
+			platform: cli.platform,
+			keychain: cli.keychain,
+			fetch: cli.fetch,
+			now: cli.now,
+			sleep: cli.sleep,
+			readProcess: cli.readProcess,
+			peerLookup: cli.peerLookup,
+			isUnsupported: unsupported,
+			startedBy: forwardArgs.startedBy,
+		};
+		return runForwarder(forwardDeps);
 	}
 	if (command === "allow") {
 		const allowArgs = parseAllowArgs(rest);
@@ -363,6 +445,7 @@ export async function run(
 			codexManagedDir: cli.codexManagedDir,
 			sleep: cli.sleep,
 			spawnBackground: cli.spawnBackground,
+			agentProcess: once(cli.agentProcess),
 		};
 		const hookUsage = (reason: string) =>
 			fail(usageError("hook", reason), EXIT_HOOK_USAGE);
@@ -378,6 +461,20 @@ export async function run(
 		const [unexpected] = hookExtra;
 		if (unexpected !== undefined)
 			return hookUsage(unexpectedArgument(unexpected));
+		// Windowsでは、Codexのhookが転送口を起動する。helperは起動できないためである（client-collection-control.md「転送口の起動」）。
+		// 何も出力せず、処理の始めに行う。
+		await ensureForwarderOnWindows(
+			{
+				env: cli.env,
+				homeDir: cli.homeDir,
+				platform: cli.platform,
+				now: cli.now,
+				sleep: cli.sleep,
+				self: cli.forwardSelf,
+				isUnsupported: unsupported,
+			},
+			HOOK_EVENT_NAMES[event],
+		).catch(() => undefined);
 		if (event === "session-start") return sessionStart(hookDeps);
 		if (event === "user-prompt-submit") return userPromptSubmit(hookDeps);
 		if (event === "subagent-start") return subagentStart(hookDeps);

@@ -27,7 +27,8 @@ const FIXED = "/home/u/.local/share/harnessforce/bin/harnessforce";
 const input = {
 	connection: "https://hf.example.test",
 	ingestEndpoint: "https://ingest.example.test/base",
-	headersHelper: "harnessforce otel-headers --agent codex",
+	headersHelper: "harnessforce otel-headers --local",
+	forward: { port: 14318, caCertPath: "/home/u/.harnessforce/forward/ca.pem" },
 	logUserPrompt: false,
 	logAgentResponses: false,
 	heads: { command: "harnessforce", commandWindows: "harnessforce.cmd" },
@@ -35,22 +36,19 @@ const input = {
 		head === "harnessforce" || head === "harnessforce.cmd" || head === FIXED,
 };
 
-// Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない（correlation.md「Codex」）。
-// keyは書かず、Authorizationは`headers_helper`が付ける。
-const EXPORTER = {
+// Codexのexporterは、端末の転送口へ向ける。CAだけを信頼させるため`tls`の`ca-certificate`を書く。
+// keyは書かず、Authorizationは`headers_helper`が転送口のtokenとして付ける（correlation.md「Codex」）。
+const exporterTo = (path: string, port = 14318) => ({
 	"otlp-http": {
-		endpoint: "https://ingest.example.test/base/v1/logs",
+		endpoint: `https://127.0.0.1:${port}/${path}`,
 		protocol: "binary",
+		tls: { "ca-certificate": "/home/u/.harnessforce/forward/ca.pem" },
 	},
-};
-// Codexのtraceも`v1/traces`へ送る（correlation.md「Codex」）。
-const TRACE_EXPORTER = {
-	"otlp-http": {
-		endpoint: "https://ingest.example.test/base/v1/traces",
-		protocol: "binary",
-	},
-};
-const HEADERS_HELPER = "harnessforce otel-headers --agent codex";
+});
+const EXPORTER = exporterTo("v1/logs");
+const TRACE_EXPORTER = exporterTo("v1/traces");
+const METRICS_EXPORTER = exporterTo("v1/metrics");
+const HEADERS_HELPER = "harnessforce otel-headers --local";
 const HANDLER = {
 	type: "command",
 	command: "harnessforce hook session-start",
@@ -121,7 +119,9 @@ describe("merging the harnessforce items into config.toml", () => {
 			otel: {
 				exporter: EXPORTER,
 				trace_exporter: TRACE_EXPORTER,
+				metrics_exporter: METRICS_EXPORTER,
 				headers_helper: HEADERS_HELPER,
+				headers_helper_refresh_interval_ms: 60000,
 				log_user_prompt: false,
 				log_agent_responses: false,
 			},
@@ -174,6 +174,7 @@ theme = "dark"
 			exporter: EXPORTER,
 			trace_exporter: TRACE_EXPORTER,
 			headers_helper: HEADERS_HELPER,
+			headers_helper_refresh_interval_ms: 60000,
 		});
 		expect(config.hooks.SessionStart).toEqual([
 			{
@@ -200,31 +201,52 @@ command = "my-prompt-hook"
 		]);
 	});
 
-	it.each([
-		["https://ingest.example.test", "https://ingest.example.test/v1/logs"],
-		["https://ingest.example.test/", "https://ingest.example.test/v1/logs"],
-		[
-			"https://ingest.example.test/base//",
-			"https://ingest.example.test/base/v1/logs",
-		],
-		[
+	it("sends every signal to the forwarder whatever the ingest endpoint is", () => {
+		for (const ingestEndpoint of [
+			"https://ingest.example.test",
 			"https://u:p@ingest.example.test/base/?q=1#f",
-			"https://ingest.example.test/base/v1/logs",
-		],
-	])("sends the logs of %s to %s", (ingestEndpoint, endpoint) => {
-		const config = parse(
-			mergeCodexConfig("", { ...input, ingestEndpoint }),
-		) as Config;
-		expect(config.otel.exporter["otlp-http"].endpoint).toBe(endpoint);
-		expect(config.otel.trace_exporter["otlp-http"].endpoint).toBe(
-			endpoint.replace(/v1\/logs$/, "v1/traces"),
+		]) {
+			const config = parse(
+				mergeCodexConfig("", { ...input, ingestEndpoint }),
+			) as Config;
+			expect(config.otel.exporter).toEqual(EXPORTER);
+			expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
+			expect(config.otel.metrics_exporter).toEqual(METRICS_EXPORTER);
+		}
+	});
+
+	it("keeps an exporter the user pointed at another collector", () => {
+		const text = `[otel.metrics_exporter.otlp-http]
+endpoint = "https://collector.example.test/v1/metrics"
+protocol = "binary"
+`;
+		const config = parse(mergeCodexConfig(text, input)) as Config;
+		expect(config.otel.metrics_exporter["otlp-http"].endpoint).toBe(
+			"https://collector.example.test/v1/metrics",
 		);
+		expect(config.otel.exporter).toEqual(EXPORTER);
+	});
+
+	it("moves the exporters to a new port and keeps the user's other collector", () => {
+		const first = mergeCodexConfig("", input);
+		const second = mergeCodexConfig(first, {
+			...input,
+			forward: { ...input.forward, port: 14500 },
+			previousForwardPort: 14318,
+		});
+		const config = parse(second) as Config;
+		expect(config.otel.exporter).toEqual(exporterTo("v1/logs", 14500));
 	});
 
 	it("replaces an endpoint written without the logs path by an earlier login", () => {
 		const earlier =
 			'[otel.exporter.otlp-http]\nendpoint = "https://ingest.example.test/base"\nprotocol = "binary"\n';
-		const config = parse(mergeCodexConfig(earlier, input)) as Config;
+		const config = parse(
+			mergeCodexConfig(earlier, {
+				...input,
+				ingestEndpoint: "https://ingest.example.test/base",
+			}),
+		) as Config;
 		expect(config.otel.exporter).toEqual(EXPORTER);
 		expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
 	});
@@ -259,26 +281,18 @@ Authorization = "Bearer hf_ik_ws1_old"
 			...input,
 			connection: "https://other.example.test",
 			ingestEndpoint: "https://ingest2.example.test",
-			headersHelper: `${FIXED} otel-headers --agent codex`,
+			headersHelper: `${FIXED} otel-headers --local`,
 		});
 		const config = parse(second) as Config;
 		expect(config.otel).toEqual({
 			environment: "prod",
 			log_user_prompt: false,
 			log_agent_responses: false,
-			exporter: {
-				"otlp-http": {
-					endpoint: "https://ingest2.example.test/v1/logs",
-					protocol: "binary",
-				},
-			},
-			trace_exporter: {
-				"otlp-http": {
-					endpoint: "https://ingest2.example.test/v1/traces",
-					protocol: "binary",
-				},
-			},
-			headers_helper: `${FIXED} otel-headers --agent codex`,
+			exporter: EXPORTER,
+			trace_exporter: TRACE_EXPORTER,
+			metrics_exporter: METRICS_EXPORTER,
+			headers_helper: `${FIXED} otel-headers --local`,
+			headers_helper_refresh_interval_ms: 60000,
 		});
 		expect(config.hooks.SessionStart).toEqual([{ hooks: [HANDLER] }]);
 		expect(config.mcp_servers).toEqual({
@@ -486,7 +500,7 @@ describe("hook commands from the fixed location", () => {
 	it("removes the launcher form on logout", () => {
 		const text = mergeCodexConfig('model = "gpt-5"\n', {
 			...fixedInput,
-			headersHelper: `${FIXED} otel-headers --agent codex`,
+			headersHelper: `${FIXED} otel-headers --local`,
 		});
 		const config = parse(withoutHarnessforce(text, input.isOurHead)) as Config;
 		expect(config).toEqual({

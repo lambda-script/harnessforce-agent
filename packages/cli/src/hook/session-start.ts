@@ -28,6 +28,7 @@ import { sessionContext } from "@harnessforce/agent-core/session-context";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveVcs } from "@harnessforce/agent-core/vcs";
 import { isToken, type SessionRegistration } from "@harnessforce/semconv";
+import type { AgentProcess } from "../allow/agent-process.js";
 import { parseDeviceChoices } from "../allow/choices.js";
 import { rejectCopy } from "../allow/copy.js";
 import type { Decision } from "../allow/decide.js";
@@ -37,6 +38,7 @@ import {
 	readSessionStartDecision,
 } from "../allow/engine.js";
 import { notSendingLine } from "../allow/messages.js";
+import type { SessionLink } from "../allow/records.js";
 import {
 	isSendingBlocked,
 	readCliUpdateState,
@@ -78,6 +80,8 @@ export type SessionStartDeps = {
 	sleep: (ms: number) => Promise<void>;
 	// 自身を背景のprocessとして起動する（許可の写しの取得）。
 	spawnBackground: (args: readonly string[]) => void;
+	// hookの祖先のagentのprocess。特定できなければundefined。
+	agentProcess: () => Promise<AgentProcess | undefined>;
 };
 
 // 判定の入力。CLIの版が対応外の間は、呼び出し側が送信を止めている。
@@ -142,7 +146,12 @@ type Resolved = {
 
 // 判定するsession。`cwd`があれば、記録が無いときにその場で判定して記録する（sessionの開始）。
 // 無ければ記録だけを読み、記録の無いsessionは送らない。
-export type DestinationRequest = { sessionId: string; cwd?: string };
+export type DestinationRequest = {
+	sessionId: string;
+	cwd?: string;
+	// subagentの親のsession。判定の記録に残し、転送口がsubagentのrecordを親と同じ範囲として扱う。
+	parentSessionId?: string;
+};
 
 const SKIPPED_WARNINGS: Record<
 	Extract<UserDestination, { kind: "skipped" }>["reason"],
@@ -206,9 +215,22 @@ async function resolveWorkspaceDestination(
 	};
 }
 
-const readDecision = (
+// 記録に残す結び付き。agentのprocessは、転送口が`conversation.id`を持たないrecordを振り分けるのに使う
+// （client-collection-control.md「sessionへの振り分け」）。
+const linkOf = async (
 	deps: SessionStartDeps,
-	{ sessionId, cwd }: DestinationRequest,
+	parentSessionId: string | undefined,
+): Promise<SessionLink> => {
+	const agentProcess = await deps.agentProcess().catch(() => undefined);
+	return {
+		...(agentProcess === undefined ? {} : { agentProcess }),
+		...(parentSessionId === undefined ? {} : { parentSessionId }),
+	};
+};
+
+const readDecision = async (
+	deps: SessionStartDeps,
+	{ sessionId, cwd, parentSessionId }: DestinationRequest,
 ): Promise<Decision | undefined> =>
 	cwd === undefined
 		? readSessionStartDecision(deps, { agent: "codex", sessionId })
@@ -216,7 +238,19 @@ const readDecision = (
 				agent: "codex",
 				sessionId,
 				cwd,
+				link: await linkOf(deps, parentSessionId),
 			});
+
+/**
+ * sessionの判定を記録する（「sessionへの振り分け」）。登録を送らないsession（再開など）と、CLIの版が対応外の間も記録し、
+ * 転送口がrecordを決められるようにする。SessionStartとUserPromptSubmitのうち、最初に走ったものが記録する。
+ */
+export async function recordSessionDecision(
+	deps: SessionStartDeps,
+	request: { sessionId: string; cwd: string },
+): Promise<void> {
+	await readDecision(deps, request).catch(() => undefined);
+}
 
 /**
  * 送信先を決める。Workspace用のkeyを配った端末には判定を当てない。利用者用のkeyで送る端末は、sessionの判定が`send`の場合だけ、
@@ -289,6 +323,7 @@ export async function resolveSubagentDestination(
 	const resolved = await resolveDestination(deps, {
 		sessionId: request.agentId,
 		cwd: request.cwd,
+		parentSessionId: request.parentSessionId,
 	});
 	const own = resolved.decision;
 	const isSameScope =
@@ -462,6 +497,7 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 		.catch(() => "");
 	const input = parseInput(raw);
 	if (!input) return 0;
+	await recordSessionDecision(deps, input);
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
 	// CLIの版が対応外の間は登録を送らない（client-updates.md「送信の停止」）。

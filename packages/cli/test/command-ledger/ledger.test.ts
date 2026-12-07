@@ -209,6 +209,14 @@ const PLACERS: Record<string, (command: string, homeDir: string) => void> = {
 			JSON.stringify({ consented: true, text_version: 1, original }),
 		);
 	},
+	// CLIの0.9.0から0.10.0の`harnessforce login`は、keyを直接Codexへ渡すcommandを`headers_helper`に書いた。
+	"codex-config:otel.headers_helper": (command, homeDir) => {
+		mkdirSync(join(homeDir, ".codex"));
+		writeFileSync(
+			join(homeDir, ".codex/config.toml"),
+			`[otel]\nheaders_helper = "${command}"\n`,
+		);
+	},
 };
 
 function placeAsWritten(row: LedgerRow, homeDir: string) {

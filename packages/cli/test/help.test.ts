@@ -148,8 +148,8 @@ describe("harnessforce otel-headers --help", () => {
 	// correlation.md「Codexのheaders helper」: Codexの`headers_helper`の形。
 	it("documents the Codex form", async () => {
 		const r = await runCli(["otel-headers", "--help"]);
-		expect(r.out).toContain("Usage: harnessforce otel-headers [--agent codex]");
-		expect(r.out).toContain("harnessforce otel-headers --agent codex");
+		expect(r.out).toContain("Usage: harnessforce otel-headers [--local]");
+		expect(r.out).toContain("harnessforce otel-headers --local");
 	});
 });
 
