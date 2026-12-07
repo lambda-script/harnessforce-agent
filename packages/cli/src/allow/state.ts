@@ -14,7 +14,12 @@ import {
 	type DeviceChoices,
 	parseDeviceChoices,
 } from "./choices.js";
-import { isCopyDueForRefresh, listCopyWorkspaces, readCopy } from "./copy.js";
+import {
+	isCopyDueForRefresh,
+	isKeyRejected,
+	listCopyWorkspaces,
+	readCopy,
+} from "./copy.js";
 import { type CandidateWorkspace, type Decision, decide } from "./decide.js";
 
 // 判定の入力（client-collection-control.md「CLI」: 許可の写しと端末の記録だけ）を端末から読む。serverへ問い合わせない。
@@ -23,6 +28,8 @@ export type AllowState = {
 	choices: DeviceChoices;
 	// login済みのWorkspaceと、その写し。
 	workspaces: readonly CandidateWorkspace[];
+	// ingestがkeyを拒否し、次の`harnessforce login`まで写しを取得し直さないWorkspace。
+	rejectedWorkspaceIds: ReadonlySet<string>;
 };
 
 /**
@@ -63,13 +70,20 @@ export async function readAllowState(
 		readDeviceSettings(homeDir),
 		loggedInWorkspaceIds(env, homeDir),
 	]);
-	const workspaces = await Promise.all(
+	const read = await Promise.all(
 		ids.map(async (workspaceId) => ({
 			workspaceId,
 			copy: await readCopy(homeDir, workspaceId),
+			isRejected: await isKeyRejected(homeDir, workspaceId),
 		})),
 	);
-	return { choices: parseDeviceChoices(settings), workspaces };
+	return {
+		choices: parseDeviceChoices(settings),
+		workspaces: read.map(({ workspaceId, copy }) => ({ workspaceId, copy })),
+		rejectedWorkspaceIds: new Set(
+			read.filter((w) => w.isRejected).map((w) => w.workspaceId),
+		),
+	};
 }
 
 export type Identified = {
@@ -121,8 +135,12 @@ export const workspacesDueForRefresh = (
 		.filter(({ copy }) => !copy || isCopyDueForRefresh(copy, nowMs))
 		.map(({ workspaceId }) => workspaceId);
 
-// 一度も取得していない（または消した）写しを持つWorkspace。
+// 取得すれば写しを持てるのに、まだ持たないWorkspace。keyを拒否されたWorkspaceは、loginまで写しを持てないため含めない
+// （含めると、helperとsessionの開始が、来ない写しを毎回待つ）。
 export const workspacesWithoutCopy = (state: AllowState): string[] =>
 	state.workspaces
-		.filter(({ copy }) => !copy)
+		.filter(
+			({ workspaceId, copy }) =>
+				!copy && !state.rejectedWorkspaceIds.has(workspaceId),
+		)
 		.map(({ workspaceId }) => workspaceId);

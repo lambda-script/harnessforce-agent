@@ -3,6 +3,7 @@ import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { parseDeviceChoices } from "../allow/choices.js";
 import { acceptCopies, writeCopy } from "../allow/copy.js";
+import { loggedInWorkspaceIds } from "../allow/state.js";
 import {
 	readDeviceSettings,
 	readSendContent,
@@ -25,7 +26,6 @@ import {
 import {
 	DEVICE_DESTINATION_KEYS,
 	LOGGED_IN_WORKSPACES_KEY,
-	parseLoggedInWorkspaces,
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
@@ -423,16 +423,6 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 	}
 }
 
-// loginしたWorkspaceを一覧へ足す。読めない一覧は、このloginのWorkspaceだけの一覧に置き換える。
-function withLoggedIn(
-	device: Readonly<Record<string, unknown>>,
-	workspaceId: string,
-): string[] {
-	const recorded = parseLoggedInWorkspaces(device);
-	const others = recorded === "invalid" ? [] : recorded;
-	return [...new Set([...others, workspaceId])].sort();
-}
-
 // correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
 // originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
 // pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
@@ -469,13 +459,17 @@ async function save(
 	);
 	// 読み出しはkernelのkeyringを先に選ぶため、Secret Serviceへ保存したら古いkernelのkeyringの項目を残さない。
 	await store.deleteElsewhere(issued.workspaceId);
+	// これまでにloginしたWorkspace。一覧を書く前のloginの分（写し、直近のlogin）は、`workspace_id`を上書きする前に一覧へ移す。
+	const loggedIn = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	// 接続先と送信先、loginしたWorkspaceは、対象のagentによらず`config.json`へ書く（correlation.md「CLIの宛先の決め方」）。
 	const written = await updateDeviceSettings(deps.homeDir, (device) => ({
 		...device,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
-		[LOGGED_IN_WORKSPACES_KEY]: withLoggedIn(device, issued.workspaceId),
+		[LOGGED_IN_WORKSPACES_KEY]: [
+			...new Set([...loggedIn, issued.workspaceId]),
+		].sort(),
 	}));
 	if (written !== "ok") return stop("saveFailed");
 	if (!args.writesClaudeCode)

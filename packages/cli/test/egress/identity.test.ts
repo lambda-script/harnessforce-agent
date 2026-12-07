@@ -102,14 +102,15 @@ describe("identity of a repository", () => {
 	});
 
 	// 除外した名前がrenameの前後のどちらでも、どちらの名前のremoteも除外することが、利用者の期待である。
-	// FIXME: 今は除外した名前のremoteだけに効く。`GET /api/v1/repositories`の要素が、現在の名前と別名を同じrepositoryとして
-	// 束ねる欄を持たず、端末は2つの名前が同じrepositoryかを確かめられない。serverが欄を足したら、このtestは通る形に直す。
-	it.fails.each([
+	// FIXME: 今は除外した名前のremoteだけに効き、もう一方の名前のremoteは`send`になる。`GET /api/v1/repositories`の要素が、
+	// 現在の名前と別名を同じrepositoryとして束ねる欄を持たず、端末は2つの名前が同じrepositoryかを確かめられない。
+	// serverが欄を足したら、下の`send`を`excluded`に直す。
+	it.each([
 		[RENAMED.current, RENAMED.previous],
 		[RENAMED.previous, RENAMED.current],
 	])(
-		"excludes the remote %s after excluding %s",
-		async (remoteName, excludedName) => {
+		"excludes only the remote with the excluded name %s, not the other name %s of the repository",
+		async (excludedName, otherName) => {
 			const device = await renamedDevice();
 			const added = await device.run([
 				"config",
@@ -118,13 +119,10 @@ describe("identity of a repository", () => {
 				excludedName,
 			]);
 			expect(added.code).toBe(0);
-			expect(
-				await resultIn(
-					device,
-					"egress-renamed",
-					`git@github.com:${remoteName}.git`,
-				),
-			).toBe("excluded");
+			const resultOf = (name: string) =>
+				resultIn(device, name.replace("/", "-"), `git@github.com:${name}.git`);
+			expect(await resultOf(excludedName)).toBe("excluded");
+			expect(await resultOf(otherName)).toBe("send");
 		},
 	);
 });
