@@ -799,12 +799,13 @@ scene("hook-timeout", async () => {
 	check(
 		"hook-timeout.next-hook-restarts",
 		next.finished && restarted !== first && pidAlive(restarted) && (await isUp()),
-		`forwarder ${restarted} after ${first}; logs ${JSON.stringify(names("logs"))}`,
+		`forwarder ${restarted} after ${first}`,
 	);
 	check(
 		"hook-timeout.next-run-sends",
-		(names("logs")["codex.user_prompt"] ?? 0) >= 1,
-		JSON.stringify(names("logs")),
+		names("logs").includes("codex.user_prompt") &&
+			names("logs").includes("codex.conversation_starts"),
+		JSON.stringify(countBy(names("logs"))),
 	);
 	login();
 	for (let i = 0; i < 100 && !(await isUp()); i += 1) await sleep(100);
@@ -813,7 +814,7 @@ scene("hook-timeout", async () => {
 // Windows: Codexのtoolとして実行したloginが起動した転送口が、toolの終わりで止まらないこと。
 scene("login-as-tool", async () => {
 	if (launchMode() !== "hook") return;
-	for (const sandbox of ["bypass", "workspace-write", "read-only"]) {
+	for (const sandbox of ["bypass", "workspace-write", "windows-sandbox", "read-only"]) {
 		await stopForwarder();
 		reset();
 		writeFileSync(join(stateDir, "no-hook-spawn"), "");
@@ -825,7 +826,10 @@ scene("login-as-tool", async () => {
 							(arg) => arg !== "--dangerously-bypass-approvals-and-sandbox",
 						),
 						"--sandbox",
-						sandbox,
+						sandbox === "windows-sandbox" ? "workspace-write" : sandbox,
+						...(sandbox === "windows-sandbox"
+							? ["-c", 'windows.sandbox="unelevated"']
+							: []),
 					];
 		const result = await codexExec({
 			command: `node ${script("login.mjs")} ${stateDir} --spawn-only`,
