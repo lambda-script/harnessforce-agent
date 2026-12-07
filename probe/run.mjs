@@ -758,26 +758,33 @@ scene("hook-timeout", async () => {
 	await stopForwarder();
 	reset();
 	login(["--hook-timeout", "3"]);
-	// loginが起動した転送口を止め、hookに起動させる。
+	// loginが起動した転送口が上がるのを待ってから止め、hookに起動させる。
+	for (let i = 0; i < 100 && !(await isUp()); i += 1) await sleep(100);
 	await stopForwarder();
 	reset();
 	writeFileSync(join(stateDir, "hook-sleep-ms"), "20000");
 	const result = await codexExec();
 	await settle();
-	const starts = forwardLog()
-		.split("\n")
-		.filter((line) => line.includes("started the forwarder"));
-	const first = Number(
-		/started the forwarder (\d+)/.exec(starts[0] ?? "")?.[1],
+	const lines = forwardLog().split("\n");
+	const listening = lines
+		.filter((line) => line.includes("] listening on"))
+		.map((line) => Number(/forward\[(\d+)\]/.exec(line)?.[1]));
+	const first = listening[0];
+	dump(
+		"forward.log of hook-timeout",
+		lines
+			.filter((line) => !line.includes("peer of port"))
+			.join("\n")
+			.slice(0, 3000),
 	);
 	check(
 		"hook-timeout.forwarder-of-the-timed-out-hook-ends",
-		result.finished && starts.length >= 2 && !pidAlive(first),
-		`${starts.length} launches: ${starts.map((line) => line.replace(/^\S+ /, "")).join(" | ")}; first ${first} alive ${pidAlive(first)}`,
+		result.finished && first !== undefined && !pidAlive(first),
+		`forwarders ${JSON.stringify(listening)}; the first, started by the SessionStart hook that ran into the timeout, is alive: ${pidAlive(first)}`,
 	);
 	check(
 		"hook-timeout.next-hook-restarts",
-		await isUp(),
+		listening.length >= 2 && (await isUp()),
 		`forwarder ${forwarderPid()}`,
 	);
 	login();
@@ -786,30 +793,44 @@ scene("hook-timeout", async () => {
 // Windows: Codexのtoolとして実行したloginが起動した転送口が、toolの終わりで止まらないこと。
 scene("login-as-tool", async () => {
 	if (launchMode() !== "hook") return;
-	for (const sandbox of ["bypass", "default"]) {
+	for (const sandbox of ["bypass", "workspace-write", "read-only"]) {
 		await stopForwarder();
 		reset();
 		writeFileSync(join(stateDir, "no-hook-spawn"), "");
-		const args = codexArgs().filter(
-			(arg) =>
-				sandbox === "bypass" ||
-				arg !== "--dangerously-bypass-approvals-and-sandbox",
-		);
+		const args =
+			sandbox === "bypass"
+				? codexArgs()
+				: [
+						...codexArgs().filter(
+							(arg) => arg !== "--dangerously-bypass-approvals-and-sandbox",
+						),
+						"--sandbox",
+						sandbox,
+					];
 		const result = await codexExec({
 			command: `node ${script("login.mjs")} ${stateDir} --spawn-only`,
 			args,
 		});
 		rmSync(join(stateDir, "no-hook-spawn"));
+		for (let i = 0; i < 50 && !(await isUp()); i += 1) await sleep(100);
 		const launched = forwardLog().includes("login[");
 		const pid = forwarderPid();
 		await sleep(3_000);
+		const text = `launched by login: ${launched}, forwarder ${pid} alive ${pidAlive(pid)}, exit ${result.code}`;
+		// sandboxがloginの実行そのものを拒んだ場合は、転送口の生き残りを確かめられない。
+		if (!launched) {
+			info(
+				`login-as-tool.${sandbox}.not-run`,
+				`Codex or its sandbox did not let the tool run login; ${text}`,
+			);
+			dump("codex output", `${result.stdout}\n${result.stderr}`.slice(-1500));
+			continue;
+		}
 		check(
 			`login-as-tool.${sandbox}.forwarder-survives-the-tool`,
-			result.finished && launched && pidAlive(pid) && (await isUp()),
-			`launched by login: ${launched}, forwarder ${pid} alive ${pidAlive(pid)}, exit ${result.code}`,
+			result.finished && pidAlive(pid) && (await isUp()),
+			text,
 		);
-		if (!launched)
-			dump("codex output", `${result.stdout}\n${result.stderr}`.slice(-2500));
 	}
 });
 
