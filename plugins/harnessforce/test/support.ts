@@ -10,7 +10,11 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import type { HookDeps } from "../src/hook.js";
-import type { AllowRead, AllowRequest } from "../src/user-key.js";
+import type {
+	AllowRead,
+	AllowRequest,
+	UnauthorizedReport,
+} from "../src/user-key.js";
 
 type UserKeyAnswer =
 	| Exclude<AllowRead, { kind: "found" }>
@@ -100,6 +104,7 @@ export function harness(options: HarnessOptions = {}) {
 	const err: string[] = [];
 	let userKeyReads = 0;
 	const allowRequests: AllowRequest[] = [];
+	const unauthorizedReports: UnauthorizedReport[] = [];
 	let cliVersionReads = 0;
 	const deps: HookDeps = {
 		// processの環境変数。repositoryのsettingsが書けるため、Workspace用のkeyには使われない。
@@ -147,6 +152,9 @@ export function harness(options: HarnessOptions = {}) {
 		isTelemetryConfigured: async () => options.telemetryConfigured ?? true,
 		isOtelHeadersHelperRunnable: async () =>
 			options.otelHeadersHelperRunnable ?? true,
+		reportUnauthorized: async (report) => {
+			unauthorizedReports.push(report);
+		},
 		readAllowance: async (request) => {
 			userKeyReads += 1;
 			allowRequests.push(request);
@@ -168,6 +176,7 @@ export function harness(options: HarnessOptions = {}) {
 		requests,
 		userKeyReads: () => userKeyReads,
 		allowRequests,
+		unauthorizedReports,
 		cliVersionReads: () => cliVersionReads,
 		bodies: () =>
 			requests.map((r) => JSON.parse(String(r.init.body)) as unknown[]),

@@ -122,10 +122,11 @@ function responsesItem(request: ResponsesRequest, script: ModelScript) {
 	const hasOutput = (request.input ?? []).some(
 		(item) => item.type === "function_call_output",
 	);
-	const tool = (request.tools ?? [])
-		.map((item) => item.name ?? "")
-		.find((name) => SHELL_TOOLS.has(name));
-	const args = tool && SHELL_TOOLS.get(tool)?.(script.command);
+	// 要求の値で関数を引かず、知っている名前の側から探す。
+	const requested = new Set((request.tools ?? []).map((item) => item.name));
+	const [tool, argsOf] =
+		[...SHELL_TOOLS].find(([name]) => requested.has(name)) ?? [];
+	const args = argsOf?.(script.command);
 	return tool && !hasOutput
 		? {
 				type: "function_call",

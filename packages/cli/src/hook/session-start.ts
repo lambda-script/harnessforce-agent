@@ -29,7 +29,7 @@ import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveVcs } from "@harnessforce/agent-core/vcs";
 import { isToken, type SessionRegistration } from "@harnessforce/semconv";
 import { parseDeviceChoices } from "../allow/choices.js";
-import { deleteCopy } from "../allow/copy.js";
+import { rejectCopy } from "../allow/copy.js";
 import type { Decision } from "../allow/decide.js";
 import {
 	type AllowDeps,
@@ -306,7 +306,7 @@ export async function forgetUnauthorized(
 	workspaceId: string | undefined,
 ): Promise<void> {
 	if (outcome?.kind === "unauthorized" && workspaceId !== undefined)
-		await deleteCopy(deps.homeDir, workspaceId).catch(() => undefined);
+		await rejectCopy(deps.homeDir, workspaceId).catch(() => undefined);
 }
 
 // Workspace用のkeyではsource=cliを名乗らない（control-plane.md「認証の種類と信頼」）。

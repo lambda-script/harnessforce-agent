@@ -78,7 +78,11 @@ import {
 	type UsageStore,
 	usageStoreOf,
 } from "./usage/store.js";
-import type { AllowRead, AllowRequest } from "./user-key.js";
+import type {
+	AllowRead,
+	AllowRequest,
+	UnauthorizedReport,
+} from "./user-key.js";
 
 export type HookDeps = {
 	env: Env;
@@ -93,6 +97,8 @@ export type HookDeps = {
 	managedDir: string;
 	// `harnessforce allow`を起動して、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読む。
 	readAllowance: (request: AllowRequest) => Promise<AllowRead>;
+	// 利用者用のkeyの401をCLIへ渡す。CLIがそのWorkspaceの許可の写しを消し、以後のsessionを送らない。
+	reportUnauthorized: (report: UnauthorizedReport) => Promise<void>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
 	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
@@ -287,14 +293,28 @@ async function send(
 
 // 同じsessionで表示は1回まで。SessionStartで登録とsnapshotの両方が401でも1回だけ呼ぶ。
 // exit 0のhookのstderrは利用者に届かないため、呼び出し側が返した文言をsystemMessageでも示す。
+// Workspace用のkeyは許可の写しを使わないため、渡さない。
+async function forgetRevokedUserKey(
+	destination: Destination,
+	input: Pick<HookInput, "cwd" | "sessionId">,
+	deps: Deps,
+): Promise<void> {
+	if (destination.keyKind !== "user") return;
+	await deps
+		.reportUnauthorized({ cwd: input.cwd, sessionId: input.sessionId })
+		.catch(logError(deps));
+}
+
 async function reportRevokedKey(
 	destination: Destination,
-	pad: Scratchpad | undefined,
+	input: Pick<HookInput, "cwd" | "sessionId" | "scratchpad">,
 	deps: Deps,
 ): Promise<string> {
 	const message = REVOKED_KEY_MESSAGES[destination.keyKind];
 	deps.stderr(`${message}\n`);
-	if (pad) await markUnauthorized(pad).catch(logError(deps));
+	if (input.scratchpad)
+		await markUnauthorized(input.scratchpad).catch(logError(deps));
+	await forgetRevokedUserKey(destination, input, deps);
 	return message;
 }
 
@@ -388,6 +408,7 @@ async function createUsageState(
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
+		allowed: true,
 	});
 }
 
@@ -486,7 +507,7 @@ async function sendSessionStart(
 	)
 		return {
 			kind: "revoked",
-			message: await reportRevokedKey(destination, input.scratchpad, deps),
+			message: await reportRevokedKey(destination, input, deps),
 		};
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
 	if (!helperRunnable)
@@ -640,7 +661,7 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 	);
 	if (outcome.kind === "unauthorized")
 		writeJson(deps, {
-			systemMessage: await reportRevokedKey(destination, pad, deps),
+			systemMessage: await reportRevokedKey(destination, input, deps),
 		});
 }
 
@@ -744,6 +765,7 @@ const onLocationEvent =
 		if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
 		if (sent.outcome.kind === "unauthorized") {
 			await markUnauthorized(input.scratchpad).catch(logError(deps));
+			await forgetRevokedUserKey(destination, input, deps);
 			deps.stderr("harnessforce: session location failed (unauthorized)\n");
 			return;
 		}

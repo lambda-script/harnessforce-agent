@@ -16,6 +16,7 @@ import {
 	allowRepositories,
 	fakeGit,
 	mergeDeviceConfig,
+	recordSentSession,
 	writeAllowCopy,
 } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
@@ -569,6 +570,60 @@ describe("harnessforce allow --refresh", () => {
 		expect(existsSync(copyPath)).toBe(true);
 		expect((await refresh()).code).toBe(0);
 		expect(existsSync(copyPath)).toBe(false);
+	});
+
+	// client-collection-control.md「serverでの出来事」: hookがingestから受けて渡した401。一覧の取得はApiTokenで通りうるため、
+	// 写しを消すだけでは背景の更新が戻し、失効したkeyで送り続ける。
+	describe("after a hook reports that ingest refused the user key", () => {
+		const report = (home: string, sessionId: string) =>
+			runCli(
+				[
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-id",
+					sessionId,
+					"--unauthorized",
+				],
+				{ homeDir: home },
+			);
+
+		it("deletes the copy of the Workspace of that session and does not fetch it again", async () => {
+			const { home, refresh, copyPath } = await setup();
+			await recordSentSession(home.home, "claude_code", "s-1", "ws1", WEB);
+			expect(await report(home.home, "s-1")).toEqual({
+				code: 0,
+				out: "",
+				err: "",
+			});
+			expect(existsSync(copyPath)).toBe(false);
+			await refresh();
+			expect(existsSync(copyPath)).toBe(false);
+		});
+
+		it("leaves the copy for a session without a recorded decision", async () => {
+			const { home, copyPath } = await setup();
+			expect((await report(home.home, "unknown")).code).toBe(0);
+			expect(existsSync(copyPath)).toBe(true);
+		});
+
+		it("rejects --unauthorized together with the options of a decision", async () => {
+			const { home } = await setup();
+			const result = await runCli(
+				[
+					"allow",
+					"--agent",
+					"claude_code",
+					"--session-id",
+					"s-1",
+					"--unauthorized",
+					"--repository",
+					WEB,
+				],
+				{ homeDir: home.home },
+			);
+			expect(result.code).not.toBe(0);
+		});
 	});
 
 	it("keeps the last copy while the server cannot be reached", async () => {

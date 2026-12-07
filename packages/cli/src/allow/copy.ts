@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, rm } from "node:fs/promises";
+import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { AssignedRepository } from "../import/read-api.js";
@@ -78,12 +78,40 @@ export async function readCopy(
 	return copy?.workspaceId === workspaceId ? copy : undefined;
 }
 
+// ingestが利用者用のkeyを401で拒否したWorkspaceの印。一覧の取得はApiTokenで通りうるため、印が無いと背景の更新が
+// 写しを戻し、失効したkeyで送り続ける。`harnessforce login`が新しいkeyを保存するまで、写しを書かせない。
+const rejectedDir = (homeDir: string) => join(allowDir(homeDir), "rejected");
+const rejectedPath = (homeDir: string, workspaceId: string) =>
+	join(rejectedDir(homeDir), fileNameOf(workspaceId));
+
+const isKeyRejected = (homeDir: string, workspaceId: string) =>
+	stat(rejectedPath(homeDir, workspaceId)).then(
+		() => true,
+		() => false,
+	);
+
+/** ingestの401: 写しを消し、loginまで取得し直させない（client-collection-control.md「写しの鮮度」）。 */
+export async function rejectCopy(
+	homeDir: string,
+	workspaceId: string,
+): Promise<void> {
+	await ensureDir(allowDir(homeDir));
+	await ensureDir(rejectedDir(homeDir));
+	await writeFile(rejectedPath(homeDir, workspaceId), "", { mode: 0o600 });
+	await deleteCopy(homeDir, workspaceId);
+}
+
+/** `harnessforce login`が新しいkeyを保存した後に呼ぶ。 */
+export const acceptCopies = (homeDir: string, workspaceId: string) =>
+	rm(rejectedPath(homeDir, workspaceId), { force: true });
+
 export async function writeCopy(
 	homeDir: string,
 	workspaceId: string,
 	repositories: readonly AllowedRepository[],
 	fetchedAtMs: number,
 ): Promise<void> {
+	if (await isKeyRejected(homeDir, workspaceId)) return;
 	await ensureDir(allowDir(homeDir));
 	await ensureDir(copiesDir(homeDir));
 	await writeJsonFile(copyPath(homeDir, workspaceId), {

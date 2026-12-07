@@ -310,6 +310,7 @@ Examples:
 		summary: "Decide whether a session is sent (used by the plugin hooks)",
 		text: `Usage: harnessforce allow --agent <claude_code|codex> --session-start --session-id <id> --cwd <dir>
        harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
+       harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
        harnessforce allow --refresh
 
 When to use:
@@ -324,7 +325,10 @@ What it does:
   working tree the session touched, and only the allowed ones are returned.
   When the session is
   sent, it prints one JSON object with the Authorization header of the
-  Workspace the session is sent to. --refresh fetches the list of repositories
+  Workspace the session is sent to. --unauthorized tells the CLI that ingest
+  refused the key of that session with 401: the CLI deletes the list of the
+  Workspace of the session and sends nothing to it until the next
+  "harnessforce login". --refresh fetches the list of repositories
   assigned to Projects for every Workspace this machine is logged in to.
 
 Sends:

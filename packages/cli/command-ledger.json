@@ -90,7 +90,7 @@
 			"status": "active"
 		},
 		{
-			"command": "harnessforce allow --agent claude_code --cwd <directory> --session-id <session_id> --session-start",
+			"command": "harnessforce allow --agent claude_code --cwd <directory> --session-id <session_id> --session-start --unauthorized",
 			"location": "plugin:hooks",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",

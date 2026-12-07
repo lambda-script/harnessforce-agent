@@ -5,7 +5,7 @@ import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
 import { printable } from "../shared/terminal.js";
 import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
-import { allowDir } from "./copy.js";
+import { allowDir, rejectCopy } from "./copy.js";
 import type { Decision } from "./decide.js";
 import {
 	type AllowDeps,
@@ -197,7 +197,9 @@ export type AllowArgs =
 			agent: Agent;
 			sessionId: string;
 			repositories: string[];
-	  };
+	  }
+	// hookが、このsessionの送信でingestから401を受けたことを渡す。
+	| { kind: "unauthorized"; agent: Agent; sessionId: string };
 
 const isAgent = (value: string | undefined): value is Agent =>
 	(AGENTS as readonly string[]).includes(value ?? "");
@@ -208,6 +210,7 @@ export function parseAllowArgs(
 	if (args.length === 1 && args[0] === "--refresh") return { kind: "refresh" };
 	// `--session-start`が無い呼び出しは、sessionの後のhookが開始時の記録を読む呼び出しである。
 	let starts = false;
+	let isUnauthorized = false;
 	const values: Record<string, string> = {};
 	const repositories: string[] = [];
 	for (let i = 0; i < args.length; i += 1) {
@@ -215,6 +218,11 @@ export function parseAllowArgs(
 		if (arg === "--session-start") {
 			if (starts) return { error: `"${arg}" was given more than once` };
 			starts = true;
+			continue;
+		}
+		if (arg === "--unauthorized") {
+			if (isUnauthorized) return { error: `"${arg}" was given more than once` };
+			isUnauthorized = true;
 			continue;
 		}
 		if (
@@ -237,6 +245,13 @@ export function parseAllowArgs(
 	const cwd = values["--cwd"];
 	if (!isAgent(agent)) return { error: 'missing or unknown "--agent"' };
 	if (!sessionId) return { error: 'missing "--session-id"' };
+	if (isUnauthorized) {
+		if (starts || cwd !== undefined || repositories.length > 0)
+			return {
+				error: '"--unauthorized" takes only "--agent" and "--session-id"',
+			};
+		return { kind: "unauthorized", agent, sessionId };
+	}
 	if (!starts) {
 		if (cwd !== undefined) return { error: 'unexpected argument "--cwd"' };
 		return { kind: "session", agent, sessionId, repositories };
@@ -338,6 +353,12 @@ export async function allowCommand(
 	}
 	const decision = await readSessionStartDecision(deps, args);
 	const workspaceId = decision?.workspaceId;
+	if (args.kind === "unauthorized") {
+		// 開始時に送ると決めたsessionのWorkspaceだけを対象にする。hookが渡す値でWorkspaceを選ばせない。
+		if (decision?.result === "send" && workspaceId !== undefined)
+			await rejectCopy(deps.homeDir, workspaceId);
+		return 0;
+	}
 	if (decision?.result !== "send" || workspaceId === undefined)
 		return refuse(decision, deps);
 	const repositories = await allowedLocations(

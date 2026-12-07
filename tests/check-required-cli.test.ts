@@ -104,7 +104,13 @@ describe("the plugin's CLI invocations", () => {
 			{ command: [], options: ["--help", "--version"] },
 			{
 				command: ["allow"],
-				options: ["--agent", "--cwd", "--session-id", "--session-start"],
+				options: [
+					"--agent",
+					"--cwd",
+					"--session-id",
+					"--session-start",
+					"--unauthorized",
+				],
 			},
 			{ command: ["config", "set", "send-content", "off"], options: [] },
 			{ command: ["config", "set", "send-content", "on"], options: [] },

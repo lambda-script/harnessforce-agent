@@ -2,7 +2,7 @@ import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { parseDeviceChoices } from "../allow/choices.js";
-import { writeCopy } from "../allow/copy.js";
+import { acceptCopies, writeCopy } from "../allow/copy.js";
 import {
 	readDeviceSettings,
 	readSendContent,
@@ -158,13 +158,18 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 				new URL(connection),
 				accessToken,
 				deps.fetch,
+				// 新しいkeyを保存したので、前のkeyが401で拒否された印を外してから書く。
 				(repositories) =>
-					writeCopy(
-						deps.homeDir,
-						workspaceId,
-						repositories,
-						deps.now().getTime(),
-					).catch(() => undefined),
+					acceptCopies(deps.homeDir, workspaceId)
+						.then(() =>
+							writeCopy(
+								deps.homeDir,
+								workspaceId,
+								repositories,
+								deps.now().getTime(),
+							),
+						)
+						.catch(() => undefined),
 			),
 		];
 		deps.stdout(`${lines.join("\n")}\n`);

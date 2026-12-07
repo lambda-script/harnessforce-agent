@@ -40,6 +40,9 @@ export type AllowRequest = {
 	repositories?: readonly string[];
 };
 
+// ingestが利用者用のkeyを401で拒否したsession。CLIが、そのWorkspaceの許可の写しを消す。
+export type UnauthorizedReport = { cwd: string; sessionId: string };
+
 // 終了コード0で上限時間内に終わったときだけokとする。exitCodeは上限時間内に0以外で終わったときの終了コード。
 export type ExecHf = (
 	file: string,
@@ -212,6 +215,23 @@ export function createAllowReader(
 				kind: "unreadable",
 			}
 		);
+	};
+}
+
+// client-collection-control.md「serverでの出来事」: hookがingestから受けた401をCLIへ渡す。結果は使わない。
+export function createUnauthorizedReporter(
+	options: ReaderOptions,
+): (report: UnauthorizedReport) => Promise<void> {
+	const run = createHfRunner(options);
+	return async ({ cwd, sessionId }) => {
+		await run(cwd, [
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			sessionId,
+			"--unauthorized",
+		]);
 	};
 }
 
