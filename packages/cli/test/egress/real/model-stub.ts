@@ -112,11 +112,11 @@ type ResponsesRequest = {
 };
 
 // Codexのshellのtoolは、版とmodelで名前と引数の形が異なる。要求のtoolの一覧から選ぶ。
-const SHELL_TOOLS: Record<string, (command: string) => unknown> = {
-	exec_command: (command) => ({ cmd: command }),
-	shell_command: (command) => ({ command }),
-	shell: (command) => ({ command: ["bash", "-lc", command] }),
-};
+const SHELL_TOOLS = new Map<string, (command: string) => unknown>([
+	["exec_command", (command) => ({ cmd: command })],
+	["shell_command", (command) => ({ command })],
+	["shell", (command) => ({ command: ["bash", "-lc", command] })],
+]);
 
 function responsesItem(request: ResponsesRequest, script: ModelScript) {
 	const hasOutput = (request.input ?? []).some(
@@ -124,8 +124,8 @@ function responsesItem(request: ResponsesRequest, script: ModelScript) {
 	);
 	const tool = (request.tools ?? [])
 		.map((item) => item.name ?? "")
-		.find((name) => Object.hasOwn(SHELL_TOOLS, name));
-	const args = tool && SHELL_TOOLS[tool]?.(script.command);
+		.find((name) => SHELL_TOOLS.has(name));
+	const args = tool && SHELL_TOOLS.get(tool)?.(script.command);
 	return tool && !hasOutput
 		? {
 				type: "function_call",

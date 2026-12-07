@@ -26,8 +26,13 @@ import { harness, PLUGIN_VERSION, scratchpad } from "./support.js";
 function claudeHookDeps(device: EgressDevice): HookDeps {
 	// hookは`harnessforce`をPATHから解決する。見つけたfileの代わりに、同じ引数と環境変数でCLIのsourceを動かす。
 	const bin = tempDir("hf-egress-bin-");
-	writeFileSync(join(bin, "harnessforce"), "#!/bin/sh\n");
-	chmodSync(join(bin, "harnessforce"), 0o755);
+	// Windowsは、拡張子の無いfileをcommandとして解決しない。`.exe`は、cmd.exeを介さずそのまま起動する形である。
+	const file = join(
+		bin,
+		process.platform === "win32" ? "harnessforce.exe" : "harnessforce",
+	);
+	writeFileSync(file, "#!/bin/sh\n");
+	chmodSync(file, 0o755);
 	const env = { PATH: bin };
 	// Claude Codeは、user settingsの`env`をhookのprocessへ渡す。
 	const settings = JSON.parse(device.readHome(".claude", "settings.json")) as {

@@ -85,8 +85,9 @@ Examples:
 	},
 	config: {
 		summary: "Choose what this machine sends",
-		text: `Usage: harnessforce config get <setting>
-       harnessforce config set <setting> on|off
+		text: `Usage: harnessforce config get send-content
+       harnessforce config set send-content on|off
+       harnessforce config get|set require-link|omit-config-and-usage [on|off]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
        harnessforce config add|remove exclude-repository <owner/name>
 

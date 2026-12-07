@@ -89,7 +89,7 @@ describe("harnessforce <command> --help", () => {
 			(await runCli([command, "--help"])).out;
 		expect(await out("login")).not.toContain("--send-content");
 		expect(await out("config")).toContain("set send-content off");
-		expect(await out("config")).toContain("set <setting> on|off");
+		expect(await out("config")).toContain("set send-content on|off");
 		expect(await out("config")).toContain("add|remove include-project");
 		expect(await out("config")).toContain("add|remove exclude-repository");
 		expect(await out("check")).toContain("--json");
