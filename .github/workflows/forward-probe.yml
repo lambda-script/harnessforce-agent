@@ -1,0 +1,39 @@
+name: Forward probe
+
+# 単位A2の実装の前の確認: 試作の転送口、helper、hookを、実物のCodex（認証は渡さない。modelは手元の代役）で
+# macOSとWindowsのrunnerで動かす。このbranchはmainへmergeしない。
+
+on:
+  push:
+    branches: [test/codex-forward-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forward-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: npm install --global @openai/codex@0.172.0
+      - name: Run the probe
+        shell: bash
+        run: |
+          export CODEX_JS="$(npm root --global)/@openai/codex/bin/codex.js"
+          export PROBE_TMP="$RUNNER_TEMP"
+          node probe/run.mjs
