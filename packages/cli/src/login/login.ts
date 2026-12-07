@@ -423,9 +423,6 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 	}
 }
 
-// correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
-// originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
-// pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
 // loginしたWorkspaceを一覧へ足す。読めない一覧は、このloginのWorkspaceだけの一覧に置き換える。
 function withLoggedIn(
 	device: Readonly<Record<string, unknown>>,
@@ -436,6 +433,9 @@ function withLoggedIn(
 	return [...new Set([...others, workspaceId])].sort();
 }
 
+// correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
+// originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
+// pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
 async function save(
 	issued: Issued,
 	connection: string,
