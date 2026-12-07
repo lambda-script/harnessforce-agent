@@ -145,7 +145,7 @@ describe("egress of the CLI: a repository two workspaces assigned", () => {
 		device.hf.workspace(CONTEXT.workspaceId).isRevoked = true;
 		// 既定のWorkspaceだけが割り当てたrepositoryのsessionの登録が、401を受ける。
 		await codexHook(device, "session-start", {
-			session_id: "rejected-codex",
+			session_id: "first-only-codex",
 			cwd: firstOnly,
 			source: "startup",
 			hook_event_name: "SessionStart",
@@ -156,7 +156,12 @@ describe("egress of the CLI: a repository two workspaces assigned", () => {
 		const { result, keyGivers } = await runEverySender(device, "rejected");
 		expect(result).toBe("copy_stale");
 		expectNoKey(device, keyGivers);
-		expect(device.hf.allIngestRequests()).toHaveLength(rejected);
+		expect(
+			device.hf
+				.allIngestRequests()
+				.slice(rejected)
+				.map((request) => [request.path, request.body]),
+		).toEqual([]);
 		expect(device.hf.ingestRequests(SECOND.workspaceId)).toEqual([]);
 	});
 

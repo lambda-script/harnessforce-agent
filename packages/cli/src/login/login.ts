@@ -24,6 +24,8 @@ import {
 } from "../credentials/keychain.js";
 import {
 	DEVICE_DESTINATION_KEYS,
+	LOGGED_IN_WORKSPACES_KEY,
+	parseLoggedInWorkspaces,
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
@@ -138,6 +140,8 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			isKernelKeyring,
 			isPluginAutoUpdateOn,
 		} = await runLogin(args, deps);
+		// 新しいkeyを保存したので、前のkeyが401で拒否された印を外す。一覧を取得できないloginの後も、背景の取得が写しを書ける。
+		await acceptCopies(deps.homeDir, workspaceId).catch(() => undefined);
 		// 既定の本番以外へ向けた端末で、利用者が接続先に気づけるようにする。既定のときは何も足さない。
 		if (connection !== withoutExtras(new URL(deps.defaultUrl)))
 			deps.stdout(`${nonDefaultConnectionMessage(connection)}\n`);
@@ -158,18 +162,13 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 				new URL(connection),
 				accessToken,
 				deps.fetch,
-				// 新しいkeyを保存したので、前のkeyが401で拒否された印を外してから書く。
 				(repositories) =>
-					acceptCopies(deps.homeDir, workspaceId)
-						.then(() =>
-							writeCopy(
-								deps.homeDir,
-								workspaceId,
-								repositories,
-								deps.now().getTime(),
-							),
-						)
-						.catch(() => undefined),
+					writeCopy(
+						deps.homeDir,
+						workspaceId,
+						repositories,
+						deps.now().getTime(),
+					).catch(() => undefined),
 			),
 		];
 		deps.stdout(`${lines.join("\n")}\n`);
@@ -427,6 +426,16 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 // correlation.md「CLI」の手順5と6。どちらかが失敗したら保存の失敗とする。
 // originを先に消し、途中で失敗しても前の接続先のoriginと新しいkeyやtokenの組を残さない。
 // pluginの自動更新が有効になったかと、退役した利用枠のstatusLineの修復の結果を返す。
+// loginしたWorkspaceを一覧へ足す。読めない一覧は、このloginのWorkspaceだけの一覧に置き換える。
+function withLoggedIn(
+	device: Readonly<Record<string, unknown>>,
+	workspaceId: string,
+): string[] {
+	const recorded = parseLoggedInWorkspaces(device);
+	const others = recorded === "invalid" ? [] : recorded;
+	return [...new Set([...others, workspaceId])].sort();
+}
+
 async function save(
 	issued: Issued,
 	connection: string,
@@ -466,6 +475,7 @@ async function save(
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
+		[LOGGED_IN_WORKSPACES_KEY]: withLoggedIn(device, issued.workspaceId),
 	}));
 	if (written !== "ok") return stop("saveFailed");
 	if (!args.writesClaudeCode)

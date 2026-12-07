@@ -17,6 +17,7 @@ import {
 } from "../credentials/keychain.js";
 import {
 	DEVICE_DESTINATION_KEYS,
+	LOGGED_IN_WORKSPACES_KEY,
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
@@ -131,9 +132,12 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
 	);
 
-	// `config.json`の宛先の3つの鍵と、すべてのWorkspaceの許可の写しを消す。紐付けと同意（端末の選択）は残す。
+	// `config.json`の宛先の3つの鍵とlogin済みのWorkspaceの一覧、すべてのWorkspaceの許可の写しを消す。紐付けと同意（端末の選択）は残す。
 	const cleared = await updateDeviceSettings(deps.homeDir, (current) => {
-		const names: readonly string[] = Object.values(DEVICE_DESTINATION_KEYS);
+		const names: readonly string[] = [
+			...Object.values(DEVICE_DESTINATION_KEYS),
+			LOGGED_IN_WORKSPACES_KEY,
+		];
 		if (!names.some((name) => name in current)) return undefined;
 		return Object.fromEntries(
 			Object.entries(current).filter(([key]) => !names.includes(key)),

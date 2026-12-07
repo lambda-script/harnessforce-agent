@@ -106,6 +106,24 @@ describe("harnessforce check", () => {
 			err: "",
 		}));
 
+	// client-collection-control.md「Workspaceと端末」: login済みのWorkspaceは、写しが無くても数える。数えなければ、
+	// 2つのWorkspaceが割り当てたrepositoryが、写しの残った片方へ送られる。
+	it("does not send while a workspace this machine logged in to has no copy", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { logged_in_workspaces: ["ws0", "ws1"] });
+		expect(
+			(await run(["check"], { homeDir: home, cwd: "/work/web" })).out,
+		).toContain("copy_stale");
+	});
+
+	it("does not send when the list of the workspaces this machine logged in to is unreadable", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { logged_in_workspaces: "ws1" });
+		expect(
+			(await run(["check"], { homeDir: home, cwd: "/work/web" })).out,
+		).toContain("not_logged_in");
+	});
+
 	it("prints one JSON object for --json", async () => {
 		const home = allowedHome([
 			{ repository: WEB, project_id: "p1", project_key: "ENG" },

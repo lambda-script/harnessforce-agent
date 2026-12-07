@@ -1,9 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-	EGRESS_SCENARIOS,
-	type EgressScenario,
-} from "@harnessforce/test-support/egress/scenarios";
+	SECOND,
+	secondWorkspace,
+	TWO_WORKSPACES,
+} from "@harnessforce/test-support/egress/destinations";
+import { EGRESS_SCENARIOS } from "@harnessforce/test-support/egress/scenarios";
 import { describe, expect, it } from "vitest";
 import { CONTEXT, fixtureRepository } from "../fixture.js";
 import { claudeSession } from "./claude-session.js";
@@ -15,12 +17,6 @@ import { realDevice } from "./real-device.js";
 const team = EGRESS_SCENARIOS.find((scenario) => scenario.name === "team");
 if (!team) throw new Error("the team scenario is missing");
 
-const SECOND = {
-	workspaceId: "ws-second",
-	projectId: "prj-second",
-	repository: "github.com/egress-second-owner/egress-second-name",
-	remote: "git@github.com:egress-second-owner/egress-second-name.git",
-};
 const ISSUES = [
 	{ identifier: "EGR-1", projectKey: "EGR" },
 	{ identifier: "OTH-1", projectKey: "OTH" },
@@ -111,33 +107,9 @@ describe("real Claude Code: harnessforce run --issue", () => {
 });
 
 describe("real Claude Code: two workspaces", () => {
-	// 2つのWorkspaceへloginし、それぞれのProjectに同意した端末。
-	const both: EgressScenario = {
-		...team,
-		config: (context) => ({
-			...team.config(context),
-			include_projects: {
-				[context.workspaceId]: [context.projectId],
-				[SECOND.workspaceId]: [SECOND.projectId],
-			},
-		}),
-	};
-
 	it("sends each session only to the workspace that assigned its repository", async () => {
-		const device = await realDevice(both, {
-			workspaces: [
-				{
-					id: SECOND.workspaceId,
-					repositories: [
-						{
-							repository: SECOND.repository,
-							project_id: SECOND.projectId,
-							project_key: "SEC",
-						},
-					],
-					content: { prompts: true, modelAndTools: true },
-				},
-			],
+		const device = await realDevice(TWO_WORKSPACES, {
+			workspaces: [secondWorkspace(CONTEXT, { sharesAllowed: false })],
 		});
 		const keys = {
 			first: authorizationOf(device.hf.ingestKey(CONTEXT.workspaceId)),
@@ -165,5 +137,26 @@ describe("real Claude Code: two workspaces", () => {
 		expect([
 			...new Set(later.map((request) => request.headers.authorization)),
 		]).toEqual([keys.second]);
+	});
+
+	it("sends nothing from a repository both workspaces assigned", async () => {
+		const device = await realDevice(TWO_WORKSPACES, {
+			workspaces: [secondWorkspace(CONTEXT, { sharesAllowed: true })],
+		});
+		expect((await claudeSession(device)).isCompleted).toBe(true);
+		expect(device.ingestRequests()).toEqual([]);
+	});
+
+	it("sends nothing from that repository while the list of one workspace is missing", async () => {
+		const device = await realDevice(TWO_WORKSPACES, {
+			workspaces: [secondWorkspace(CONTEXT, { sharesAllowed: true })],
+			logins: [],
+		});
+		// 既定のWorkspaceへのloginは、一覧を取得できずに終わる。背景の取得も失敗し続ける。
+		device.hf.workspace(CONTEXT.workspaceId).isListUnavailable = true;
+		await device.login(CONTEXT.workspaceId);
+		await device.login(SECOND.workspaceId);
+		expect((await claudeSession(device)).isCompleted).toBe(true);
+		expect(device.ingestRequests()).toEqual([]);
 	});
 });

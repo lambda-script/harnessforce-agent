@@ -62,8 +62,12 @@ function executable(dir: string, name: string, content: string) {
 
 export async function realDevice(
 	scenario: EgressScenario,
-	extra: Parameters<typeof egressFixture>[1] = {},
+	// 既定のWorkspaceに足すものと、loginするWorkspaceの順。既定は、足したWorkspace、既定のWorkspaceの順。
+	options: Parameters<typeof egressFixture>[1] & {
+		logins?: readonly string[];
+	} = {},
 ): Promise<RealDevice> {
+	const { logins, ...extra } = options;
 	const fixture = await egressFixture(scenario, extra);
 	const bin = tempDir("hf-egress-bin-");
 	executable(
@@ -121,11 +125,12 @@ export async function realDevice(
 				`login to the fake Harnessforce failed: ${result.stdout}${result.stderr}`,
 			);
 	};
-	for (const workspace of [
-		...(extra.workspaces ?? []),
-		{ id: CONTEXT.workspaceId },
+	for (const workspaceId of logins ?? [
+		...(extra.workspaces ?? []).map((workspace) => workspace.id),
+		CONTEXT.workspaceId,
 	])
-		await login(workspace.id);
+		await login(workspaceId);
+	// loginを自分で行う場面は、login自体は`/v1/`へ送らないため、ingestへ届いた要求をそのまま数えられる。
 	const before = fixture.hf.receiver.requests.length;
 	const sessionRequests = () => fixture.hf.receiver.requests.slice(before);
 	return {
