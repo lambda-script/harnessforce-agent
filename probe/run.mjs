@@ -199,9 +199,16 @@ const run = (file, args, options = {}) =>
 			stderr += chunk;
 		});
 		options.onSpawn?.(child);
-		child.on("close", (code) => {
+		// 終了の後、stdoutとstderrのpipeが閉じるのを5秒まで待つ。子孫がpipeを握り続けると閉じない。
+		let hasClosed = false;
+		child.on("close", () => {
+			hasClosed = true;
+		});
+		child.on("exit", async (code) => {
 			clearTimeout(timer);
-			resolve({ code, stdout, stderr, ms: Date.now() - started });
+			const ms = Date.now() - started;
+			for (let i = 0; i < 50 && !hasClosed; i += 1) await sleep(100);
+			resolve({ code, stdout, stderr, ms, pipesClosed: hasClosed });
 		});
 	});
 
@@ -219,6 +226,8 @@ function login(extra = []) {
 			`http://127.0.0.1:${sinkServer.address().port}`,
 			"--allowed",
 			allowed,
+			"--model-url",
+			`http://127.0.0.1:${modelServer.address().port}`,
 			...(process.env.PROBE_LAUNCH_MODE
 				? ["--launch-mode", process.env.PROBE_LAUNCH_MODE]
 				: []),
@@ -444,6 +453,22 @@ scene("exec-cold", async () => {
 	);
 	await sleep(3_000);
 	check("exec-cold.forwarder-still-alive-after-3s", pidAlive(pid));
+	check(
+		"exec-cold.pipes-of-codex-close",
+		result.pipesClosed,
+		"the stdout and stderr of Codex reach their end while the forwarder lives",
+	);
+	if (!IS_WINDOWS) return;
+	// 比べる: Node.jsのspawnで直接起動した転送口は、Codexのpipeを握り続けるか。
+	await stopForwarder();
+	reset();
+	writeFileSync(join(stateDir, "direct-spawn"), "");
+	const direct = await codexExec();
+	rmSync(join(stateDir, "direct-spawn"));
+	info(
+		"exec-cold.direct-spawn",
+		`with a forwarder spawned directly by the hook: codex finished ${direct.finished}, pipes closed ${direct.pipesClosed}, forwarder alive ${pidAlive(forwarderPid())}`,
+	);
 });
 
 // 許可したrepositoryと許可していないrepositoryのsessionを同時に動かす。
@@ -510,7 +535,7 @@ scene("double-start", async () => {
 					})
 			: () => run(process.execPath, [script("helper.mjs"), stateDir]);
 	await Promise.all([launcher(), launcher(), launcher(), launcher()]);
-	for (let i = 0; i < 50 && !(await isUp()); i += 1) await sleep(100);
+	for (let i = 0; i < 150 && !(await isUp()); i += 1) await sleep(100);
 	await sleep(1_000);
 	const listening = forwardLog()
 		.split("\n")
@@ -551,7 +576,7 @@ scene("launcher-stdio", async () => {
 				resolve({ code, out, ms: Date.now() - started }),
 			);
 		});
-		for (let i = 0; i < 50 && !(await isUp()); i += 1) await sleep(100);
+		for (let i = 0; i < 150 && !(await isUp()); i += 1) await sleep(100);
 		check(
 			"launcher-stdio.hook-writes-nothing-and-ends",
 			result.out === "" &&
@@ -695,7 +720,7 @@ scene("idle-exit", async () => {
 		],
 		{ env, stdio: "ignore" },
 	);
-	for (let i = 0; i < 50 && !(await isUp()); i += 1) await sleep(100);
+	for (let i = 0; i < 150 && !(await isUp()); i += 1) await sleep(100);
 	const held = forwarderPid();
 	await sleep(7_000);
 	const aliveWhileSource = pidAlive(held);
@@ -879,6 +904,82 @@ scene("launch-surfaces", async () => {
 	}
 });
 
+// 対話のTUI。転送口が止まった状態から起動し、promptを1回送る。端末を閉じた後に転送口が残るかも見る。
+scene("tui", async () => {
+	await stopForwarder();
+	reset();
+	model.command = echoCommand;
+	const tui = [
+		process.execPath,
+		CODEX_JS,
+		"--dangerously-bypass-hook-trust",
+		"--dangerously-bypass-approvals-and-sandbox",
+	];
+	const prompt = `${MARK.prompt} run the tool`;
+	let answered = false;
+	let detail = "";
+	if (IS_WINDOWS) {
+		const result = await run(
+			"python",
+			[script("win/tui.py"), allowed, prompt, MARK.response, ...tui],
+			{ timeoutMs: 200_000 },
+		);
+		answered = result.code === 0;
+		detail = result.stderr.trim().replace(/\r?\n/g, " | ").slice(-600);
+	} else {
+		const tmuxEnv = { ...env };
+		delete tmuxEnv.TMUX;
+		delete tmuxEnv.TMUX_PANE;
+		const tm = (...args) =>
+			execFileSync("tmux", ["-L", `hfp-${process.pid}`, "-f", "/dev/null", ...args], {
+				encoding: "utf8",
+				env: tmuxEnv,
+			});
+		const screen = () => tm("capture-pane", "-p", "-t", "probe");
+		const waitFor = async (text, seconds) => {
+			for (let i = 0; i < seconds * 5; i += 1) {
+				if (screen().includes(text)) return true;
+				await sleep(200);
+			}
+			return false;
+		};
+		tm("new-session", "-d", "-s", "probe", "-x", "140", "-y", "40", "-c", allowed, tui.map((arg) => `'${arg}'`).join(" "));
+		try {
+			if (await waitFor("Ask Codex", 60)) {
+				tm("send-keys", "-t", "probe", "-l", prompt);
+				await sleep(1_500);
+				tm("send-keys", "-t", "probe", "Enter");
+				answered = await waitFor(MARK.response, 90);
+			}
+			detail = screen().split("\n").filter((line) => line.trim()).slice(-6).join(" | ").slice(-600);
+			await sleep(4_000);
+		} finally {
+			try {
+				tm("kill-server");
+			} catch {}
+		}
+	}
+	await settle();
+	const logs = names("logs");
+	check("tui.answered", answered, detail);
+	check(
+		"tui.records-from-the-prompt-arrive",
+		logs.includes("codex.user_prompt") && logs.includes("codex.tool_result"),
+		JSON.stringify(countBy(logs)),
+	);
+	const metrics = sink.filter((item) => item.signal === "metrics").length;
+	const startup = logs.includes("codex.conversation_starts");
+	if (launchMode() === "helper")
+		check("tui.startup-records-arrive", startup, `${metrics} metrics`);
+	else
+		info("tui.startup-records", `codex.conversation_starts ${startup ? "arrived" : "is missing (the forwarder starts at the first hook)"}; ${metrics} metrics`);
+	const undecided = countBy(received().filter((item) => item.outcome === "dropped_undecided").map((item) => `${item.signal}:${item.name}`));
+	info("tui.dropped-undecided", JSON.stringify(undecided).slice(0, 500));
+	await sleep(3_000);
+	const pid = forwarderPid();
+	check("tui.forwarder-survives-the-closed-terminal", pidAlive(pid) && (await isUp()), `forwarder ${pid}; ${forwardLog().split("\n").filter((line) => /started the forwarder|listening|exiting/.test(line)).map((line) => line.replace(/^\S+ /, "")).join(" | ")}`);
+});
+
 console.log(
 	`platform ${process.platform} ${process.arch}, node ${process.version}`,
 );
@@ -893,11 +994,21 @@ for (const [name, body] of Object.entries(scenes)) {
 	if (only && !only.includes(name)) continue;
 	console.log(`\n=== ${name}`);
 	try {
-		await body();
+		// 1つの場面が止まっても、残りの場面を動かす。
+		await Promise.race([
+			body(),
+			sleep(360_000).then(() => {
+				throw new Error("the scene did not end in 6 minutes");
+			}),
+		]);
 	} catch (error) {
 		check(`${name}.completed`, false, String(error?.stack ?? error));
 		dump("forward.log", forwardLog().slice(-3000));
 	}
+}
+if (process.env.PROBE_HOLD) {
+	console.log(`holding: HOME=${home} CODEX_HOME=${codexHome} PROBE_MODEL_KEY=probe-stub cwd=${allowed}`);
+	await sleep(Number(process.env.PROBE_HOLD));
 }
 await stopForwarder();
 sinkServer.close();

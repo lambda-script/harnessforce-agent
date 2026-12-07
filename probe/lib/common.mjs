@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import {
 	appendFileSync,
 	closeSync,
+	existsSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -290,17 +291,40 @@ export async function acquireLock(stateDir, limitMs = 6_000) {
 }
 
 // 転送口を、新しいsession（Unixは`setsid`）で、stdioをnull deviceにして起動し、終わりを待たない。
-// Windowsは`DETACHED_PROCESS`（consoleを持たず、窓を出さない）。Node.jsは、detachedでない子を自身のjob objectへ入れ、
-// 親の終了で殺すため、detachedにする。
+// Windowsでは、PowerShellの`Start-Process`（ShellExecute）を介して起動する。Node.jsの`spawn`は継承できるhandleを
+// すべて子へ渡すため、直接起動した転送口は、Codexのstdoutとstderrのpipeを握り続け、Codexの出力を読む側が終わらなくなる。
+// ShellExecuteで起動したprocessはhandleを受け継がない。窓は出さない（`-WindowStyle Hidden`）。
 export function spawnForwarder(stateDir, launchedBy) {
+	// `direct-spawn`のfileは、直接の起動で何が起きるかを比べるための試作の切り替え。
+	if (IS_WINDOWS && !existsSync(join(stateDir, "direct-spawn"))) {
+		const child = spawn(
+			powershell(),
+			[
+				"-NoProfile",
+				"-NonInteractive",
+				"-Command",
+				"Start-Process -WindowStyle Hidden -FilePath $env:HF_FORWARD_NODE -ArgumentList $env:HF_FORWARD_ARGS",
+			],
+			{
+				detached: true,
+				stdio: "ignore",
+				windowsHide: true,
+				env: {
+					...process.env,
+					HF_FORWARD_NODE: process.execPath,
+					HF_FORWARD_ARGS: [FORWARD_SCRIPT, stateDir, launchedBy]
+						.map((arg) => `"${arg}"`)
+						.join(" "),
+				},
+			},
+		);
+		child.unref();
+		return `via powershell ${child.pid}`;
+	}
 	const child = spawn(
 		process.execPath,
 		[FORWARD_SCRIPT, stateDir, launchedBy],
-		{
-			detached: true,
-			stdio: "ignore",
-			windowsHide: true,
-		},
+		{ detached: true, stdio: "ignore" },
 	);
 	child.unref();
 	return child.pid;

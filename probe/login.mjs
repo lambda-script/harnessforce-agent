@@ -90,7 +90,20 @@ ${isAsync ? "async = true\n" : ""}`,
 	mkdirSync(codexHome, { recursive: true });
 	writeFileSync(
 		join(codexHome, "config.toml"),
-		`[otel]
+		`${
+			option("model-url")
+				? `model = "gpt-5.1-codex"
+model_provider = "probe"
+
+[model_providers.probe]
+name = "probe"
+base_url = "${option("model-url")}/v1"
+wire_api = "responses"
+env_key = "PROBE_MODEL_KEY"
+
+`
+				: ""
+		}[otel]
 log_user_prompt = false
 log_agent_responses = false
 headers_helper = 'node ${script("helper.mjs")} ${stateDir}'
