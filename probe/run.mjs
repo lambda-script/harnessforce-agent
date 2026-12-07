@@ -757,7 +757,7 @@ scene("hook-timeout", async () => {
 	if (launchMode() !== "hook") return;
 	await stopForwarder();
 	reset();
-	login(["--hook-timeout", "3"]);
+	login(["--hook-timeout", "7"]);
 	// loginが起動した転送口が上がるのを待ってから止め、hookに起動させる。
 	for (let i = 0; i < 100 && !(await isUp()); i += 1) await sleep(100);
 	await stopForwarder();
@@ -777,17 +777,23 @@ scene("hook-timeout", async () => {
 			.join("\n")
 			.slice(0, 3000),
 	);
+	dump("codex output of hook-timeout", `${result.stdout}\n${result.stderr}`.slice(-2500));
 	check(
 		"hook-timeout.forwarder-of-the-timed-out-hook-ends",
 		result.finished && first !== undefined && !pidAlive(first),
 		`forwarders ${JSON.stringify(listening)}; the first, started by the SessionStart hook that ran into the timeout, is alive: ${pidAlive(first)}`,
 	);
+	const hookTimes = lines
+		.filter((line) => line.includes("started the forwarder"))
+		.map((line) => /hook:\w+\[\d+\].*\(\+\d+ ms\)/.exec(line)?.[0]);
+	info("hook-timeout.launch-cost", hookTimes.join(" | "));
 	check(
 		"hook-timeout.next-hook-restarts",
 		listening.length >= 2 && (await isUp()),
-		`forwarder ${forwarderPid()}`,
+		`forwarders ${JSON.stringify(listening)}, now ${forwarderPid()}`,
 	);
 	login();
+	for (let i = 0; i < 100 && !(await isUp()); i += 1) await sleep(100);
 });
 
 // Windows: Codexのtoolとして実行したloginが起動した転送口が、toolの終わりで止まらないこと。
