@@ -26,6 +26,7 @@ import {
 	readOutdatedAgents,
 } from "./agent-versions.js";
 import { collectionLines, readCollectionStatus } from "./collection.js";
+import { forwarderLine } from "./forwarder.js";
 import { checkHookCli, type HookCliReader } from "./hook-cli.js";
 
 export type StatusDeps = {
@@ -182,6 +183,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	const lines = [...(onboarding.admin_steps ?? []), ...onboarding.steps]
 		.sort((a, b) => a.step - b.step)
 		.map(stepLine);
+	const forwarder = await forwarderLine(deps.homeDir);
 	const repositoryLine =
 		repository &&
 		`This repository (${repository.name}) is ${repository.connected ? "assigned" : "not assigned"} to a project`;
@@ -191,6 +193,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...lines,
 			...(repositoryLine ? [repositoryLine] : []),
 			...collectionLines(collection.status, collection.decision),
+			...(forwarder ? [forwarder] : []),
 			...outdated_agents.map(outdatedAgentLine),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,

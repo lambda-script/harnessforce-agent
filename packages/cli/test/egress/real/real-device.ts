@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { CapturedRequest } from "@harnessforce/test-support/egress/receiver";
 import type { EgressScenario } from "@harnessforce/test-support/egress/scenarios";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { onTestFinished } from "vitest";
 import { CONTEXT, type EgressFixture, egressFixture } from "../fixture.js";
 
 // 送信の実物の回帰test: 実物のagentを動かす端末。一時のhomeと、`harnessforce`（保存先だけを差し替えたCLI）と
@@ -46,6 +47,29 @@ export type RealDevice = EgressFixture & {
 	sessionRequests(): CapturedRequest[];
 };
 
+// この端末のhomeで起動した転送口（Codexのhelperかhookが起動し、接続元が終わった後も5分残る）を止める。
+// 環境変数を読めるLinuxだけで探す。ほかのOSでは、転送口が自分で終了するのを待つ。
+function stopForwarders(home: string) {
+	let pids: string[] = [];
+	try {
+		pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+	} catch {
+		return;
+	}
+	for (const pid of pids) {
+		try {
+			const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+			const env = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
+			if (
+				args.includes(CLI_BIN) &&
+				args.includes("forward") &&
+				env.includes(`HOME=${home}`)
+			)
+				process.kill(Number(pid), "SIGTERM");
+		} catch {}
+	}
+}
+
 async function freePort(): Promise<number> {
 	const server = createServer();
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -69,6 +93,7 @@ export async function realDevice(
 ): Promise<RealDevice> {
 	const { logins, ...extra } = options;
 	const fixture = await egressFixture(scenario, extra);
+	onTestFinished(() => stopForwarders(fixture.home));
 	const bin = tempDir("hf-egress-bin-");
 	executable(
 		bin,
