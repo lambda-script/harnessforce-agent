@@ -112,6 +112,18 @@ export const EGRESS_SCENARIOS: readonly EgressScenario[] = [
 		expects: { isSessionSent: true, isConfigAndUsageSent: false },
 	},
 	{
+		// 構成を選んでいない端末は何も送らない。ほかの選択はすべて送る側にして、構成の有無だけで止まることを確かめる。
+		name: "device that has not chosen a preset",
+		config: (context) =>
+			chosen(context, {
+				send_content: true,
+				require_link: false,
+				omit_config_and_usage: false,
+			}),
+		location: "allowed",
+		expects: { isSessionSent: false, isConfigAndUsageSent: false },
+	},
+	{
 		// この仕様より前のloginをした端末を更新した後の`config.json`（CLIの移行が書く形）。
 		name: "device from before this spec, after the update",
 		config: (context) => ({
