@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { isObject } from "@harnessforce/agent-core/object";
+import {
+	CONTENT_RETENTION_DAYS,
+	CONTENT_VISIBILITIES,
+	type WorkspaceResponse,
+} from "@harnessforce/semconv";
 
 // `harnessforce login`が書く設定と、`harnessforce logout`と`harnessforce config`がそれを書き換える規則を1か所に置く。
 // loginが書く鍵とlogoutが消す鍵が食い違うと、logoutの後に送信先やkeyの無い設定が残るためである。
@@ -12,17 +17,10 @@ export type ContentSettings = {
 	visibility: ContentVisibility;
 	retentionDays: number;
 };
-type ContentVisibility =
-	| "all_members"
-	| "owners_admins_and_sender"
-	| "sender_only";
+type ContentVisibility = WorkspaceResponse["content"]["visibility"];
 
-const VISIBILITIES: ReadonlySet<string> = new Set([
-	"all_members",
-	"owners_admins_and_sender",
-	"sender_only",
-]);
-const RETENTION_DAYS: ReadonlySet<unknown> = new Set([7, 14, 30]);
+const VISIBILITIES: ReadonlySet<string> = new Set(CONTENT_VISIBILITIES);
+const RETENTION_DAYS: ReadonlySet<unknown> = new Set(CONTENT_RETENTION_DAYS);
 
 // 条件を満たさない`content`はundefined。
 export function parseContentSettings(
