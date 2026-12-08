@@ -42,6 +42,10 @@ import {
 	markLegacyNoticeShown,
 } from "../allow/legacy-notice.js";
 import { notSendingLine } from "../allow/messages.js";
+import {
+	dueCodexMigrationNotice,
+	markCodexMigrationNoticeShown,
+} from "../allow/migrate-codex.js";
 import type { SessionLink } from "../allow/records.js";
 import { readSendConfiguration } from "../allow/send-configuration.js";
 import {
@@ -415,8 +419,8 @@ type Registered = {
 	sent?: { outcome: SendOutcome; keyKind: KeyKind };
 	warning?: string;
 	notice?: string;
-	// noticeが、この仕様より前の端末へ1回だけ示す選び直す手順か。
-	isLegacyNotice?: boolean;
+	// noticeが、1回だけ示す1行のどれか。示した場合だけ記録する。
+	noticeKind?: "legacy" | "codex_migration";
 };
 
 async function registerSession(
@@ -487,7 +491,9 @@ async function register(
 			: undefined;
 	return {
 		...(outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {}),
-		...(legacy === undefined ? {} : { notice: legacy, isLegacyNotice: true }),
+		...(legacy === undefined
+			? {}
+			: { notice: legacy, noticeKind: "legacy" as const }),
 	};
 }
 
@@ -537,7 +543,16 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 					return {};
 				})
 			: {};
-	const warning = registers ? await selectWarning(registered, deps) : undefined;
+	// Codexの`[otel]`を転送口へ置き換えた端末へ、そのことを次のsessionの開始で1行示す。送信先を読めない端末でも示す。
+	// 選び直す手順はその次の回に譲る。
+	const migration = registers
+		? await dueCodexMigrationNotice(deps.homeDir).catch(() => undefined)
+		: undefined;
+	const noticed: Registered =
+		migration === undefined
+			? registered
+			: { ...registered, notice: migration, noticeKind: "codex_migration" };
+	const warning = registers ? await selectWarning(noticed, deps) : undefined;
 	// CodexはSessionStartのJSONの`systemMessage`をUIの警告として示す（agent-telemetry.md「hook、MCP」）。
 	if (warning !== undefined) deps.stderr(`${warning}\n`);
 	deps.stdout(
@@ -546,14 +561,14 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 			...(warning === undefined ? {} : { systemMessage: warning }),
 		})}\n`,
 	);
-	// 選び直す手順は、出力した後で、示した場合だけ記録する。より優先する警告に譲った場合は、次のsessionで示す。
-	if (
-		warning !== undefined &&
-		warning === registered.notice &&
-		registered.isLegacyNotice
-	)
-		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
-			() => undefined,
-		);
+	// 1回だけ示す1行は、出力した後で、示した場合だけ記録する。より優先する警告に譲った場合は、次のsessionで示す。
+	if (warning !== undefined && warning === noticed.notice) {
+		if (noticed.noticeKind === "legacy")
+			await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
+				() => undefined,
+			);
+		if (noticed.noticeKind === "codex_migration")
+			await markCodexMigrationNoticeShown(deps.homeDir).catch(() => undefined);
+	}
 	return 0;
 }

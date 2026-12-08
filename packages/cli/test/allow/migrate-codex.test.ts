@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
-import { migrateCodexConfig } from "../../src/allow/migrate-codex.js";
+import { migrateDeviceSettings } from "../../src/allow/migrate.js";
+import {
+	codexMigrationNotice,
+	migrateCodexConfig,
+} from "../../src/allow/migrate-codex.js";
+import { readDeviceSettings } from "../../src/config/device-settings.js";
+import { forwardEligibility } from "../../src/forward/config.js";
 import { forwardPaths } from "../../src/forward/store.js";
 import { runCli } from "../support/cli.js";
 
@@ -34,6 +40,9 @@ Authorization = "Bearer hf_ik_ws1_old"
 [otel.trace_exporter.otlp-http]
 endpoint = "${INGEST}/v1/traces"
 protocol = "binary"
+
+[hooks]
+SessionStart = [ { hooks = [ { type = "command", command = "harnessforce hook session-start", timeout = 10 } ] } ]
 
 [mcp_servers.harnessforce]
 url = "https://hf.example.test/mcp"
@@ -66,8 +75,10 @@ function machine(
 			JSON.stringify(options.device),
 		);
 	}
-	const migrate = () =>
-		migrateCodexConfig({
+	const migrate = async () => {
+		// どのcommandでも、`config.json`の移行が先に走る（src/main.ts）。
+		await migrateDeviceSettings({}, home);
+		return migrateCodexConfig({
 			env: {},
 			homeDir: home,
 			platform: "linux",
@@ -75,6 +86,7 @@ function machine(
 			isPortFree: async () => true,
 			context: { platform: "linux", env: {}, homeDir: home },
 		});
+	};
 	const codexText = () =>
 		readFileSync(join(home, ".codex", "config.toml"), "utf8");
 	const device = () =>
@@ -176,5 +188,109 @@ describe("migrating the Codex configuration of a machine from before this spec",
 		const m = machine({ env: { HARNESSFORCE_WORKSPACE_ID: "ws1" } });
 		expect(await m.migrate()).toBe("skipped");
 		expect(m.codexText()).toBe(EARLIER);
+	});
+
+	it("records the destination so the forwarder starts after the update", async () => {
+		const m = machine();
+		await m.migrate();
+		expect(m.device()).toMatchObject({
+			url: "https://hf.example.test",
+			ingest_endpoint: INGEST,
+			workspace_id: "ws1",
+		});
+		expect(forwardEligibility(await readDeviceSettings(m.home))).toEqual({
+			kind: "ok",
+			port: m.device().forward_port,
+		});
+	});
+
+	it("writes the metrics exporter, the refresh interval and the CA of the forwarder", async () => {
+		const m = machine();
+		await m.migrate();
+		const otel = (parse(m.codexText()) as Config).otel;
+		const port = m.device().forward_port as number;
+		const caCert = forwardPaths(m.home).caCert;
+		for (const [key, signal] of [
+			["exporter", "logs"],
+			["trace_exporter", "traces"],
+			["metrics_exporter", "metrics"],
+		] as const)
+			expect(otel[key]["otlp-http"]).toMatchObject({
+				endpoint: `https://127.0.0.1:${port}/v1/${signal}`,
+				tls: { "ca-certificate": caCert },
+			});
+		expect(otel.headers_helper_refresh_interval_ms).toBe(60000);
+	});
+
+	it("replaces only [otel], and leaves the hooks and the MCP server to the next login", async () => {
+		const m = machine();
+		await m.migrate();
+		const after = parse(m.codexText()) as Config;
+		const before = parse(EARLIER) as Config;
+		expect(after.hooks).toEqual(before.hooks);
+		expect(after.mcp_servers).toEqual(before.mcp_servers);
+	});
+
+	it("replaces an exporter with a plaintext key and no helper", async () => {
+		const m = machine({
+			codex: EARLIER.replace(
+				'headers_helper = "harnessforce otel-headers --agent codex"\n',
+				"",
+			),
+		});
+		expect(await m.migrate()).toBe("migrated");
+		expect(m.codexText()).not.toContain("hf_ik_ws1_old");
+		expect((parse(m.codexText()) as Config).otel.headers_helper).toMatch(
+			/otel-headers --local$/,
+		);
+	});
+
+	it("does nothing on a machine that does not send Codex", async () => {
+		const m = machine({
+			device: {
+				format_version: 1,
+				agents: ["claude_code"],
+				legacy_defaults: ["agents"],
+			},
+		});
+		expect(await m.migrate()).toBe("skipped");
+		expect(m.codexText()).toBe(EARLIER);
+	});
+
+	it("records the port on the next run when an earlier run stopped after writing config.toml", async () => {
+		const m = machine();
+		await m.migrate();
+		const migrated = m.codexText();
+		const { forward_port: _port, ...stopped } = m.device();
+		writeFileSync(
+			join(m.home, ".harnessforce", "config.json"),
+			JSON.stringify(stopped),
+		);
+		expect(await m.migrate()).toBe("migrated");
+		expect(Number.isInteger(m.device().forward_port)).toBe(true);
+		expect(m.codexText()).toBe(migrated);
+	});
+
+	it("says so once at the next Codex session start", async () => {
+		const m = machine();
+		await runCli(["status", "--json"], { homeDir: m.home });
+		const start = () =>
+			runCli(["hook", "session-start"], {
+				homeDir: m.home,
+				hookTmpDir: join(m.home, "tmp"),
+				readStdin: async () =>
+					Buffer.from(
+						JSON.stringify({
+							session_id: "s1",
+							cwd: m.home,
+							hook_event_name: "SessionStart",
+							source: "startup",
+						}),
+					),
+			});
+		const first = await start();
+		expect(first.out).toContain(codexMigrationNotice);
+		const second = await start();
+		expect(second.out).not.toContain(codexMigrationNotice);
 	});
 });
