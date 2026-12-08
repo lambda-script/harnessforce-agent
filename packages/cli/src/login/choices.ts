@@ -9,8 +9,8 @@ import type { DeviceSettings } from "../config/device-settings.js";
 // 対話できる端末では選ばれていない項目を聞き、対話できない端末ではflagで渡された項目だけを書き、残りを示して終える。
 
 // loginが聞く項目。対象のagentは聞かず、端末で見つかったagentをすべて対象にする（同「構成」）。
-export const ASKED_CHOICES = ["send_content", "mcp"] as const;
-export type AskedChoice = (typeof ASKED_CHOICES)[number];
+const ASKED_CHOICES = ["send_content", "mcp"] as const;
+type AskedChoice = (typeof ASKED_CHOICES)[number];
 
 // flagで渡された値。undefinedは渡されていない。
 export type ChoiceFlags = Partial<Record<AskedChoice, boolean>>;
@@ -22,7 +22,7 @@ export type LoginChoices = {
 };
 
 // 項目ごとのflagと、対話で聞く文。
-export const CHOICE_FLAGS: Record<AskedChoice, string> = {
+const CHOICE_FLAGS: Record<AskedChoice, string> = {
 	send_content: "--send-content on|off",
 	mcp: "--mcp on|off",
 };
@@ -74,7 +74,7 @@ const isDirectory = (path: string) =>
 	);
 
 // 端末で見つかったagent。agentが自分の設定のdirectoryを作るため、それの有無で見分ける。
-export async function foundAgents(env: Env, homeDir: string): Promise<Agent[]> {
+async function foundAgents(env: Env, homeDir: string): Promise<Agent[]> {
 	const found = await Promise.all(
 		AGENTS.map(async (agent) =>
 			(await isDirectory(AGENT_DIRS[agent](env, homeDir))) ? agent : undefined,
@@ -171,4 +171,3 @@ export function withAdditions(
 			: {}),
 	};
 }
-

@@ -344,6 +344,12 @@ describe("harnessforce allow", () => {
 			workspace_id: "ws1",
 			omit_config_and_usage: false,
 			repositories: [WEB],
+			// sessionの開始では、registrationに載せる送信の構成を返す。
+			send_configuration: {
+				otlp: { logs: true, traces: true, metrics: true },
+				content: { prompts: true, model_and_tools: true },
+				config_and_usage: true,
+			},
 		});
 		expect(started.err).toBe("");
 	});

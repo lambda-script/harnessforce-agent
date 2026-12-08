@@ -14,8 +14,10 @@ import {
 	decideSessionStart,
 	readSessionStartDecision,
 } from "./engine.js";
+import { takeLegacyNotice } from "./legacy-notice.js";
 import { decisionJson, explain, notSendingLine } from "./messages.js";
 import { readBaseOf, refreshAllCopies } from "./refresh.js";
+import { readSendConfiguration } from "./send-configuration.js";
 import { readUserKey } from "./user-key.js";
 
 // correlation.md「CLI」の終了コード。判定のcommandは、許可しないことを、keyが無い場合（3）、送信先を確かめられない場合（4）、
@@ -311,6 +313,7 @@ async function permit(
 	decision: Decision,
 	repositories: readonly string[],
 	deps: AllowCommandDeps,
+	isSessionStart = false,
 ): Promise<number> {
 	const workspaceId = decision.workspaceId as string;
 	const key = await readUserKey(deps.env, deps.keychain, workspaceId);
@@ -321,6 +324,12 @@ async function permit(
 		return EXIT_WITHHELD;
 	}
 	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+	// sessionの開始では、registrationに載せる送信の構成と、この仕様より前の端末へ1回だけ示す1行を返す。
+	const notice = isSessionStart
+		? await takeLegacyNotice(deps.homeDir, "session_start").catch(
+				() => undefined,
+			)
+		: undefined;
 	deps.stdout(
 		`${JSON.stringify({
 			result: "send",
@@ -328,6 +337,10 @@ async function permit(
 			workspace_id: workspaceId,
 			omit_config_and_usage: choices.omitConfigAndUsage,
 			repositories,
+			...(isSessionStart
+				? { send_configuration: await readSendConfiguration(deps.homeDir) }
+				: {}),
+			...(notice === undefined ? {} : { notice }),
 		})}\n`,
 	);
 	return 0;
@@ -349,6 +362,7 @@ export async function allowCommand(
 			decision,
 			decision.repository ? [decision.repository] : [],
 			deps,
+			true,
 		);
 	}
 	const decision = await readSessionStartDecision(deps, args);

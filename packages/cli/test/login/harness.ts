@@ -202,7 +202,7 @@ const isDiffLine = (line: string) =>
 	/^ {2}[+~-] /.test(line) ||
 	line === "No settings change";
 
-export const withoutDiff = (err: string) =>
+const withoutDiff = (err: string) =>
 	err
 		.split("\n")
 		.filter((line) => !isDiffLine(line))

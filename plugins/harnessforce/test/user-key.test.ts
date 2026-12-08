@@ -440,6 +440,46 @@ describe("reading the harnessforce allow output", () => {
 			repositories: ["github.com/acme/web"],
 		}));
 
+	// client-collection-control.md「metadataだけの構成」: sessionの開始では、registrationに載せる送信の構成と、
+	// この仕様より前の端末へ1回だけ示す1行を読む。
+	it("reads the send configuration and the one-time notice of the session start", async () => {
+		const sendConfiguration = {
+			otlp: { logs: true, traces: true, metrics: true },
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: false,
+		};
+		expect(
+			await readWith({
+				ok: true,
+				stdout: JSON.stringify({
+					authorization: "Bearer k",
+					omit_config_and_usage: true,
+					repositories: [],
+					send_configuration: sendConfiguration,
+					notice: "choose again",
+				}),
+			}),
+		).toEqual({
+			kind: "found",
+			key: "k",
+			omitsConfigAndUsage: true,
+			repositories: [],
+			sendConfiguration,
+			notice: "choose again",
+		});
+	});
+
+	it("drops a send configuration whose shape it does not know", async () =>
+		expect(
+			await readWith({
+				ok: true,
+				stdout: JSON.stringify({
+					authorization: "Bearer k",
+					send_configuration: { otlp: { logs: "yes" } },
+				}),
+			}),
+		).not.toHaveProperty("sendConfiguration"));
+
 	// 欄を読めない出力は、送らない側で読む。
 	it("omits config and usage when the output does not say", async () =>
 		expect(

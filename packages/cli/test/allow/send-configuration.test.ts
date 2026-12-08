@@ -1,0 +1,70 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { describe, expect, it } from "vitest";
+import {
+	LEGACY_NOTICE,
+	takeLegacyNotice,
+} from "../../src/allow/legacy-notice.js";
+import { readSendConfiguration } from "../../src/allow/send-configuration.js";
+
+const homeWith = (config: object | string) => {
+	const home = tempDir("hf-send-configuration-");
+	mkdirSync(join(home, ".harnessforce"));
+	writeFileSync(
+		join(home, ".harnessforce", "config.json"),
+		typeof config === "string" ? config : JSON.stringify(config),
+	);
+	return home;
+};
+
+// client-collection-control.md「metadataだけの構成」: registrationの送信の構成は、端末の選択から書く。
+describe("readSendConfiguration", () => {
+	it("says the content is sent when this machine sends content", async () => {
+		const home = homeWith({ send_content: true, omit_config_and_usage: false });
+		expect(await readSendConfiguration(home)).toEqual({
+			otlp: { logs: true, traces: true, metrics: true },
+			content: { prompts: true, model_and_tools: true },
+			config_and_usage: true,
+		});
+	});
+
+	it("says only metadata is sent on a machine that sends no content and omits the config and usage", async () => {
+		const home = homeWith({ send_content: false, omit_config_and_usage: true });
+		expect(await readSendConfiguration(home)).toEqual({
+			otlp: { logs: true, traces: true, metrics: true },
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: false,
+		});
+	});
+
+	it("does not claim content or the config and usage when the choices cannot be read", async () => {
+		const home = homeWith("{not json");
+		expect(await readSendConfiguration(home)).toMatchObject({
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: false,
+		});
+	});
+});
+
+// client-collection-control.md「既存の端末の更新」: 選び直す手順は、場所ごとに1回だけ示す。
+describe("takeLegacyNotice", () => {
+	const legacyHome = () =>
+		homeWith({
+			send_content: true,
+			legacy_defaults: ["send_content", "include_projects"],
+		});
+
+	it("shows the line once in status and once at the session start", async () => {
+		const home = legacyHome();
+		expect(await takeLegacyNotice(home, "status")).toBe(LEGACY_NOTICE);
+		expect(await takeLegacyNotice(home, "status")).toBeUndefined();
+		expect(await takeLegacyNotice(home, "session_start")).toBe(LEGACY_NOTICE);
+		expect(await takeLegacyNotice(home, "session_start")).toBeUndefined();
+	});
+
+	it("does not show the line on a machine whose choices were made after this spec", async () => {
+		const home = homeWith({ send_content: false, legacy_defaults: ["agents"] });
+		expect(await takeLegacyNotice(home, "status")).toBeUndefined();
+	});
+});

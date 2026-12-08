@@ -163,6 +163,12 @@ describe("harnessforce hook session-start", () => {
 			commit: "a".repeat(40),
 			source: "hook",
 			started_at: NOW.toISOString(),
+			// client-collection-control.md「metadataだけの構成」: 端末の選択から書く送信の構成。
+			send_configuration: {
+				otlp: { logs: true, traces: true, metrics: true },
+				content: { prompts: true, model_and_tools: true },
+				config_and_usage: true,
+			},
 		});
 		expect(isRegistration(registration)).toBe(true);
 		expect(JSON.parse(result.out)).toEqual(context("sess-1"));

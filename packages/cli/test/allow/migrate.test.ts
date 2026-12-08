@@ -45,12 +45,17 @@ describe("migrateDeviceSettings", () => {
 			include_projects: { ws1: "all" },
 			require_link: false,
 			omit_config_and_usage: false,
+			// 以前のloginはusing-harnessforceの全文を注入し、MCP serverを書いていた。
+			session_context: "full",
+			mcp: true,
 			legacy_defaults: [
 				"send_content",
 				"agents",
 				"include_projects",
 				"require_link",
 				"omit_config_and_usage",
+				"session_context",
+				"mcp",
 			],
 		});
 	});

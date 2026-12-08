@@ -10,9 +10,9 @@ import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
 	mergeUserSettings,
-	withoutHarnessforceSettings,
 	readUserSettings,
 	userSettingsPath,
+	withoutHarnessforceSettings,
 	writeUserSettings,
 } from "../../src/shared/settings.js";
 

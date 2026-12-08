@@ -56,6 +56,35 @@ describe("hook key selection", () => {
 		expect(h.err()).toBe("");
 	});
 
+	// client-collection-control.md「metadataだけの構成」「既存の端末の更新」: CLIが返す送信の構成をregistrationに載せ、
+	// この仕様より前の端末へ1回だけ示す1行をsessionの開始で示す。
+	it("sends the send configuration the CLI returns and shows its one-time notice", async () => {
+		const sendConfiguration = {
+			otlp: { logs: true, traces: true, metrics: true },
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: true,
+		};
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: { ...userKey, sendConfiguration, notice: "choose again" },
+		});
+		await start(h);
+		expect(h.bodies()[0]?.[0]).toMatchObject({
+			send_configuration: sendConfiguration,
+		});
+		expect(isRegistration(h.bodies()[0]?.[0])).toBe(true);
+		expect(JSON.parse(h.out())).toMatchObject({
+			systemMessage: "choose again",
+		});
+	});
+
+	it("does not send a send configuration with the Workspace key", async () => {
+		const h = harness({ env: userEnv, userKey });
+		await start(h);
+		expect(h.bodies()[0]?.[0]).not.toHaveProperty("send_configuration");
+	});
+
 	it("prefers the Workspace key and does not start harnessforce", async () => {
 		const h = harness({
 			env: userEnv,

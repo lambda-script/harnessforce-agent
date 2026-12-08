@@ -277,7 +277,10 @@ Authorization = "Bearer hf_ik_ws1_old"
 	});
 
 	it("replaces only the previously written items on a re-run", () => {
-		const first = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input).text;
+		const first = mergeCodexConfig(
+			'[otel]\nenvironment = "prod"\n',
+			input,
+		).text;
 		const second = mergeCodexConfig(first, {
 			...input,
 			connection: "https://other.example.test",

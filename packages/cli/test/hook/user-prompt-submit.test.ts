@@ -95,6 +95,12 @@ function codexSession(
 	return { sessionStart, prompt, sent, gitCalls };
 }
 
+// client-collection-control.md「metadataだけの構成」: 利用者用のkeyで送る端末が名乗る送信の構成。
+const SENDS_ALL = {
+	otlp: { logs: true, traces: true, metrics: true },
+	content: { prompts: true, model_and_tools: true },
+	config_and_usage: true,
+};
 const registration = (
 	startedAt: Date,
 	extra: Record<string, unknown> = {},
@@ -106,6 +112,7 @@ const registration = (
 	commit: "a".repeat(40),
 	source: "hook",
 	started_at: startedAt.toISOString(),
+	send_configuration: SENDS_ALL,
 	...extra,
 });
 

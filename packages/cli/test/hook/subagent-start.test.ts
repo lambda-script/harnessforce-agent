@@ -113,6 +113,12 @@ function subagentStart(
 	return { result, sent };
 }
 
+// client-collection-control.md「metadataだけの構成」: 利用者用のkeyで送る端末が名乗る送信の構成。
+const SENDS_ALL = {
+	otlp: { logs: true, traces: true, metrics: true },
+	content: { prompts: true, model_and_tools: true },
+	config_and_usage: true,
+};
 const registration = (extra: Record<string, unknown> = {}) => ({
 	agent: "codex",
 	agent_session_id: CHILD,
@@ -121,6 +127,7 @@ const registration = (extra: Record<string, unknown> = {}) => ({
 	commit: "a".repeat(40),
 	source: "hook",
 	started_at: NOW.toISOString(),
+	send_configuration: SENDS_ALL,
 	...extra,
 });
 
@@ -162,7 +169,10 @@ describe("harnessforce hook subagent-start", () => {
 		);
 
 		await result;
-		expect(sent[0]?.body).toEqual([registration()]);
+		// Workspace用のkeyの端末は端末の選択の対象外で、送信の構成を名乗らない。
+		const { send_configuration: _, ...withoutSendConfiguration } =
+			registration();
+		expect(sent[0]?.body).toEqual([withoutSendConfiguration]);
 	});
 
 	// stdoutの平文はsubagentのcontextに加えられるため、送れなくても何も出さない。

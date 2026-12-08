@@ -69,7 +69,8 @@ export const LOGIN_MESSAGES = {
 	contentNotSent:
 		"Content is not sent from this machine. Run `harnessforce config set send-content on` to send it",
 	// client-collection-control.md「loginが聞くこと、書くもの」: 書く前と`--dry-run`の差分。
-	dryRun: "harnessforce login would write the following (dry run, nothing was written):",
+	dryRun:
+		"harnessforce login would write the following (dry run, nothing was written):",
 	noChanges: "No settings change",
 } as const;
 

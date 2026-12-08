@@ -56,13 +56,13 @@ export type IssuedValues = {
 
 type Table = Record<string, unknown>;
 
-export type PlannedFile = StagedFile & {
+type PlannedFile = StagedFile & {
 	label: string;
 	changes: Change[];
 };
 
 // loginが書かなかった、利用者の値。
-export type KeptUserValue = { file: string; key: string; expected: string };
+type KeptUserValue = { file: string; key: string; expected: string };
 
 export type LoginPlan = {
 	files: PlannedFile[];

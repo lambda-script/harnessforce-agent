@@ -37,8 +37,10 @@ import {
 	decideSessionStart,
 	readSessionStartDecision,
 } from "../allow/engine.js";
+import { takeLegacyNotice } from "../allow/legacy-notice.js";
 import { notSendingLine } from "../allow/messages.js";
 import type { SessionLink } from "../allow/records.js";
+import { readSendConfiguration } from "../allow/send-configuration.js";
 import {
 	isSendingBlocked,
 	readCliUpdateState,
@@ -364,12 +366,20 @@ export async function buildRegistration(
 ): Promise<SessionRegistration | undefined> {
 	const vcs = await resolveVcs(cwd, deps.git);
 	if (!vcs) return undefined;
+	// Workspace用のkeyの端末は端末の選択の対象外で、送信の構成を名乗らない。
+	const sendConfiguration =
+		destination.keyKind === "user"
+			? await readSendConfiguration(deps.homeDir).catch(() => undefined)
+			: undefined;
 	return {
 		agent: "codex",
 		agent_session_id: sessionId,
 		...vcs,
 		...registrationSource(destination.keyKind, deps.env),
 		started_at: deps.now().toISOString(),
+		...(sendConfiguration === undefined
+			? {}
+			: { send_configuration: sendConfiguration }),
 	};
 }
 
@@ -463,7 +473,17 @@ async function register(
 	// 401は登録とsnapshotのどちらで受けても同じ警告にする。登録の失敗の警告は登録の結果だけで決める。
 	const outcome = snapshot?.kind === "unauthorized" ? snapshot : registration;
 	await forgetUnauthorized(deps, outcome, workspaceId);
-	return outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {};
+	// この仕様より前の端末へ、sessionの開始の次の1回だけ選び直す手順を示す（client-collection-control.md「既存の端末の更新」）。
+	const legacy =
+		destination.keyKind === "user"
+			? await takeLegacyNotice(deps.homeDir, "session_start").catch(
+					() => undefined,
+				)
+			: undefined;
+	return {
+		...(outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {}),
+		...(legacy === undefined ? {} : { notice: legacy }),
+	};
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、許可していないrepositoryで送らない理由、

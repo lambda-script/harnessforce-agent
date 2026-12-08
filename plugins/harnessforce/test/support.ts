@@ -18,12 +18,13 @@ import type {
 
 type UserKeyAnswer =
 	| Exclude<AllowRead, { kind: "found" }>
-	| {
-			kind: "found";
-			key: string;
+	| (Omit<
+			Extract<AllowRead, { kind: "found" }>,
+			"omitsConfigAndUsage" | "repositories"
+	  > & {
 			omitsConfigAndUsage?: boolean;
 			repositories?: string[];
-	  };
+	  });
 
 // 送信内容を、本体が検証に使う公開schemaで確かめる。
 export const isRegistration = compileSchema(SessionRegistrationSchema);

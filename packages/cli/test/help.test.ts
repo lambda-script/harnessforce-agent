@@ -87,7 +87,9 @@ describe("harnessforce <command> --help", () => {
 	it("documents the options each command accepts", async () => {
 		const out = async (command: string) =>
 			(await runCli([command, "--help"])).out;
-		expect(await out("login")).not.toContain("--send-content");
+		expect(await out("login")).toContain("--send-content on|off");
+		expect(await out("login")).toContain("--mcp on|off");
+		expect(await out("login")).toContain("--dry-run");
 		expect(await out("config")).toContain("set send-content off");
 		expect(await out("config")).toContain("set send-content on|off");
 		expect(await out("config")).toContain("add|remove include-project");

@@ -385,7 +385,10 @@ function withHarnessforce(
 		otel.headers_helper = input.headersHelper;
 		otel.headers_helper_refresh_interval_ms = HELPER_REFRESH_INTERVAL_MS;
 	} else
-		userValues.push({ key: "otel.headers_helper", expected: input.headersHelper });
+		userValues.push({
+			key: "otel.headers_helper",
+			expected: input.headersHelper,
+		});
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
 	otel.log_user_prompt = input.logUserPrompt;
 	otel.log_agent_responses = input.logAgentResponses;

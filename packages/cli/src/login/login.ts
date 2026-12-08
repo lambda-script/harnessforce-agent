@@ -1,4 +1,3 @@
-import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { LEGACY_DEFAULTS_KEY } from "../allow/choices.js";
@@ -22,10 +21,7 @@ import {
 	type LoginKeychain,
 	urlOriginAccount,
 } from "../credentials/keychain.js";
-import {
-	readDeviceDestinations,
-	readSettingsEnv,
-} from "../destinations.js";
+import { readDeviceDestinations, readSettingsEnv } from "../destinations.js";
 import { ensureForwarderOnWindows } from "../forward/helper.js";
 import type { ForwardLaunch } from "../forward/launch.js";
 import { chooseForwardPort } from "../forward/port.js";
@@ -41,6 +37,7 @@ import {
 	CONFIG_MESSAGES,
 	codexNotes,
 	contentEnabledMessage,
+	foreignChangeMessage,
 	keychainUnavailableMessage,
 	kwalletUnlockHint,
 	LOGIN_MESSAGES,
@@ -49,7 +46,6 @@ import {
 	missingChoicesMessage,
 	nonDefaultConnectionMessage,
 	userValueMessage,
-	foreignChangeMessage,
 } from "../shared/messages.js";
 import { discoverAuthorizationEndpoint } from "../shared/metadata.js";
 import {
@@ -65,6 +61,13 @@ import {
 	outdatedCodexVersion,
 } from "../status/agent-versions.js";
 import {
+	type Ask,
+	type ChoiceFlags,
+	type LoginChoices,
+	resolveLoginChoices,
+	withAdditions,
+} from "./choices.js";
+import {
 	type CredentialOutcome,
 	type Issued,
 	requestCredentials,
@@ -75,13 +78,6 @@ import type {
 	Loopback,
 	startLoopback,
 } from "./loopback.js";
-import {
-	type Ask,
-	type ChoiceFlags,
-	type LoginChoices,
-	resolveLoginChoices,
-	withAdditions,
-} from "./choices.js";
 import { nextStepLine } from "./next-step.js";
 import { createLoginSecrets, type LoginSecrets } from "./pkce.js";
 import {
@@ -380,12 +376,13 @@ async function runLogin(
 		const forwarder =
 			planned.codex === undefined
 				? undefined
-				: await prepareMaterial(
-						deps.homeDir,
-						deps,
-						deps.now().getTime(),
-					).catch(() => stop("codexSaveFailed"));
-		await writeAllOrNothing(planned.files).catch(() =>
+				: await prepareMaterial(deps.homeDir, deps, deps.now().getTime()).catch(
+						() => stop("codexSaveFailed"),
+					);
+		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
+		await writeAllOrNothing(
+			planned.files.filter((file) => file.changes.length > 0),
+		).catch(() =>
 			stop(planned.codex === undefined ? "saveFailed" : "codexSaveFailed"),
 		);
 		// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
@@ -594,4 +591,3 @@ function contentNotice(content: ContentSettings, sendContent: boolean): string {
 		? LOGIN_MESSAGES.contentNotStored
 		: LOGIN_MESSAGES.contentNotSent;
 }
-

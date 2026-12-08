@@ -55,6 +55,9 @@ export async function migrateDeviceSettings(
 		include_projects: { [workspaceId]: "all" },
 		require_link: false,
 		omit_config_and_usage: false,
+		// 以前のloginは、using-harnessforceの全文を注入し、MCP serverを書いていた。
+		session_context: "full",
+		mcp: true,
 	};
 	await updateDeviceSettings(homeDir, (current) => {
 		// 読んでから書くまでの間に、他のprocessが移し終えた。

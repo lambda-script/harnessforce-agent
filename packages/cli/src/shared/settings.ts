@@ -184,13 +184,8 @@ export function withoutHarnessforceSettings(
 	settings: Settings,
 	merge: UserSettingsMerge & { includesStatusLine: boolean },
 ): Settings {
-	const {
-		env,
-		otelHeadersHelper,
-		enabledPlugins,
-		statusLine,
-		...rest
-	} = settings;
+	const { env, otelHeadersHelper, enabledPlugins, statusLine, ...rest } =
+		settings;
 	const kept: Settings = { ...rest };
 	const userEnv = Object.fromEntries(
 		Object.entries((env as Settings | undefined) ?? {}).filter(

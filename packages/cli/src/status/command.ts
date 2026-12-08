@@ -2,6 +2,7 @@ import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { normalizeRepository } from "@harnessforce/semconv";
 import { deleteCopy, writeCopy } from "../allow/copy.js";
+import { takeLegacyNotice } from "../allow/legacy-notice.js";
 import { type AccessMessages, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
@@ -184,6 +185,10 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		.sort((a, b) => a.step - b.step)
 		.map(stepLine);
 	const forwarder = await forwarderLine(deps.homeDir);
+	// この仕様より前の端末へ、選び直す手順を1回だけ示す（client-collection-control.md「既存の端末の更新」）。
+	const legacy = await takeLegacyNotice(deps.homeDir, "status").catch(
+		() => undefined,
+	);
 	const repositoryLine =
 		repository &&
 		`This repository (${repository.name}) is ${repository.connected ? "assigned" : "not assigned"} to a project`;
@@ -194,6 +199,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...(repositoryLine ? [repositoryLine] : []),
 			...collectionLines(collection.status, collection.decision),
 			...(forwarder ? [forwarder] : []),
+			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,

@@ -54,6 +54,7 @@ import {
 } from "@harnessforce/agent-core/work-location";
 import type {
 	ConfigSnapshot,
+	SendConfiguration,
 	SessionRegistration,
 } from "@harnessforce/semconv";
 import { type HookInput, parseHookInput } from "./input.js";
@@ -162,6 +163,8 @@ type Resolved = {
 	omitsConfigAndUsage?: boolean;
 	// 利用者用のkeyで送る端末の、送ってよいrepository。
 	allowedRepositories?: ReadonlySet<string>;
+	// 利用者用のkeyで送る端末の、registrationに載せる送信の構成。
+	sendConfiguration?: SendConfiguration;
 	// 許可していないsession。
 	isNotAllowed?: boolean;
 };
@@ -194,6 +197,13 @@ async function resolveUserDestination(
 			destination: { ingestBase, key: read.key, keyKind: "user" },
 			omitsConfigAndUsage: read.omitsConfigAndUsage,
 			allowedRepositories: new Set(read.repositories),
+			...(read.sendConfiguration === undefined
+				? {}
+				: { sendConfiguration: read.sendConfiguration }),
+			// この仕様より前の端末へ1回だけ示す1行。送信の状態の通知として、許可していない理由と同じ順位で示す。
+			...(read.notice === undefined
+				? {}
+				: { warning: sendingNotice(read.notice) }),
 		};
 	// 許可していないsessionは、設定の不備ではない。送らない理由の1行だけを示す。
 	if (read.kind === "notAllowed")
@@ -326,6 +336,7 @@ async function registerSession(
 	input: HookInput,
 	destination: Destination,
 	deps: Deps,
+	sendConfiguration: SendConfiguration | undefined,
 ): Promise<SendOutcome | undefined> {
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return undefined;
@@ -335,6 +346,9 @@ async function registerSession(
 		...vcs,
 		...registrationSource(destination, deps.env),
 		started_at: deps.now().toISOString(),
+		...(sendConfiguration === undefined
+			? {}
+			: { send_configuration: sendConfiguration }),
 	};
 	// 保存に失敗しても登録は送る。UserPromptSubmitはこの保存が無ければ送らない。
 	if (input.scratchpad)
@@ -455,7 +469,7 @@ async function sendSessionStart(
 	if (!registers && !usage) return undefined;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
 		return undefined;
-	const { destination, warning, omitsConfigAndUsage } =
+	const { destination, warning, omitsConfigAndUsage, sendConfiguration } =
 		await resolveDestination(deps, {
 			cwd: input.cwd,
 			sessionId: input.sessionId,
@@ -483,7 +497,9 @@ async function sendSessionStart(
 	const [registration, snapshot, unsent, configured, helperRunnable] =
 		await Promise.all([
 			registers
-				? registerSession(input, destination, deps).catch(logError(deps))
+				? registerSession(input, destination, deps, sendConfiguration).catch(
+						logError(deps),
+					)
 				: undefined,
 			sendsSnapshot
 				? collected
@@ -512,9 +528,10 @@ async function sendSessionStart(
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
 	if (!helperRunnable)
 		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
-	return sendingNotice(
-		registration?.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined,
-	);
+	if (registration?.kind === "failed")
+		return sendingNotice(REGISTRATION_FAILED_WARNING);
+	// 送る端末への通知（この仕様より前の端末の、選び直す手順の1行）。
+	return registers ? warning : undefined;
 }
 
 // 送信先の判定と同じく、Workspace用のkeyがあればmanaged settingsの送信先、無ければprocessの環境変数の送信先へ確かめる。

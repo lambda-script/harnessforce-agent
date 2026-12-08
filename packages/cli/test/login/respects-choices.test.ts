@@ -1,0 +1,341 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "@decimalturn/toml-patch";
+import { describe, expect, it, vi } from "vitest";
+import { startLoopback } from "../../src/login/loopback.js";
+import { mergeDeviceConfig } from "../support/allow.js";
+import { fakeKeychain } from "../support/cli.js";
+import {
+	fakeBrowser,
+	makeHome,
+	runLogin,
+	startCredentialsServer,
+} from "./harness.js";
+
+vi.mock("../../src/forward/store.js", async (importOriginal) =>
+	(await import("../support/host-store.js")).hostStore(importOriginal),
+);
+
+// client-collection-control.md「loginが聞くこと、書くもの」。
+
+// 既定のport（8080）は、並行して動くほかのtest fileのloginとぶつかる。空いたportで待ち受ける。
+const freeLoopback: typeof startLoopback = (options) =>
+	startLoopback({ ...options, port: 0 });
+
+const codexPath = (home: string) => join(home, ".codex", "config.toml");
+const devicePath = (home: string) => join(home, ".harnessforce", "config.json");
+const readDevice = (home: string) =>
+	JSON.parse(readFileSync(devicePath(home), "utf8")) as Record<string, unknown>;
+
+// 両方のagentを選び、本文を送らずMCP serverを使わない端末（metadataだけの構成）。
+function metadataHome(settings?: object) {
+	const home = makeHome(
+		settings === undefined ? undefined : JSON.stringify(settings),
+	);
+	mergeDeviceConfig(home.home, {
+		preset: "metadata",
+		agents: ["claude_code", "codex"],
+		send_content: false,
+		mcp: false,
+	});
+	return home;
+}
+
+async function loginIn(
+	home: { home: string },
+	argv: string[] = [],
+	options: {
+		keepsDiff?: boolean;
+		server?: Awaited<ReturnType<typeof startCredentialsServer>>;
+	} = {},
+) {
+	const server = options.server ?? (await startCredentialsServer());
+	const result = await runLogin(argv, {
+		homeDir: home.home,
+		defaultUrl: server.base,
+		keychain: fakeKeychain().keychain,
+		openBrowser: fakeBrowser().open,
+		selectsAgents: false,
+		startLoopback: freeLoopback,
+		keepsDiff: options.keepsDiff,
+	});
+	return { result, server };
+}
+
+// 2回のloginで送信先のportが変わらないよう、同じ接続先を使う。
+async function loginTwice(home: { home: string }) {
+	const server = await startCredentialsServer();
+	const once = () =>
+		runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			startLoopback: freeLoopback,
+			keepsDiff: true,
+		});
+	return { first: await once(), second: await once(), server, once };
+}
+
+const snapshot = (home: { home: string; read: () => string | undefined }) => ({
+	settings: home.read(),
+	codex: readFileSync(codexPath(home.home), "utf8"),
+	device: readFileSync(devicePath(home.home), "utf8"),
+});
+
+describe("harnessforce login is idempotent", () => {
+	it("changes no file the second time and says so", async () => {
+		const home = metadataHome();
+		const { first, second, once } = await loginTwice(home);
+		expect(first.code).toBe(0);
+		expect(first.err).toContain("~/.claude/settings.json\n");
+		const before = snapshot(home);
+		expect(second.code).toBe(0);
+		expect(second.err).toContain("No settings change\n");
+		expect(snapshot(home)).toEqual(before);
+		// 3回目も同じ。
+		await once();
+		expect(snapshot(home)).toEqual(before);
+	});
+
+	it("keeps what the user changed after login: the plugin turned off, autoUpdate, and another destination", async () => {
+		const home = metadataHome();
+		const { once } = await loginTwice(home);
+		const settings = JSON.parse(home.read() ?? "{}");
+		settings.enabledPlugins["harnessforce@harnessforce-agent"] = false;
+		settings.extraKnownMarketplaces["harnessforce-agent"].autoUpdate = false;
+		settings.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318";
+		writeFileSync(home.path, JSON.stringify(settings, null, 2));
+		const codex = parse(readFileSync(codexPath(home.home), "utf8")) as {
+			otel: Record<string, unknown>;
+		};
+		writeFileSync(
+			codexPath(home.home),
+			`${readFileSync(codexPath(home.home), "utf8").replace(
+				/headers_helper = ".*"/,
+				'headers_helper = "my-helper"',
+			)}`,
+		);
+		expect(codex.otel.headers_helper).toBeDefined();
+		const before = snapshot(home);
+
+		const result = await once();
+		expect(result.code).toBe(0);
+		expect(snapshot(home)).toEqual(before);
+		// 送信に要る値を利用者が変えたので、何を書けば送れるかを示す。
+		expect(result.out).toContain(
+			"~/.claude/settings.json: env.OTEL_EXPORTER_OTLP_ENDPOINT is set to a value that is not Harnessforce's, so it was left as is. To send to Harnessforce, set it to",
+		);
+		expect(result.out).toContain(
+			"~/.codex/config.toml: otel.headers_helper is set to a value that is not Harnessforce's, so it was left as is. To send to Harnessforce, set it to",
+		);
+	});
+
+	it("leaves other plugins, hooks, permissions, sandbox, and MCP servers alone", async () => {
+		const settings = {
+			enabledPlugins: { "other@market": true },
+			hooks: {
+				Stop: [{ hooks: [{ type: "command", command: "my-stop-hook" }] }],
+			},
+			permissions: { allow: ["Bash(ls)"], deny: ["Read(.env)"] },
+			sandbox: { enabled: true },
+			statusLine: { type: "command", command: "my-status" },
+		};
+		const home = metadataHome(settings);
+		mkdirSync(join(home.home, ".codex"));
+		writeFileSync(
+			codexPath(home.home),
+			[
+				'sandbox_mode = "workspace-write"',
+				"[mcp_servers.other]",
+				'url = "https://mcp.example.test"',
+				"[otel]",
+				'environment = "prod"',
+				"",
+			].join("\n"),
+		);
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(home.read() ?? "{}")).toMatchObject(settings);
+		const codex = parse(readFileSync(codexPath(home.home), "utf8")) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		expect(codex.sandbox_mode).toBe("workspace-write");
+		expect(codex.mcp_servers).toEqual({
+			other: { url: "https://mcp.example.test" },
+		});
+		expect(codex.otel?.environment).toBe("prod");
+	});
+});
+
+describe("harnessforce login and the MCP server for Codex", () => {
+	const mcpOf = (home: string) =>
+		(parse(readFileSync(codexPath(home), "utf8")) as Record<string, unknown>)
+			.mcp_servers;
+
+	it("writes [mcp_servers.harnessforce] only when the MCP server is on, and removes it when turned off", async () => {
+		const home = metadataHome();
+		await loginIn(home);
+		expect(mcpOf(home.home)).toBeUndefined();
+		await loginIn(home, ["--mcp", "on"]);
+		expect(mcpOf(home.home)).toEqual({
+			harnessforce: { url: expect.stringMatching(/\/mcp$/) },
+		});
+		expect(readDevice(home.home).mcp).toBe(true);
+		await loginIn(home, ["--mcp", "off"]);
+		expect(mcpOf(home.home)).toBeUndefined();
+	});
+});
+
+describe("harnessforce login on a machine without the content setting", () => {
+	it("writes 0 for the four Claude Code variables and false for Codex, without the raw API bodies", async () => {
+		const home = metadataHome();
+		await loginIn(home);
+		const { env } = JSON.parse(home.read() ?? "{}");
+		expect(env).toMatchObject({
+			OTEL_LOG_USER_PROMPTS: "0",
+			OTEL_LOG_ASSISTANT_RESPONSES: "0",
+			OTEL_LOG_TOOL_DETAILS: "0",
+			OTEL_LOG_TOOL_CONTENT: "0",
+		});
+		expect(env).not.toHaveProperty("OTEL_LOG_RAW_API_BODIES");
+		const codex = parse(readFileSync(codexPath(home.home), "utf8")) as {
+			otel: Record<string, unknown>;
+		};
+		expect(codex.otel).toMatchObject({
+			log_user_prompt: false,
+			log_agent_responses: false,
+		});
+	});
+});
+
+describe("harnessforce login and the choices of this machine", () => {
+	const NEW_MACHINE_LINE =
+		"Choose what this machine sends before logging in: run `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent or changed except the choices you passed\n";
+
+	it("stops before logging in on a machine that cannot ask, and names the flags", async () => {
+		const home = makeHome();
+		mkdirSync(join(home.home, ".codex"));
+		const { result, server } = await loginIn(home);
+		expect(result).toEqual({ code: 1, out: "", err: NEW_MACHINE_LINE });
+		expect(server.credentialRequests).toEqual([]);
+		// 見つかったagentだけを対象にする。
+		expect(readDevice(home.home)).toMatchObject({ agents: ["codex"] });
+		expect(home.read()).toBeUndefined();
+		expect(existsSync(codexPath(home.home))).toBe(false);
+	});
+
+	it("writes the choices passed as flags and names only the rest", async () => {
+		const home = makeHome();
+		const { result } = await loginIn(home, ["--send-content", "off"]);
+		expect(result.code).toBe(1);
+		expect(result.err).toContain("pass `--mcp on|off`.");
+		expect(readDevice(home.home)).toMatchObject({ send_content: false });
+	});
+
+	it("logs in with every choice passed as flags and writes settings only for the agents found", async () => {
+		const home = makeHome("{}");
+		const { result } = await loginIn(home, [
+			"--send-content",
+			"off",
+			"--mcp",
+			"off",
+		]);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({
+			agents: ["claude_code"],
+			send_content: false,
+			mcp: false,
+		});
+		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+		// Codexを使わない端末に`config.toml`を作らない。
+		expect(existsSync(codexPath(home.home))).toBe(false);
+	});
+
+	it("asks for the choices it lacks in a terminal and records the answers", async () => {
+		const home = makeHome("{}");
+		const questions: string[] = [];
+		const answers = ["maybe", "off", "on"];
+		const server = await startCredentialsServer();
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			startLoopback: freeLoopback,
+			ask: async (question) => {
+				questions.push(question);
+				return answers.shift();
+			},
+		});
+		expect(result.code).toBe(0);
+		// 答えが`on`か`off`でなければ聞き直す。
+		expect(questions).toHaveLength(3);
+		expect(questions[0]).toMatch(/^Send content/);
+		expect(questions[2]).toMatch(/MCP server/);
+		expect(readDevice(home.home)).toMatchObject({
+			send_content: false,
+			mcp: true,
+		});
+	});
+
+	it("does not ask for a choice already made", async () => {
+		const home = metadataHome();
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
+	});
+});
+
+describe("harnessforce login --dry-run", () => {
+	it("prints the files, keys, and values it would write, and writes nothing", async () => {
+		const home = metadataHome({ model: "opus" });
+		const before = readFileSync(devicePath(home.home), "utf8");
+		const { result, server } = await loginIn(home, ["--dry-run"], {
+			keepsDiff: true,
+		});
+		expect(result.code).toBe(0);
+		expect(result.err).toBe("");
+		expect(result.out).toMatch(
+			/^harnessforce login would write the following \(dry run, nothing was written\):\n/,
+		);
+		expect(result.out).toContain("~/.claude/settings.json\n");
+		expect(result.out).toContain('  + env.OTEL_LOG_USER_PROMPTS = "0"\n');
+		expect(result.out).toContain("~/.codex/config.toml\n");
+		expect(result.out).toContain("  + otel.log_user_prompt = false\n");
+		// 通信せず、何も書かない。
+		expect(server.metadataRequests()).toEqual([]);
+		expect(server.credentialRequests).toEqual([]);
+		expect(home.read()).toBe('{"model":"opus"}');
+		expect(existsSync(codexPath(home.home))).toBe(false);
+		expect(readFileSync(devicePath(home.home), "utf8")).toBe(before);
+	});
+
+	it("does not record the choices passed with it", async () => {
+		const home = makeHome("{}");
+		mergeDeviceConfig(home.home, { agents: ["claude_code"] });
+		const before = readFileSync(devicePath(home.home), "utf8");
+		const { result } = await loginIn(home, [
+			"--dry-run",
+			"--send-content",
+			"on",
+			"--mcp",
+			"off",
+		]);
+		expect(result.code).toBe(0);
+		expect(readFileSync(devicePath(home.home), "utf8")).toBe(before);
+	});
+
+	it("shows no change after a login with the same choices", async () => {
+		const home = metadataHome();
+		const server = await startCredentialsServer();
+		await loginIn(home, [], { server });
+		const { result } = await loginIn(home, ["--dry-run"], {
+			keepsDiff: true,
+			server,
+		});
+		expect(result.out).toContain("No settings change\n");
+	});
+});
