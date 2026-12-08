@@ -221,6 +221,7 @@ async function chooseOrStop(
 		const written = await updateDeviceSettings(deps.homeDir, (current) =>
 			withAdditions(current, resolved.additions, LEGACY_DEFAULTS_KEY),
 		);
+		if (written === "busy") stop("deviceSettingsBusy");
 		if (written !== "ok") stop("deviceSettingsUnwritable");
 	}
 	return stopWith(missingChoicesMessage(resolved.missing));
@@ -311,11 +312,11 @@ async function runLogin(
 	const settingsPath = userSettingsPath(deps.env, deps.homeDir);
 	// keyを保存する前に、形の版を持つ`config.json`を書く。新しく導入した端末が途中で止まっても、この仕様より前の端末と
 	// 判定されないためである（client-collection-control.md「loginが聞くこと、書くもの」）。
-	if (
-		!args.isDryRun &&
-		(await updateDeviceSettings(deps.homeDir, (current) => current)) !== "ok"
-	)
-		stop("deviceSettingsUnwritable");
+	const versioned = args.isDryRun
+		? "ok"
+		: await updateDeviceSettings(deps.homeDir, (current) => current);
+	if (versioned === "busy") stop("deviceSettingsBusy");
+	if (versioned !== "ok") stop("deviceSettingsUnwritable");
 	const chosen = await chooseOrStop(args, deps);
 	const { choices } = chosen;
 	// 発行した後に保存で失敗し、再実行のたびにkeyを入れ替えることを避けるため、ログインの前に確かめる。
@@ -401,19 +402,16 @@ async function runLogin(
 				writeAllOrNothing(
 					current.files.filter((file) => file.changes.length > 0),
 				),
-			)
-				.then((locked) => {
-					if (locked === "busy") throw new Error("config.json is locked");
-				})
-				.then(
-					() => "written" as const,
-					(error: unknown) => {
-						if (error instanceof ChangedMeanwhile) return error;
-						return stop(
-							current.codex === undefined ? "saveFailed" : "codexSaveFailed",
-						);
-					},
-				);
+			).then(
+				(locked) =>
+					locked === "busy" ? stop("deviceSettingsBusy") : ("written" as const),
+				(error: unknown) => {
+					if (error instanceof ChangedMeanwhile) return error;
+					return stop(
+						current.codex === undefined ? "saveFailed" : "codexSaveFailed",
+					);
+				},
+			);
 		let written = await writePlanned(planned);
 		if (written instanceof ChangedMeanwhile) {
 			planned = await plan(issued, recordedUrl, chosen, args, deps);

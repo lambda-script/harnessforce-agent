@@ -7,6 +7,7 @@ import {
 	repositoryNameOf,
 } from "../allow/choices.js";
 import { type AllowState, readAllowState } from "../allow/state.js";
+import { DEVICE_SETTINGS_BUSY } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
 import {
 	type DeviceSettingsWrite,
@@ -113,6 +114,10 @@ function report(
 	}
 	if (saved === "writeFailed") {
 		deps.stderr(`${COLLECTION_MESSAGES.saveFailed}\n`);
+		return 1;
+	}
+	if (saved === "busy") {
+		deps.stderr(`${DEVICE_SETTINGS_BUSY}\n`);
 		return 1;
 	}
 	deps.stdout(`${line}\n`);

@@ -166,6 +166,21 @@ describe("the one-time line for a machine from before this spec", () => {
 		expect(JSON.parse(second.out)).not.toHaveProperty("systemMessage");
 	});
 
+	// 出力が届かずにhookが止まった回を、示したと記録しない。
+	it("records it only after writing it out", async () => {
+		const { run, home } = setup();
+		mergeDeviceConfig(home, legacyConfig);
+		const shownWhenWritten: unknown[] = [];
+		await run(undefined, {
+			stdout: (text: string) => {
+				if (text.includes("systemMessage"))
+					shownWhenWritten.push(shownOf(home));
+			},
+		});
+		expect(shownWhenWritten).toEqual([undefined]);
+		expect(shownOf(home)).toEqual(["session_start"]);
+	});
+
 	it("does not record it when a warning of higher priority took its place", async () => {
 		const { run, home } = setup({ status: 503 });
 		mergeDeviceConfig(home, legacyConfig);

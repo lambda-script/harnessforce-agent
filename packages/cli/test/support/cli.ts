@@ -159,7 +159,11 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 			version: "0.8.0",
 		}),
 		...deps,
-		stdout: (text) => out.push(text),
+		// 呼び出し側が渡したstdoutにも渡す。出力した時点の状態を確かめるためである。
+		stdout: (text) => {
+			out.push(text);
+			deps.stdout?.(text);
+		},
 		stderr: (text) => err.push(text),
 	});
 	return { code, out: out.join(""), err: err.join("") };

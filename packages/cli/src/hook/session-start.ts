@@ -538,15 +538,6 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 				})
 			: {};
 	const warning = registers ? await selectWarning(registered, deps) : undefined;
-	// 選び直す手順は、示した場合だけ記録する。より優先する警告に譲った場合は、次のsessionで示す。
-	if (
-		warning !== undefined &&
-		warning === registered.notice &&
-		registered.isLegacyNotice
-	)
-		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
-			() => undefined,
-		);
 	// CodexはSessionStartのJSONの`systemMessage`をUIの警告として示す（agent-telemetry.md「hook、MCP」）。
 	if (warning !== undefined) deps.stderr(`${warning}\n`);
 	deps.stdout(
@@ -555,5 +546,14 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 			...(warning === undefined ? {} : { systemMessage: warning }),
 		})}\n`,
 	);
+	// 選び直す手順は、出力した後で、示した場合だけ記録する。より優先する警告に譲った場合は、次のsessionで示す。
+	if (
+		warning !== undefined &&
+		warning === registered.notice &&
+		registered.isLegacyNotice
+	)
+		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
+			() => undefined,
+		);
 	return 0;
 }

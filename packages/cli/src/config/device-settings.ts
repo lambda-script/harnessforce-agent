@@ -1,4 +1,5 @@
-import { open, readFile, rm, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, writeJsonFile } from "../insights/store.js";
@@ -48,30 +49,87 @@ export async function readSendContent(
 	return typeof sendContent === "boolean" ? sendContent : "unreadable";
 }
 
-export type DeviceSettingsWrite = "ok" | "unreadable" | "writeFailed";
+// busy: 他のharnessforceのprocessが書いている間に、待てる上限を過ぎた。fileは壊れていない。
+export type DeviceSettingsWrite = "ok" | "unreadable" | "writeFailed" | "busy";
 
 // `config.json`を書く処理（loginと、hookを含む他のcommand）が持つlock。読んでから書き終えるまでを囲み、他のprocessが書いた値を
-// 古い内容で戻さない。持ったprocessが殺された場合に残るfileは、STALE_AFTER_MSで捨てる。
+// 古い内容で戻さない。lockのfileには持ち主のpidとtokenを書く。持ち主のprocessが終わったlock（hookは時間切れで殺される）は
+// すぐに引き取り、pidを確かめられないlockはSTALE_AFTER_MSで引き取る。lockは入れ子にできない: 持ったままupdateDeviceSettingsを
+// 呼ぶと、自分を待って"busy"になる。
 const LOCK_LIMIT_MS = 2_000;
 const LOCK_POLL_MS = 20;
 const STALE_AFTER_MS = 10_000;
+
+const lockPathOf = (homeDir: string) => `${deviceSettingsPath(homeDir)}.lock`;
+
+function isProcessAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// EPERM: 他の利用者のprocessとして生きている。
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+async function isAbandoned(lock: string, content: string): Promise<boolean> {
+	const info = await stat(lock).catch(() => undefined);
+	if (info === undefined) return false;
+	if (Date.now() - info.mtimeMs > STALE_AFTER_MS) return true;
+	const pid = Number(content.split(":")[0]);
+	return Number.isInteger(pid) && pid > 0 && !isProcessAlive(pid);
+}
+
+// 持ち主のいないlockを引き取る。別名へ移してから中身を確かめ、見たlockと違えば（その間に他のprocessが取り直した）元へ戻す。
+async function takeOver(lock: string, seen: string, token: string) {
+	const moved = `${lock}.${token}`;
+	try {
+		await rename(lock, moved);
+	} catch {
+		return;
+	}
+	const content = await readFile(moved, "utf8").catch(() => undefined);
+	if (content !== seen) await link(moved, lock).catch(() => undefined);
+	await rm(moved, { force: true }).catch(() => undefined);
+}
+
+async function release(lock: string, content: string): Promise<void> {
+	// 自分のlockだけを消す。消せなくても書いた結果は変えない（Windowsでは閉じた直後のfileを消せないことがある）。
+	if ((await readFile(lock, "utf8").catch(() => undefined)) !== content) return;
+	await rm(lock, { force: true, maxRetries: 5, retryDelay: 20 }).catch(
+		() => undefined,
+	);
+}
+
+const isHeld = (error: unknown) => {
+	const code = (error as NodeJS.ErrnoException).code;
+	// Windowsでは、消しかけのfileを作ろうとするとEPERMになる。
+	return (
+		code === "EEXIST" || (process.platform === "win32" && code === "EPERM")
+	);
+};
 
 /** `config.json.lock`を排他で取り、fnを実行して放す。上限までに取れなければ"busy"を返し、fnを実行しない。 */
 export async function withDeviceSettingsLock<T>(
 	homeDir: string,
 	fn: () => Promise<T>,
 ): Promise<T | "busy"> {
-	const lock = `${deviceSettingsPath(homeDir)}.lock`;
+	const lock = lockPathOf(homeDir);
 	await ensureDir(dirname(lock));
+	const token = randomBytes(8).toString("hex");
+	const content = `${process.pid}:${token}`;
 	const until = Date.now() + LOCK_LIMIT_MS;
 	for (;;) {
 		try {
-			await (await open(lock, "wx", 0o600)).close();
+			await writeFile(lock, content, { flag: "wx", mode: 0o600 });
 			break;
-		} catch {
-			const info = await stat(lock).catch(() => undefined);
-			if (info && Date.now() - info.mtimeMs > STALE_AFTER_MS)
-				await rm(lock, { force: true });
+		} catch (error) {
+			if (!isHeld(error)) throw error;
+			const seen = await readFile(lock, "utf8").catch(() => undefined);
+			if (seen !== undefined && (await isAbandoned(lock, seen))) {
+				await takeOver(lock, seen, token);
+				continue;
+			}
 			if (Date.now() >= until) return "busy";
 			await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
 		}
@@ -79,14 +137,14 @@ export async function withDeviceSettingsLock<T>(
 	try {
 		return await fn();
 	} finally {
-		await rm(lock, { force: true });
+		await release(lock, content);
 	}
 }
 
 /**
  * 今の値からupdateが返した値へ書き換える。知らない鍵を消さないよう、updateは受け取った値を広げて返す
  * （client-collection-control.md「設定のfileの形」）。updateがundefinedを返せば書かない。書くときは形の版を必ず持たせる。
- * 読んでから書き終えるまでを`config.json`のlockで囲む。lockを取れなければ書けなかったものとする。
+ * 読んでから書き終えるまでを`config.json`のlockで囲む。lockを取れなければ"busy"を返し、何も書かない。
  */
 export async function updateDeviceSettings(
 	homeDir: string,
@@ -110,7 +168,7 @@ export async function updateDeviceSettings(
 			}
 		},
 	).catch(() => "writeFailed" as const);
-	return result === "busy" ? "writeFailed" : result;
+	return result;
 }
 
 // 新しい版のCLIが書いた、より大きい形の版は下げない。
