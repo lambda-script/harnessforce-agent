@@ -75,7 +75,7 @@ export async function updateDeviceSettings(
 }
 
 // 新しい版のCLIが書いた、より大きい形の版は下げない。
-function withFormatVersion(
+export function withFormatVersion(
 	value: Record<string, unknown>,
 ): Record<string, unknown> {
 	const current = value.format_version;

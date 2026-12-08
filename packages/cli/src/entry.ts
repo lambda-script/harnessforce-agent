@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
+import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { syncFixedCli } from "@harnessforce/agent-core/cli-location";
@@ -144,6 +145,23 @@ export async function main(
 			}),
 			hookTmpDir: tmpdir(),
 			isPortFree,
+			// 対話できる端末（stdinとstdoutがTTY）でだけ、選ばれていない項目を聞く。
+			ask:
+				process.stdin.isTTY && process.stdout.isTTY
+					? async (question) => {
+							const lines = createInterface({
+								input: process.stdin,
+								output: process.stdout,
+							});
+							try {
+								return await lines.question(question);
+							} catch {
+								return undefined;
+							} finally {
+								lines.close();
+							}
+						}
+					: undefined,
 			forwardSelf: {
 				execPath: process.execPath,
 				args: [...process.execArgv, process.argv[1] as string],

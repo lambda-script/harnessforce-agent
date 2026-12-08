@@ -34,6 +34,7 @@ const input = {
 	heads: { command: "harnessforce", commandWindows: "harnessforce.cmd" },
 	isOurHead: (head: string) =>
 		head === "harnessforce" || head === "harnessforce.cmd" || head === FIXED,
+	mcp: true,
 };
 
 // Codexのexporterは、端末の転送口へ向ける。CAだけを信頼させるため`tls`の`ca-certificate`を書く。
@@ -97,7 +98,7 @@ const WORK_LOCATION_HOOKS = {
 };
 
 const merged = (text: string, overrides: Partial<typeof input> = {}) =>
-	parse(mergeCodexConfig(text, { ...input, ...overrides })) as Config;
+	parse(mergeCodexConfig(text, { ...input, ...overrides }).text) as Config;
 
 describe("Codex config.toml path", () => {
 	it("lives in ~/.codex unless CODEX_HOME is an absolute path", () => {
@@ -159,7 +160,7 @@ url = "https://o.example.test"
 [tui]
 theme = "dark"
 `;
-		const result = mergeCodexConfig(text, input);
+		const result = mergeCodexConfig(text, input).text;
 		expect(result).toContain("# my codex");
 		expect(result).toContain('environment = "prod" # keep');
 		const config = parse(result) as Config;
@@ -207,7 +208,7 @@ command = "my-prompt-hook"
 			"https://u:p@ingest.example.test/base/?q=1#f",
 		]) {
 			const config = parse(
-				mergeCodexConfig("", { ...input, ingestEndpoint }),
+				mergeCodexConfig("", { ...input, ingestEndpoint }).text,
 			) as Config;
 			expect(config.otel.exporter).toEqual(EXPORTER);
 			expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
@@ -220,7 +221,7 @@ command = "my-prompt-hook"
 endpoint = "https://collector.example.test/v1/metrics"
 protocol = "binary"
 `;
-		const config = parse(mergeCodexConfig(text, input)) as Config;
+		const config = parse(mergeCodexConfig(text, input).text) as Config;
 		expect(config.otel.metrics_exporter["otlp-http"].endpoint).toBe(
 			"https://collector.example.test/v1/metrics",
 		);
@@ -228,12 +229,12 @@ protocol = "binary"
 	});
 
 	it("moves the exporters to a new port and keeps the user's other collector", () => {
-		const first = mergeCodexConfig("", input);
+		const first = mergeCodexConfig("", input).text;
 		const second = mergeCodexConfig(first, {
 			...input,
 			forward: { ...input.forward, port: 14500 },
 			previousForwardPort: 14318,
-		});
+		}).text;
 		const config = parse(second) as Config;
 		expect(config.otel.exporter).toEqual(exporterTo("v1/logs", 14500));
 	});
@@ -245,7 +246,7 @@ protocol = "binary"
 			mergeCodexConfig(earlier, {
 				...input,
 				ingestEndpoint: "https://ingest.example.test/base",
-			}),
+			}).text,
 		) as Config;
 		expect(config.otel.exporter).toEqual(EXPORTER);
 		expect(config.otel.trace_exporter).toEqual(TRACE_EXPORTER);
@@ -267,7 +268,7 @@ protocol = "binary"
 [otel.trace_exporter.otlp-http.headers]
 Authorization = "Bearer hf_ik_ws1_old"
 `;
-		const result = mergeCodexConfig(earlier, input);
+		const result = mergeCodexConfig(earlier, input).text;
 		expect(result).not.toContain("hf_ik_ws1_old");
 		const config = parse(result) as Config;
 		expect(config.otel.exporter).toEqual(EXPORTER);
@@ -276,13 +277,13 @@ Authorization = "Bearer hf_ik_ws1_old"
 	});
 
 	it("replaces only the previously written items on a re-run", () => {
-		const first = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input);
+		const first = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input).text;
 		const second = mergeCodexConfig(first, {
 			...input,
 			connection: "https://other.example.test",
 			ingestEndpoint: "https://ingest2.example.test",
 			headersHelper: `${FIXED} otel-headers --local`,
-		});
+		}).text;
 		const config = parse(second) as Config;
 		expect(config.otel).toEqual({
 			environment: "prod",
@@ -425,14 +426,14 @@ startup_timeout_sec = 30
 		["SessionStart is not an array", "[hooks]\nSessionStart = 1\n"],
 		["mcp_servers is not a table", "mcp_servers = []\n"],
 	])("refuses when the file is %s", (_name, text) => {
-		expect(() => mergeCodexConfig(text, input)).toThrow();
+		expect(() => mergeCodexConfig(text, input).text).toThrow();
 	});
 
 	it("does not leak file content in the error", () => {
 		const secret = "hf_ik_old_secret";
 		let message = "";
 		try {
-			mergeCodexConfig(`token = "${secret}"\n[otel`, input);
+			mergeCodexConfig(`token = "${secret}"\n[otel`, input).text;
 		} catch (error) {
 			message = String(error);
 		}
@@ -481,7 +482,7 @@ describe("hook commands from the fixed location", () => {
 	};
 
 	it("starts each hook command with the launcher path", () => {
-		const config = parse(mergeCodexConfig("", fixedInput)) as Config;
+		const config = parse(mergeCodexConfig("", fixedInput).text) as Config;
 		expect(config.hooks.SessionStart[0].hooks[0].command).toBe(
 			`${FIXED} hook session-start`,
 		);
@@ -489,8 +490,8 @@ describe("hook commands from the fixed location", () => {
 	});
 
 	it("replaces the name form written by an earlier login instead of adding a second handler", () => {
-		const earlier = mergeCodexConfig("", input);
-		const config = parse(mergeCodexConfig(earlier, fixedInput)) as Config;
+		const earlier = mergeCodexConfig("", input).text;
+		const config = parse(mergeCodexConfig(earlier, fixedInput).text) as Config;
 		expect(config.hooks.SessionStart).toHaveLength(1);
 		expect(config.hooks.SessionStart[0].hooks).toEqual([
 			expect.objectContaining({ command: `${FIXED} hook session-start` }),
@@ -501,7 +502,7 @@ describe("hook commands from the fixed location", () => {
 		const text = mergeCodexConfig('model = "gpt-5"\n', {
 			...fixedInput,
 			headersHelper: `${FIXED} otel-headers --local`,
-		});
+		}).text;
 		const config = parse(withoutHarnessforce(text, input.isOurHead)) as Config;
 		expect(config).toEqual({
 			model: "gpt-5",

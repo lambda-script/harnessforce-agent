@@ -12,7 +12,8 @@ const SENDS_NOTHING_LOCAL =
 const COMMANDS = {
 	login: {
 		summary: "Log in and connect this machine to a Workspace",
-		text: `Usage: harnessforce login [--port <port>] [--no-plugin-auto-update]
+		text: `Usage: harnessforce login [--send-content on|off] [--mcp on|off] [--dry-run]
+                          [--port <port>] [--no-plugin-auto-update]
 
 When to use:
   Once per machine, before anything else, and again whenever the login expires.
@@ -20,11 +21,21 @@ When to use:
 What it does:
   Opens your browser to log in to a Workspace, then stores a user ingest key and
   an API token in the OS keychain. It configures Claude Code (user settings) and
-  Codex (config.toml) to export telemetry to the Workspace. Whether the prompts
-  and responses are sent follows "harnessforce config set send-content", which
-  logging in again does not change.
+  Codex (config.toml) to export telemetry to the Workspace, for the agents found
+  on this machine. Whether the prompts and responses are sent follows
+  "harnessforce config set send-content", which logging in again does not change.
+  In a terminal it asks for a choice this machine has not made yet; elsewhere,
+  pass it as an option. It writes only Harnessforce's own values: a destination
+  or helper you set yourself, other plugins and hooks, permissions, and other MCP
+  servers stay as they are. It prints what it changes before writing.
 
 Options:
+  --send-content on|off
+                    Send prompts, responses, and tool input and output from
+                    this machine (only the categories the Workspace stores).
+  --mcp on|off      Turn on the Harnessforce MCP server for Codex.
+  --dry-run         Print the files, keys, and values it would write, and write
+                    nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).
   --no-plugin-auto-update
                     Turn off automatic updates of the Harnessforce plugin in
@@ -49,6 +60,8 @@ Exit codes:
 
 Examples:
   harnessforce login
+  harnessforce login --send-content off --mcp off
+  harnessforce login --dry-run
   harnessforce login --port 8081
 `,
 	},
