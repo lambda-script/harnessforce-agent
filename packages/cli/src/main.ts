@@ -14,6 +14,7 @@ import {
 	parseCheckArgs,
 } from "./allow/command.js";
 import { migrateDeviceSettings } from "./allow/migrate.js";
+import { migrateCodexConfig } from "./allow/migrate-codex.js";
 import {
 	isSendingBlocked,
 	noticeUpdate,
@@ -58,6 +59,7 @@ import {
 	runIssue,
 	runWithoutHarnessforce,
 } from "./run/run.js";
+import { fixedCliContext } from "./shared/fixed-cli.js";
 import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
@@ -319,6 +321,17 @@ export async function run(
 	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
 	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。
 	await migrateDeviceSettings(deps.env, deps.homeDir).catch(() => undefined);
+	// この仕様より前のloginがCodexへ書いた`[otel]`を、転送口へ向ける値に置き換える。`config.json`の移行の後に行う。
+	// loginとlogoutは自分で`config.toml`を書き換えるため、その前には置き換えない（失敗したlogoutが何も変えないため）。
+	if (command !== "login" && command !== "logout")
+		await migrateCodexConfig({
+			env: deps.env,
+			homeDir: deps.homeDir,
+			platform: deps.platform,
+			now: deps.now,
+			isPortFree: deps.isPortFree,
+			context: fixedCliContext(deps),
+		}).catch(() => undefined);
 	// 判定の入力。hookとhelperはsessionのrepositoryのdirectoryで動くため、gitはhookと同じ解決を使う。
 	const allowDeps = async () => ({
 		...cli,
