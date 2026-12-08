@@ -22,6 +22,7 @@ import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
 	createAllowReader,
 	createCliVersionReader,
+	createNoticeShownReporter,
 	createUnauthorizedReporter,
 	execHf,
 } from "./user-key.js";
@@ -92,6 +93,7 @@ async function main(): Promise<void> {
 		managedDir,
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
+		reportNoticeShown: createNoticeShownReporter(hfOptions),
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		isTelemetryConfigured: () =>

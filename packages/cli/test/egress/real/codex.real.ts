@@ -91,6 +91,20 @@ describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 		}
 		// 転送口が動かなければ、以下の検査は何も見ずに通る。許可したsessionのlogsが届いたことを先に確かめる。
 		expect(otlp.map((request) => request.path)).toContain("/v1/logs");
+		// client-collection-control.md「metadataだけの構成」: 登録は、端末の選択から書いた送信の構成を持つ。
+		const registrations = ingest
+			.filter((request) => request.path === "/v1/sessions")
+			.flatMap(
+				(request) =>
+					JSON.parse(request.body) as { send_configuration?: unknown }[],
+			);
+		expect(registrations.length).toBeGreaterThan(0);
+		for (const registration of registrations)
+			expect(registration.send_configuration).toEqual({
+				otlp: { logs: true, traces: true, metrics: true },
+				content: { prompts: sendsContent, model_and_tools: sendsContent },
+				config_and_usage: isConfigAndUsageSent,
+			});
 		// 許可したsessionでも、識別子と作業位置の属性は、一覧に無いため転送口が削る。
 		for (const request of otlp)
 			for (const name of ["user.email", "user.account_id"])

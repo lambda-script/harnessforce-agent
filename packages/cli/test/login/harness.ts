@@ -6,8 +6,9 @@ import { join } from "node:path";
 import type { TokenExpiry } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
+import { startLoopback } from "../../src/login/loopback.js";
 import type { CliDeps } from "../../src/main.js";
-import { selectAgents } from "../support/allow.js";
+import { mergeDeviceConfig, selectAgents } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 export const sha256 = (value: string) =>
@@ -196,18 +197,41 @@ export function makeHome(settings?: string) {
 	};
 }
 
+// 書く前に示す差分の行（fileの行と、その下の`+`、`~`、`-`の行）。差分を確かめないtestは、stderrからこれを除いて比べる。
+const isDiffLine = (line: string) =>
+	/^(~[\\/]|\/|[A-Za-z]:\\)\S+$/.test(line) ||
+	/^ {2}[+~-] /.test(line) ||
+	line === "No settings change";
+
+const withoutDiff = (err: string) =>
+	err
+		.split("\n")
+		.filter((line) => !isDiffLine(line))
+		.join("\n");
+
 export async function runLogin(
 	argv: string[],
 	{
 		selectsAgents,
+		keepsDiff,
 		...deps
-	}: Partial<CliDeps> & { homeDir: string; selectsAgents?: boolean },
+	}: Partial<CliDeps> & {
+		homeDir: string;
+		selectsAgents?: boolean;
+		keepsDiff?: boolean;
+	},
 ) {
 	// 対象のagentを選んでいない端末は、agentの設定を書かない。既定では両方を選んだ端末にする。
 	if (selectsAgents ?? true) selectAgents(deps.homeDir);
-	return runCli(["login", ...argv], {
+	// loginが聞く項目は、既定では本文を送り、MCP serverを有効にした端末にする。testが書いた値は変えない。
+	if (selectsAgents ?? true)
+		mergeDeviceConfig(deps.homeDir, { send_content: true, mcp: true });
+	const result = await runCli(["login", ...argv], {
 		keychain: fakeKeychain().keychain,
 		callbackTimeoutMs: 5000,
+		// 既定のport（8080）は、並行して動くほかのtest fileのloginとぶつかる。portを確かめるtestは自分のstartLoopbackを渡す。
+		startLoopback: (options) => startLoopback({ ...options, port: 0 }),
 		...deps,
 	});
+	return keepsDiff ? result : { ...result, err: withoutDiff(result.err) };
 }

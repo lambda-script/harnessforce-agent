@@ -1127,17 +1127,18 @@ describe("harnessforce login", () => {
 		it.each([["a send_content that is a string", '{"send_content":"off"}']])(
 			"writes 0 for every variable with %s",
 			async (_name, text) => {
-				const { result, home, env } = await send(
+				const { result, env } = await send(
 					text,
 					{ prompts: true, model_and_tools: true },
 					'{"env":{"OTEL_LOG_USER_PROMPTS":"1"}}',
 				);
+				// 真偽値でない値は選ばれていない。対話できない端末では、何も発行せずにflagを示して終える。
 				expect(result).toEqual({
-					code: 0,
-					out: `${M.deviceSettingsUnreadable}\n${M.contentNotSent}\n${afterContentNotice(home.home)}`,
-					err: "",
+					code: 1,
+					out: "",
+					err: "Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded\n",
 				});
-				expect(env).toMatchObject(NO_CONTENT_ENV);
+				expect(env).toEqual({ OTEL_LOG_USER_PROMPTS: "1" });
 			},
 		);
 
@@ -1249,8 +1250,8 @@ describe("harnessforce login", () => {
 				}),
 			).toEqual(failed(M.saveFailed));
 			expect(home.read()).toBe("{");
-			// 手順6の失敗では、新しいkeyはkeychainに保存されている。
-			expect(items.get("ws1:ingest-key")).toBe(issued.ingest_key);
+			// 書くfileを先に求めるため、読めないuser settingsでは、keyも保存しない。
+			expect(items.has("ws1:ingest-key")).toBe(false);
 		});
 	});
 
@@ -1622,9 +1623,12 @@ describe("harnessforce login", () => {
 				}),
 			).toEqual(failed(codexSaveFailed));
 			expect(readFileSync(codexPath(home.home), "utf8")).toBe("[otel");
-			// keyは手順5でkeychainに保存済みで、失われていない。
-			expect(items.get("ws1:ingest-key")).toBe(issued.ingest_key);
-			expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+			// 1つでも書けないfileがあれば、どれも書かず、keyも保存しない。
+			expect(items.has("ws1:ingest-key")).toBe(false);
+			expect(home.read()).toBeUndefined();
+			// 発行された値によらず書けないfileは、前のkeyを失効させる要求の前に見つける。
+			expect(server.credentialRequests).toEqual([]);
+			expect(server.metadataRequests()).toEqual([]);
 		});
 
 		it("fails with the Codex message when the directory cannot be written", async () => {
@@ -1818,7 +1822,7 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 		expect(existsSync(home.markPath)).toBe(true);
 	});
 
-	it("still says it restored the status line and removes the retired files when only the Codex configuration fails", async () => {
+	it("writes nothing and keeps the retired status line when the Codex configuration cannot be written", async () => {
 		if (process.platform === "win32" || process.getuid?.() === 0) return;
 		const home = homeWith(
 			{ statusLine: RETIRED },
@@ -1830,14 +1834,12 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 		chmodSync(join(home.home, ".codex"), 0o700);
 		expect(result).toEqual({
 			code: 1,
-			out: `${restored(home.backupPath)}\n`,
+			out: "",
 			err: `${codexSaveFailed}\n`,
 		});
-		// user settingsはCodexの設定より先に書くため、statusLineは戻っている。
-		expect(JSON.parse(home.read() ?? "{}").statusLine).toEqual(HUD);
-		expect(existsSync(home.backupPath)).toBe(true);
-		expect(existsSync(home.markPath)).toBe(false);
-		expect(existsSync(home.statePath)).toBe(false);
+		// 1つでも書けないfileがあれば、どれも書かない。statusLineも記録も残り、次のloginで戻せる。
+		expect(JSON.parse(home.read() ?? "{}").statusLine).toEqual(RETIRED);
+		expect(existsSync(home.markPath)).toBe(true);
 	});
 });
 
@@ -2060,7 +2062,7 @@ describe("harnessforce login and the device settings", () => {
 		const home = makeHome();
 		if (agents) mergeDeviceConfig(home.home, { preset: "team", agents });
 		mergeDeviceConfig(home.home, device);
-		const result = await runLogin([], {
+		const result = await runLogin(["--send-content", "on", "--mcp", "on"], {
 			homeDir: home.home,
 			defaultUrl: server.base,
 			keychain,

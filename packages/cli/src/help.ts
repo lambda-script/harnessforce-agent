@@ -12,7 +12,8 @@ const SENDS_NOTHING_LOCAL =
 const COMMANDS = {
 	login: {
 		summary: "Log in and connect this machine to a Workspace",
-		text: `Usage: harnessforce login [--port <port>] [--no-plugin-auto-update]
+		text: `Usage: harnessforce login [--send-content on|off] [--mcp on|off] [--dry-run]
+                          [--port <port>] [--no-plugin-auto-update]
 
 When to use:
   Once per machine, before anything else, and again whenever the login expires.
@@ -20,11 +21,22 @@ When to use:
 What it does:
   Opens your browser to log in to a Workspace, then stores a user ingest key and
   an API token in the OS keychain. It configures Claude Code (user settings) and
-  Codex (config.toml) to export telemetry to the Workspace. Whether the prompts
-  and responses are sent follows "harnessforce config set send-content", which
-  logging in again does not change.
+  Codex (config.toml) to export telemetry to the Workspace, for the agents found
+  on this machine. Whether the prompts and responses are sent follows this
+  machine's choice: --send-content or "harnessforce config set send-content".
+  Logging in again keeps the choice unless you pass the option. In a terminal it
+  asks for a choice this machine has not made yet; elsewhere, pass it as an
+  option. It writes only Harnessforce's own values: a destination
+  or helper you set yourself, other plugins and hooks, permissions, and other MCP
+  servers stay as they are. It prints what it changes before writing.
 
 Options:
+  --send-content on|off
+                    Send prompts, responses, and tool input and output from
+                    this machine (only the categories the Workspace stores).
+  --mcp on|off      Turn on the Harnessforce MCP server for Codex.
+  --dry-run         Print the files, keys, and values it would write, and write
+                    nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).
   --no-plugin-auto-update
                     Turn off automatic updates of the Harnessforce plugin in
@@ -49,6 +61,8 @@ Exit codes:
 
 Examples:
   harnessforce login
+  harnessforce login --send-content off --mcp off
+  harnessforce login --dry-run
   harnessforce login --port 8081
 `,
 	},
@@ -351,6 +365,7 @@ Examples:
 		text: `Usage: harnessforce allow --agent <claude_code|codex> --session-start --session-id <id> --cwd <dir>
        harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
        harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
+       harnessforce allow --agent <claude_code|codex> --session-id <id> --notice-shown
        harnessforce allow --refresh
 
 When to use:
@@ -368,7 +383,9 @@ What it does:
   Workspace the session is sent to. --unauthorized tells the CLI that ingest
   refused the key of that session with 401: the CLI deletes the list of the
   Workspace of the session and sends nothing to it until the next
-  "harnessforce login". --refresh fetches the list of repositories
+  "harnessforce login". --notice-shown tells the CLI that the hook showed the
+  one-time line for a machine from before you could choose what it sends, so
+  the next session start does not return it again. --refresh fetches the list of repositories
   assigned to Projects for every Workspace this machine is logged in to.
 
 Sends:

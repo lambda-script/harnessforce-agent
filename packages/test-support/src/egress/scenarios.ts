@@ -27,6 +27,8 @@ const chosen = (context: ScenarioContext, extra: Record<string, unknown>) => ({
 	format_version: 1,
 	agents: ["claude_code", "codex"],
 	include_projects: { [context.workspaceId]: [context.projectId] },
+	// 構成が決めるMCP server（client-collection-control.md「構成」）。
+	mcp: extra.preset === "team",
 	...extra,
 });
 
@@ -119,12 +121,16 @@ export const EGRESS_SCENARIOS: readonly EgressScenario[] = [
 			include_projects: { [context.workspaceId]: "all" },
 			require_link: false,
 			omit_config_and_usage: false,
+			session_context: "full",
+			mcp: true,
 			legacy_defaults: [
 				"send_content",
 				"agents",
 				"include_projects",
 				"require_link",
 				"omit_config_and_usage",
+				"session_context",
+				"mcp",
 			],
 		}),
 		location: "allowed",

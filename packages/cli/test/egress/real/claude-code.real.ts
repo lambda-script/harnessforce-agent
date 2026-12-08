@@ -57,6 +57,20 @@ describe.each(EGRESS_SCENARIOS)("real Claude Code: $name", (scenario) => {
 			ingest.filter((request) => request.headers.authorization !== key),
 		).toEqual([]);
 		expect(paths).toEqual(expect.arrayContaining(["/v1/sessions", "/v1/logs"]));
+		// client-collection-control.md「metadataだけの構成」: 登録は、端末の選択から書いた送信の構成を持つ。
+		const registrations = ingest
+			.filter((request) => request.path === "/v1/sessions")
+			.flatMap(
+				(request) =>
+					JSON.parse(request.body) as { send_configuration?: unknown }[],
+			);
+		expect(registrations.length).toBeGreaterThan(0);
+		for (const registration of registrations)
+			expect(registration.send_configuration).toEqual({
+				otlp: { logs: true, traces: true, metrics: true },
+				content: { prompts: sendsContent, model_and_tools: sendsContent },
+				config_and_usage: isConfigAndUsageSent,
+			});
 		// 作業位置は、Claude Codeがhookへ`scratchpad_dir`を渡すsessionでだけ送られる（`-p`は渡さない）。
 		// 送られた場合は、許可したrepositoryだけを持つ。
 		for (const request of ingest.filter(

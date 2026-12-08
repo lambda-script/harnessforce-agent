@@ -14,8 +14,10 @@ import {
 	decideSessionStart,
 	readSessionStartDecision,
 } from "./engine.js";
+import { dueLegacyNotice, markLegacyNoticeShown } from "./legacy-notice.js";
 import { decisionJson, explain, notSendingLine } from "./messages.js";
 import { readBaseOf, refreshAllCopies } from "./refresh.js";
+import { readSendConfiguration } from "./send-configuration.js";
 import { readUserKey } from "./user-key.js";
 
 // correlation.md「CLI」の終了コード。判定のcommandは、許可しないことを、keyが無い場合（3）、送信先を確かめられない場合（4）、
@@ -199,7 +201,9 @@ export type AllowArgs =
 			repositories: string[];
 	  }
 	// hookが、このsessionの送信でingestから401を受けたことを渡す。
-	| { kind: "unauthorized"; agent: Agent; sessionId: string };
+	| { kind: "unauthorized"; agent: Agent; sessionId: string }
+	// pluginが、sessionの開始で返した選び直す手順の1行を、利用者へ示したことを渡す。
+	| { kind: "notice-shown"; agent: Agent; sessionId: string };
 
 const isAgent = (value: string | undefined): value is Agent =>
 	(AGENTS as readonly string[]).includes(value ?? "");
@@ -211,6 +215,7 @@ export function parseAllowArgs(
 	// `--session-start`が無い呼び出しは、sessionの後のhookが開始時の記録を読む呼び出しである。
 	let starts = false;
 	let isUnauthorized = false;
+	let isNoticeShown = false;
 	const values: Record<string, string> = {};
 	const repositories: string[] = [];
 	for (let i = 0; i < args.length; i += 1) {
@@ -223,6 +228,11 @@ export function parseAllowArgs(
 		if (arg === "--unauthorized") {
 			if (isUnauthorized) return { error: `"${arg}" was given more than once` };
 			isUnauthorized = true;
+			continue;
+		}
+		if (arg === "--notice-shown") {
+			if (isNoticeShown) return { error: `"${arg}" was given more than once` };
+			isNoticeShown = true;
 			continue;
 		}
 		if (
@@ -245,6 +255,18 @@ export function parseAllowArgs(
 	const cwd = values["--cwd"];
 	if (!isAgent(agent)) return { error: 'missing or unknown "--agent"' };
 	if (!sessionId) return { error: 'missing "--session-id"' };
+	if (isNoticeShown) {
+		if (
+			isUnauthorized ||
+			starts ||
+			cwd !== undefined ||
+			repositories.length > 0
+		)
+			return {
+				error: '"--notice-shown" takes only "--agent" and "--session-id"',
+			};
+		return { kind: "notice-shown", agent, sessionId };
+	}
 	if (isUnauthorized) {
 		if (starts || cwd !== undefined || repositories.length > 0)
 			return {
@@ -311,6 +333,7 @@ async function permit(
 	decision: Decision,
 	repositories: readonly string[],
 	deps: AllowCommandDeps,
+	isSessionStart = false,
 ): Promise<number> {
 	const workspaceId = decision.workspaceId as string;
 	const key = await readUserKey(deps.env, deps.keychain, workspaceId);
@@ -321,6 +344,13 @@ async function permit(
 		return EXIT_WITHHELD;
 	}
 	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+	// sessionの開始では、registrationに載せる送信の構成と、この仕様より前の端末へ1回だけ示す1行を返す。
+	// 返しただけでは記録しない。pluginが示した後に`--notice-shown`で渡す。1行を読まない版のpluginでは消費されない。
+	const notice = isSessionStart
+		? await dueLegacyNotice(deps.homeDir, "session_start").catch(
+				() => undefined,
+			)
+		: undefined;
 	deps.stdout(
 		`${JSON.stringify({
 			result: "send",
@@ -328,6 +358,10 @@ async function permit(
 			workspace_id: workspaceId,
 			omit_config_and_usage: choices.omitConfigAndUsage,
 			repositories,
+			...(isSessionStart
+				? { send_configuration: await readSendConfiguration(deps.homeDir) }
+				: {}),
+			...(notice === undefined ? {} : { notice }),
 		})}\n`,
 	);
 	return 0;
@@ -342,6 +376,12 @@ export async function allowCommand(
 		return 0;
 	}
 	await recordPluginVersion(deps).catch(() => undefined);
+	if (args.kind === "notice-shown") {
+		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
+			() => undefined,
+		);
+		return 0;
+	}
 	if (args.kind === "session-start") {
 		const decision = await decideSessionStart(deps, args);
 		if (decision.result !== "send") return refuse(decision, deps);
@@ -349,6 +389,7 @@ export async function allowCommand(
 			decision,
 			decision.repository ? [decision.repository] : [],
 			deps,
+			true,
 		);
 	}
 	const decision = await readSessionStartDecision(deps, args);

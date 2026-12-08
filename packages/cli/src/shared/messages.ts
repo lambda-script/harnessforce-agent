@@ -68,14 +68,43 @@ export const LOGIN_MESSAGES = {
 		"This workspace does not store content, so sending content was not enabled. An owner or admin can turn it on under Collection & retention in the workspace settings, then run `harnessforce config set send-content on` again",
 	contentNotSent:
 		"Content is not sent from this machine. Run `harnessforce config set send-content on` to send it",
+	// client-collection-control.md「loginが聞くこと、書くもの」: 書く前と`--dry-run`の差分。
+	dryRun:
+		"harnessforce login would write the following (dry run, nothing was written):",
+	noChanges: "No settings change",
 } as const;
+
+// 対話できない端末で、選ばれていない項目のflagを示す。
+export const missingChoicesMessage = (missing: readonly string[]) => {
+	const flags: Record<string, string> = {
+		send_content: "--send-content on|off",
+		mcp: "--mcp on|off",
+	};
+	return `Choose what this machine sends before logging in: answer the questions of \`harnessforce login\` in a terminal, or pass ${missing
+		.map((name) => `\`${flags[name] ?? name}\``)
+		.join(
+			" and ",
+		)}. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded`;
+};
+
+// 利用者が別の値にしたため書かなかった、送信に要る値。
+export const userValueMessage = (file: string, key: string, expected: string) =>
+	`${file}: ${key} is set to a value that is not Harnessforce's, so it was left as is. To send to Harnessforce, set it to ${JSON.stringify(expected)}`;
+
+// 書く前の差分がHarnessforceの値以外を変える。何も書かずに終える。
+export const foreignChangeMessage = (file: string, keys: readonly string[]) =>
+	`harnessforce login would change settings that are not Harnessforce's in ${file} (${keys.join(", ")}), so nothing was written. Report this at https://github.com/lambda-script/harnessforce-agent/issues`;
+
+// 内容を求めてから書くまでの間に、他のprocessが書き換えた。keyは保存済みで、もう一度loginすれば今の内容から書く。
+export const changedMeanwhileMessage = (file: string) =>
+	`${file} changed while harnessforce login was running, so no settings file was written. Run \`harnessforce login\` again`;
 
 // 手順8: Codexの`config.toml`を書いた後の案内。trustは利用者の操作で、`harnessforce login`は代行できない。
 // KWalletは解錠の確認を1つずつ順に出すため、前の確認が他のwindowの後ろで答えられずに残ると、loginの確認は表示されない。
 export const kwalletUnlockHint = (walletLabel = "kdewallet") =>
 	`KWallet asks for the password of the wallet "${walletLabel}" in a "KDE Wallet Service" window. If no window appears, an earlier request may be waiting behind other windows: answer that window, or log out and back in, then run \`harnessforce login\` again`;
 
-export const codexNotes = (configPath: string) =>
+export const codexNotes = (configPath: string, mcp: boolean) =>
 	[
 		`Wrote the Codex configuration (${configPath}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
@@ -84,7 +113,11 @@ export const codexNotes = (configPath: string) =>
 		// client-updates.md「Codexのplugin」: Codexのmarketplaceの更新を切り替える設定は効かず、止める手段はrefの固定だけ。
 		// 起動時の入れ直しは0.172.0で確かめた事実として示し、他の版の動きを約束しない。
 		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
-		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
+		...(mcp
+			? [
+					"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
+				]
+			: []),
 	].join("\n");
 
 export type LoginMessage = keyof typeof LOGIN_MESSAGES;

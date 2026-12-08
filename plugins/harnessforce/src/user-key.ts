@@ -7,6 +7,7 @@ import {
 	type LookupFileSystem,
 } from "@harnessforce/agent-core/process/lookup";
 import type { Env } from "@harnessforce/agent-core/types";
+import type { SendConfiguration } from "@harnessforce/semconv";
 
 // `harnessforce allow`で、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読んだ結果
 // （client-collection-control.md「hookの送信」、correlation.md「実行環境」）。
@@ -22,6 +23,11 @@ export type AllowRead =
 			omitsConfigAndUsage: boolean;
 			// 送ってよいrepository（正規化した名前）。
 			repositories: string[];
+			// sessionの開始の判定で、CLIが返す送信の構成（client-collection-control.md「metadataだけの構成」）。
+			// 欄を持たない版のCLIと、形の合わない値はundefinedで、registrationに載せない。
+			sendConfiguration?: SendConfiguration;
+			// この仕様より前の端末へ1回だけ示す、選び直す手順の1行。
+			notice?: string;
 	  }
 	| { kind: "notAllowed"; message?: string }
 	| { kind: "notLoggedIn" }
@@ -89,7 +95,28 @@ function parseFound(stdout: string): AllowRead | undefined {
 		repositories: Array.isArray(repositories)
 			? repositories.filter((item): item is string => typeof item === "string")
 			: [],
+		...withSendConfiguration(output.send_configuration),
+		...(typeof output.notice === "string" ? { notice: output.notice } : {}),
 	};
+}
+
+const areBooleans = (value: unknown, keys: readonly string[]) =>
+	isObject(value) &&
+	Object.keys(value).length === keys.length &&
+	keys.every((key) => typeof value[key] === "boolean");
+
+function withSendConfiguration(value: unknown): {
+	sendConfiguration?: SendConfiguration;
+} {
+	if (
+		!isObject(value) ||
+		Object.keys(value).length !== 3 ||
+		!areBooleans(value.otlp, ["logs", "traces", "metrics"]) ||
+		!areBooleans(value.content, ["prompts", "model_and_tools"]) ||
+		typeof value.config_and_usage !== "boolean"
+	)
+		return {};
+	return { sendConfiguration: value as SendConfiguration };
 }
 
 function parseRefusal(exitCode: number, stdout: string): AllowRead | undefined {
@@ -231,6 +258,23 @@ export function createUnauthorizedReporter(
 			"--session-id",
 			sessionId,
 			"--unauthorized",
+		]);
+	};
+}
+
+// client-collection-control.md「既存の端末の更新」: sessionの開始で返された選び直す手順を、利用者へ示したことをCLIへ渡す。
+export function createNoticeShownReporter(
+	options: ReaderOptions,
+): (report: UnauthorizedReport) => Promise<void> {
+	const run = createHfRunner(options);
+	return async ({ cwd, sessionId }) => {
+		await run(cwd, [
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			sessionId,
+			"--notice-shown",
 		]);
 	};
 }

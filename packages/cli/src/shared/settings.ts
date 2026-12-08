@@ -107,29 +107,129 @@ export function withPluginAutoUpdate(
 	};
 }
 
-// 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
-// otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
+// loginが書かなかった、利用者の値。送信に要る値なら、何を書けば送れるかを示す。
+export type UserValue = { key: string; expected: string };
+
+export type UserSettingsMerge = {
+	// 送信先のoriginがHarnessforceのものか（client-collection-control.md「loginが聞くこと、書くもの」）。
+	isHarnessforceOrigin: (origin: string) => boolean;
+	// `otelHeadersHelper`の値が`harnessforce login`の書く形か。
+	isLoginHelper: (value: unknown) => boolean;
+};
+
+const ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT";
+
+function originOf(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	try {
+		return new URL(value).origin;
+	} catch {
+		return undefined;
+	}
+}
+
+// Harnessforceの宛先を名乗る`HARNESSFORCE_*`以外の、loginが書くOTLPの設定。
+const isOtelSetting = (name: string) => !name.startsWith("HARNESSFORCE_");
+
+// 利用者が別の送信先へ向けた値か。無い値はHarnessforceが書いてよい。
+const isUserEndpoint = (value: unknown, merge: UserSettingsMerge) => {
+	if (value === undefined) return false;
+	const origin = originOf(value);
+	return origin === undefined || !merge.isHarnessforceOrigin(origin);
+};
+
+const isUserHelper = (value: unknown, merge: UserSettingsMerge) =>
+	value !== undefined && !merge.isLoginHelper(value);
+
+/**
+ * 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
+ * otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
+ * 利用者が別の送信先や別のhelperにした値は変えず、userValuesに返す。pluginのentryを利用者が`false`にしていれば`true`に戻さない。
+ */
 export function mergeUserSettings(
 	settings: Settings,
 	env: Readonly<Record<string, string>>,
 	otelHeadersHelper: string,
-): Settings {
+	merge: UserSettingsMerge,
+): { settings: Settings; userValues: UserValue[] } {
+	const currentEnv = (settings.env as Settings | undefined) ?? {};
+	const userValues: UserValue[] = [];
+	const nextEnv: Settings = { ...currentEnv };
+	const isUserPipeline = isUserEndpoint(currentEnv[ENDPOINT_ENV], merge);
+	for (const [name, value] of Object.entries(env)) {
+		if (name === ENDPOINT_ENV && isUserPipeline) {
+			userValues.push({ key: `env.${name}`, expected: value });
+			continue;
+		}
+		// 利用者の送信先へ送る端末では、そのOTLPの設定（protocol、exporter、間隔、本文の区分）も利用者のものとして変えない。
+		if (isUserPipeline && isOtelSetting(name)) continue;
+		nextEnv[name] = value;
+	}
+	const keepsHelper = isUserHelper(settings.otelHeadersHelper, merge);
+	if (keepsHelper)
+		userValues.push({ key: "otelHeadersHelper", expected: otelHeadersHelper });
+	const plugins = (settings.enabledPlugins as Settings | undefined) ?? {};
 	return {
-		...settings,
-		env: { ...(settings.env as Settings | undefined), ...env },
-		otelHeadersHelper,
-		enabledPlugins: {
-			...(settings.enabledPlugins as Settings | undefined),
-			[PLUGIN_ID]: true,
+		settings: {
+			...settings,
+			env: nextEnv,
+			otelHeadersHelper: keepsHelper
+				? settings.otelHeadersHelper
+				: otelHeadersHelper,
+			enabledPlugins: {
+				...plugins,
+				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
+			},
 		},
+		userValues,
 	};
 }
 
-// correlation.md「harnessforce logout」の手順5で消す鍵。
-const LOGOUT_ENV_NAMES: readonly string[] = [
+// loginが書き換えてよい鍵を除いた残り。書く前と書いた後でこれが変われば、Harnessforceの値以外を変える差分である。
+export function withoutHarnessforceSettings(
+	settings: Settings,
+	merge: UserSettingsMerge & { includesStatusLine: boolean },
+): Settings {
+	const { env, otelHeadersHelper, enabledPlugins, statusLine, ...rest } =
+		settings;
+	const kept: Settings = { ...rest };
+	const currentEnv = (env as Settings | undefined) ?? {};
+	const isUserPipeline = isUserEndpoint(currentEnv[ENDPOINT_ENV], merge);
+	const userEnv = Object.fromEntries(
+		Object.entries(currentEnv).filter(
+			([name]) =>
+				!HARNESSFORCE_ENV_NAMES.includes(name) ||
+				(isUserPipeline && (name === ENDPOINT_ENV || isOtelSetting(name))),
+		),
+	);
+	if (Object.keys(userEnv).length > 0) kept.env = userEnv;
+	if (isUserHelper(otelHeadersHelper, merge))
+		kept.otelHeadersHelper = otelHeadersHelper;
+	// `false`は利用者の選択として残し、`true`へ戻す差分を検出する。
+	const plugins = Object.fromEntries(
+		Object.entries((enabledPlugins as Settings | undefined) ?? {}).filter(
+			([id, value]) => id !== PLUGIN_ID || value === false,
+		),
+	);
+	if (Object.keys(plugins).length > 0) kept.enabledPlugins = plugins;
+	if (!merge.includesStatusLine && statusLine !== undefined)
+		kept.statusLine = statusLine;
+	for (const key of MARKETPLACE_KEYS) {
+		const marketplaces = kept[key];
+		if (!isObject(marketplaces)) continue;
+		const { [MARKETPLACE_NAME]: _ours, ...others } = marketplaces;
+		if (Object.keys(others).length > 0) kept[key] = others;
+		else delete kept[key];
+	}
+	return kept;
+}
+
+// correlation.md「harnessforce logout」の手順5で消す鍵。loginが書くenvの鍵もこれと同じである。
+const HARNESSFORCE_ENV_NAMES: readonly string[] = [
 	...LOGIN_ENV_NAMES,
 	...CONTENT_ENV_NAMES,
 ];
+const LOGOUT_ENV_NAMES = HARNESSFORCE_ENV_NAMES;
 
 // `harnessforce login`が書いた項目のうち、logoutが消すものがあるか。
 // isLoginHelperは`otelHeadersHelper`の値が`harnessforce login`の書く形か（名前の形と、CLIの固定の場所の形）。

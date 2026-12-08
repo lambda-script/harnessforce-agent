@@ -54,6 +54,7 @@ import {
 } from "@harnessforce/agent-core/work-location";
 import type {
 	ConfigSnapshot,
+	SendConfiguration,
 	SessionRegistration,
 } from "@harnessforce/semconv";
 import { type HookInput, parseHookInput } from "./input.js";
@@ -99,6 +100,7 @@ export type HookDeps = {
 	readAllowance: (request: AllowRequest) => Promise<AllowRead>;
 	// 利用者用のkeyの401をCLIへ渡す。CLIがそのWorkspaceの許可の写しを消し、以後のsessionを送らない。
 	reportUnauthorized: (report: UnauthorizedReport) => Promise<void>;
+	reportNoticeShown: (report: UnauthorizedReport) => Promise<void>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
 	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
@@ -152,6 +154,8 @@ const KEY_WARNINGS: Partial<Record<AllowRead["kind"], string>> = {
 type Notice = {
 	kind: "revoked" | "clientUnsupported" | "sending";
 	message: string;
+	// この仕様より前の端末へ1回だけ示す選び直す手順。示したらCLIへ渡して記録させる。
+	isLegacy?: boolean;
 };
 
 // 送れない理由が利用者の設定にあるとき、または許可していないsessionのときだけwarningを返す（correlation.md「hookの警告」）。
@@ -162,6 +166,8 @@ type Resolved = {
 	omitsConfigAndUsage?: boolean;
 	// 利用者用のkeyで送る端末の、送ってよいrepository。
 	allowedRepositories?: ReadonlySet<string>;
+	// 利用者用のkeyで送る端末の、registrationに載せる送信の構成。
+	sendConfiguration?: SendConfiguration;
 	// 許可していないsession。
 	isNotAllowed?: boolean;
 };
@@ -194,6 +200,19 @@ async function resolveUserDestination(
 			destination: { ingestBase, key: read.key, keyKind: "user" },
 			omitsConfigAndUsage: read.omitsConfigAndUsage,
 			allowedRepositories: new Set(read.repositories),
+			...(read.sendConfiguration === undefined
+				? {}
+				: { sendConfiguration: read.sendConfiguration }),
+			// この仕様より前の端末へ1回だけ示す1行。送信の状態の通知として、許可していない理由と同じ順位で示す。
+			...(read.notice === undefined
+				? {}
+				: {
+						warning: {
+							kind: "sending",
+							message: read.notice,
+							isLegacy: true,
+						} satisfies Notice,
+					}),
 		};
 	// 許可していないsessionは、設定の不備ではない。送らない理由の1行だけを示す。
 	if (read.kind === "notAllowed")
@@ -326,6 +345,7 @@ async function registerSession(
 	input: HookInput,
 	destination: Destination,
 	deps: Deps,
+	sendConfiguration: SendConfiguration | undefined,
 ): Promise<SendOutcome | undefined> {
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return undefined;
@@ -335,6 +355,9 @@ async function registerSession(
 		...vcs,
 		...registrationSource(destination, deps.env),
 		started_at: deps.now().toISOString(),
+		...(sendConfiguration === undefined
+			? {}
+			: { send_configuration: sendConfiguration }),
 	};
 	// 保存に失敗しても登録は送る。UserPromptSubmitはこの保存が無ければ送らない。
 	if (input.scratchpad)
@@ -455,7 +478,7 @@ async function sendSessionStart(
 	if (!registers && !usage) return undefined;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
 		return undefined;
-	const { destination, warning, omitsConfigAndUsage } =
+	const { destination, warning, omitsConfigAndUsage, sendConfiguration } =
 		await resolveDestination(deps, {
 			cwd: input.cwd,
 			sessionId: input.sessionId,
@@ -483,7 +506,9 @@ async function sendSessionStart(
 	const [registration, snapshot, unsent, configured, helperRunnable] =
 		await Promise.all([
 			registers
-				? registerSession(input, destination, deps).catch(logError(deps))
+				? registerSession(input, destination, deps, sendConfiguration).catch(
+						logError(deps),
+					)
 				: undefined,
 			sendsSnapshot
 				? collected
@@ -512,9 +537,10 @@ async function sendSessionStart(
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
 	if (!helperRunnable)
 		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
-	return sendingNotice(
-		registration?.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined,
-	);
+	if (registration?.kind === "failed")
+		return sendingNotice(REGISTRATION_FAILED_WARNING);
+	// 送る端末への通知（この仕様より前の端末の、選び直す手順の1行）。
+	return registers ? warning : undefined;
 }
 
 // 送信先の判定と同じく、Workspace用のkeyがあればmanaged settingsの送信先、無ければprocessの環境変数の送信先へ確かめる。
@@ -624,6 +650,11 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			kind: "start",
 			...promptIdOf(input),
 		}).catch(logError(deps));
+	// 選び直す手順は、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
+	if (sent?.isLegacy && message === sent.message)
+		await deps
+			.reportNoticeShown({ cwd: input.cwd, sessionId: input.sessionId })
+			.catch(logError(deps));
 	writeJson(deps, {
 		...sessionContext(input.sessionId),
 		...(message === undefined ? {} : { systemMessage: message }),

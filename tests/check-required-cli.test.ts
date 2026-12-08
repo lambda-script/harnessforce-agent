@@ -107,6 +107,7 @@ describe("the plugin's CLI invocations", () => {
 				options: [
 					"--agent",
 					"--cwd",
+					"--notice-shown",
 					"--session-id",
 					"--session-start",
 					"--unauthorized",

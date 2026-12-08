@@ -30,6 +30,8 @@ export type CodexConfigInput = {
 	forward: { port: number; caCertPath: string };
 	// 前のloginが記録した受け口の番号。番号を変えても、前の番号を指す自分の送信先を置き換える。
 	previousForwardPort?: number;
+	// 前のloginが書いたingestの送信先。この仕様より前のloginは、exporterをingestへ直接向けた。
+	previousIngestEndpoints?: readonly unknown[];
 	// 端末の本文の送信の設定が`on`で、かつ応答の`content`でその区分が`true`のときだけ`true`。送らないときも`false`で書く。
 	logUserPrompt: boolean;
 	logAgentResponses: boolean;
@@ -37,7 +39,12 @@ export type CodexConfigInput = {
 	heads: CommandHeads;
 	// 前に書いたhandlerを見分ける。名前の形と、CLIの固定の場所の起動用のscriptの絶対pathの形。
 	isOurHead: (head: string) => boolean;
+	// MCP serverを有効にした端末だけ`[mcp_servers.harnessforce]`を書く。無効なら、前に書いたものを消す。
+	mcp: boolean;
 };
+
+// loginが書かなかった、利用者の値。送信に要る値なら、何を書けば送れるかを示す。
+export type CodexUserValue = { key: string; expected: string };
 
 export type CommandHeads = { command: string; commandWindows: string };
 
@@ -113,8 +120,77 @@ export async function readExistingCodexConfig(
 export function mergeCodexConfig(
 	text: string,
 	input: CodexConfigInput,
-): string {
-	return editCodexConfig(text, (config) => withHarnessforce(config, input));
+): { text: string; userValues: CodexUserValue[] } {
+	const userValues: CodexUserValue[] = [];
+	const merged = editCodexConfig(text, (config) =>
+		withHarnessforce(config, input, userValues),
+	);
+	return { text: merged, userValues };
+}
+
+export function parseCodexConfig(text: string): Table {
+	try {
+		return parse(text) as Table;
+	} catch {
+		throw new Error("config.toml cannot be read");
+	}
+}
+
+/**
+ * loginが書き換えてよい項目を除いた残り（client-collection-control.md「loginが聞くこと、書くもの」）。
+ * 書く前と書いた後でこれが変われば、Harnessforceの値以外（他のhook、他のMCP server、`[otel]`の他の鍵）を変える差分である。
+ */
+export function withoutHarnessforceCodex(
+	config: Table,
+	input: Pick<
+		CodexConfigInput,
+		"ingestEndpoint" | "forward" | "previousForwardPort" | "isOurHead"
+	>,
+): Table {
+	const kept = structuredClone(plain(config) as Table);
+	if (isObject(kept.otel)) {
+		const otel = kept.otel;
+		for (const key of ["exporter", "trace_exporter", "metrics_exporter"])
+			if (otel[key] !== undefined && isOurExporter(otel[key], input, false))
+				delete otel[key];
+		if (isOurHelper(otel.headers_helper, input.isOurHead)) {
+			delete otel.headers_helper;
+			delete otel.headers_helper_refresh_interval_ms;
+		}
+		// 本文の区分はlogsのexporterの設定である。利用者のcollectorへ向けたlogsでは、利用者の値として残す。
+		if (
+			otel.exporter === undefined ||
+			isOurExporter(otel.exporter, input, false)
+		) {
+			delete otel.log_user_prompt;
+			delete otel.log_agent_responses;
+		}
+		if (Object.keys(otel).length === 0) delete kept.otel;
+	}
+	if (isObject(kept.hooks)) {
+		const hooks = kept.hooks;
+		for (const spec of CODEX_HOOKS) {
+			const groups = hooks[spec.event];
+			if (!Array.isArray(groups)) continue;
+			// loginは、前の版が書いたmatcherを今の値へ置き換える。どちらも同じmatcherとして比べる。
+			const others = withoutHandler(groups, spec, input.isOurHead).map(
+				(group) =>
+					isObject(group) &&
+					spec.matcher !== undefined &&
+					group.matcher === EARLIER_MATCHERS[spec.event]
+						? { ...group, matcher: spec.matcher }
+						: group,
+			);
+			if (others.length > 0) hooks[spec.event] = others;
+			else delete hooks[spec.event];
+		}
+		if (Object.keys(hooks).length === 0) delete kept.hooks;
+	}
+	if (isObject(kept.mcp_servers)) {
+		delete kept.mcp_servers.harnessforce;
+		if (Object.keys(kept.mcp_servers).length === 0) delete kept.mcp_servers;
+	}
+	return kept;
 }
 
 // commentと他のkeyを残して書き換え、読み直して期待どおりか確かめる。
@@ -258,7 +334,13 @@ function isForwarderExporter(value: unknown): boolean {
 // Harnessforceの送信先（ingestのorigin、または転送口の番号を指す`127.0.0.1`）か。利用者が別のcollectorへ向けた値は変えない。
 function isOurExporter(
 	value: unknown,
-	input: CodexConfigInput,
+	input: Pick<
+		CodexConfigInput,
+		| "ingestEndpoint"
+		| "forward"
+		| "previousForwardPort"
+		| "previousIngestEndpoints"
+	>,
 	isRequired: boolean,
 ): boolean {
 	if (value === undefined) return isRequired;
@@ -272,14 +354,30 @@ function isOurExporter(
 		return false;
 	}
 	const ports = [input.forward.port, input.previousForwardPort];
+	const ingestOrigins = [
+		input.ingestEndpoint,
+		...(input.previousIngestEndpoints ?? []),
+	].flatMap((endpoint) => {
+		if (typeof endpoint !== "string") return [];
+		try {
+			return [new URL(endpoint).origin];
+		} catch {
+			return [];
+		}
+	});
 	return (
-		url.origin === new URL(input.ingestEndpoint).origin ||
+		ingestOrigins.includes(url.origin) ||
 		(url.hostname === FORWARD_HOST && ports.includes(Number(url.port)))
 	);
 }
 
-function withHarnessforce(config: Table, input: CodexConfigInput): Table {
+function withHarnessforce(
+	config: Table,
+	input: CodexConfigInput,
+	userValues: CodexUserValue[],
+): Table {
 	const otel = tableAt(config, "otel");
+	const isLogsOurs = isOurExporter(otel.exporter, input, true);
 	const forwarder = `https://${FORWARD_HOST}:${input.forward.port}`;
 	const otlpHttp = (path: string) => ({
 		"otlp-http": {
@@ -297,11 +395,29 @@ function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 		["metrics_exporter", "v1/metrics", true],
 	] as const)
 		if (isOurExporter(otel[key], input, isRequired)) otel[key] = otlpHttp(path);
-	otel.headers_helper = input.headersHelper;
-	otel.headers_helper_refresh_interval_ms = HELPER_REFRESH_INTERVAL_MS;
+		else
+			userValues.push({
+				key: `otel.${key}`,
+				expected: `${forwarder}/${path}`,
+			});
+	// 利用者が別のhelperにした値は変えない。
+	if (
+		otel.headers_helper === undefined ||
+		isOurHelper(otel.headers_helper, input.isOurHead)
+	) {
+		otel.headers_helper = input.headersHelper;
+		otel.headers_helper_refresh_interval_ms = HELPER_REFRESH_INTERVAL_MS;
+	} else
+		userValues.push({
+			key: "otel.headers_helper",
+			expected: input.headersHelper,
+		});
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
-	otel.log_user_prompt = input.logUserPrompt;
-	otel.log_agent_responses = input.logAgentResponses;
+	// 利用者のcollectorへ向けたlogsでは、本文の区分も利用者の値として変えない。
+	if (isLogsOurs) {
+		otel.log_user_prompt = input.logUserPrompt;
+		otel.log_agent_responses = input.logAgentResponses;
+	}
 	const hooks = tableAt(config, "hooks");
 	for (const spec of CODEX_HOOKS) {
 		const groups = hooks[spec.event] ?? [];
@@ -309,6 +425,15 @@ function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 		hooks[spec.event] = withHandler(groups, spec, input);
 	}
 
+	// client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした場合だけ書く。
+	if (!input.mcp) {
+		if (isObject(config.mcp_servers)) {
+			delete config.mcp_servers.harnessforce;
+			if (Object.keys(config.mcp_servers).length === 0)
+				delete config.mcp_servers;
+		}
+		return config;
+	}
 	const servers = tableAt(config, "mcp_servers");
 	const existing = servers.harnessforce;
 	if (existing !== undefined && !isObject(existing)) throw new Error("server");

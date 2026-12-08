@@ -160,6 +160,9 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let url: string | undefined;
 	let port: number | undefined;
 	let noPluginAutoUpdate = false;
+	let isDryRun = false;
+	const choices: LoginArgs["choices"] = {};
+	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
 	for (let i = 0; i < args.length; ) {
 		const arg = args[i] as string;
 		const value = args[i + 1];
@@ -186,9 +189,25 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 1;
 			continue;
 		}
+		if (arg === "--dry-run") {
+			if (isDryRun) return twice(arg);
+			isDryRun = true;
+			i += 1;
+			continue;
+		}
+		if (arg === "--send-content" || arg === "--mcp") {
+			const choice = onOff[arg];
+			if (choices[choice] !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			if (value !== "on" && value !== "off")
+				return { error: `"${arg}" must be on or off` };
+			choices[choice] = value === "on";
+			i += 2;
+			continue;
+		}
 		return { error: unexpectedArgument(arg) };
 	}
-	return { url, port, noPluginAutoUpdate };
+	return { url, port, noPluginAutoUpdate, isDryRun, choices };
 }
 
 // `harnessforce run`の引数。`--`より後ろはagentとその引数としてそのまま渡す。

@@ -112,6 +112,16 @@
 			"location": "plugin:hooks",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.10.0",
+				"last": "0.10.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce allow --agent claude_code --cwd <directory> --notice-shown --session-id <session_id> --session-start --unauthorized",
+			"location": "plugin:hooks",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
 				"first": "0.10.0"
 			},
 			"status": "active"
