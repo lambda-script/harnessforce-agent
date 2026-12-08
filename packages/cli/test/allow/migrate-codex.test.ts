@@ -20,6 +20,10 @@ import { runCli } from "../support/cli.js";
 type Config = Record<string, any>;
 
 const INGEST = "https://ingest.example.test/base";
+const OS = process.platform === "win32" ? "win32" : "linux";
+// runCliはLinuxの端末として動かす。Windowsでは置き場所の権限をLinuxの方法で確かめられないため、commandを通す確かめは
+// Linuxとmacで行い、移行そのものはどのOSでも上のtestで確かめる。
+const itOnPosix = it.skipIf(process.platform === "win32");
 
 // 以前のloginが書いた`config.toml`: ingestを直接指すexporterと、平文のkey、退役したhelper、本文の区分、MCP server。
 const EARLIER = `model = "gpt-5"
@@ -86,7 +90,8 @@ function machine(
 		return migrateCodexConfig({
 			env: {},
 			homeDir: home,
-			platform: "linux",
+			// 転送口の置き場所の権限は、実際のOSの方法で確かめる。
+			platform: OS,
 			now: () => new Date("2026-12-08T00:00:00Z"),
 			isPortFree: options.isPortFree ?? (async () => true),
 			context: { platform: "linux", env: {}, homeDir: home },
@@ -169,7 +174,7 @@ describe("migrating the Codex configuration of a machine from before this spec",
 		expect(m.codexText()).toBe(mine);
 	});
 
-	it("runs on the first command, and not before logout", async () => {
+	itOnPosix("runs on the first command, and not before logout", async () => {
 		const m = machine();
 		const logout = await runCli(["logout"], {
 			homeDir: m.home,
@@ -276,7 +281,7 @@ describe("migrating the Codex configuration of a machine from before this spec",
 		expect(m.codexText()).toBe(migrated);
 	});
 
-	it("says so once at the next Codex session start", async () => {
+	itOnPosix("says so once at the next Codex session start", async () => {
 		const m = machine();
 		await runCli(["status", "--json"], { homeDir: m.home });
 		const start = () =>
