@@ -14,7 +14,7 @@ import {
 	decideSessionStart,
 	readSessionStartDecision,
 } from "./engine.js";
-import { takeLegacyNotice } from "./legacy-notice.js";
+import { dueLegacyNotice, markLegacyNoticeShown } from "./legacy-notice.js";
 import { decisionJson, explain, notSendingLine } from "./messages.js";
 import { readBaseOf, refreshAllCopies } from "./refresh.js";
 import { readSendConfiguration } from "./send-configuration.js";
@@ -325,11 +325,16 @@ async function permit(
 	}
 	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
 	// sessionの開始では、registrationに載せる送信の構成と、この仕様より前の端末へ1回だけ示す1行を返す。
+	// pluginは`config.json`を書かないため、返した時点で示したものとして記録する。
 	const notice = isSessionStart
-		? await takeLegacyNotice(deps.homeDir, "session_start").catch(
+		? await dueLegacyNotice(deps.homeDir, "session_start").catch(
 				() => undefined,
 			)
 		: undefined;
+	if (notice)
+		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
+			() => undefined,
+		);
 	deps.stdout(
 		`${JSON.stringify({
 			result: "send",

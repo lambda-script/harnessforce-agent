@@ -155,8 +155,14 @@ export function withoutHarnessforceCodex(
 			delete otel.headers_helper;
 			delete otel.headers_helper_refresh_interval_ms;
 		}
-		delete otel.log_user_prompt;
-		delete otel.log_agent_responses;
+		// 本文の区分はlogsのexporterの設定である。利用者のcollectorへ向けたlogsでは、利用者の値として残す。
+		if (
+			otel.exporter === undefined ||
+			isOurExporter(otel.exporter, input, false)
+		) {
+			delete otel.log_user_prompt;
+			delete otel.log_agent_responses;
+		}
 		if (Object.keys(otel).length === 0) delete kept.otel;
 	}
 	if (isObject(kept.hooks)) {
@@ -355,6 +361,7 @@ function withHarnessforce(
 	userValues: CodexUserValue[],
 ): Table {
 	const otel = tableAt(config, "otel");
+	const isLogsOurs = isOurExporter(otel.exporter, input, true);
 	const forwarder = `https://${FORWARD_HOST}:${input.forward.port}`;
 	const otlpHttp = (path: string) => ({
 		"otlp-http": {
@@ -390,8 +397,11 @@ function withHarnessforce(
 			expected: input.headersHelper,
 		});
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
-	otel.log_user_prompt = input.logUserPrompt;
-	otel.log_agent_responses = input.logAgentResponses;
+	// 利用者のcollectorへ向けたlogsでは、本文の区分も利用者の値として変えない。
+	if (isLogsOurs) {
+		otel.log_user_prompt = input.logUserPrompt;
+		otel.log_agent_responses = input.logAgentResponses;
+	}
 	const hooks = tableAt(config, "hooks");
 	for (const spec of CODEX_HOOKS) {
 		const groups = hooks[spec.event] ?? [];

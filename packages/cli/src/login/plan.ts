@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
+import { LEGACY_DEFAULTS_KEY } from "../allow/choices.js";
 import {
 	deviceSettingsPath,
 	readDeviceSettings,
@@ -37,8 +38,8 @@ import {
 	withoutHarnessforceSettings,
 	withPluginAutoUpdate,
 } from "../shared/settings.js";
-import type { StagedFile } from "../shared/staged-write.js";
-import type { LoginChoices } from "./choices.js";
+import { readContent, type StagedFile } from "../shared/staged-write.js";
+import { type LoginChoices, withAdditions } from "./choices.js";
 import {
 	hasRetiredStatusLine,
 	repairRetiredStatusLine,
@@ -99,6 +100,8 @@ export type PlanArgs = {
 	issued: IssuedValues;
 	connection: string;
 	choices: LoginChoices;
+	// loginで決めた選択のうち、`config.json`へ足すもの。差分に含め、他のfileと一緒に書く。
+	additions: Record<string, unknown>;
 	noPluginAutoUpdate: boolean;
 	// `--dry-run`は、statusLineの修復のbackupも書かない。
 	isDryRun: boolean;
@@ -117,6 +120,11 @@ const originOf = (value: unknown): string | undefined => {
 	} catch {
 		return undefined;
 	}
+};
+
+const harnessforceEnvOf = (settings: Table): unknown[] => {
+	const env = isObject(settings.env) ? settings.env : {};
+	return [env.HARNESSFORCE_URL, env.HARNESSFORCE_ENDPOINT];
 };
 
 function guard(file: string, before: Table, after: Table) {
@@ -157,6 +165,8 @@ export async function planLogin(
 	deps: PlanDeps,
 ): Promise<LoginPlan> {
 	const { issued, connection, choices } = args;
+	const devicePath = deviceSettingsPath(deps.homeDir);
+	const deviceContent = await readContent(devicePath);
 	const device = await readDeviceSettings(deps.homeDir);
 	if (device.kind === "unreadable") throw new Error("config.json");
 	const files: PlannedFile[] = [];
@@ -172,7 +182,7 @@ export async function planLogin(
 
 	// 接続先と送信先、loginしたWorkspaceは、対象のagentによらず`config.json`へ書く（correlation.md「CLIの宛先の決め方」）。
 	const nextDevice = withFormatVersion({
-		...device.value,
+		...withAdditions(device.value, args.additions, LEGACY_DEFAULTS_KEY),
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL]: connection,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT]: issued.ingestEndpoint,
 		[DEVICE_DESTINATION_KEYS.HARNESSFORCE_WORKSPACE_ID]: issued.workspaceId,
@@ -182,11 +192,11 @@ export async function planLogin(
 		].sort(),
 		...(codex === undefined ? {} : { [FORWARD_PORT_KEY]: codex.port }),
 	});
-	const devicePath = deviceSettingsPath(deps.homeDir);
 	files.unshift({
 		path: devicePath,
 		label: tilde(devicePath, deps.homeDir),
 		content: `${JSON.stringify(nextDevice)}\n`,
+		readContent: deviceContent,
 		mode: FILE_MODE,
 		dirMode: DIR_MODE,
 		changes: changesOf(device.value, nextDevice),
@@ -219,6 +229,7 @@ async function planClaudeCode(
 	const { issued, connection, choices } = args;
 	const path = userSettingsPath(deps.env, deps.homeDir);
 	const label = tilde(path, deps.homeDir);
+	const settingsContent = await readContent(path);
 	const current = await readUserSettings(path);
 	if (current.kind === "invalid" || !hasWritableMarketplaces(current.settings))
 		throw new Error("settings.json");
@@ -229,6 +240,8 @@ async function planClaudeCode(
 			issued.ingestEndpoint,
 			device[DEVICE_DESTINATION_KEYS.HARNESSFORCE_URL],
 			device[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT],
+			// この仕様より前のloginは、送信先をuser settingsの`env`にだけ書いた。
+			...harnessforceEnvOf(current.settings),
 		]
 			.map(originOf)
 			.filter((origin) => origin !== undefined),
@@ -271,6 +284,7 @@ async function planClaudeCode(
 		path,
 		label,
 		content: `${JSON.stringify(settings, null, 2)}\n`,
+		readContent: settingsContent,
 		mode: await modeOf(path),
 		changes: changesOf(before, settings),
 	});
@@ -299,6 +313,7 @@ async function planCodex(
 	});
 	const port = await deps.choosePort();
 	if (port === undefined) throw new Error("no free port");
+	const codexContent = await readContent(path);
 	const text = await readCodexConfig(path);
 	const input = {
 		heads: codexHeads,
@@ -327,6 +342,7 @@ async function planCodex(
 		path,
 		label,
 		content: merged.text,
+		readContent: codexContent,
 		mode: FILE_MODE,
 		changes: changesOf(plain(before) as Table, plain(after) as Table),
 	});

@@ -153,8 +153,12 @@ export async function main(
 								input: process.stdin,
 								output: process.stdout,
 							});
+							// stdinが閉じられる（Ctrl-D）と`question`は決着しない。答えの無いものとして終え、止める理由を示す。
+							const closed = new Promise<undefined>((resolve) =>
+								lines.once("close", () => resolve(undefined)),
+							);
 							try {
-								return await lines.question(question);
+								return await Promise.race([lines.question(question), closed]);
 							} catch {
 								return undefined;
 							} finally {

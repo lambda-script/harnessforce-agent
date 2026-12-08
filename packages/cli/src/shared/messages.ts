@@ -80,9 +80,11 @@ export const missingChoicesMessage = (missing: readonly string[]) => {
 		send_content: "--send-content on|off",
 		mcp: "--mcp on|off",
 	};
-	return `Choose what this machine sends before logging in: run \`harnessforce login\` in a terminal, or pass ${missing
+	return `Choose what this machine sends before logging in: answer the questions of \`harnessforce login\` in a terminal, or pass ${missing
 		.map((name) => `\`${flags[name] ?? name}\``)
-		.join(" and ")}. Nothing was sent or changed except the choices you passed`;
+		.join(
+			" and ",
+		)}. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded`;
 };
 
 // 利用者が別の値にしたため書かなかった、送信に要る値。
@@ -92,6 +94,10 @@ export const userValueMessage = (file: string, key: string, expected: string) =>
 // 書く前の差分がHarnessforceの値以外を変える。何も書かずに終える。
 export const foreignChangeMessage = (file: string, keys: readonly string[]) =>
 	`harnessforce login would change settings that are not Harnessforce's in ${file} (${keys.join(", ")}), so nothing was written. Report this at https://github.com/lambda-script/harnessforce-agent/issues`;
+
+// 内容を求めてから書くまでの間に、他のprocessが書き換えた。keyは保存済みで、もう一度loginすれば今の内容から書く。
+export const changedMeanwhileMessage = (file: string) =>
+	`${file} changed while harnessforce login was running, so no settings file was written. Run \`harnessforce login\` again`;
 
 // 手順8: Codexの`config.toml`を書いた後の案内。trustは利用者の操作で、`harnessforce login`は代行できない。
 // KWalletは解錠の確認を1つずつ順に出すため、前の確認が他のwindowの後ろで答えられずに残ると、loginの確認は表示されない。

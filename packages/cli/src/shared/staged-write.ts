@@ -18,7 +18,23 @@ export type StagedFile = {
 	mode: number;
 	// 親のdirectoryを作るときのmode。undefinedはumaskに任せる。
 	dirMode?: number;
+	// 内容を求めたときに読んだfileの内容（無かったfileはnull）。書く前に読み直して違えば、どれも書かない。
+	// 内容を求めてから書くまでの間に、他のprocessが書いた値を古い内容で戻さないためである。
+	readContent?: string | null;
 };
+
+// 内容を求めてから書くまでの間に、他のprocessがfileを書き換えた。
+export class ChangedMeanwhile extends Error {
+	constructor(readonly path: string) {
+		super("changed while preparing the write");
+	}
+}
+
+/** fileの今の内容。無ければnull。 */
+export async function readContent(path: string): Promise<string | null> {
+	const original = await readOriginal(path);
+	return original === undefined ? null : original.toString("utf8");
+}
 
 const isMissing = (error: unknown) =>
 	(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
@@ -42,6 +58,11 @@ export async function writeAllOrNothing(
 	const originals = await Promise.all(
 		files.map((file) => readOriginal(file.path)),
 	);
+	for (const [index, file] of files.entries()) {
+		if (file.readContent === undefined) continue;
+		const now = originals[index]?.toString("utf8") ?? null;
+		if (now !== file.readContent) throw new ChangedMeanwhile(file.path);
+	}
 	const temporaries = files.map((file) => `${file.path}.${randomUUID()}.tmp`);
 	try {
 		for (const [index, file] of files.entries()) {

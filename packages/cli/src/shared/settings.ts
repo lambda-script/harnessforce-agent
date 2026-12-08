@@ -128,6 +128,9 @@ function originOf(value: unknown): string | undefined {
 	}
 }
 
+// Harnessforceの宛先を名乗る`HARNESSFORCE_*`以外の、loginが書くOTLPの設定。
+const isOtelSetting = (name: string) => !name.startsWith("HARNESSFORCE_");
+
 // 利用者が別の送信先へ向けた値か。無い値はHarnessforceが書いてよい。
 const isUserEndpoint = (value: unknown, merge: UserSettingsMerge) => {
 	if (value === undefined) return false;
@@ -152,11 +155,14 @@ export function mergeUserSettings(
 	const currentEnv = (settings.env as Settings | undefined) ?? {};
 	const userValues: UserValue[] = [];
 	const nextEnv: Settings = { ...currentEnv };
+	const isUserPipeline = isUserEndpoint(currentEnv[ENDPOINT_ENV], merge);
 	for (const [name, value] of Object.entries(env)) {
-		if (name === ENDPOINT_ENV && isUserEndpoint(currentEnv[name], merge)) {
+		if (name === ENDPOINT_ENV && isUserPipeline) {
 			userValues.push({ key: `env.${name}`, expected: value });
 			continue;
 		}
+		// 利用者の送信先へ送る端末では、そのOTLPの設定（protocol、exporter、間隔、本文の区分）も利用者のものとして変えない。
+		if (isUserPipeline && isOtelSetting(name)) continue;
 		nextEnv[name] = value;
 	}
 	const keepsHelper = isUserHelper(settings.otelHeadersHelper, merge);
@@ -187,11 +193,13 @@ export function withoutHarnessforceSettings(
 	const { env, otelHeadersHelper, enabledPlugins, statusLine, ...rest } =
 		settings;
 	const kept: Settings = { ...rest };
+	const currentEnv = (env as Settings | undefined) ?? {};
+	const isUserPipeline = isUserEndpoint(currentEnv[ENDPOINT_ENV], merge);
 	const userEnv = Object.fromEntries(
-		Object.entries((env as Settings | undefined) ?? {}).filter(
-			([name, value]) =>
-				!(HARNESSFORCE_ENV_NAMES as readonly string[]).includes(name) ||
-				(name === ENDPOINT_ENV && isUserEndpoint(value, merge)),
+		Object.entries(currentEnv).filter(
+			([name]) =>
+				!HARNESSFORCE_ENV_NAMES.includes(name) ||
+				(isUserPipeline && (name === ENDPOINT_ENV || isOtelSetting(name))),
 		),
 	);
 	if (Object.keys(userEnv).length > 0) kept.env = userEnv;

@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
-	LEGACY_NOTICE,
-	takeLegacyNotice,
+	dueLegacyNotice,
+	legacyNotice,
+	markLegacyNoticeShown,
 } from "../../src/allow/legacy-notice.js";
 import { readSendConfiguration } from "../../src/allow/send-configuration.js";
 
@@ -47,24 +48,38 @@ describe("readSendConfiguration", () => {
 	});
 });
 
-// client-collection-control.md「既存の端末の更新」: 選び直す手順は、場所ごとに1回だけ示す。
-describe("takeLegacyNotice", () => {
-	const legacyHome = () =>
+// client-collection-control.md「既存の端末の更新」: 選び直す手順は、示した場所ごとに1回だけ示す。
+describe("legacy notice", () => {
+	const legacyHome = (sendContent: boolean) =>
 		homeWith({
-			send_content: true,
+			send_content: sendContent,
 			legacy_defaults: ["send_content", "include_projects"],
 		});
 
-	it("shows the line once in status and once at the session start", async () => {
-		const home = legacyHome();
-		expect(await takeLegacyNotice(home, "status")).toBe(LEGACY_NOTICE);
-		expect(await takeLegacyNotice(home, "status")).toBeUndefined();
-		expect(await takeLegacyNotice(home, "session_start")).toBe(LEGACY_NOTICE);
-		expect(await takeLegacyNotice(home, "session_start")).toBeUndefined();
+	it("is due until it is marked as shown, separately for status and the session start", async () => {
+		const home = legacyHome(true);
+		expect(await dueLegacyNotice(home, "status")).toBe(
+			legacyNotice(true, true),
+		);
+		expect(await dueLegacyNotice(home, "status")).toBeDefined();
+		await markLegacyNoticeShown(home, "status");
+		expect(await dueLegacyNotice(home, "status")).toBeUndefined();
+		expect(await dueLegacyNotice(home, "session_start")).toBeDefined();
+		await markLegacyNoticeShown(home, "session_start");
+		expect(await dueLegacyNotice(home, "session_start")).toBeUndefined();
 	});
 
-	it("does not show the line on a machine whose choices were made after this spec", async () => {
+	it("says content is off on a machine where the user turned it off with an earlier CLI", async () => {
+		const home = homeWith({
+			send_content: false,
+			legacy_defaults: ["include_projects"],
+		});
+		const notice = await dueLegacyNotice(home, "status");
+		expect(notice).toContain("content off, and every Project");
+	});
+
+	it("is not due on a machine whose choices were made after this spec", async () => {
 		const home = homeWith({ send_content: false, legacy_defaults: ["agents"] });
-		expect(await takeLegacyNotice(home, "status")).toBeUndefined();
+		expect(await dueLegacyNotice(home, "status")).toBeUndefined();
 	});
 });

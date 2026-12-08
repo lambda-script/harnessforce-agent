@@ -194,6 +194,41 @@ describe("user settings", () => {
 			}));
 	});
 
+	// client-collection-control.md「loginが聞くこと、書くもの」: 利用者のcollectorへ送る端末では、そのOTLPの設定も利用者の値である。
+	it("leaves the OTLP settings of the user's own collector alone, and the guard sees a change to them", () => {
+		const settings = {
+			env: {
+				OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4317",
+				OTEL_EXPORTER_OTLP_PROTOCOL: "grpc",
+				OTEL_LOG_USER_PROMPTS: "1",
+			},
+		};
+		const merged = mergeUserSettings(
+			settings,
+			{
+				HARNESSFORCE_WORKSPACE_ID: "ws1",
+				OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base",
+				OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+				OTEL_LOG_USER_PROMPTS: "0",
+				CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+			},
+			HELPER,
+			merge,
+		).settings;
+		expect(merged.env).toEqual({
+			...settings.env,
+			HARNESSFORCE_WORKSPACE_ID: "ws1",
+		});
+		const strip = (value: Record<string, unknown>) =>
+			withoutHarnessforceSettings(value, {
+				...merge,
+				includesStatusLine: false,
+			});
+		expect(
+			strip({ env: { ...settings.env, OTEL_LOG_USER_PROMPTS: "0" } }),
+		).not.toEqual(strip(settings));
+	});
+
 	it("writes through a temporary file and creates the directory", async () => {
 		const dir = join(tempDir("hf-settings-"), "nested");
 		const path = join(dir, "settings.json");

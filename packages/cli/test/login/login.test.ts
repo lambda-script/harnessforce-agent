@@ -1136,7 +1136,7 @@ describe("harnessforce login", () => {
 				expect(result).toEqual({
 					code: 1,
 					out: "",
-					err: "Choose what this machine sends before logging in: run `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent or changed except the choices you passed\n",
+					err: "Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded\n",
 				});
 				expect(env).toEqual({ OTEL_LOG_USER_PROMPTS: "1" });
 			},
@@ -1626,6 +1626,9 @@ describe("harnessforce login", () => {
 			// 1つでも書けないfileがあれば、どれも書かず、keyも保存しない。
 			expect(items.has("ws1:ingest-key")).toBe(false);
 			expect(home.read()).toBeUndefined();
+			// 発行された値によらず書けないfileは、前のkeyを失効させる要求の前に見つける。
+			expect(server.credentialRequests).toEqual([]);
+			expect(server.metadataRequests()).toEqual([]);
 		});
 
 		it("fails with the Codex message when the directory cannot be written", async () => {

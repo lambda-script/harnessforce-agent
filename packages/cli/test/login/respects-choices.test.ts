@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import { describe, expect, it, vi } from "vitest";
-import { startLoopback } from "../../src/login/loopback.js";
 import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain } from "../support/cli.js";
 import {
@@ -17,10 +16,6 @@ vi.mock("../../src/forward/store.js", async (importOriginal) =>
 );
 
 // client-collection-control.md「loginが聞くこと、書くもの」。
-
-// 既定のport（8080）は、並行して動くほかのtest fileのloginとぶつかる。空いたportで待ち受ける。
-const freeLoopback: typeof startLoopback = (options) =>
-	startLoopback({ ...options, port: 0 });
 
 const codexPath = (home: string) => join(home, ".codex", "config.toml");
 const devicePath = (home: string) => join(home, ".harnessforce", "config.json");
@@ -56,7 +51,6 @@ async function loginIn(
 		keychain: fakeKeychain().keychain,
 		openBrowser: fakeBrowser().open,
 		selectsAgents: false,
-		startLoopback: freeLoopback,
 		keepsDiff: options.keepsDiff,
 	});
 	return { result, server };
@@ -72,7 +66,6 @@ async function loginTwice(home: { home: string }) {
 			keychain: fakeKeychain().keychain,
 			openBrowser: fakeBrowser().open,
 			selectsAgents: false,
-			startLoopback: freeLoopback,
 			keepsDiff: true,
 		});
 	return { first: await once(), second: await once(), server, once };
@@ -213,7 +206,7 @@ describe("harnessforce login on a machine without the content setting", () => {
 
 describe("harnessforce login and the choices of this machine", () => {
 	const NEW_MACHINE_LINE =
-		"Choose what this machine sends before logging in: run `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent or changed except the choices you passed\n";
+		"Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded\n";
 
 	it("stops before logging in on a machine that cannot ask, and names the flags", async () => {
 		const home = makeHome();
@@ -269,6 +262,35 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
 	});
 
+	// 選択も差分に含め、他のfileと一緒に書く。loginが途中で止まれば、選択も書かない。
+	it("shows the choices in the diff and does not record them when the login stops before writing", async () => {
+		const home = makeHome("{}");
+		const server = await startCredentialsServer({
+			credentials: { status: 500 },
+		});
+		const stopped = await runLogin(["--send-content", "off", "--mcp", "off"], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+		});
+		expect(stopped.code).not.toBe(0);
+		expect(readDevice(home.home)).not.toHaveProperty("send_content");
+		expect(readDevice(home.home)).not.toHaveProperty("agents");
+
+		const { result } = await loginIn(
+			home,
+			["--send-content", "off", "--mcp", "off"],
+			{
+				keepsDiff: true,
+			},
+		);
+		expect(result.code).toBe(0);
+		expect(result.err).toContain("  + send_content = false\n");
+		expect(result.err).toContain('  + agents = ["claude_code"]\n');
+	});
+
 	it("asks for the choices it lacks in a terminal and records the answers", async () => {
 		const home = makeHome("{}");
 		const questions: string[] = [];
@@ -280,7 +302,6 @@ describe("harnessforce login and the choices of this machine", () => {
 			keychain: fakeKeychain().keychain,
 			openBrowser: fakeBrowser().open,
 			selectsAgents: false,
-			startLoopback: freeLoopback,
 			ask: async (question) => {
 				questions.push(question);
 				return answers.shift();

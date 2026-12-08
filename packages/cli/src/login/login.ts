@@ -35,6 +35,7 @@ import {
 } from "../shared/login-settings.js";
 import {
 	CONFIG_MESSAGES,
+	changedMeanwhileMessage,
 	codexNotes,
 	contentEnabledMessage,
 	foreignChangeMessage,
@@ -53,7 +54,7 @@ import {
 	readUserSettings,
 	userSettingsPath,
 } from "../shared/settings.js";
-import { writeAllOrNothing } from "../shared/staged-write.js";
+import { ChangedMeanwhile, writeAllOrNothing } from "../shared/staged-write.js";
 import { isStop, runUntilStop, stopWith } from "../shared/stop.js";
 import {
 	type AgentVersionReader,
@@ -205,22 +206,23 @@ type LoggedIn = {
 async function chooseOrStop(
 	args: LoginArgs,
 	deps: LoginDeps,
-): Promise<LoginChoices> {
+): Promise<{ choices: LoginChoices; additions: Record<string, unknown> }> {
 	const resolved = await resolveLoginChoices(
 		await readDeviceSettings(deps.homeDir),
 		args.choices,
 		{ env: deps.env, homeDir: deps.homeDir, ask: deps.ask },
 	);
 	if (resolved.kind === "unreadable") return stop("deviceSettingsUnwritable");
+	if (resolved.kind === "ok")
+		return { choices: resolved.choices, additions: resolved.additions };
+	// 選ばれていない項目が残る端末だけ、渡された選択をここで書く。続けるloginは、選択も差分に含めて他のfileと一緒に書く。
 	if (!args.isDryRun && Object.keys(resolved.additions).length > 0) {
 		const written = await updateDeviceSettings(deps.homeDir, (current) =>
 			withAdditions(current, resolved.additions, LEGACY_DEFAULTS_KEY),
 		);
 		if (written !== "ok") stop("deviceSettingsUnwritable");
 	}
-	if (resolved.kind === "missing")
-		return stopWith(missingChoicesMessage(resolved.missing));
-	return resolved.choices;
+	return stopWith(missingChoicesMessage(resolved.missing));
 }
 
 // `--dry-run`の発行された値の代わり。前のloginの記録が無ければ、接続先とloginで決まるWorkspaceの目印で代える。
@@ -247,7 +249,7 @@ async function dryRunValues(
 async function plan(
 	issued: IssuedValues,
 	connection: string,
-	choices: LoginChoices,
+	chosen: { choices: LoginChoices; additions: Record<string, unknown> },
 	args: LoginArgs,
 	deps: LoginDeps,
 ): Promise<LoginPlan> {
@@ -257,7 +259,8 @@ async function plan(
 			{
 				issued,
 				connection,
-				choices,
+				choices: chosen.choices,
+				additions: chosen.additions,
 				noPluginAutoUpdate: args.noPluginAutoUpdate,
 				isDryRun: args.isDryRun,
 			},
@@ -307,7 +310,8 @@ async function runLogin(
 		(await updateDeviceSettings(deps.homeDir, (current) => current)) !== "ok"
 	)
 		stop("deviceSettingsUnwritable");
-	const choices = await chooseOrStop(args, deps);
+	const chosen = await chooseOrStop(args, deps);
+	const { choices } = chosen;
 	// 発行した後に保存で失敗し、再実行のたびにkeyを入れ替えることを避けるため、ログインの前に確かめる。
 	if (choices.agents.has("claude_code")) {
 		const settings = await readUserSettings(settingsPath);
@@ -317,16 +321,18 @@ async function runLogin(
 		)
 			stop("settingsUnreadable");
 	}
+	// 発行される値の代わりで一度求める。Harnessforceの値以外を変える差分と書けないfileは、発行された値によらないため、
+	// 前のkeyを失効させる要求の前にここで止まる。
+	const rehearsal = await plan(
+		await dryRunValues(recordedUrl, deps),
+		recordedUrl,
+		chosen,
+		{ ...args, isDryRun: true },
+		deps,
+	);
 	if (args.isDryRun) {
-		const planned = await plan(
-			await dryRunValues(recordedUrl, deps),
-			recordedUrl,
-			choices,
-			args,
-			deps,
-		);
 		deps.stdout(
-			`${[LOGIN_MESSAGES.dryRun, ...diffLines(planned), ...userValueLines(planned)].join("\n")}\n`,
+			`${[LOGIN_MESSAGES.dryRun, ...diffLines(rehearsal), ...userValueLines(rehearsal)].join("\n")}\n`,
 		);
 		return "dry-run";
 	}
@@ -365,7 +371,7 @@ async function runLogin(
 		if (outcome.kind === "viewer") completion = "viewer";
 		const issued = issuedOrStop(outcome);
 		// 書くすべてのfileを先に求め、Harnessforceの値以外を変えないことを確かめてから、差分を示す。
-		const planned = await plan(issued, recordedUrl, choices, args, deps);
+		const planned = await plan(issued, recordedUrl, chosen, args, deps);
 		deps.stderr(`${diffLines(planned).join("\n")}\n`);
 		await saveCredentials(issued, recordedUrl, store).catch(
 			(error: unknown) => {
@@ -382,9 +388,18 @@ async function runLogin(
 		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
 		await writeAllOrNothing(
 			planned.files.filter((file) => file.changes.length > 0),
-		).catch(() =>
-			stop(planned.codex === undefined ? "saveFailed" : "codexSaveFailed"),
-		);
+		).catch((error: unknown) => {
+			if (error instanceof ChangedMeanwhile)
+				return stopWith(
+					changedMeanwhileMessage(
+						planned.files.find((file) => file.path === error.path)?.label ??
+							error.path,
+					),
+				);
+			return stop(
+				planned.codex === undefined ? "saveFailed" : "codexSaveFailed",
+			);
+		});
 		// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
 		if (planned.statusLineNotice !== undefined)
 			deps.stdout(`${planned.statusLineNotice}\n`);

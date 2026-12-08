@@ -22,10 +22,11 @@ What it does:
   Opens your browser to log in to a Workspace, then stores a user ingest key and
   an API token in the OS keychain. It configures Claude Code (user settings) and
   Codex (config.toml) to export telemetry to the Workspace, for the agents found
-  on this machine. Whether the prompts and responses are sent follows
-  "harnessforce config set send-content", which logging in again does not change.
-  In a terminal it asks for a choice this machine has not made yet; elsewhere,
-  pass it as an option. It writes only Harnessforce's own values: a destination
+  on this machine. Whether the prompts and responses are sent follows this
+  machine's choice: --send-content or "harnessforce config set send-content".
+  Logging in again keeps the choice unless you pass the option. In a terminal it
+  asks for a choice this machine has not made yet; elsewhere, pass it as an
+  option. It writes only Harnessforce's own values: a destination
   or helper you set yourself, other plugins and hooks, permissions, and other MCP
   servers stay as they are. It prints what it changes before writing.
 

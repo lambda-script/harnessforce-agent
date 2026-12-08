@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import type { Env } from "@harnessforce/agent-core/types";
-import { AGENTS, type Agent } from "../allow/choices.js";
+import { AGENTS, type Agent, LEGACY_DEFAULTS_KEY } from "../allow/choices.js";
 import type { DeviceSettings } from "../config/device-settings.js";
 
 // client-collection-control.md「loginが聞くこと、書くもの」: loginがagentの設定を書くのに要る端末の選択。
@@ -21,12 +21,7 @@ export type LoginChoices = {
 	mcp: boolean;
 };
 
-// 項目ごとのflagと、対話で聞く文。
-const CHOICE_FLAGS: Record<AskedChoice, string> = {
-	send_content: "--send-content on|off",
-	mcp: "--mcp on|off",
-};
-
+// 項目ごとに対話で聞く文。
 const QUESTIONS: Record<AskedChoice, string> = {
 	send_content:
 		"Send content (prompts, responses, and tool input and output) from this machine? Without it, Harnessforce receives sessions, tokens, cost, and tool names and counts only [on/off]: ",
@@ -98,6 +93,14 @@ export type ResolvedChoices =
 	  }
 	| { kind: "unreadable" };
 
+const isLegacyDefault = (
+	value: Readonly<Record<string, unknown>>,
+	key: string,
+): boolean => {
+	const legacy = value[LEGACY_DEFAULTS_KEY];
+	return Array.isArray(legacy) && legacy.includes(key);
+};
+
 const isAgentList = (value: unknown): boolean =>
 	Array.isArray(value) &&
 	value.every((item) => (AGENTS as readonly unknown[]).includes(item));
@@ -114,18 +117,28 @@ export async function resolveLoginChoices(
 	if (settings.kind === "unreadable") return { kind: "unreadable" };
 	const { value } = settings;
 	const additions: Record<string, unknown> = {};
-	const found = isAgentList(value.agents)
-		? undefined
-		: await foundAgents(deps.env, deps.homeDir);
+	// 形の読めない`agents`は、送らない側で読み（どのagentも対象にしない）、書き換えない。
+	const found =
+		value.agents === undefined
+			? await foundAgents(deps.env, deps.homeDir)
+			: isAgentList(value.agents)
+				? undefined
+				: [];
 	// 1つも見つからない端末には記録しない。後で入れたagentを、次のloginが対象にできるようにするためである。
-	if (found !== undefined && found.length > 0) additions.agents = found;
+	if (value.agents === undefined && found !== undefined && found.length > 0)
+		additions.agents = found;
 	const values: Partial<Record<AskedChoice, boolean>> = {};
 	const missing: AskedChoice[] = [];
 	for (const choice of ASKED_CHOICES) {
 		const flagged = flags[choice];
 		if (flagged !== undefined) {
 			values[choice] = flagged;
-			if (chosenValue(value, choice) !== flagged) additions[choice] = flagged;
+			// 渡された値は、この仕様より前の既定と同じ値でも利用者の選択として記録する。
+			if (
+				chosenValue(value, choice) !== flagged ||
+				isLegacyDefault(value, choice)
+			)
+				additions[choice] = flagged;
 			continue;
 		}
 		const current = chosenValue(value, choice);

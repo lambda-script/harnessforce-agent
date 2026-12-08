@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { TokenExpiry } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
+import { startLoopback } from "../../src/login/loopback.js";
 import type { CliDeps } from "../../src/main.js";
 import { mergeDeviceConfig, selectAgents } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
@@ -228,6 +229,8 @@ export async function runLogin(
 	const result = await runCli(["login", ...argv], {
 		keychain: fakeKeychain().keychain,
 		callbackTimeoutMs: 5000,
+		// 既定のport（8080）は、並行して動くほかのtest fileのloginとぶつかる。portを確かめるtestは自分のstartLoopbackを渡す。
+		startLoopback: (options) => startLoopback({ ...options, port: 0 }),
 		...deps,
 	});
 	return keepsDiff ? result : { ...result, err: withoutDiff(result.err) };

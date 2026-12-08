@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { usingHarnessforceBody } from "@harnessforce/agent-core/using-harnessforce";
 import { SessionRegistrationSchema } from "@harnessforce/semconv";
@@ -134,7 +134,7 @@ function setup(
 		});
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
-	return { run, sent, keychainWithTimeoutCalls };
+	return { run, sent, keychainWithTimeoutCalls, home };
 }
 
 const context = (id: string) => ({
@@ -142,6 +142,39 @@ const context = (id: string) => ({
 		hookEventName: "SessionStart",
 		additionalContext: `harnessforce agent_session_id: ${id}\n\n${usingHarnessforceBody}`,
 	},
+});
+
+// client-collection-control.md「既存の端末の更新」: 選び直す手順は、sessionの開始で示した場合だけ記録する。
+describe("the one-time line for a machine from before this spec", () => {
+	const legacyConfig = {
+		send_content: true,
+		legacy_defaults: ["send_content", "include_projects"],
+	};
+	const shownOf = (home: string) =>
+		JSON.parse(readFileSync(join(home, ".harnessforce", "config.json"), "utf8"))
+			.legacy_notices_shown;
+
+	it("shows it once and records it", async () => {
+		const { run, home } = setup();
+		mergeDeviceConfig(home, legacyConfig);
+		const first = await run();
+		expect(JSON.parse(first.out).systemMessage).toContain(
+			"This machine still sends as it did before you could choose",
+		);
+		expect(shownOf(home)).toEqual(["session_start"]);
+		const second = await run();
+		expect(JSON.parse(second.out)).not.toHaveProperty("systemMessage");
+	});
+
+	it("does not record it when a warning of higher priority took its place", async () => {
+		const { run, home } = setup({ status: 503 });
+		mergeDeviceConfig(home, legacyConfig);
+		const result = await run();
+		expect(JSON.parse(result.out).systemMessage).not.toContain(
+			"This machine still sends",
+		);
+		expect(shownOf(home)).toBeUndefined();
+	});
 });
 
 describe("harnessforce hook session-start", () => {

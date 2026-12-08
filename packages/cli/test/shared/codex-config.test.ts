@@ -12,8 +12,10 @@ import { describe, expect, it } from "vitest";
 import {
 	codexConfigPath,
 	mergeCodexConfig,
+	parseCodexConfig,
 	readCodexConfig,
 	withoutHarnessforce,
+	withoutHarnessforceCodex,
 	writeCodexConfig,
 } from "../../src/shared/codex-config.js";
 
@@ -539,4 +541,60 @@ describe("removing the headers helper on logout", () => {
 		"harnessforce otel-headers",
 		"/opt/other/harnessforce otel-headers --agent codex",
 	])("keeps %s", (helper) => expect(helperOf(helper)).toBe(helper));
+});
+
+// client-collection-control.md「loginが聞くこと、書くもの」: loginが書き換えてよい項目を除いた残りで、Harnessforceの値以外の変更を見つける。
+describe("the configuration without Harnessforce's items", () => {
+	const strip = (text: string) =>
+		withoutHarnessforceCodex(parseCodexConfig(text), input);
+
+	it("is the same before and after a login", () => {
+		const before = `model = "gpt-5"
+
+[otel]
+environment = "prod"
+
+[mcp_servers.other]
+url = "https://other.example.test/mcp"
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "my-stop-hook"
+`;
+		const after = mergeCodexConfig(before, input).text;
+		expect(after).not.toBe(before);
+		expect(strip(after)).toEqual(strip(before));
+	});
+
+	it("differs when another MCP server, a user hook, or another [otel] key changes", () => {
+		const base = mergeCodexConfig('[otel]\nenvironment = "prod"\n', input).text;
+		expect(strip(base.replace('"prod"', '"dev"'))).not.toEqual(strip(base));
+		expect(
+			strip(
+				`${base}\n[mcp_servers.other]\nurl = "https://other.example.test/mcp"\n`,
+			),
+		).not.toEqual(strip(base));
+	});
+
+	// 本文の区分はlogsのexporterの設定である。利用者のcollectorへ向けたlogsでは、利用者の値として変えない。
+	it("keeps the content settings of logs the user sends to another collector", () => {
+		const mine = `[otel]
+log_user_prompt = true
+log_agent_responses = true
+
+[otel.exporter.otlp-http]
+endpoint = "http://collector.example.test:4318/v1/logs"
+protocol = "binary"
+`;
+		const config = parse(mergeCodexConfig(mine, input).text) as Config;
+		expect(config.otel.exporter["otlp-http"].endpoint).toBe(
+			"http://collector.example.test:4318/v1/logs",
+		);
+		expect(config.otel.log_user_prompt).toBe(true);
+		expect(config.otel.log_agent_responses).toBe(true);
+		expect(
+			strip(mine.replace("log_user_prompt = true", "log_user_prompt = false")),
+		).not.toEqual(strip(mine));
+	});
 });

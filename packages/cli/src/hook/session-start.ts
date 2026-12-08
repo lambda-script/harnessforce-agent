@@ -37,7 +37,10 @@ import {
 	decideSessionStart,
 	readSessionStartDecision,
 } from "../allow/engine.js";
-import { takeLegacyNotice } from "../allow/legacy-notice.js";
+import {
+	dueLegacyNotice,
+	markLegacyNoticeShown,
+} from "../allow/legacy-notice.js";
 import { notSendingLine } from "../allow/messages.js";
 import type { SessionLink } from "../allow/records.js";
 import { readSendConfiguration } from "../allow/send-configuration.js";
@@ -412,6 +415,8 @@ type Registered = {
 	sent?: { outcome: SendOutcome; keyKind: KeyKind };
 	warning?: string;
 	notice?: string;
+	// noticeが、この仕様より前の端末へ1回だけ示す選び直す手順か。
+	isLegacyNotice?: boolean;
 };
 
 async function registerSession(
@@ -476,13 +481,13 @@ async function register(
 	// この仕様より前の端末へ、sessionの開始の次の1回だけ選び直す手順を示す（client-collection-control.md「既存の端末の更新」）。
 	const legacy =
 		destination.keyKind === "user"
-			? await takeLegacyNotice(deps.homeDir, "session_start").catch(
+			? await dueLegacyNotice(deps.homeDir, "session_start").catch(
 					() => undefined,
 				)
 			: undefined;
 	return {
 		...(outcome ? { sent: { outcome, keyKind: destination.keyKind } } : {}),
-		...(legacy === undefined ? {} : { notice: legacy }),
+		...(legacy === undefined ? {} : { notice: legacy, isLegacyNotice: true }),
 	};
 }
 
@@ -533,6 +538,15 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 				})
 			: {};
 	const warning = registers ? await selectWarning(registered, deps) : undefined;
+	// 選び直す手順は、示した場合だけ記録する。より優先する警告に譲った場合は、次のsessionで示す。
+	if (
+		warning !== undefined &&
+		warning === registered.notice &&
+		registered.isLegacyNotice
+	)
+		await markLegacyNoticeShown(deps.homeDir, "session_start").catch(
+			() => undefined,
+		);
 	// CodexはSessionStartのJSONの`systemMessage`をUIの警告として示す（agent-telemetry.md「hook、MCP」）。
 	if (warning !== undefined) deps.stderr(`${warning}\n`);
 	deps.stdout(
