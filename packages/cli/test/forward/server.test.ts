@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import https from "node:https";
 import { createServer, type Server } from "node:net";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isKeyRejected } from "../../src/allow/copy.js";
@@ -38,23 +38,10 @@ import {
 // client-collection-control.md「Codex」「転送口の起動」「二重起動の防止と終了」: `runForwarder`を、実際のTLSの受け口、
 // 実際のfile、実際の記録の読み書きで動かし、上流（注入したfetch）へ届いたbyte列を確かめる結合test。
 
-// Windows相当の確かめ（`platform: "win32"`）は、この機械で`icacls`を呼べない。権限の確かめだけを通し、他は実物を使う。
-vi.mock("../../src/forward/store.js", async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import("../../src/forward/store.js")>();
-	return {
-		...actual,
-		isForwardDirPrivate: (
-			homeDir: string,
-			os: Parameters<typeof actual.isForwardDirPrivate>[1],
-		) =>
-			os.platform === "win32"
-				? Promise.resolve(true)
-				: actual.isForwardDirPrivate(homeDir, os),
-	};
-});
+vi.mock("../../src/forward/store.js", async (importOriginal) =>
+	(await import("../support/host-store.js")).hostStore(importOriginal),
+);
 
-const SCRATCH = join(homedir(), ".cache", "hf-tmp", "ag-ccc-a2");
 const WORKSPACE = "ws1";
 const OTHER_WORKSPACE = "ws2";
 const ORIGIN = "https://ingest.example.test";
@@ -175,8 +162,7 @@ function writeConfig(
 }
 
 async function boot(options: Boot = {}) {
-	mkdirSync(SCRATCH, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH, "home-"));
+	const home = mkdtempSync(join(tmpdir(), "hf-forward-home-"));
 	homes.push(home);
 	const port = await freePort();
 	const platform = options.platform ?? "linux";
@@ -837,8 +823,7 @@ describe("runForwarder: a device that is out of scope", () => {
 	])(
 		"does not start and returns 1 with the reason in the log (%s)",
 		async (reason, agents) => {
-			mkdirSync(SCRATCH, { recursive: true });
-			const home = mkdtempSync(join(SCRATCH, "home-"));
+			const home = mkdtempSync(join(tmpdir(), "hf-forward-home-"));
 			homes.push(home);
 			const port = await freePort();
 			writeConfig(home, port, { agents });

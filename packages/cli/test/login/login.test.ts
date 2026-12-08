@@ -14,7 +14,7 @@ import {
 } from "@harnessforce/agent-core/cli-location";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { codeChallenge } from "../../src/login/pkce.js";
 import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain, untouchableKeychain } from "../support/cli.js";
@@ -27,6 +27,10 @@ import {
 	startCredentialsServer,
 	TOKEN_EXPIRY,
 } from "./harness.js";
+
+vi.mock("../../src/forward/store.js", async (importOriginal) =>
+	(await import("../support/host-store.js")).hostStore(importOriginal),
+);
 
 // correlation.md「CLI」の`harnessforce login`が定める文言。
 const M = {
