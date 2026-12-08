@@ -111,8 +111,11 @@ export type PlanArgs = {
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 
+// 差分の見出し。homeの下のfileは、どのOSでも`~/`と`/`の区切りで示す（Windowsのpathの区切りは`\\`）。
 const tilde = (path: string, homeDir: string) =>
-	path.startsWith(`${homeDir}/`) ? `~${path.slice(homeDir.length)}` : path;
+	path.startsWith(`${homeDir}/`) || path.startsWith(`${homeDir}\\`)
+		? `~${path.slice(homeDir.length).replaceAll("\\", "/")}`
+		: path;
 
 const originOf = (value: unknown): string | undefined => {
 	if (typeof value !== "string") return undefined;

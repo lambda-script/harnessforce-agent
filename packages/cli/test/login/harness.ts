@@ -199,7 +199,7 @@ export function makeHome(settings?: string) {
 
 // 書く前に示す差分の行（fileの行と、その下の`+`、`~`、`-`の行）。差分を確かめないtestは、stderrからこれを除いて比べる。
 const isDiffLine = (line: string) =>
-	/^(~\/|\/)\S+$/.test(line) ||
+	/^(~[\\/]|\/|[A-Za-z]:\\)\S+$/.test(line) ||
 	/^ {2}[+~-] /.test(line) ||
 	line === "No settings change";
 
