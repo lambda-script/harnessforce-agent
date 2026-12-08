@@ -16,6 +16,12 @@ export {
 	openResult,
 } from "./contracts/mcp-agent.js";
 export {
+	CONTENT_RETENTION_DAYS,
+	CONTENT_VISIBILITIES,
+	type WorkspaceResponse,
+	WorkspaceResponseSchema,
+} from "./contracts/read-api.js";
+export {
 	REDACTION_KINDS,
 	REDACTION_RULES,
 	type RedactedText,

@@ -7,7 +7,9 @@ import {
 	LOOP_KINDS,
 	PROPOSAL_KINDS,
 	type SessionImport,
+	WorkspaceResponseSchema,
 } from "@harnessforce/semconv";
+import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
 import {
 	fetchOnboarding,
@@ -139,6 +141,12 @@ describe("server responses", () => {
 			"https://app.example.test/api/v1/repositories?cursor=WyIyMDI2LTExLTAxVDAwOjAwOjAwLjAwMFoiLCJhY21lLWFwaSJd",
 		]);
 	});
+
+	// read-api.md「互換性」: agentが契約に無いfieldを読み始める変更を止めるため、応答を閉じたobjectとして当てる。
+	it("gives the workspace fixture a shape the semconv contract defines", () =>
+		expect(
+			compileSchema(WorkspaceResponseSchema)(fixture("workspace-200.json")),
+		).toBe(true));
 
 	it("reads session_import_days of GET /api/v1/workspace", async () => {
 		const body = fixture("workspace-200.json");
