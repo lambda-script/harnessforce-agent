@@ -6,6 +6,7 @@ import { loggedInWorkspaceIds } from "../allow/state.js";
 import {
 	readDeviceSettings,
 	updateDeviceSettings,
+	withDeviceSettingsLock,
 } from "../config/device-settings.js";
 import {
 	parseStoredApiToken,
@@ -394,18 +395,25 @@ async function runLogin(
 		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
 		// 前のkeyは失効させ、新しいkeyは保存した後である。他のprocess（hook）がfileを書き換えていたら、今の内容から
 		// 求め直して1回だけ書き直す。もう一度変わっていれば止める。
+		// `config.json`を書く他のcommandと同じlockの中で、読んだ時からの変化を確かめて書く。
 		const writePlanned = (current: LoginPlan) =>
-			writeAllOrNothing(
-				current.files.filter((file) => file.changes.length > 0),
-			).then(
-				() => "written" as const,
-				(error: unknown) => {
-					if (error instanceof ChangedMeanwhile) return error;
-					return stop(
-						current.codex === undefined ? "saveFailed" : "codexSaveFailed",
-					);
-				},
-			);
+			withDeviceSettingsLock(deps.homeDir, () =>
+				writeAllOrNothing(
+					current.files.filter((file) => file.changes.length > 0),
+				),
+			)
+				.then((locked) => {
+					if (locked === "busy") throw new Error("config.json is locked");
+				})
+				.then(
+					() => "written" as const,
+					(error: unknown) => {
+						if (error instanceof ChangedMeanwhile) return error;
+						return stop(
+							current.codex === undefined ? "saveFailed" : "codexSaveFailed",
+						);
+					},
+				);
 		let written = await writePlanned(planned);
 		if (written instanceof ChangedMeanwhile) {
 			planned = await plan(issued, recordedUrl, chosen, args, deps);

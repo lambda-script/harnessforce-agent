@@ -77,8 +77,9 @@ describe("hook key selection", () => {
 		expect(JSON.parse(h.out())).toMatchObject({
 			systemMessage: "choose again",
 		});
-		// 示したので、CLIへ記録させる。
+		// 出力した後で、CLIへ記録させる。出力が届かなかった回を示したと記録しない。
 		expect(h.noticeShownReports).toHaveLength(1);
+		expect(h.order).toEqual(["stdout", "noticeShown"]);
 	});
 
 	it("does not report the one-time notice as shown when a warning of higher priority takes its place", async () => {

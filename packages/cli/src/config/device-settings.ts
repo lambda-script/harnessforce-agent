@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, writeJsonFile } from "../insights/store.js";
@@ -50,9 +50,43 @@ export async function readSendContent(
 
 export type DeviceSettingsWrite = "ok" | "unreadable" | "writeFailed";
 
+// `config.json`を書く処理（loginと、hookを含む他のcommand）が持つlock。読んでから書き終えるまでを囲み、他のprocessが書いた値を
+// 古い内容で戻さない。持ったprocessが殺された場合に残るfileは、STALE_AFTER_MSで捨てる。
+const LOCK_LIMIT_MS = 2_000;
+const LOCK_POLL_MS = 20;
+const STALE_AFTER_MS = 10_000;
+
+/** `config.json.lock`を排他で取り、fnを実行して放す。上限までに取れなければ"busy"を返し、fnを実行しない。 */
+export async function withDeviceSettingsLock<T>(
+	homeDir: string,
+	fn: () => Promise<T>,
+): Promise<T | "busy"> {
+	const lock = `${deviceSettingsPath(homeDir)}.lock`;
+	await ensureDir(dirname(lock));
+	const until = Date.now() + LOCK_LIMIT_MS;
+	for (;;) {
+		try {
+			await (await open(lock, "wx", 0o600)).close();
+			break;
+		} catch {
+			const info = await stat(lock).catch(() => undefined);
+			if (info && Date.now() - info.mtimeMs > STALE_AFTER_MS)
+				await rm(lock, { force: true });
+			if (Date.now() >= until) return "busy";
+			await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+		}
+	}
+	try {
+		return await fn();
+	} finally {
+		await rm(lock, { force: true });
+	}
+}
+
 /**
  * 今の値からupdateが返した値へ書き換える。知らない鍵を消さないよう、updateは受け取った値を広げて返す
  * （client-collection-control.md「設定のfileの形」）。updateがundefinedを返せば書かない。書くときは形の版を必ず持たせる。
+ * 読んでから書き終えるまでを`config.json`のlockで囲む。lockを取れなければ書けなかったものとする。
  */
 export async function updateDeviceSettings(
 	homeDir: string,
@@ -60,31 +94,24 @@ export async function updateDeviceSettings(
 		current: Readonly<Record<string, unknown>>,
 	) => Record<string, unknown> | undefined,
 ): Promise<DeviceSettingsWrite> {
-	const path = deviceSettingsPath(homeDir);
-	// 読んでから書くまでの間に他のprocess（loginとhook）が書いた値を、古い内容で戻さない。書く直前に読み直し、
-	// 変わっていれば今の内容から求め直す。
-	for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt += 1) {
-		const read = await rawContent(path);
-		const settings = await readDeviceSettings(homeDir);
-		if (settings.kind === "unreadable") return "unreadable";
-		const next = update(settings.value);
-		if (next === undefined) return "ok";
-		if ((await rawContent(path)) !== read) continue;
-		try {
-			await ensureDir(dirname(path));
-			await writeJsonFile(path, withFormatVersion(next));
-			return "ok";
-		} catch {
-			return "writeFailed";
-		}
-	}
-	return "writeFailed";
+	const result = await withDeviceSettingsLock(
+		homeDir,
+		async (): Promise<DeviceSettingsWrite> => {
+			const settings = await readDeviceSettings(homeDir);
+			if (settings.kind === "unreadable") return "unreadable";
+			const next = update(settings.value);
+			if (next === undefined) return "ok";
+			const path = deviceSettingsPath(homeDir);
+			try {
+				await writeJsonFile(path, withFormatVersion(next));
+				return "ok";
+			} catch {
+				return "writeFailed";
+			}
+		},
+	).catch(() => "writeFailed" as const);
+	return result === "busy" ? "writeFailed" : result;
 }
-
-const UPDATE_ATTEMPTS = 3;
-
-const rawContent = (path: string): Promise<string | null> =>
-	readFile(path, "utf8").catch(() => null);
 
 // 新しい版のCLIが書いた、より大きい形の版は下げない。
 export function withFormatVersion(
