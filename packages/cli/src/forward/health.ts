@@ -9,7 +9,7 @@ export const AGENT_PROCESS_HEADER = "harnessforce-agent-process";
 export const FORWARD_HOST = "127.0.0.1";
 const HEALTH_TIMEOUT_MS = 1_000;
 
-export type HealthBody = {
+type HealthBody = {
 	// 起動した経路（`login`、`helper`、hookのevent名）。
 	startedBy: string;
 	// 登録した接続元のCodexのprocessの数。

@@ -32,7 +32,7 @@ const procAddress = (port: number) =>
 	`0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`;
 
 /** `/proc/net/tcp`の、相手側のsocketの行のinode。 */
-export function parseProcNetTcp(
+function parseProcNetTcp(
 	text: string,
 	remotePort: number,
 	localPort: number,
@@ -70,7 +70,7 @@ const linuxPeer: PeerLookup = async (remotePort, localPort, candidates) => {
 };
 
 /** `netstat -ano -p TCP`の、相手側の接続の行のowning PID。 */
-export function parseNetstat(
+function parseNetstat(
 	text: string,
 	remotePort: number,
 	localPort: number,
@@ -90,10 +90,7 @@ export function parseNetstat(
 }
 
 /** `lsof -Fp`の出力のprocess（`p<pid>`の行）のうち、自身でないもの。 */
-export function parseLsofPids(
-	text: string,
-	selfPid: number,
-): number | undefined {
+function parseLsofPids(text: string, selfPid: number): number | undefined {
 	return text
 		.split("\n")
 		.filter((line) => line.startsWith("p"))

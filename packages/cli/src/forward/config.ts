@@ -31,9 +31,6 @@ export function forwardPortOf(settings: DeviceSettings): number | undefined {
 	return isPort(port) ? port : undefined;
 }
 
-export const readForwardPort = async (homeDir: string) =>
-	forwardPortOf(await readDeviceSettings(homeDir));
-
 export type ForwardEligibility =
 	| { kind: "ok"; port: number }
 	// loginしていない、Codexを対象のagentから外した、loginが番号を決めていない。

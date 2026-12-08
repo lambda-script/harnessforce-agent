@@ -23,7 +23,7 @@ export type AttributeHandling =
 export type AttributeRules = { [attribute: string]: AttributeHandling };
 
 /** 名前が決まらないspanを、属性を持つことで選ぶ規則。`required`の属性をすべて持つspanに当たる。 */
-export type SpanAttributeMatch = {
+type SpanAttributeMatch = {
 	required: string[];
 	attributes: AttributeRules;
 };

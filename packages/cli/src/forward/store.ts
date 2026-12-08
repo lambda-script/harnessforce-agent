@@ -16,7 +16,7 @@ import {
 
 // client-collection-control.md「転送口の置き場所」: CA、serverの証明書、token、lock、logを置くdirectory。
 
-export const forwardDir = (homeDir: string) =>
+const forwardDir = (homeDir: string) =>
 	join(homeDir, ".harnessforce", "forward");
 
 export const forwardPaths = (homeDir: string) => {
@@ -60,7 +60,7 @@ const windowsUser = (env: Env): string | undefined => {
  * `icacls <path>`の出力から、ACEのaccountを取り出す。1行目は`<path> <account>:(<権限>)`、続きは`<account>:(<権限>)`で、
  * 空行の後は件数の行である。pathに空白や`:`があっても読めるよう、1行目からpathを先に除く。
  */
-export function parseIcaclsAccounts(output: string, path: string): string[] {
+function parseIcaclsAccounts(output: string, path: string): string[] {
 	const accounts: string[] = [];
 	const lines = output.split(/\r?\n/);
 	for (const [index, line] of lines.entries()) {
@@ -121,9 +121,7 @@ export type Material = {
 const read = (path: string) => readFile(path, "utf8").catch(() => undefined);
 
 /** 置き場所のfileを読む。どれかが欠けていればundefined。 */
-export async function readMaterial(
-	homeDir: string,
-): Promise<Material | undefined> {
+async function readMaterial(homeDir: string): Promise<Material | undefined> {
 	const p = forwardPaths(homeDir);
 	const [caCert, caKey, serverCert, serverKey, token] = await Promise.all(
 		[p.caCert, p.caKey, p.serverCert, p.serverKey, p.token].map(read),
