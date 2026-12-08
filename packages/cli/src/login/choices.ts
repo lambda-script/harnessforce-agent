@@ -104,7 +104,7 @@ const isAgentList = (value: unknown): boolean =>
 
 /**
  * 今の`config.json`、flag、対話から、loginが使う選択を決める。flagは`config.json`の値より優先する。
- * `agents`が無い端末は、見つかったagentをすべて対象にする。askがundefinedの端末は対話できない。
+ * `agents`が無い端末は、見つかったagentをすべて対象にし、見つかったときだけ記録する。askがundefinedの端末は対話できない。
  */
 export async function resolveLoginChoices(
 	settings: DeviceSettings,
@@ -114,8 +114,11 @@ export async function resolveLoginChoices(
 	if (settings.kind === "unreadable") return { kind: "unreadable" };
 	const { value } = settings;
 	const additions: Record<string, unknown> = {};
-	if (!isAgentList(value.agents))
-		additions.agents = await foundAgents(deps.env, deps.homeDir);
+	const found = isAgentList(value.agents)
+		? undefined
+		: await foundAgents(deps.env, deps.homeDir);
+	// 1つも見つからない端末には記録しない。後で入れたagentを、次のloginが対象にできるようにするためである。
+	if (found !== undefined && found.length > 0) additions.agents = found;
 	const values: Partial<Record<AskedChoice, boolean>> = {};
 	const missing: AskedChoice[] = [];
 	for (const choice of ASKED_CHOICES) {
@@ -139,7 +142,7 @@ export async function resolveLoginChoices(
 		additions[choice] = answered;
 	}
 	if (missing.length > 0) return { kind: "missing", missing, additions };
-	const agents = (additions.agents ?? value.agents) as Agent[];
+	const agents = (found ?? value.agents) as Agent[];
 	return {
 		kind: "ok",
 		choices: {

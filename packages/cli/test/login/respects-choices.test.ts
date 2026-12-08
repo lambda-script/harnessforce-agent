@@ -254,6 +254,21 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(existsSync(codexPath(home.home))).toBe(false);
 	});
 
+	it("records no agent on a machine where it finds none, so a later login can choose the agent installed after", async () => {
+		const home = makeHome();
+		const flags = ["--send-content", "off", "--mcp", "off"];
+		const first = await loginIn(home, flags);
+		expect(first.result.code).toBe(0);
+		expect(readDevice(home.home)).not.toHaveProperty("agents");
+		expect(home.read()).toBeUndefined();
+
+		mkdirSync(join(home.home, ".claude"));
+		const second = await loginIn(home, flags);
+		expect(second.result.code).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({ agents: ["claude_code"] });
+		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+	});
+
 	it("asks for the choices it lacks in a terminal and records the answers", async () => {
 		const home = makeHome("{}");
 		const questions: string[] = [];
