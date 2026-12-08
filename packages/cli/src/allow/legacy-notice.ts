@@ -34,7 +34,8 @@ export async function dueLegacyNotice(
 	if (!NOTICED_KEYS.some((key) => legacy.includes(key))) return undefined;
 	if (stringsOf(value[SHOWN_KEY]).includes(surface)) return undefined;
 	return legacyNotice(
-		value.send_content !== false,
+		// 型が合わない値は、送らない側で読む（client-collection-control.md「構成」）。
+		value.send_content === true,
 		legacy.includes("include_projects"),
 	);
 }

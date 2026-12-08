@@ -365,6 +365,7 @@ Examples:
 		text: `Usage: harnessforce allow --agent <claude_code|codex> --session-start --session-id <id> --cwd <dir>
        harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
        harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
+       harnessforce allow --agent <claude_code|codex> --session-id <id> --notice-shown
        harnessforce allow --refresh
 
 When to use:
@@ -382,7 +383,9 @@ What it does:
   Workspace the session is sent to. --unauthorized tells the CLI that ingest
   refused the key of that session with 401: the CLI deletes the list of the
   Workspace of the session and sends nothing to it until the next
-  "harnessforce login". --refresh fetches the list of repositories
+  "harnessforce login". --notice-shown tells the CLI that the hook showed the
+  one-time line for a machine from before you could choose what it sends, so
+  the next session start does not return it again. --refresh fetches the list of repositories
   assigned to Projects for every Workspace this machine is logged in to.
 
 Sends:

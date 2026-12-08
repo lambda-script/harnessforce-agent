@@ -30,6 +30,8 @@ export type CodexConfigInput = {
 	forward: { port: number; caCertPath: string };
 	// 前のloginが記録した受け口の番号。番号を変えても、前の番号を指す自分の送信先を置き換える。
 	previousForwardPort?: number;
+	// 前のloginが書いたingestの送信先。この仕様より前のloginは、exporterをingestへ直接向けた。
+	previousIngestEndpoints?: readonly unknown[];
 	// 端末の本文の送信の設定が`on`で、かつ応答の`content`でその区分が`true`のときだけ`true`。送らないときも`false`で書く。
 	logUserPrompt: boolean;
 	logAgentResponses: boolean;
@@ -334,7 +336,10 @@ function isOurExporter(
 	value: unknown,
 	input: Pick<
 		CodexConfigInput,
-		"ingestEndpoint" | "forward" | "previousForwardPort"
+		| "ingestEndpoint"
+		| "forward"
+		| "previousForwardPort"
+		| "previousIngestEndpoints"
 	>,
 	isRequired: boolean,
 ): boolean {
@@ -349,8 +354,19 @@ function isOurExporter(
 		return false;
 	}
 	const ports = [input.forward.port, input.previousForwardPort];
+	const ingestOrigins = [
+		input.ingestEndpoint,
+		...(input.previousIngestEndpoints ?? []),
+	].flatMap((endpoint) => {
+		if (typeof endpoint !== "string") return [];
+		try {
+			return [new URL(endpoint).origin];
+		} catch {
+			return [];
+		}
+	});
 	return (
-		url.origin === new URL(input.ingestEndpoint).origin ||
+		ingestOrigins.includes(url.origin) ||
 		(url.hostname === FORWARD_HOST && ports.includes(Number(url.port)))
 	);
 }

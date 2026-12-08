@@ -206,7 +206,7 @@ describe("harnessforce login on a machine without the content setting", () => {
 
 describe("harnessforce login and the choices of this machine", () => {
 	const NEW_MACHINE_LINE =
-		"Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded\n";
+		"Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded\n";
 
 	it("stops before logging in on a machine that cannot ask, and names the flags", async () => {
 		const home = makeHome();
@@ -291,6 +291,55 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(result.err).toContain('  + agents = ["claude_code"]\n');
 	});
 
+	// keyを保存した後に他のprocess（hook）がfileを書き換えても、その値を古い内容で戻さず、今の内容から書き直す。
+	it("plans again from the current files when another process writes one during the login", async () => {
+		const home = metadataHome({ model: "opus" });
+		const settingsPath = join(home.home, ".claude", "settings.json");
+		const fake = fakeKeychain();
+		const save = fake.keychain.set;
+		let isChanged = false;
+		fake.keychain.set = async (account, secret) => {
+			if (!isChanged) {
+				isChanged = true;
+				const current = JSON.parse(readFileSync(settingsPath, "utf8"));
+				writeFileSync(
+					settingsPath,
+					JSON.stringify({ ...current, theme: "dark" }),
+				);
+			}
+			return save(account, secret);
+		};
+		const server = await startCredentialsServer();
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fake.keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+		});
+		expect(isChanged).toBe(true);
+		expect(result.err).not.toContain("changed while");
+		expect(result.code).toBe(0);
+		const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+		expect(settings.theme).toBe("dark");
+		expect(settings.env.HARNESSFORCE_WORKSPACE_ID).toBe("ws1");
+	});
+
+	// 渡したflagは、この仕様より前の既定と同じ値でも利用者の選択である。選び直す手順を示さなくなる。
+	it("records a flag equal to the default from before this spec as the user's choice", async () => {
+		const home = metadataHome();
+		mergeDeviceConfig(home.home, {
+			send_content: true,
+			legacy_defaults: ["send_content", "include_projects"],
+		});
+		const { result } = await loginIn(home, ["--send-content", "on"], {
+			keepsDiff: true,
+		});
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).legacy_defaults).toEqual(["include_projects"]);
+		expect(readDevice(home.home).send_content).toBe(true);
+	});
+
 	it("asks for the choices it lacks in a terminal and records the answers", async () => {
 		const home = makeHome("{}");
 		const questions: string[] = [];
@@ -348,6 +397,28 @@ describe("harnessforce login and the choices of this machine", () => {
 });
 
 describe("harnessforce login --dry-run", () => {
+	// この仕様より前のloginは、Codexのexporterをingestへ直接向け、送信先をuser settingsの`env`にだけ書いた。
+	// 発行される送信先を知らない`--dry-run`でも、それを自分の値として置き換える差分を示す。
+	it("shows the replacement of the exporters an earlier login pointed at ingest", async () => {
+		const ingest = "https://ingest.earlier.example.test";
+		const home = metadataHome({
+			env: {
+				HARNESSFORCE_WORKSPACE_ID: "ws1",
+				HARNESSFORCE_ENDPOINT: ingest,
+			},
+		});
+		mkdirSync(join(home.home, ".codex"));
+		writeFileSync(
+			join(home.home, ".codex", "config.toml"),
+			`[otel]\nlog_user_prompt = true\n\n[otel.exporter.otlp-http]\nendpoint = "${ingest}/v1/logs"\nprotocol = "binary"\n`,
+		);
+		const { result } = await loginIn(home, ["--dry-run"], { keepsDiff: true });
+		expect(result.code).toBe(0);
+		expect(result.out).not.toContain("not Harnessforce's");
+		expect(result.out).toContain("~ otel.log_user_prompt: true -> false");
+		expect(result.out).toContain("~ otel.exporter.otlp-http.endpoint");
+	});
+
 	it("prints the files, keys, and values it would write, and writes nothing", async () => {
 		const home = metadataHome({ model: "opus" });
 		const before = readFileSync(devicePath(home.home), "utf8");

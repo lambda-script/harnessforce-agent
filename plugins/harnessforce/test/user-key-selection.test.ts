@@ -77,6 +77,20 @@ describe("hook key selection", () => {
 		expect(JSON.parse(h.out())).toMatchObject({
 			systemMessage: "choose again",
 		});
+		// 示したので、CLIへ記録させる。
+		expect(h.noticeShownReports).toHaveLength(1);
+	});
+
+	it("does not report the one-time notice as shown when a warning of higher priority takes its place", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			telemetryConfigured: false,
+			userKey: { ...userKey, notice: "choose again" },
+		});
+		await start(h);
+		expect(JSON.parse(h.out()).systemMessage).not.toBe("choose again");
+		expect(h.noticeShownReports).toEqual([]);
 	});
 
 	it("does not send a send configuration with the Workspace key", async () => {

@@ -100,6 +100,7 @@ export type HookDeps = {
 	readAllowance: (request: AllowRequest) => Promise<AllowRead>;
 	// 利用者用のkeyの401をCLIへ渡す。CLIがそのWorkspaceの許可の写しを消し、以後のsessionを送らない。
 	reportUnauthorized: (report: UnauthorizedReport) => Promise<void>;
+	reportNoticeShown: (report: UnauthorizedReport) => Promise<void>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
 	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
@@ -153,6 +154,8 @@ const KEY_WARNINGS: Partial<Record<AllowRead["kind"], string>> = {
 type Notice = {
 	kind: "revoked" | "clientUnsupported" | "sending";
 	message: string;
+	// この仕様より前の端末へ1回だけ示す選び直す手順。示したらCLIへ渡して記録させる。
+	isLegacy?: boolean;
 };
 
 // 送れない理由が利用者の設定にあるとき、または許可していないsessionのときだけwarningを返す（correlation.md「hookの警告」）。
@@ -203,7 +206,13 @@ async function resolveUserDestination(
 			// この仕様より前の端末へ1回だけ示す1行。送信の状態の通知として、許可していない理由と同じ順位で示す。
 			...(read.notice === undefined
 				? {}
-				: { warning: sendingNotice(read.notice) }),
+				: {
+						warning: {
+							kind: "sending",
+							message: read.notice,
+							isLegacy: true,
+						} satisfies Notice,
+					}),
 		};
 	// 許可していないsessionは、設定の不備ではない。送らない理由の1行だけを示す。
 	if (read.kind === "notAllowed")
@@ -641,6 +650,11 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			kind: "start",
 			...promptIdOf(input),
 		}).catch(logError(deps));
+	// 選び直す手順は、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
+	if (sent?.isLegacy && message === sent.message)
+		await deps
+			.reportNoticeShown({ cwd: input.cwd, sessionId: input.sessionId })
+			.catch(logError(deps));
 	writeJson(deps, {
 		...sessionContext(input.sessionId),
 		...(message === undefined ? {} : { systemMessage: message }),

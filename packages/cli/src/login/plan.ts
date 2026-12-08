@@ -12,6 +12,7 @@ import {
 import {
 	DEVICE_DESTINATION_KEYS,
 	LOGGED_IN_WORKSPACES_KEY,
+	readSettingsEnv,
 } from "../destinations.js";
 import { FORWARD_PORT_KEY, forwardPortOf } from "../forward/config.js";
 import { forwardPaths } from "../forward/store.js";
@@ -127,7 +128,8 @@ const harnessforceEnvOf = (settings: Table): unknown[] => {
 	return [env.HARNESSFORCE_URL, env.HARNESSFORCE_ENDPOINT];
 };
 
-function guard(file: string, before: Table, after: Table) {
+/** Harnessforceの値を除いた前後が一致しなければ、変わる鍵を挙げて止める。どのfileも書く前に呼ぶ。 */
+export function guard(file: string, before: Table, after: Table) {
 	if (isDeepStrictEqual(plain(before), plain(after))) return;
 	throw new ForeignChange(
 		file,
@@ -326,6 +328,12 @@ async function planCodex(
 			choices.sendContent && issued.content.isModelAndToolsStored,
 		forward: { port, caCertPath: forwardPaths(deps.homeDir).caCert },
 		previousForwardPort,
+		// `--dry-run`と書く前の確かめでは、発行される送信先を知らない。前のloginが書いた送信先も自分のものとして見分ける。
+		previousIngestEndpoints: [
+			device[DEVICE_DESTINATION_KEYS.HARNESSFORCE_ENDPOINT],
+			(await readSettingsEnv(userSettingsPath(deps.env, deps.homeDir)))
+				.HARNESSFORCE_ENDPOINT,
+		],
 		mcp: choices.mcp,
 	};
 	const merged = mergeCodexConfig(text, input);

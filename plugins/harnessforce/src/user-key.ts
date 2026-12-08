@@ -262,6 +262,23 @@ export function createUnauthorizedReporter(
 	};
 }
 
+// client-collection-control.md「既存の端末の更新」: sessionの開始で返された選び直す手順を、利用者へ示したことをCLIへ渡す。
+export function createNoticeShownReporter(
+	options: ReaderOptions,
+): (report: UnauthorizedReport) => Promise<void> {
+	const run = createHfRunner(options);
+	return async ({ cwd, sessionId }) => {
+		await run(cwd, [
+			"allow",
+			"--agent",
+			"claude_code",
+			"--session-id",
+			sessionId,
+			"--notice-shown",
+		]);
+	};
+}
+
 // client-updates.md「pluginが必要とするCLIの版」: `harnessforce --version`の出力。上限時間内に0で終わったときだけ返す。
 export function createCliVersionReader(
 	options: ReaderOptions,

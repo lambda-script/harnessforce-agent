@@ -84,7 +84,7 @@ export const missingChoicesMessage = (missing: readonly string[]) => {
 		.map((name) => `\`${flags[name] ?? name}\``)
 		.join(
 			" and ",
-		)}. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded`;
+		)}. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded`;
 };
 
 // 利用者が別の値にしたため書かなかった、送信に要る値。

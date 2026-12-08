@@ -106,6 +106,7 @@ export function harness(options: HarnessOptions = {}) {
 	let userKeyReads = 0;
 	const allowRequests: AllowRequest[] = [];
 	const unauthorizedReports: UnauthorizedReport[] = [];
+	const noticeShownReports: UnauthorizedReport[] = [];
 	let cliVersionReads = 0;
 	const deps: HookDeps = {
 		// processの環境変数。repositoryのsettingsが書けるため、Workspace用のkeyには使われない。
@@ -156,6 +157,9 @@ export function harness(options: HarnessOptions = {}) {
 		reportUnauthorized: async (report) => {
 			unauthorizedReports.push(report);
 		},
+		reportNoticeShown: async (report) => {
+			noticeShownReports.push(report);
+		},
 		readAllowance: async (request) => {
 			userKeyReads += 1;
 			allowRequests.push(request);
@@ -178,6 +182,7 @@ export function harness(options: HarnessOptions = {}) {
 		userKeyReads: () => userKeyReads,
 		allowRequests,
 		unauthorizedReports,
+		noticeShownReports,
 		cliVersionReads: () => cliVersionReads,
 		bodies: () =>
 			requests.map((r) => JSON.parse(String(r.init.body)) as unknown[]),

@@ -354,6 +354,36 @@ describe("harnessforce allow", () => {
 		expect(started.err).toBe("");
 	});
 
+	// client-collection-control.md「既存の端末の更新」: 選び直す手順は、pluginが示したと渡すまで記録しない。
+	// 1行を読まない版のpluginで、示さないまま消費しないためである。
+	it("returns the one-time line until the plugin says it was shown", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, {
+			send_content: true,
+			legacy_defaults: ["send_content", "include_projects"],
+		});
+		const first = JSON.parse((await start(home, "/work/web")).out);
+		expect(first.notice).toMatch(/^This machine still sends as it did before/);
+		expect(JSON.parse((await start(home, "/work/web")).out).notice).toBe(
+			first.notice,
+		);
+		const shown = await run(
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--notice-shown",
+			],
+			{ homeDir: home },
+		);
+		expect(shown).toEqual({ code: 0, out: "", err: "" });
+		expect(JSON.parse((await start(home, "/work/web")).out)).not.toHaveProperty(
+			"notice",
+		);
+	});
+
 	it("says whether this machine omits the config snapshot and the usage summary", async () => {
 		const home = tempDir("hf-allow-home-");
 		mergeDeviceConfig(home, { omit_config_and_usage: true });

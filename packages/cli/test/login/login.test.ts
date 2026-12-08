@@ -1136,7 +1136,7 @@ describe("harnessforce login", () => {
 				expect(result).toEqual({
 					code: 1,
 					out: "",
-					err: "Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent to Harnessforce. Only the choices you passed and the agents found on this machine were recorded\n",
+					err: "Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded\n",
 				});
 				expect(env).toEqual({ OTEL_LOG_USER_PROMPTS: "1" });
 			},

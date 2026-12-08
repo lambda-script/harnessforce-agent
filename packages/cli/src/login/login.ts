@@ -252,6 +252,8 @@ async function plan(
 	chosen: { choices: LoginChoices; additions: Record<string, unknown> },
 	args: LoginArgs,
 	deps: LoginDeps,
+	// 発行される値の代わりで求める確かめ。backupを書かない。止めるときの文は`--dry-run`かで選ぶ。
+	isRehearsal = false,
 ): Promise<LoginPlan> {
 	const loggedIn = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	try {
@@ -262,7 +264,7 @@ async function plan(
 				choices: chosen.choices,
 				additions: chosen.additions,
 				noPluginAutoUpdate: args.noPluginAutoUpdate,
-				isDryRun: args.isDryRun,
+				isDryRun: args.isDryRun || isRehearsal,
 			},
 			loggedIn.filter((id) => id !== DRY_RUN_WORKSPACE),
 			{
@@ -327,8 +329,9 @@ async function runLogin(
 		await dryRunValues(recordedUrl, deps),
 		recordedUrl,
 		chosen,
-		{ ...args, isDryRun: true },
+		args,
 		deps,
+		true,
 	);
 	if (args.isDryRun) {
 		deps.stdout(
@@ -371,7 +374,7 @@ async function runLogin(
 		if (outcome.kind === "viewer") completion = "viewer";
 		const issued = issuedOrStop(outcome);
 		// 書くすべてのfileを先に求め、Harnessforceの値以外を変えないことを確かめてから、差分を示す。
-		const planned = await plan(issued, recordedUrl, chosen, args, deps);
+		let planned = await plan(issued, recordedUrl, chosen, args, deps);
 		deps.stderr(`${diffLines(planned).join("\n")}\n`);
 		await saveCredentials(issued, recordedUrl, store).catch(
 			(error: unknown) => {
@@ -386,20 +389,34 @@ async function runLogin(
 						() => stop("codexSaveFailed"),
 					);
 		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
-		await writeAllOrNothing(
-			planned.files.filter((file) => file.changes.length > 0),
-		).catch((error: unknown) => {
-			if (error instanceof ChangedMeanwhile)
-				return stopWith(
-					changedMeanwhileMessage(
-						planned.files.find((file) => file.path === error.path)?.label ??
-							error.path,
-					),
-				);
-			return stop(
-				planned.codex === undefined ? "saveFailed" : "codexSaveFailed",
+		// 前のkeyは失効させ、新しいkeyは保存した後である。他のprocess（hook）がfileを書き換えていたら、今の内容から
+		// 求め直して1回だけ書き直す。もう一度変わっていれば止める。
+		const writePlanned = (current: LoginPlan) =>
+			writeAllOrNothing(
+				current.files.filter((file) => file.changes.length > 0),
+			).then(
+				() => "written" as const,
+				(error: unknown) => {
+					if (error instanceof ChangedMeanwhile) return error;
+					return stop(
+						current.codex === undefined ? "saveFailed" : "codexSaveFailed",
+					);
+				},
 			);
-		});
+		let written = await writePlanned(planned);
+		if (written instanceof ChangedMeanwhile) {
+			planned = await plan(issued, recordedUrl, chosen, args, deps);
+			deps.stderr(`${diffLines(planned).join("\n")}\n`);
+			written = await writePlanned(planned);
+		}
+		if (written instanceof ChangedMeanwhile) {
+			const { path } = written;
+			stopWith(
+				changedMeanwhileMessage(
+					planned.files.find((file) => file.path === path)?.label ?? path,
+				),
+			);
+		}
 		// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
 		if (planned.statusLineNotice !== undefined)
 			deps.stdout(`${planned.statusLineNotice}\n`);
