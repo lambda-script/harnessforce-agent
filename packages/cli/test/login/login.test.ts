@@ -14,7 +14,7 @@ import {
 } from "@harnessforce/agent-core/cli-location";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { codeChallenge } from "../../src/login/pkce.js";
 import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain, untouchableKeychain } from "../support/cli.js";
@@ -27,6 +27,10 @@ import {
 	startCredentialsServer,
 	TOKEN_EXPIRY,
 } from "./harness.js";
+
+vi.mock("../../src/forward/store.js", async (importOriginal) =>
+	(await import("../support/host-store.js")).hostStore(importOriginal),
+);
 
 // correlation.md「CLI」の`harnessforce login`が定める文言。
 const M = {
@@ -1266,17 +1270,48 @@ describe("harnessforce login", () => {
 				otel: {
 					exporter: {
 						"otlp-http": {
-							endpoint: `${issued.ingest_endpoint}/v1/logs`,
+							endpoint: "https://127.0.0.1:14318/v1/logs",
 							protocol: "binary",
+							tls: {
+								"ca-certificate": join(
+									home.home,
+									".harnessforce",
+									"forward",
+									"ca.pem",
+								),
+							},
 						},
 					},
 					trace_exporter: {
 						"otlp-http": {
-							endpoint: `${issued.ingest_endpoint}/v1/traces`,
+							endpoint: "https://127.0.0.1:14318/v1/traces",
 							protocol: "binary",
+							tls: {
+								"ca-certificate": join(
+									home.home,
+									".harnessforce",
+									"forward",
+									"ca.pem",
+								),
+							},
 						},
 					},
-					headers_helper: "harnessforce otel-headers --agent codex",
+					metrics_exporter: {
+						"otlp-http": {
+							endpoint: "https://127.0.0.1:14318/v1/metrics",
+							protocol: "binary",
+							tls: {
+								"ca-certificate": join(
+									home.home,
+									".harnessforce",
+									"forward",
+									"ca.pem",
+								),
+							},
+						},
+					},
+					headers_helper: "harnessforce otel-headers --local",
+					headers_helper_refresh_interval_ms: 60000,
 					log_user_prompt: false,
 					log_agent_responses: false,
 				},
@@ -1367,7 +1402,7 @@ describe("harnessforce login", () => {
 				openBrowser: fakeBrowser().open,
 			});
 			expect(readFileSync(codexPath(home.home), "utf8")).toContain(
-				'headers_helper = "harnessforce.cmd otel-headers --agent codex"',
+				'headers_helper = "harnessforce.cmd otel-headers --local"',
 			);
 		});
 
@@ -1480,7 +1515,7 @@ describe("harnessforce login", () => {
 				const text = readFileSync(codexPath(home.home), "utf8");
 				expect(text).toContain(`command = "${launcher} hook session-start"`);
 				expect(text).toContain(
-					`headers_helper = "${launcher} otel-headers --agent codex"`,
+					`headers_helper = "${launcher} otel-headers --local"`,
 				);
 				expect(text).toContain(
 					'commandWindows = "harnessforce.cmd hook session-start"',
@@ -1504,7 +1539,7 @@ describe("harnessforce login", () => {
 			const text = readFileSync(codexPath(home.home), "utf8");
 			expect(text).toContain('command = "harnessforce hook session-start"');
 			expect(text).toContain(
-				'headers_helper = "harnessforce otel-headers --agent codex"',
+				'headers_helper = "harnessforce otel-headers --local"',
 			);
 		});
 

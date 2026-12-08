@@ -36,6 +36,9 @@ const RESULTS: ReadonlySet<string> = new Set<DecisionResult>([
 
 const sessionsDir = (homeDir: string) => join(allowDir(homeDir), "sessions");
 const processesDir = (homeDir: string) => join(allowDir(homeDir), "processes");
+// Codexのagentのprocessごとの、そのprocessで記録したsessionの一覧（client-collection-control.md「sessionへの振り分け」の3段目）。
+const processSessionsDir = (homeDir: string) =>
+	join(allowDir(homeDir), "process-sessions");
 
 // session IDと開始の時刻は外から来る値のため、fileの名前にはhashを使う。
 const nameOf = (...parts: readonly string[]) =>
@@ -70,6 +73,44 @@ function parseDecision(value: unknown): Decision | undefined {
 					},
 	};
 }
+
+// Codexのsessionの記録が、判定に加えて持つもの。転送口がrecordをsessionへ振り分けるのに使う。
+export type SessionLink = {
+	// hookの祖先のagentのprocess。
+	agentProcess?: AgentProcess;
+	// subagentの親のsession。
+	parentSessionId?: string;
+};
+
+function parseLink(value: unknown): SessionLink {
+	if (!isObject(value)) return {};
+	const { agent_process: process } = value;
+	const parentSessionId = optionalString(value.parent_session_id);
+	const agentProcess =
+		isObject(process) &&
+		typeof process.pid === "number" &&
+		typeof process.started_at === "string"
+			? { pid: process.pid, startedAt: process.started_at }
+			: undefined;
+	return {
+		...(agentProcess === undefined ? {} : { agentProcess }),
+		...(parentSessionId === undefined ? {} : { parentSessionId }),
+	};
+}
+
+const serializeLink = ({ agentProcess, parentSessionId }: SessionLink) => ({
+	...(agentProcess === undefined
+		? {}
+		: {
+				agent_process: {
+					pid: agentProcess.pid,
+					started_at: agentProcess.startedAt,
+				},
+			}),
+	...(parentSessionId === undefined
+		? {}
+		: { parent_session_id: parentSessionId }),
+});
 
 const serialize = (decision: Decision, decidedAtMs: number) => ({
 	format_version: RECORD_FORMAT_VERSION,
@@ -108,12 +149,62 @@ export const writeSessionDecision = (
 	sessionId: string,
 	decision: Decision,
 	nowMs: number,
+	link: SessionLink = {},
 ): Promise<void> =>
-	write(
-		sessionsDir(homeDir),
-		sessionPath(homeDir, agent, sessionId),
-		serialize(decision, nowMs),
+	write(sessionsDir(homeDir), sessionPath(homeDir, agent, sessionId), {
+		...serialize(decision, nowMs),
+		...serializeLink(link),
+	});
+
+export type SessionRecord = { decision: Decision; link: SessionLink };
+
+/** 判定と、振り分けのための結び付き。記録が無い、または形が違えばundefined。 */
+export async function readSessionRecord(
+	homeDir: string,
+	agent: Agent,
+	sessionId: string,
+): Promise<SessionRecord | undefined> {
+	const value = await readJsonFile(sessionPath(homeDir, agent, sessionId));
+	const decision = parseDecision(value);
+	return decision ? { decision, link: parseLink(value) } : undefined;
+}
+
+const processSessionsPath = (homeDir: string, process: AgentProcess) =>
+	join(
+		processSessionsDir(homeDir),
+		nameOf(String(process.pid), process.startedAt),
 	);
+
+/** agentのprocessが記録したsessionの一覧。記録が無ければ空。 */
+export async function readProcessSessions(
+	homeDir: string,
+	process: AgentProcess,
+): Promise<string[]> {
+	const value = await readJsonFile(processSessionsPath(homeDir, process));
+	if (!isObject(value) || value.format_version !== RECORD_FORMAT_VERSION)
+		return [];
+	return Array.isArray(value.sessions)
+		? value.sessions.filter((id): id is string => typeof id === "string")
+		: [];
+}
+
+/** agentのprocessの一覧にsessionを足す。既にあれば書かない。 */
+export async function addProcessSession(
+	homeDir: string,
+	process: AgentProcess,
+	sessionId: string,
+): Promise<void> {
+	const sessions = await readProcessSessions(homeDir, process);
+	if (sessions.includes(sessionId)) return;
+	await write(
+		processSessionsDir(homeDir),
+		processSessionsPath(homeDir, process),
+		{
+			format_version: RECORD_FORMAT_VERSION,
+			sessions: [...sessions, sessionId],
+		},
+	);
+}
 
 export const readProcessDecision = async (
 	homeDir: string,
@@ -138,7 +229,11 @@ export async function pruneRecords(
 	homeDir: string,
 	nowMs: number,
 ): Promise<void> {
-	for (const dir of [sessionsDir(homeDir), processesDir(homeDir)]) {
+	for (const dir of [
+		sessionsDir(homeDir),
+		processesDir(homeDir),
+		processSessionsDir(homeDir),
+	]) {
 		const names = await readdir(dir).catch(() => []);
 		await Promise.all(
 			names.map(async (name) => {

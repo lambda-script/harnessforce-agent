@@ -17,7 +17,6 @@ import {
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
-import { underBase } from "@harnessforce/agent-core/url";
 
 type Table = Record<string, unknown>;
 
@@ -27,6 +26,10 @@ export type CodexConfigInput = {
 	ingestEndpoint: string;
 	// `[otel].headers_helper`のcommand。keyは`config.toml`へ書かず、helperがkeychainから読む（correlation.md「Codex」）。
 	headersHelper: string;
+	// 転送口の受け口の番号と、CAの証明書のfile（client-collection-control.md「転送口へ向ける設定」）。
+	forward: { port: number; caCertPath: string };
+	// 前のloginが記録した受け口の番号。番号を変えても、前の番号を指す自分の送信先を置き換える。
+	previousForwardPort?: number;
 	// 端末の本文の送信の設定が`on`で、かつ応答の`content`でその区分が`true`のときだけ`true`。送らないときも`false`で書く。
 	logUserPrompt: boolean;
 	logAgentResponses: boolean;
@@ -57,14 +60,21 @@ const isOurCommand = (
 	);
 };
 // `headers_helper`のcommandの、先頭に続く部分（correlation.md「Codex」）。
-export const CODEX_HELPER_ARGS = "otel-headers --agent codex";
-const HELPER_SUFFIX = ` ${CODEX_HELPER_ARGS}`;
-
+export const CODEX_HELPER_ARGS = "otel-headers --local";
+// 前の版のCLI（0.9.0から）が書いた、keyを直接Codexへ渡すcommand。置き換えと、logoutでの除去の対象にする。
+const EARLIER_HELPER_ARGS = "otel-headers --agent codex";
+const HELPER_SUFFIXES = [CODEX_HELPER_ARGS, EARLIER_HELPER_ARGS].map(
+	(args) => ` ${args}`,
+);
 const isOurHelper = (value: unknown, isOurHead: (head: string) => boolean) =>
 	typeof value === "string" &&
-	value.endsWith(HELPER_SUFFIX) &&
-	isOurHead(value.slice(0, -HELPER_SUFFIX.length));
-
+	HELPER_SUFFIXES.some(
+		(suffix) =>
+			value.endsWith(suffix) && isOurHead(value.slice(0, -suffix.length)),
+	);
+// correlation.md「Codex」: `harnessforce login`が書く間隔。helperが1分ごとに転送口を確かめる。
+const HELPER_REFRESH_INTERVAL_MS = 60_000;
+const FORWARD_HOST = "127.0.0.1";
 // 前の版のloginがkeyを平文で書いたfileを置き換え、hookとMCPの設定を他の利用者に読ませないため、利用者のumaskに任せない（correlation.md「Codex」）。
 const FILE_MODE = 0o600;
 
@@ -95,42 +105,6 @@ export async function readExistingCodexConfig(
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
-}
-
-// helperのheaderが付くexporterと、`endpoint`が空のときにCodexが代わりに読む変数のsignal（agent-telemetry.md「設定」）。
-const HELPER_EXPORTERS = [
-	["exporter", "LOGS"],
-	["trace_exporter", "TRACES"],
-	["metrics_exporter", "METRICS"],
-] as const;
-
-// correlation.md「Codexのheaders helper」の送信先の固定: helperのheaderが付くOTLP/HTTPのexporterごとの送信先。
-// `endpoint`が空ならsignal別の変数、無ければ汎用の変数とし、どちらも無ければundefined。読めないfileは確かめられない送信先1つとする。
-export function helperDestinations(
-	text: string,
-	env: Env,
-): (string | undefined)[] {
-	let config: unknown;
-	try {
-		config = parse(text);
-	} catch {
-		return [undefined];
-	}
-	const otel = isObject(config) && isObject(config.otel) ? config.otel : {};
-	return HELPER_EXPORTERS.flatMap(([key, signal]) => {
-		const value = otel[key];
-		const otlp = isObject(value) && value["otlp-http"];
-		if (!isObject(otlp)) return [];
-		const endpoint = otlp.endpoint;
-		if (endpoint !== undefined && typeof endpoint !== "string")
-			return [undefined];
-		if (endpoint) return [endpoint];
-		return [
-			env[`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`] ||
-				env.OTEL_EXPORTER_OTLP_ENDPOINT ||
-				undefined,
-		];
-	});
 }
 
 // 他のkeyと値、commentを残し、`[otel].exporter`、`trace_exporter`、`headers_helper`、harnessforceのSessionStart、PostToolUse、
@@ -203,8 +177,17 @@ export function withoutHarnessforce(
 		if (isObject(config.otel)) {
 			delete config.otel.exporter;
 			delete config.otel.trace_exporter;
-			if (isOurHelper(config.otel.headers_helper, isOurHead))
+			// 転送口を指すmetrics_exporterはloginが書いた値である。利用者が別のcollectorへ向けた値は残す。
+			if (isForwarderExporter(config.otel.metrics_exporter))
+				delete config.otel.metrics_exporter;
+			if (isOurHelper(config.otel.headers_helper, isOurHead)) {
 				delete config.otel.headers_helper;
+				if (
+					config.otel.headers_helper_refresh_interval_ms ===
+					HELPER_REFRESH_INTERVAL_MS
+				)
+					delete config.otel.headers_helper_refresh_interval_ms;
+			}
 			delete config.otel.log_user_prompt;
 			delete config.otel.log_agent_responses;
 		}
@@ -251,27 +234,74 @@ function plain(value: unknown): unknown {
 	return value;
 }
 
-// Codexはendpointをlogsの送信先の完全なURLとして使い、signal別のpathを付けない。base URLのままではingestの`/`へ送られて
-// 拒否される（correlation.md「Codex」）。hookの送信先と同じ`underBase`で連結する。
-const codexEndpoint = (ingestEndpoint: string, path: string): string =>
-	underBase(new URL(ingestEndpoint), path).href;
+// `127.0.0.1`のOTLP/HTTPのexporterか。logoutが、loginの書いた転送口向きの値だけを消すために使う。
+function isForwarderExporter(value: unknown): boolean {
+	const otlp = isObject(value) ? value["otlp-http"] : undefined;
+	const endpoint = isObject(otlp) ? otlp.endpoint : undefined;
+	const ca =
+		isObject(otlp) && isObject(otlp.tls)
+			? otlp.tls["ca-certificate"]
+			: undefined;
+	try {
+		// 利用者自身の`127.0.0.1`のcollectorは、転送口のCAを信頼させる`tls`を持たない。
+		return (
+			typeof endpoint === "string" &&
+			new URL(endpoint).hostname === FORWARD_HOST &&
+			typeof ca === "string" &&
+			/[\\/]forward[\\/]ca\.pem$/.test(ca)
+		);
+	} catch {
+		return false;
+	}
+}
+
+// Harnessforceの送信先（ingestのorigin、または転送口の番号を指す`127.0.0.1`）か。利用者が別のcollectorへ向けた値は変えない。
+function isOurExporter(
+	value: unknown,
+	input: CodexConfigInput,
+	isRequired: boolean,
+): boolean {
+	if (value === undefined) return isRequired;
+	const otlp = isObject(value) ? value["otlp-http"] : undefined;
+	const endpoint = isObject(otlp) ? otlp.endpoint : undefined;
+	if (typeof endpoint !== "string") return false;
+	let url: URL;
+	try {
+		url = new URL(endpoint);
+	} catch {
+		return false;
+	}
+	const ports = [input.forward.port, input.previousForwardPort];
+	return (
+		url.origin === new URL(input.ingestEndpoint).origin ||
+		(url.hostname === FORWARD_HOST && ports.includes(Number(url.port)))
+	);
+}
 
 function withHarnessforce(config: Table, input: CodexConfigInput): Table {
 	const otel = tableAt(config, "otel");
+	const forwarder = `https://${FORWARD_HOST}:${input.forward.port}`;
 	const otlpHttp = (path: string) => ({
 		"otlp-http": {
-			endpoint: codexEndpoint(input.ingestEndpoint, path),
+			endpoint: `${forwarder}/${path}`,
 			protocol: "binary",
+			// Codexは指定したCAだけを信頼し、組み込みのroot証明書を使わない。他のprocessが先に番号を取っても、そこへは送らない。
+			tls: { "ca-certificate": input.forward.caCertPath },
 		},
 	});
-	otel.exporter = otlpHttp("v1/logs");
-	// Codexは既定でtracesを送らない。Claude Codeと同じくTracingに示すため送らせる。
-	otel.trace_exporter = otlpHttp("v1/traces");
+	// logsとtracesは、Claude Codeと同じくTracingに示すためtracesも送らせる。metricsは、転送口がsessionへ振り分けて送る。
+	// 利用者が別のcollectorへ向けたexporterは変えない。
+	for (const [key, path, isRequired] of [
+		["exporter", "v1/logs", true],
+		["trace_exporter", "v1/traces", true],
+		["metrics_exporter", "v1/metrics", true],
+	] as const)
+		if (isOurExporter(otel[key], input, isRequired)) otel[key] = otlpHttp(path);
 	otel.headers_helper = input.headersHelper;
+	otel.headers_helper_refresh_interval_ms = HELPER_REFRESH_INTERVAL_MS;
 	// 未設定のときのCodexの既定に結果を依存させないため、送らない区分も明示に`false`で書く。
 	otel.log_user_prompt = input.logUserPrompt;
 	otel.log_agent_responses = input.logAgentResponses;
-
 	const hooks = tableAt(config, "hooks");
 	for (const spec of CODEX_HOOKS) {
 		const groups = hooks[spec.event] ?? [];

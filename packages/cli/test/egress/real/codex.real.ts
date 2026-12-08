@@ -3,6 +3,7 @@ import {
 	BODY_MARKERS,
 	CONTENT_MARKERS,
 	DISALLOWED_MARKERS,
+	DISALLOWED_REPOSITORY,
 	findLeaks,
 	SECRET_MARKERS,
 	SECRET_SHAPED,
@@ -15,8 +16,15 @@ import { realDevice } from "./real-device.js";
 // client-collection-control.md「送信の実物の回帰test」: 実物のCodex（`codex exec`）を組み合わせごとに1 session動かし、
 // hookのHTTPとOTLPを手元の受け口で捕まえる。`pnpm egress:real`で回す（agentを起動するため、CIでは回さない）。
 
+async function waitFor(isDone: () => boolean, limitMs = 20_000) {
+	const until = Date.now() + limitMs;
+	while (!isDone() && Date.now() < until)
+		await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
 describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 	const { isSessionSent, isConfigAndUsageSent } = scenario.expects;
+	const sendsContent = scenario.config(CONTEXT).send_content === true;
 
 	it("lets out from the hooks only what the decision allows", async () => {
 		const device = await realDevice(scenario);
@@ -33,6 +41,9 @@ describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 				"--skip-git-repo-check",
 				// `harnessforce login`が`config.toml`へ書いたhookを、対話での承認なしに動かす。
 				"--dangerously-bypass-hook-trust",
+				// 既定のmodelではtoolが送られず、tool_resultなどのOTLPのeventが出ない。
+				"-m",
+				"gpt-5.1-codex",
 				"-c",
 				'model_provider="egress"',
 				"-c",
@@ -53,13 +64,17 @@ describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 		);
 		expect(model.requestCount()).toBeGreaterThanOrEqual(1);
 
-		// CodexのOTLPは、転送口（後の単位）ができるまでこの検査の対象にしない。hookのHTTPだけを見る。
+		// hookのHTTPと、転送口が送ったOTLPの両方を見る。
 		const isOtlp = (path: string) => /^\/v1\/(logs|traces|metrics)$/.test(path);
+		// 転送口は、Codexの終了の後に、保持したrecordを下流へ送る。許可したsessionでは、logsが届くまで待つ。
+		if (isSessionSent)
+			await waitFor(() =>
+				device.ingestRequests().some((request) => request.path === "/v1/logs"),
+			);
+		const ingest = device.ingestRequests();
+		const otlp = ingest.filter((request) => isOtlp(request.path));
 		const hooks = device
 			.sessionRequests()
-			.filter((request) => !isOtlp(request.path));
-		const ingest = device
-			.ingestRequests()
 			.filter((request) => !isOtlp(request.path));
 		const paths = [...new Set(ingest.map((request) => request.path))].sort();
 		expect(
@@ -69,10 +84,33 @@ describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 				...DISALLOWED_MARKERS,
 			]),
 		).toEqual([]);
+		// 許可していないsessionのOTLPは、1件も端末から出ない。
 		if (!isSessionSent) {
 			expect(paths).toEqual([]);
 			return;
 		}
+		// 転送口が動かなければ、以下の検査は何も見ずに通る。許可したsessionのlogsが届いたことを先に確かめる。
+		expect(otlp.map((request) => request.path)).toContain("/v1/logs");
+		// 許可したsessionでも、識別子と作業位置の属性は、一覧に無いため転送口が削る。
+		for (const request of otlp)
+			for (const name of ["user.email", "user.account_id"])
+				expect(Buffer.from(request.body, "latin1").includes(name), name).toBe(
+					false,
+				);
+		// 本文を送る構成のOTLPは、promptとtoolの入力を本文として運ぶ。許可していないrepositoryのremoteとbranchは、
+		// どの構成でも運ばない。本文を送らない構成は、目印をまったく運ばない。
+		expect(
+			findLeaks(
+				otlp,
+				sendsContent
+					? [
+							DISALLOWED_REPOSITORY.owner,
+							DISALLOWED_REPOSITORY.name,
+							DISALLOWED_REPOSITORY.branch,
+						]
+					: [...SECRET_MARKERS, ...BODY_MARKERS, ...DISALLOWED_MARKERS],
+			),
+		).toEqual([]);
 		const key = `Bearer ${device.hf.ingestKey(CONTEXT.workspaceId)}`;
 		expect(
 			ingest.filter((request) => request.headers.authorization !== key),

@@ -46,7 +46,12 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 		const codex = device.readHome(".codex", "config.toml");
 		const codexUrls = codex.match(/https?:\/\/[^"\s]+/g) ?? [];
 		expect(codexUrls.length).toBeGreaterThan(0);
-		for (const value of codexUrls) expect(new URL(value).origin).toBe(origin);
+		// Codexは、端末の転送口（127.0.0.1）へ送る。転送口が、判定した送信先へ送る。
+		for (const value of codexUrls)
+			expect(
+				new URL(value).hostname === "127.0.0.1" ||
+					new URL(value).origin === origin,
+			).toBe(true);
 		expect(codex).toContain(
 			`log_user_prompt = ${config.send_content === true}`,
 		);

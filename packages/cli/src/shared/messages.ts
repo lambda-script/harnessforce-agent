@@ -58,6 +58,10 @@ export const LOGIN_MESSAGES = {
 	gateUnavailable:
 		"Could not apply the change on the receiving side. Nothing was changed. Try again",
 	saveFailed: "Could not save the ingest key. Run `harnessforce login` again",
+	forwarderAuthorityReplaced:
+		"The local forwarder certificate was recreated. Restart any running Codex so that it sends to the forwarder again",
+	codexRetiredHelper:
+		"This Codex configuration was written by an older harnessforce and sends nothing. Run `harnessforce login` to point Codex at the local forwarder",
 	codexSaveFailed:
 		"Could not write the Codex configuration. Run `harnessforce login` again",
 	contentNotStored:

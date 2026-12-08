@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import { REVOKED_KEY_MESSAGES } from "@harnessforce/agent-core/hook-warning";
 import { isObject } from "@harnessforce/agent-core/object";
 import { isToken } from "@harnessforce/semconv";
+import { readSessionStartDecision } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
 import {
 	claimMark,
@@ -13,6 +14,7 @@ import {
 	buildRegistration,
 	forgetUnauthorized,
 	MAX_INPUT_BYTES,
+	recordSessionDecision,
 	resolveDestination,
 	type SessionStartDeps,
 	sendRegistration,
@@ -39,6 +41,10 @@ function parseInput(raw: string): Input | undefined {
 		return undefined;
 	return { sessionId, cwd };
 }
+
+const hasSessionDecision = async (deps: SessionStartDeps, sessionId: string) =>
+	(await readSessionStartDecision(deps, { agent: "codex", sessionId })) !==
+	undefined;
 
 async function resend(input: Input, deps: SessionStartDeps): Promise<void> {
 	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
@@ -85,6 +91,9 @@ export async function userPromptSubmit(
 		.then((buffer) => buffer.toString("utf8"))
 		.catch(() => "");
 	const input = parseInput(raw);
+	// SessionStartのhookが記録より前に終わったsessionを、転送口が決められるようにする。
+	if (input && !(await hasSessionDecision(deps, input.sessionId)))
+		await recordSessionDecision(deps, input);
 	if (input)
 		await resend(input, deps).catch((error) =>
 			deps.stderr(

@@ -30,6 +30,11 @@ import {
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
+import { FORWARD_PORT_KEY, forwardPortOf } from "../forward/config.js";
+import { ensureForwarderOnWindows } from "../forward/helper.js";
+import type { ForwardLaunch } from "../forward/launch.js";
+import { chooseForwardPort } from "../forward/port.js";
+import { forwardPaths, prepareMaterial } from "../forward/store.js";
 import {
 	codexConfigPath,
 	mergeCodexConfig,
@@ -111,6 +116,11 @@ export type LoginDeps = {
 	now: () => Date;
 	// `harnessforce status`と同じ規則で`codex --version`を読む。
 	agentVersion: AgentVersionReader;
+	sleep: (ms: number) => Promise<void>;
+	// 転送口を起動し直すための、自身の起動のcommand。
+	forwardSelf: ForwardLaunch["self"];
+	// `127.0.0.1`の番号を排他で取れるか。loginが受け口の番号を決めるのに使う。
+	isPortFree: (port: number) => Promise<boolean>;
 };
 
 // `harnessforce login`の引数。portが無ければloopbackのcallback portの既定を使う。
@@ -273,14 +283,18 @@ async function runLogin(
 		const codexPath = agents.has("codex")
 			? codexConfigPath(deps.env, deps.homeDir)
 			: undefined;
-		if (codexPath !== undefined)
-			await saveCodexConfig(
+		if (codexPath !== undefined) {
+			const forwarder = await saveCodexConfig(
 				issued,
 				recordedUrl,
 				codexPath,
 				sendContent,
 				fixedCliContext(deps),
+				deps,
 			).catch(() => stop("codexSaveFailed"));
+			if (forwarder.replacedAuthority)
+				deps.stdout(`${LOGIN_MESSAGES.forwarderAuthorityReplaced}\n`);
+		}
 		completion = "connected";
 		loopback.finish({ status: completion, workspaceId: issued.workspaceId });
 		if (sendContentSetting === "unreadable")
@@ -539,15 +553,27 @@ function contentNotice(content: ContentSettings, sendContent: boolean): string {
 		: LOGIN_MESSAGES.contentNotSent;
 }
 
-// correlation.md「Codex」: keyもApiTokenも書かず、keyはheaders helperがkeychainから読む。
+// correlation.md「Codex」: keyもApiTokenも書かず、keyは転送口がkeychainから読む。転送口の置き場所を作り、受け口の番号を
+// `config.json`へ記録し、`[otel]`を転送口へ向ける。Windowsでは、書いた直後に転送口を起動する（OSへの登録は作らない）。
 async function saveCodexConfig(
 	issued: Issued,
 	connection: string,
 	path: string,
 	sendContent: boolean,
 	context: FixedCliContext,
-): Promise<void> {
+	deps: LoginDeps,
+): Promise<{ replacedAuthority: boolean }> {
 	const { codexHeads, codexHeadersHelper } = await loginCommands(context);
+	const previousForwardPort = forwardPortOf(
+		await readDeviceSettings(deps.homeDir),
+	);
+	const port = await chooseForwardPort(deps.env, deps.homeDir, deps.isPortFree);
+	if (port === undefined) throw new Error("no free port");
+	const prepared = await prepareMaterial(
+		deps.homeDir,
+		deps,
+		deps.now().getTime(),
+	);
 	const merged = mergeCodexConfig(await readCodexConfig(path), {
 		heads: codexHeads,
 		headersHelper: codexHeadersHelper,
@@ -556,6 +582,28 @@ async function saveCodexConfig(
 		ingestEndpoint: issued.ingestEndpoint,
 		logUserPrompt: sendContent && issued.content.isPromptsStored,
 		logAgentResponses: sendContent && issued.content.isModelAndToolsStored,
+		forward: { port, caCertPath: forwardPaths(deps.homeDir).caCert },
+		previousForwardPort,
 	});
+	if (
+		(await updateDeviceSettings(deps.homeDir, (device) => ({
+			...device,
+			[FORWARD_PORT_KEY]: port,
+		}))) !== "ok"
+	)
+		throw new Error("config.json");
 	await writeCodexConfig(path, merged);
+	await ensureForwarderOnWindows(
+		{
+			env: deps.env,
+			homeDir: deps.homeDir,
+			platform: deps.platform,
+			now: deps.now,
+			sleep: deps.sleep,
+			self: deps.forwardSelf,
+			isUnsupported: async () => false,
+		},
+		"login",
+	);
+	return prepared;
 }

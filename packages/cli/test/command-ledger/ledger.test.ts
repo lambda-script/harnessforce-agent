@@ -6,7 +6,7 @@ import {
 	pointFixedCliAt,
 } from "@harnessforce/agent-core/cli-location";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { unknownCommand } from "../../src/help.js";
 import { INSIGHTS_MESSAGES } from "../../src/insights/messages.js";
 import { CONFIG_MESSAGES } from "../../src/shared/messages.js";
@@ -25,6 +25,10 @@ import {
 	type WrittenCommand,
 	writtenCommands,
 } from "./ledger.js";
+
+vi.mock("../../src/forward/store.js", async (importOriginal) =>
+	(await import("../support/host-store.js")).hostStore(importOriginal),
+);
 
 // correlation.md「端末に残るcommand」: CLIのtestが台帳について検査すること。今のpluginが起動するcommandの照合は
 // tests/command-ledger.test.ts、mainの行が残ることの照合はscripts/check-command-ledger.mjsが行う。
@@ -207,6 +211,14 @@ const PLACERS: Record<string, (command: string, homeDir: string) => void> = {
 		writeFileSync(
 			join(homeDir, ".harnessforce/usage-limits.json"),
 			JSON.stringify({ consented: true, text_version: 1, original }),
+		);
+	},
+	// CLIの0.9.0から0.10.0の`harnessforce login`は、keyを直接Codexへ渡すcommandを`headers_helper`に書いた。
+	"codex-config:otel.headers_helper": (command, homeDir) => {
+		mkdirSync(join(homeDir, ".codex"));
+		writeFileSync(
+			join(homeDir, ".codex/config.toml"),
+			`[otel]\nheaders_helper = "${command}"\n`,
 		);
 	},
 };

@@ -253,11 +253,11 @@ Examples:
 	},
 	"otel-headers": {
 		summary: "Print the telemetry auth header (used by Claude Code and Codex)",
-		text: `Usage: harnessforce otel-headers [--agent codex]
+		text: `Usage: harnessforce otel-headers [--local]
 
 When to use:
   You normally never run it. Claude Code calls it as its otelHeadersHelper,
-  and Codex calls it with --agent codex as its [otel].headers_helper.
+  and Codex calls it with --local as its [otel].headers_helper.
 
 What it does:
   Prints {"Authorization": "Bearer <key>"} as JSON on stdout. The key is the
@@ -267,43 +267,83 @@ What it does:
   the Workspace it is sent to. The first decision is kept for the agent
   process, so a session does not start or stop sending part-way.
 
-  With --agent codex, the key is the ingest key from the keychain, for the
-  Workspace in HARNESSFORCE_WORKSPACE_ID or else in the Claude Code user
-  settings. It reads config.toml in the current directory (Codex runs it in
-  CODEX_HOME) and prints the key only when every OTLP/HTTP exporter there sends
-  to the origin login pinned. It also prints "Harnessforce-Send-Content": "on"
-  or "off" as "harnessforce config get send-content" reads it, and "off" when
-  that setting cannot be read, so Harnessforce does not store the content Codex
-  sends while it is off.
+  With --local, it prints the token of the local forwarder that Codex sends to
+  (https://127.0.0.1 on this machine), not an ingest key. On Linux and macOS it
+  starts the forwarder when it is not running and waits until it answers
+  (up to 8 seconds). On Windows it does not start it: the Codex hooks and
+  "harnessforce login" do, and it waits up to 8 seconds, then prints the token
+  and exits 0 even if the forwarder has not answered. The forwarder decides for
+  each record which session it belongs to and sends only the sessions the
+  hooks decided to send, with the key of that session's Workspace.
 
 Options:
-  --agent codex   Print the header for Codex.
+  --local   Print the forwarder token for Codex.
 
 Sends:
-  ${SENDS_NOTHING_LOCAL}
+  ${SENDS_NOTHING_LOCAL} With --local it asks the forwarder on 127.0.0.1 whether
+  it is running.
 
 Does not send:
-  Anything. Do not paste its output into chats or logs: it contains the key.
+  Anything. Do not paste its output into chats or logs: it contains the key
+  (or, with --local, the forwarder token).
 
 Exit codes:
   0  Header printed.
   3  No key for the Workspace (not logged in, or the keychain item is gone, for
-     example after a reboot cleared the kernel keyring).
+     example after a reboot cleared the kernel keyring). Also always with the
+     retired "--agent codex" form that earlier versions wrote to config.toml.
   4  The destination was not verified: it differs from the origin login pinned,
      or, for the Workspace key, from every origin the managed settings file sets.
-     With --agent codex, also when config.toml is missing or unreadable, has no
-     OTLP/HTTP exporter, or an empty endpoint has no OTEL_EXPORTER_OTLP_*
-     variable to fall back on.
   5  This CLI version is unsupported. The keychain is not read.
   6  The repository of the current directory is not sent. The reason is printed
-     to stderr; "harnessforce check" shows it too. Not with --agent codex.
-  1  Any other failure (keychain unavailable, read failed, timed out, or bad
-     arguments).
+     to stderr; "harnessforce check" shows it too. Not with --local.
+  1  Any other failure (keychain unavailable, read failed, timed out, the
+     forwarder could not be started, or bad arguments).
   Nothing is printed to stdout unless the exit code is 0.
 
 Examples:
   harnessforce otel-headers
-  harnessforce otel-headers --agent codex
+  harnessforce otel-headers --local
+`,
+	},
+	forward: {
+		summary: "Run the local forwarder that Codex sends its telemetry to",
+		text: `Usage: harnessforce forward [--started-by <name>]
+
+When to use:
+  You normally never run it. The Codex headers helper starts it on Linux and
+  macOS, and the Codex hooks and "harnessforce login" start it on Windows.
+
+What it does:
+  Listens on 127.0.0.1 (the port "harnessforce login" recorded) with a
+  certificate of a CA made on this machine, and accepts only requests that carry
+  its token. For each OTLP record from Codex it decides the session, and sends
+  only the records of sessions the hooks decided to send, keeping only the
+  attributes on the allowlist, to the ingest endpoint with the key of that
+  session's Workspace. Records whose session is not decided within 30 seconds
+  are dropped. Records are kept in memory only.
+
+  On Linux and macOS it exits when every Codex process that registered has
+  ended and no request arrived for 5 minutes. On Windows it keeps running until
+  you log off, log out, or stop using Codex with Harnessforce.
+
+Options:
+  --started-by <name>   How it was started (shown by "harnessforce status").
+
+Sends:
+  The allowed records, to the ingest endpoint, with the Workspace key.
+
+Does not send:
+  Records of sessions that are not sent, and attributes that are not on the
+  allowlist (for example the account email and the working directory).
+
+Exit codes:
+  0  It ended normally, or another forwarder already runs on the port.
+  1  It could not start. The reason is in ~/.harnessforce/forward/forward.log.
+  5  This CLI version is unsupported.
+
+Examples:
+  harnessforce forward
 `,
 	},
 	allow: {
@@ -550,6 +590,7 @@ const YOUR_COMMANDS: readonly OverviewRow[] = [
 // 利用者が打たないcommand。keyを出すotel-headersも何であるかを読めるよう、隠さずに別枠で示す。
 const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("otel-headers"),
+	row("forward"),
 	row("allow"),
 	row("hook"),
 	{

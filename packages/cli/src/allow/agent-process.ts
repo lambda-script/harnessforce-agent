@@ -136,7 +136,7 @@ export function parseWindowsLine(line: string): ProcessInfo | undefined {
 
 // PowerShellは名前で探させず、Windowsのdirectoryの下の絶対pathで起動する（correlation.md「commandの解決」）。
 // `SystemRoot`が絶対pathでなければ起動せず、呼び出し側は判定を再利用しない。
-function powershellPath(env: Env): string | undefined {
+export function powershellPath(env: Env): string | undefined {
 	const systemRoot = envValue(env, "SystemRoot", "win32");
 	return systemRoot !== undefined && win32.isAbsolute(systemRoot)
 		? win32.join(

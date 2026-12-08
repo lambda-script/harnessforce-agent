@@ -3,8 +3,10 @@ import type { AgentProcess } from "./agent-process.js";
 import type { Agent } from "./choices.js";
 import type { Decision } from "./decide.js";
 import {
+	addProcessSession,
 	readProcessDecision,
 	readSessionDecision,
+	type SessionLink,
 	writeProcessDecision,
 	writeSessionDecision,
 } from "./records.js";
@@ -103,12 +105,18 @@ export type SessionRequest = { agent: Agent; sessionId: string };
  */
 export async function decideSessionStart(
 	deps: AllowDeps,
-	request: SessionRequest & { cwd: string },
+	request: SessionRequest & { cwd: string; link?: SessionLink },
 ): Promise<Decision> {
-	const { agent, sessionId, cwd } = request;
+	const { agent, sessionId, cwd, link = {} } = request;
 	const recorded = await readSessionDecision(deps.homeDir, agent, sessionId);
 	const state = await readAllowState(deps.env, deps.homeDir);
 	await refreshInBackground(deps, state);
+	// 親を持たないsessionを、agentのprocessの一覧に足す。記録の済んだsessionを別のprocessが再開した場合も足す。
+	// subagentは足さず、親と同じsessionとして数える（client-collection-control.md「sessionへの振り分け」）。
+	if (link.agentProcess && link.parentSessionId === undefined)
+		await addProcessSession(deps.homeDir, link.agentProcess, sessionId).catch(
+			() => undefined,
+		);
 	if (recorded) return recorded;
 	const decision = await decideAt(deps, state, agent, cwd);
 	if (!isWaitingForFirstCopy(state, decision))
@@ -118,6 +126,7 @@ export async function decideSessionStart(
 			sessionId,
 			decision,
 			deps.now(),
+			link,
 		).catch(() => undefined);
 	return decision;
 }
