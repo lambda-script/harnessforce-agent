@@ -52,7 +52,7 @@ const RETIRED_HELPER = "otel-headers --agent codex";
 // 転送口の起動と同じlockを持つ。同時に走ったhookとhelperが、CAとserverの鍵を別々に作って混ぜないためである。
 const LOCK_LIMIT_MS = 2_000;
 // 置き換えたことを次のsessionの開始で1行示すまで残す`config.json`の鍵。示したら消す。
-export const CODEX_MIGRATION_NOTICE_KEY = "codex_otel_migrated";
+const CODEX_MIGRATION_NOTICE_KEY = "codex_otel_migrated";
 
 // client-collection-control.md「既存の端末の更新」: 置き換えより前に起動したCodexのsessionは前の`[otel]`のまま送る。退役した
 // helperのsessionは、helperを次に実行した時点から送らない。平文で書かれていたkeyは失効しない。
