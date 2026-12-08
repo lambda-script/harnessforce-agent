@@ -72,6 +72,9 @@ export const LOGIN_MESSAGES = {
 	dryRun:
 		"harnessforce login would write the following (dry run, nothing was written):",
 	noChanges: "No settings change",
+	// 書く前に他のprocessがfileを書き換えたので、今の内容から求め直した差分を続けて示す。
+	replanned:
+		"A settings file changed while logging in, so harnessforce login will write the following instead:",
 } as const;
 
 // 対話できない端末で、選ばれていない項目のflagを示す。

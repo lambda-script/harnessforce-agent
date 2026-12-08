@@ -281,7 +281,10 @@ async function plan(
 			return stopWith(foreignChangeMessage(error.file, error.keys));
 		if (isStop(error)) throw error;
 		if (error instanceof CodexPlanFailed) return stop("codexSaveFailed");
-		return stop(args.isDryRun ? "settingsUnreadable" : "saveFailed");
+		// keyを発行する前の確かめと`--dry-run`では、keyは無い。読めないfileがあることを示す。
+		return stop(
+			args.isDryRun || isRehearsal ? "settingsUnreadable" : "saveFailed",
+		);
 	}
 }
 
@@ -406,7 +409,9 @@ async function runLogin(
 		let written = await writePlanned(planned);
 		if (written instanceof ChangedMeanwhile) {
 			planned = await plan(issued, recordedUrl, chosen, args, deps);
-			deps.stderr(`${diffLines(planned).join("\n")}\n`);
+			deps.stderr(
+				`${[LOGIN_MESSAGES.replanned, ...diffLines(planned)].join("\n")}\n`,
+			);
 			written = await writePlanned(planned);
 		}
 		if (written instanceof ChangedMeanwhile) {

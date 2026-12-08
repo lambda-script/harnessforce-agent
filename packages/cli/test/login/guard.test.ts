@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ForeignChange, guard } from "../../src/login/plan.js";
+import { ForeignChange, guard, tilde } from "../../src/login/plan.js";
 import {
 	mergeCodexConfig,
 	parseCodexConfig,
@@ -53,5 +53,22 @@ describe("the guard of login", () => {
 			file: "~/.codex/config.toml",
 			keys: ["mcp_servers.other.url"],
 		});
+	});
+});
+
+// 差分の見出しは、どのOSでもhomeの下を`~/`と`/`で示す。
+describe("the label of a file in the diff", () => {
+	it("starts from ~/ under a Windows home", () =>
+		expect(tilde("C:\\Users\\u\\.claude\\settings.json", "C:\\Users\\u")).toBe(
+			"~/.claude/settings.json",
+		));
+
+	it("starts from ~/ under a POSIX home and keeps a path elsewhere", () => {
+		expect(tilde("/home/u/.codex/config.toml", "/home/u")).toBe(
+			"~/.codex/config.toml",
+		);
+		expect(tilde("/etc/codex/config.toml", "/home/u")).toBe(
+			"/etc/codex/config.toml",
+		);
 	});
 });

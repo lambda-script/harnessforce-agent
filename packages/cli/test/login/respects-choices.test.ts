@@ -318,7 +318,10 @@ describe("harnessforce login and the choices of this machine", () => {
 			selectsAgents: false,
 		});
 		expect(isChanged).toBe(true);
-		expect(result.err).not.toContain("changed while");
+		expect(result.err).not.toContain("so no settings file was written");
+		expect(result.err).toContain(
+			"A settings file changed while logging in, so harnessforce login will write the following instead:",
+		);
 		expect(result.code).toBe(0);
 		const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
 		expect(settings.theme).toBe("dark");

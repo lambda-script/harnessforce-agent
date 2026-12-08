@@ -60,19 +60,31 @@ export async function updateDeviceSettings(
 		current: Readonly<Record<string, unknown>>,
 	) => Record<string, unknown> | undefined,
 ): Promise<DeviceSettingsWrite> {
-	const settings = await readDeviceSettings(homeDir);
-	if (settings.kind === "unreadable") return "unreadable";
-	const next = update(settings.value);
-	if (next === undefined) return "ok";
 	const path = deviceSettingsPath(homeDir);
-	try {
-		await ensureDir(dirname(path));
-		await writeJsonFile(path, withFormatVersion(next));
-		return "ok";
-	} catch {
-		return "writeFailed";
+	// 読んでから書くまでの間に他のprocess（loginとhook）が書いた値を、古い内容で戻さない。書く直前に読み直し、
+	// 変わっていれば今の内容から求め直す。
+	for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt += 1) {
+		const read = await rawContent(path);
+		const settings = await readDeviceSettings(homeDir);
+		if (settings.kind === "unreadable") return "unreadable";
+		const next = update(settings.value);
+		if (next === undefined) return "ok";
+		if ((await rawContent(path)) !== read) continue;
+		try {
+			await ensureDir(dirname(path));
+			await writeJsonFile(path, withFormatVersion(next));
+			return "ok";
+		} catch {
+			return "writeFailed";
+		}
 	}
+	return "writeFailed";
 }
+
+const UPDATE_ATTEMPTS = 3;
+
+const rawContent = (path: string): Promise<string | null> =>
+	readFile(path, "utf8").catch(() => null);
 
 // 新しい版のCLIが書いた、より大きい形の版は下げない。
 export function withFormatVersion(

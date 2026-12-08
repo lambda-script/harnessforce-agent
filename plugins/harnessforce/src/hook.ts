@@ -650,15 +650,15 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			kind: "start",
 			...promptIdOf(input),
 		}).catch(logError(deps));
-	// 選び直す手順は、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
-	if (sent?.isLegacy && message === sent.message)
-		await deps
-			.reportNoticeShown({ cwd: input.cwd, sessionId: input.sessionId })
-			.catch(logError(deps));
 	writeJson(deps, {
 		...sessionContext(input.sessionId),
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
+	// 選び直す手順は、出力した後で、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
+	if (sent?.isLegacy && message === sent.message)
+		await deps
+			.reportNoticeShown({ cwd: input.cwd, sessionId: input.sessionId })
+			.catch(logError(deps));
 }
 
 // sessionの最初のpromptだけ、SessionStartが保存した登録にprompt_idを加えて送る。SessionStartの送信の再送を兼ねる。
