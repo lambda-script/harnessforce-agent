@@ -54,8 +54,58 @@ const LOCK_LIMIT_MS = 2_000;
 // 置き換えたことを次のsessionの開始で1行示すまで残す`config.json`の鍵。示したら消す。
 export const CODEX_MIGRATION_NOTICE_KEY = "codex_otel_migrated";
 
-export const codexMigrationNotice =
-	"Codex on this machine now sends through the local forwarder of Harnessforce, so sessions in repositories this machine does not send are no longer sent. Codex sessions started before this keep sending as before until they end. An ingest key that an earlier login wrote into ~/.codex/config.toml stays valid until you run `harnessforce logout` or revoke it under My ingest keys";
+// client-collection-control.md「既存の端末の更新」: 置き換えより前に起動したCodexのsessionは前の`[otel]`のまま送る。退役した
+// helperのsessionは、helperを次に実行した時点から送らない。平文で書かれていたkeyは失効しない。
+export function codexMigrationNotice(
+	migrated: { hadRetiredHelper: boolean; hadPlaintextKey: boolean },
+	configPath: string,
+): string {
+	return [
+		"Codex on this machine now sends through the local forwarder of Harnessforce, so sessions in repositories this machine does not send are no longer sent.",
+		migrated.hadRetiredHelper
+			? "Codex sessions started before this stop sending when they next refresh their headers; start them again to keep sending."
+			: "Codex sessions started before this keep sending as before until they end.",
+		...(migrated.hadPlaintextKey
+			? [
+					`The ingest key an earlier login wrote into ${configPath} stays valid until you run \`harnessforce logout\` or revoke it under My ingest keys.`,
+				]
+			: []),
+	].join(" ");
+}
+
+const EXPORTER_KEYS = ["exporter", "trace_exporter", "metrics_exporter"];
+
+const otlpOf = (
+	otel: Readonly<Record<string, unknown>>,
+	key: string,
+): Readonly<Record<string, unknown>> | undefined => {
+	const exporter = otel[key];
+	const otlp = isObject(exporter) ? exporter["otlp-http"] : undefined;
+	return isObject(otlp) ? otlp : undefined;
+};
+
+const hasPlaintextKey = (otel: Readonly<Record<string, unknown>>) =>
+	EXPORTER_KEYS.some((key) => otlpOf(otel, key)?.headers !== undefined);
+
+// 置き換えた後に番号の記録の前で止まった`[otel]`の、転送口の番号。やり直しでも同じ番号を使い、Codexと転送口の番号をずらさない。
+function forwarderPortIn(
+	otel: Readonly<Record<string, unknown>>,
+): number | undefined {
+	const helper = otel.headers_helper;
+	if (typeof helper !== "string" || !helper.endsWith(CODEX_HELPER_ARGS))
+		return undefined;
+	for (const key of EXPORTER_KEYS) {
+		const endpoint = otlpOf(otel, key)?.endpoint;
+		if (typeof endpoint !== "string") continue;
+		try {
+			const url = new URL(endpoint);
+			const port = Number(url.port);
+			if (url.hostname === "127.0.0.1" && Number.isInteger(port) && port > 0)
+				return port;
+		} catch {}
+	}
+	return undefined;
+}
 
 const originOf = (url: string): string | undefined => {
 	try {
@@ -80,10 +130,8 @@ function isEarlierLogin(
 		return true;
 	const ingestOrigin = originOf(ingestEndpoint);
 	if (ingestOrigin === undefined) return false;
-	return ["exporter", "trace_exporter", "metrics_exporter"].some((key) => {
-		const exporter = otel[key];
-		const otlp = isObject(exporter) ? exporter["otlp-http"] : undefined;
-		const endpoint = isObject(otlp) ? otlp.endpoint : undefined;
+	return EXPORTER_KEYS.some((key) => {
+		const endpoint = otlpOf(otel, key)?.endpoint;
 		return typeof endpoint === "string" && originOf(endpoint) === ingestOrigin;
 	});
 }
@@ -161,7 +209,9 @@ async function migrateLocked(
 	const target = await migrationTarget(deps);
 	if (target === undefined) return "skipped";
 	const { path, text, before, otel, destination, isOurHead } = target;
-	const port = await chooseForwardPort(deps.env, deps.homeDir, deps.isPortFree);
+	const port =
+		forwarderPortIn(otel) ??
+		(await chooseForwardPort(deps.env, deps.homeDir, deps.isPortFree));
 	if (port === undefined) return "skipped";
 	const servers = isObject(before.mcp_servers) ? before.mcp_servers : {};
 	const { codexHeads, codexHeadersHelper } = await loginCommands(deps.context);
@@ -215,7 +265,12 @@ async function migrateLocked(
 			destination.workspaceId,
 		),
 		[FORWARD_PORT_KEY]: port,
-		[CODEX_MIGRATION_NOTICE_KEY]: true,
+		[CODEX_MIGRATION_NOTICE_KEY]: {
+			retired_helper:
+				typeof otel.headers_helper === "string" &&
+				otel.headers_helper.endsWith(RETIRED_HELPER),
+			plaintext_key: hasPlaintextKey(otel),
+		},
 	}));
 	return written === "ok" ? "migrated" : "skipped";
 }
@@ -232,13 +287,20 @@ const absent = (
 
 /** 置き換えた後の最初のsessionの開始で示す1行。示しただけでは消さない（markCodexMigrationNoticeShown）。 */
 export async function dueCodexMigrationNotice(
+	env: Env,
 	homeDir: string,
 ): Promise<string | undefined> {
 	const settings = await readDeviceSettings(homeDir);
-	return settings.kind === "ok" &&
-		settings.value[CODEX_MIGRATION_NOTICE_KEY] === true
-		? codexMigrationNotice
-		: undefined;
+	if (settings.kind !== "ok") return undefined;
+	const migrated = settings.value[CODEX_MIGRATION_NOTICE_KEY];
+	if (!isObject(migrated)) return undefined;
+	return codexMigrationNotice(
+		{
+			hadRetiredHelper: migrated.retired_helper === true,
+			hadPlaintextKey: migrated.plaintext_key === true,
+		},
+		codexConfigPath(env, homeDir),
+	);
 }
 
 export async function markCodexMigrationNoticeShown(

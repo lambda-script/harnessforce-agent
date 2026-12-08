@@ -546,7 +546,9 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	// Codexの`[otel]`を転送口へ置き換えた端末へ、そのことを次のsessionの開始で1行示す。送信先を読めない端末でも示す。
 	// 選び直す手順はその次の回に譲る。
 	const migration = registers
-		? await dueCodexMigrationNotice(deps.homeDir).catch(() => undefined)
+		? await dueCodexMigrationNotice(deps.env, deps.homeDir).catch(
+				() => undefined,
+			)
 		: undefined;
 	const noticed: Registered =
 		migration === undefined

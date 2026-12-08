@@ -52,7 +52,12 @@ url = "https://other.example.test/mcp"
 `;
 
 function machine(
-	options: { codex?: string; device?: object; env?: object } = {},
+	options: {
+		codex?: string;
+		device?: object;
+		env?: object;
+		isPortFree?: (port: number) => Promise<boolean>;
+	} = {},
 ) {
 	const home = tempDir("hf-migrate-codex-");
 	mkdirSync(join(home, ".claude"));
@@ -83,7 +88,7 @@ function machine(
 			homeDir: home,
 			platform: "linux",
 			now: () => new Date("2026-12-08T00:00:00Z"),
-			isPortFree: async () => true,
+			isPortFree: options.isPortFree ?? (async () => true),
 			context: { platform: "linux", env: {}, homeDir: home },
 		});
 	};
@@ -288,9 +293,66 @@ describe("migrating the Codex configuration of a machine from before this spec",
 						}),
 					),
 			});
+		const notice = codexMigrationNotice(
+			{ hadRetiredHelper: true, hadPlaintextKey: true },
+			join(m.home, ".codex", "config.toml"),
+		);
 		const first = await start();
-		expect(first.out).toContain(codexMigrationNotice);
+		expect(first.out).toContain(notice);
 		const second = await start();
-		expect(second.out).not.toContain(codexMigrationNotice);
+		expect(second.out).not.toContain("now sends through the local forwarder");
+	});
+
+	it("says what happens to running sessions and to the key from what it replaced", () => {
+		const path = "/home/u/.codex/config.toml";
+		const helperOnly = codexMigrationNotice(
+			{ hadRetiredHelper: true, hadPlaintextKey: false },
+			path,
+		);
+		expect(helperOnly).toContain("stop sending when they next refresh");
+		expect(helperOnly).not.toContain("ingest key");
+		const keyOnly = codexMigrationNotice(
+			{ hadRetiredHelper: false, hadPlaintextKey: true },
+			path,
+		);
+		expect(keyOnly).toContain("keep sending as before until they end");
+		expect(keyOnly).toContain(
+			`The ingest key an earlier login wrote into ${path}`,
+		);
+	});
+
+	it("keeps the forwarder's port when it finishes a move that stopped before recording it", async () => {
+		// 既定の番号が使われていて、1回目は別の番号を選ぶ。
+		const m = machine({ isPortFree: async (port) => port !== 14318 });
+		await m.migrate();
+		const first = m.device().forward_port as number;
+		expect(first).not.toBe(14318);
+		const { forward_port: _port, ...stopped } = m.device();
+		writeFileSync(
+			join(m.home, ".harnessforce", "config.json"),
+			JSON.stringify(stopped),
+		);
+		await m.migrate();
+		expect(m.device().forward_port).toBe(first);
+		expect(
+			(parse(m.codexText()) as Config).otel.exporter["otlp-http"].endpoint,
+		).toBe(`https://127.0.0.1:${first}/v1/logs`);
+	});
+
+	it("keeps an exporter the user pointed at their own collector", async () => {
+		const mine = "https://collector.example.test/v1/metrics";
+		const m = machine({
+			codex: `${EARLIER}
+[otel.metrics_exporter.otlp-http]
+endpoint = "${mine}"
+protocol = "binary"
+`.replace(/\[mcp_servers\.other\][\s\S]*?\n\n/, ""),
+		});
+		expect(await m.migrate()).toBe("migrated");
+		const otel = (parse(m.codexText()) as Config).otel;
+		expect(otel.metrics_exporter["otlp-http"].endpoint).toBe(mine);
+		expect(otel.exporter["otlp-http"].endpoint).toMatch(
+			/^https:\/\/127\.0\.0\.1:/,
+		);
 	});
 });
