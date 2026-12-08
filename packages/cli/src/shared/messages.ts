@@ -41,6 +41,9 @@ export const LOGIN_MESSAGES = {
 	// 送信を決める鍵と宛先を書けない端末では、keyを発行する前に止める。
 	deviceSettingsUnwritable:
 		"Cannot read or write the device settings (`~/.harnessforce/config.json`). Fix or remove the file, then run `harnessforce login` again",
+	// 他のharnessforce（hookを含む）が`config.json`を書いていて待ちきれなかった。fileは壊れていないので、直させない。
+	deviceSettingsBusy:
+		"Another harnessforce command is writing the device settings (`~/.harnessforce/config.json`). Run `harnessforce login` again",
 	network:
 		"Communication with Harnessforce failed. Run `harnessforce login` again",
 	listenFailed: "Could not start waiting for the login",
@@ -72,6 +75,9 @@ export const LOGIN_MESSAGES = {
 	dryRun:
 		"harnessforce login would write the following (dry run, nothing was written):",
 	noChanges: "No settings change",
+	// 書く前に他のprocessがfileを書き換えたので、今の内容から求め直した差分を続けて示す。
+	replanned:
+		"A settings file changed while logging in, so harnessforce login will write the following instead:",
 } as const;
 
 // 対話できない端末で、選ばれていない項目のflagを示す。
@@ -212,3 +218,7 @@ export const LOGOUT_MESSAGES = {
 // 手順3: 失効できなかったWorkspaceのkeyは、利用者がAccountの「My ingest keys」で失効できる。
 export const unrevokedKeyMessage = (workspaceId: string) =>
 	`Could not revoke the ingest key of this machine for workspace ${workspaceId} because the login had expired or was already revoked. If the key is still listed, revoke it in My ingest keys on your account page`;
+
+// `config.json`を他のharnessforce（hookを含む）が書いていて、待ちきれなかった。fileは壊れていない。
+export const DEVICE_SETTINGS_BUSY =
+	"Another harnessforce command is writing the device settings (`~/.harnessforce/config.json`). Run the command again";

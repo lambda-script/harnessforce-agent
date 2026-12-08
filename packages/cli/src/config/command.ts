@@ -26,6 +26,7 @@ import {
 	codexWriteFailedMessage,
 	contentEnabledMessage,
 	DESTINATION_MISMATCH_MESSAGE,
+	DEVICE_SETTINGS_BUSY,
 	LOGIN_MESSAGES,
 	NOT_LOGGED_IN_MESSAGE,
 	settingsWriteFailedMessage,
@@ -85,6 +86,7 @@ export function configSet(
 		const saved = await writeSendContent(deps.homeDir, value === "on");
 		if (saved === "unreadable") stopWith(CONFIG_MESSAGES.notChanged);
 		if (saved === "writeFailed") stopWith(CONFIG_MESSAGES.saveFailed);
+		if (saved === "busy") stopWith(DEVICE_SETTINGS_BUSY);
 		return value === "off" ? turnOff(deps) : turnOn(deps);
 	}, deps.stderr);
 }

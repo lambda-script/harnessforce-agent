@@ -32,6 +32,7 @@ import { fixedCliContext, recognizers } from "../shared/fixed-cli.js";
 import { REQUEST_TIMEOUT_MS } from "../shared/http.js";
 import { sha256Hex } from "../shared/login-settings.js";
 import {
+	DEVICE_SETTINGS_BUSY,
 	keychainUnavailableMessage,
 	LOGIN_MESSAGES,
 	LOGOUT_MESSAGES,
@@ -148,6 +149,7 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	);
 	// 読めない`config.json`は宛先として読まれないため、消せなくても止めない。
 	if (cleared === "writeFailed") stopWith(LOGOUT_MESSAGES.settingsRemoveFailed);
+	if (cleared === "busy") stopWith(DEVICE_SETTINGS_BUSY);
 
 	// 手順6。managed settingsと`~/.harnessforce/`の他のfileには触れない。
 	const lines = [

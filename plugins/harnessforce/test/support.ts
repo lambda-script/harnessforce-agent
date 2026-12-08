@@ -107,6 +107,8 @@ export function harness(options: HarnessOptions = {}) {
 	const allowRequests: AllowRequest[] = [];
 	const unauthorizedReports: UnauthorizedReport[] = [];
 	const noticeShownReports: UnauthorizedReport[] = [];
+	// stdoutへの出力と、示した1行の記録の順。
+	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
 	const deps: HookDeps = {
 		// processの環境変数。repositoryのsettingsが書けるため、Workspace用のkeyには使われない。
@@ -149,7 +151,10 @@ export function harness(options: HarnessOptions = {}) {
 			return options.cliVersion;
 		},
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
-		stdout: (text) => out.push(text),
+		stdout: (text) => {
+			order.push("stdout");
+			out.push(text);
+		},
 		stderr: (text) => err.push(text),
 		isTelemetryConfigured: async () => options.telemetryConfigured ?? true,
 		isOtelHeadersHelperRunnable: async () =>
@@ -158,6 +163,7 @@ export function harness(options: HarnessOptions = {}) {
 			unauthorizedReports.push(report);
 		},
 		reportNoticeShown: async (report) => {
+			order.push("noticeShown");
 			noticeShownReports.push(report);
 		},
 		readAllowance: async (request) => {
@@ -183,6 +189,7 @@ export function harness(options: HarnessOptions = {}) {
 		allowRequests,
 		unauthorizedReports,
 		noticeShownReports,
+		order,
 		cliVersionReads: () => cliVersionReads,
 		bodies: () =>
 			requests.map((r) => JSON.parse(String(r.init.body)) as unknown[]),

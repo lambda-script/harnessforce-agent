@@ -6,6 +6,7 @@ import { loggedInWorkspaceIds } from "../allow/state.js";
 import {
 	readDeviceSettings,
 	updateDeviceSettings,
+	withDeviceSettingsLock,
 } from "../config/device-settings.js";
 import {
 	parseStoredApiToken,
@@ -220,6 +221,7 @@ async function chooseOrStop(
 		const written = await updateDeviceSettings(deps.homeDir, (current) =>
 			withAdditions(current, resolved.additions, LEGACY_DEFAULTS_KEY),
 		);
+		if (written === "busy") stop("deviceSettingsBusy");
 		if (written !== "ok") stop("deviceSettingsUnwritable");
 	}
 	return stopWith(missingChoicesMessage(resolved.missing));
@@ -281,7 +283,10 @@ async function plan(
 			return stopWith(foreignChangeMessage(error.file, error.keys));
 		if (isStop(error)) throw error;
 		if (error instanceof CodexPlanFailed) return stop("codexSaveFailed");
-		return stop(args.isDryRun ? "settingsUnreadable" : "saveFailed");
+		// keyを発行する前の確かめと`--dry-run`では、keyは無い。読めないfileがあることを示す。
+		return stop(
+			args.isDryRun || isRehearsal ? "settingsUnreadable" : "saveFailed",
+		);
 	}
 }
 
@@ -307,11 +312,11 @@ async function runLogin(
 	const settingsPath = userSettingsPath(deps.env, deps.homeDir);
 	// keyを保存する前に、形の版を持つ`config.json`を書く。新しく導入した端末が途中で止まっても、この仕様より前の端末と
 	// 判定されないためである（client-collection-control.md「loginが聞くこと、書くもの」）。
-	if (
-		!args.isDryRun &&
-		(await updateDeviceSettings(deps.homeDir, (current) => current)) !== "ok"
-	)
-		stop("deviceSettingsUnwritable");
+	const versioned = args.isDryRun
+		? "ok"
+		: await updateDeviceSettings(deps.homeDir, (current) => current);
+	if (versioned === "busy") stop("deviceSettingsBusy");
+	if (versioned !== "ok") stop("deviceSettingsUnwritable");
 	const chosen = await chooseOrStop(args, deps);
 	const { choices } = chosen;
 	// 発行した後に保存で失敗し、再実行のたびにkeyを入れ替えることを避けるため、ログインの前に確かめる。
@@ -391,11 +396,15 @@ async function runLogin(
 		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
 		// 前のkeyは失効させ、新しいkeyは保存した後である。他のprocess（hook）がfileを書き換えていたら、今の内容から
 		// 求め直して1回だけ書き直す。もう一度変わっていれば止める。
+		// `config.json`を書く他のcommandと同じlockの中で、読んだ時からの変化を確かめて書く。
 		const writePlanned = (current: LoginPlan) =>
-			writeAllOrNothing(
-				current.files.filter((file) => file.changes.length > 0),
+			withDeviceSettingsLock(deps.homeDir, () =>
+				writeAllOrNothing(
+					current.files.filter((file) => file.changes.length > 0),
+				),
 			).then(
-				() => "written" as const,
+				(locked) =>
+					locked === "busy" ? stop("deviceSettingsBusy") : ("written" as const),
 				(error: unknown) => {
 					if (error instanceof ChangedMeanwhile) return error;
 					return stop(
@@ -406,7 +415,9 @@ async function runLogin(
 		let written = await writePlanned(planned);
 		if (written instanceof ChangedMeanwhile) {
 			planned = await plan(issued, recordedUrl, chosen, args, deps);
-			deps.stderr(`${diffLines(planned).join("\n")}\n`);
+			deps.stderr(
+				`${[LOGIN_MESSAGES.replanned, ...diffLines(planned)].join("\n")}\n`,
+			);
 			written = await writePlanned(planned);
 		}
 		if (written instanceof ChangedMeanwhile) {
