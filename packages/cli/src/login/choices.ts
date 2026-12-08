@@ -146,7 +146,11 @@ export async function resolveLoginChoices(
 			values[choice] = current;
 			continue;
 		}
-		const answered = deps.ask ? await askOnOff(deps.ask, choice) : undefined;
+		// 答えの無かった後は聞かない。stdinを閉じた（Ctrl-D）端末で、次の質問を待ち続けないためである。
+		const answered =
+			deps.ask && missing.length === 0
+				? await askOnOff(deps.ask, choice)
+				: undefined;
 		if (answered === undefined) {
 			missing.push(choice);
 			continue;

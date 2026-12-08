@@ -318,6 +318,28 @@ describe("harnessforce login and the choices of this machine", () => {
 		});
 	});
 
+	// stdinを閉じた（Ctrl-D）端末では答えが返らない。残りの項目を聞かずに、flagを示して終える。
+	it("stops asking once a question goes unanswered, and names the flags", async () => {
+		const home = makeHome("{}");
+		const questions: string[] = [];
+		const server = await startCredentialsServer();
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async (question) => {
+				questions.push(question);
+				return undefined;
+			},
+		});
+		expect(result.code).toBe(1);
+		expect(questions).toHaveLength(1);
+		expect(result.err).toContain("`--send-content on|off` and `--mcp on|off`");
+		expect(server.metadataRequests()).toEqual([]);
+	});
+
 	it("does not ask for a choice already made", async () => {
 		const home = metadataHome();
 		const { result } = await loginIn(home);
