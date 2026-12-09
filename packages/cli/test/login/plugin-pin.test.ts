@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentRun } from "../../src/shared/agent-plugins.js";
 import { mergeDeviceConfig } from "../support/allow.js";
@@ -160,6 +162,34 @@ describe("harnessforce login and the plugin version", () => {
 		expect(result.out).toContain(AUTO_UPDATE_ON);
 	});
 
+	it("shows the pin without looking it up in --dry-run", async () => {
+		const { result, home } = await login({
+			device: { plugin_auto_update: false },
+			args: ["--dry-run"],
+			lookup: { shas: {} },
+		});
+		expect(result.code).toBe(0);
+		expect(result.err + result.out).toContain(
+			"<commit of @harnessforce/claude-code-plugin@<version>>",
+		);
+		expect(home.read()).toBeUndefined();
+	});
+
+	it("says so when Claude Code does not take the marketplace again", async () => {
+		const { result, entry } = await login({
+			device: { plugin_auto_update: false },
+			run: async (command, args) =>
+				command !== "claude"
+					? undefined
+					: { ok: args[1] === "list", stdout: "[]" },
+		});
+		expect(result.code).toBe(0);
+		expect(entry.autoUpdate).toBe(false);
+		expect(result.err).toContain(
+			"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has",
+		);
+	});
+
 	it("pins to the version that claude plugin list shows", async () => {
 		const run: AgentRun = async (command, args) =>
 			command === "claude" && args[1] === "list"
@@ -254,6 +284,29 @@ describe("harnessforce login and the plugin version", () => {
 			source: { ...SOURCE, ref: OTHER_SHA },
 			autoUpdate: false,
 		});
+	});
+
+	// 自動更新の端末で`--plugin-version`を使うと固定になる。`config.json`も揃え、`config get`がonを示さないようにする。
+	it("records plugin auto-update off when --plugin-version pins a machine that updated", async () => {
+		const { result, entry, home } = await login({
+			settings: {
+				extraKnownMarketplaces: {
+					"harnessforce-agent": { source: SOURCE, autoUpdate: true },
+				},
+			},
+			device: { plugin_auto_update: true },
+			args: ["--plugin-version", PINNED_VERSION],
+		});
+		expect(result.code).toBe(0);
+		expect(entry).toEqual({
+			source: { ...SOURCE, ref: PINNED_SHA },
+			autoUpdate: false,
+		});
+		expect(
+			JSON.parse(
+				readFileSync(join(home.home, ".harnessforce", "config.json"), "utf8"),
+			).plugin_auto_update,
+		).toBe(false);
 	});
 
 	it.each([["1.2"], ["v1.2.3"], ["1.2.3/../x"]])(

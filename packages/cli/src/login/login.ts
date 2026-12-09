@@ -317,12 +317,13 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 	);
 }
 
-// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
+// `--no-plugin-auto-update`と`--plugin-version`（どちらも版の固定を求める操作）を、構成が展開する既定より優先し、user settingsと
+// `config.json`を揃える。揃えないと`config get plugin-auto-update`がonを示し、Codexの案内に`--ref`が付かない。`--dry-run`の表示も同じ値にする。
 function withFlags(
 	additions: Record<string, unknown>,
 	args: LoginArgs,
 ): Record<string, unknown> {
-	return args.noPluginAutoUpdate
+	return args.noPluginAutoUpdate || args.pluginVersion !== undefined
 		? { ...additions, plugin_auto_update: false }
 		: additions;
 }
@@ -732,12 +733,15 @@ async function apply(
 	);
 	await removeConnection(deps.homeDir);
 	// 書いた固定を、Claude Codeが取得済みのmarketplaceの写しへ当ててから、MCP serverのpluginを同じ写しから入れる。
-	if (planned.claudePin !== undefined)
-		await applyClaudeMarketplace(
+	if (
+		planned.claudePin !== undefined &&
+		!(await applyClaudeMarketplace(
 			deps.agentRun,
 			userSettingsPath(deps.env, deps.homeDir),
 			planned.claudePin,
-		);
+		))
+	)
+		deps.stderr(`${LOGIN_MESSAGES.claudeMarketplaceNotSynced}\n`);
 	await installMcpPlugin(chosen, deps);
 	const codexPinVersion = chosen.choices.agents.has("codex")
 		? await pinCodexAtLogin(args, deps)
@@ -771,7 +775,8 @@ async function apply(
 // `--plugin-version`の版が固定に使えるかを、何かを書く前に1回だけ確かめる。Codexのmarketplaceを外した後に失敗させない。
 const pluginVersionChecks = new WeakMap<LoginArgs, Promise<void>>();
 function checkPluginVersion(args: LoginArgs, deps: LoginDeps): Promise<void> {
-	if (args.pluginVersion === undefined) return Promise.resolve();
+	if (args.pluginVersion === undefined || args.isDryRun)
+		return Promise.resolve();
 	let pending = pluginVersionChecks.get(args);
 	if (pending === undefined) {
 		pending = checkCodexPin(deps.lookupFetch, args.pluginVersion);
@@ -797,6 +802,15 @@ function pluginPinDecider(args: LoginArgs, deps: LoginDeps): DecidePluginPin {
 		if (!isRequested && typeof pluginAutoUpdate !== "boolean") return none;
 		if (!isRequested && pluginAutoUpdate === true)
 			return { pin: { autoUpdate: true }, notice: undefined };
+		// `--dry-run`は通信しないため、固定するcommitを問い合わせず、置き換える形で示す。
+		if (args.isDryRun)
+			return {
+				pin: {
+					autoUpdate: false,
+					ref: `<commit of @harnessforce/claude-code-plugin@${args.pluginVersion ?? "<version>"}>`,
+				},
+				notice: undefined,
+			};
 		let pending = pinRefs.get(args);
 		if (pending === undefined) {
 			pending = claudeRef(pinDepsOf(deps), args.pluginVersion);

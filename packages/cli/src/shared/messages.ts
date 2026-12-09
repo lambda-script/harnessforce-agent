@@ -39,9 +39,12 @@ export const LOGIN_MESSAGES = {
 	browserFailed: "Could not open a browser. Open the URL above to log in.",
 	deviceSettingsUnreadable:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so content is not sent",
-	// client-updates.md「Claude Codeのplugin」: 自動更新を有効にしたことと、止める手段を示す。
 	mcpPluginInstallFailed:
 		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next, or run `claude plugin install harnessforce-mcp@harnessforce-agent`",
+	// 書いたsettingsの固定を、Claude Codeが取得済みのmarketplaceの写しへ当てられなかった。写しは古いrefのまま使われる。
+	claudeMarketplaceNotSynced:
+		"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` with on or off to apply them",
+	// client-updates.md「Claude Codeのplugin」: 自動更新を有効にしたことと、止める手段を示す。
 	pluginAutoUpdateOn:
 		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce config set plugin-auto-update off` or use /plugin",
 	codexPinFailed:
