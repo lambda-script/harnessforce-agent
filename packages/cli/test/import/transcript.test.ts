@@ -100,6 +100,41 @@ describe("parseTranscript branches", () => {
 		).toEqual(["main", "eng-6"]);
 	});
 
+	it("treats a line without a cwd as outside the starting cwd", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					line({
+						type: "user",
+						sessionId: SESSION,
+						gitBranch: "eng-6",
+						timestamp: "2026-09-20T01:01:00Z",
+						message: { role: "user", content: "x" },
+					}) +
+					onBranch("eng-7", 2),
+			),
+		).toEqual(["main"]);
+	});
+
+	it.each([
+		[
+			"C:\\work\\acme-web",
+			"C:\\work\\acme-web\\.worktrees\\eng-7",
+			["main", "eng-7"],
+		],
+		["C:\\work\\acme-web", "C:\\work\\acme-web-2", ["main"]],
+		["/", "/work/acme-web", ["main", "eng-7"]],
+	])(
+		"compares %s with %s by its separators",
+		async (start, moved, expected) => {
+			expect(
+				await branchesOf(
+					onBranch("main", 0, start) + onBranch("eng-7", 1, moved),
+				),
+			).toEqual(expected);
+		},
+	);
+
 	it("compares the cwd as a path, not as a string prefix", async () => {
 		expect(
 			await branchesOf(

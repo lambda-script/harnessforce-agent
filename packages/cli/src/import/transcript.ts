@@ -15,7 +15,7 @@ export type TranscriptSession = {
 	firstPromptId?: string;
 	cwd?: string;
 	branch?: string;
-	// `cwd`が開始時点の`cwd`の外へ出る前の`user`と`assistant`の行の`gitBranch`の異なる値。最も新しく現れた順の最後が最も新しい。最も新しい10件まで。
+	// `cwd`が開始時点の`cwd`の外へ出る前の`user`と`assistant`の行の`gitBranch`の異なる値。現れた順に並べ、再び現れたbranchは後ろへ移す。最後が最も新しい。最も新しい10件まで。
 	branches: string[];
 	startedAt: string;
 	endedAt: string;

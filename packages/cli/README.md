@@ -375,8 +375,8 @@ so that work done before the plugin was installed can be linked to issues too. R
   `POST <HARNESSFORCE_ENDPOINT>/v1/sessions/locations`, so that the session links to the pull request
   of that branch: the agent, the session ID, and up to the 10 newest branches the user and assistant lines
   record (`gitBranch`, without a detached `HEAD`) while their `cwd` stays at or under the directory the
-  session started in; from the first line outside it on, no branch is read, so a branch of another
-  repository is never sent. Each is paired with the session's repository. Paths, commits and
+  session started in; from the first line outside it on, no branch is read, so a branch of a repository
+  outside that directory is never sent. Each is paired with the session's repository. Paths, commits and
   file names are not sent. They are sent after all sessions were sent, on every run, including for
   sessions already imported; Harnessforce stores the same pair only once. Codex rollouts record the branch
   only once per session, so Codex sessions send no work locations.
