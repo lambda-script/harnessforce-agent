@@ -20,7 +20,7 @@ export const LOGIN_MESSAGES = {
 	presetNotManaged:
 		"This machine's organization allows only the preset in /etc/harnessforce/managed.json. Choose that preset. Nothing was sent to Harnessforce",
 	managedFileInvalid:
-		"/etc/harnessforce/managed.json cannot be read, so no preset can be chosen and this machine sends nothing. Ask the administrator who placed it to fix it",
+		"/etc/harnessforce/managed.json cannot be read, so no preset can be chosen until it is fixed. Ask the administrator who placed it to fix it. Nothing was sent to Harnessforce",
 	projectsUnreadable:
 		"Could not read the Projects of the Workspace, so no preset or Projects were chosen and no agent settings were written. Run `harnessforce login` again",
 	// 同「setupが聞くこと」: Projectが無いWorkspaceでは構成だけを選び、何も送らない。

@@ -114,6 +114,19 @@ describe("harnessforce status", () => {
 		);
 	});
 
+	// client-collection-control.md「非対話の導入と、組織が配る構成」: 読めないmanaged.jsonは判定に効かせず、読めないことを示す。
+	it("says an unreadable managed.json is not applied, and keeps sending as this machine chose", async () => {
+		const { run, home } = await setup();
+		const managedFile = join(home, "managed.json");
+		writeFileSync(managedFile, "{");
+		const result = await run([], { managedFile });
+		expect(result.code).toBe(0);
+		expect(result.out).toContain("Collection here: sending (Workspace ws1)\n");
+		expect(result.out).toContain(
+			"preset: team (version 1)\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
+		);
+	});
+
 	it("says the repository is not assigned to a project when the repository list does not have it", async () => {
 		const { run } = await setup({
 			repositories: () => ({
