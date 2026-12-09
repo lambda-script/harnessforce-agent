@@ -121,6 +121,16 @@ describe("the linking guide", () => {
 		expect(rule).toContain(entry);
 	});
 
+	// 3つの入口のどれで始めたSessionも完了させる。入口の行だけを読むagentが、branchや候補から始めたSessionを残さないためである。
+	it("closes a Session started from any entry, in both texts", () => {
+		expect(linking).toContain(
+			"Whichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends.",
+		);
+		expect(rule).toContain(
+			"Whichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.",
+		);
+	});
+
 	it("keeps the subagent and the content rules of the full text", () => {
 		expect(linking).toContain(
 			"A delegated subagent does not record; its parent does.",

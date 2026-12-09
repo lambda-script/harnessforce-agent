@@ -573,6 +573,31 @@ describe("harnessforce status and what this machine sends", () => {
 		).toEqual({ value: "none", source: "device" });
 	});
 
+	// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。実際に注入する量を示す。
+	it("shows full from managed settings on a machine with the Workspace key", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				session_context: "none",
+			}),
+		);
+		const managed = {
+			managedDir: managedDir({
+				env: {
+					HARNESSFORCE_INGEST_KEY: "hf_ik_ws1_workspace",
+					HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+				},
+			}),
+		};
+		const json = JSON.parse((await run(["--json"], managed)).out);
+		expect(json.collection.choices.session_context).toEqual({
+			value: "full",
+			source: "managed_settings",
+		});
+	});
+
 	it("shows what the restrictions stop and tells not to go back to an older CLI", async () => {
 		const { run, home } = await setup();
 		writeFileSync(

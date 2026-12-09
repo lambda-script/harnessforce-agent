@@ -163,10 +163,13 @@ export async function readCollectionStatus(
 				value: choices.omitConfigAndUsage,
 				source: sourceOf("omit_config_and_usage"),
 			},
-			session_context: {
-				value: choices.sessionContext,
-				source: sourceOf("session_context"),
-			},
+			// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。
+			session_context: hasManagedKey
+				? { value: "full", source: "managed_settings" }
+				: {
+						value: choices.sessionContext,
+						source: sourceOf("session_context"),
+					},
 		},
 		consented_projects: Object.fromEntries(
 			state.workspaces.map(({ workspaceId }) => {

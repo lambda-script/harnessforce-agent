@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	linkingGuide,
 	usingHarnessforceBody,
@@ -396,6 +399,62 @@ describe("the amount of session context", () => {
 
 	it("injects the full text when the CLI does not say", async () => {
 		const h = harness({ ...noManaged, env: userEnv, userKey });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
+
+	// CLIの答えが無い経路でも、利用者が選んだ量を全文で上書きしない（Codexのhookと同じく`config.json`を読む）。
+	const homeChoosing = (level: string) => {
+		const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "hf-home-"));
+		mkdirSync(join(home, ".harnessforce"));
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ session_context: level }),
+		);
+		return home;
+	};
+
+	it.each([
+		["the key is missing", { userKey: { kind: "missing" } }, "startup"],
+		[
+			"the keychain cannot be read",
+			{ userKey: { kind: "unreadable" } },
+			"startup",
+		],
+		["no destination is set", { env: {} }, "startup"],
+		[
+			"a resumed session has no record of its start",
+			{ userKey: { kind: "missing" } },
+			"resume",
+		],
+		[
+			"a compacted session has no record of its start",
+			{ userKey: { kind: "missing" } },
+			"compact",
+		],
+	] as const)(
+		"follows none and minimal of config.json when %s",
+		async (_, options, source) => {
+			for (const [level, expected] of [
+				["none", undefined],
+				["minimal", `harnessforce agent_session_id: s-1\n\n${linkingGuide}`],
+			] as const) {
+				const h = harness({
+					...noManaged,
+					env: userEnv,
+					...options,
+					homeDir: homeChoosing(level),
+				});
+				await start(h, { source });
+				expect(contextOf(h)).toBe(expected);
+			}
+		},
+	);
+
+	it("injects the full text with the Workspace key whatever config.json says", async () => {
+		const h = harness({ env: {}, homeDir: homeChoosing("none") });
 		await start(h);
 		expect(contextOf(h)).toBe(
 			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,

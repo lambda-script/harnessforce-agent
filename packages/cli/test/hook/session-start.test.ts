@@ -794,6 +794,17 @@ describe("the amount of session context", () => {
 		);
 	});
 
+	// 送れていない端末で、送っているかのように示さない。
+	it("leaves out the sending status for minimal when the key is missing", async () => {
+		const { run, home } = setup({ keychain: { items: {} } });
+		mergeDeviceConfig(home, { session_context: "minimal" });
+		const out = JSON.parse((await run()).out);
+		expect(out.hookSpecificOutput.additionalContext).toBe(
+			`harnessforce agent_session_id: sess-1\n\n${linkingGuide}`,
+		);
+		expect(out.systemMessage).toEqual(expect.any(String));
+	});
+
 	it("injects the full text on a machine that never chose", async () => {
 		const { run } = setup();
 		expect(JSON.parse((await run()).out)).toMatchObject(context("sess-1"));

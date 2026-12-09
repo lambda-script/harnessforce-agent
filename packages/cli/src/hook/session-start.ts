@@ -535,6 +535,8 @@ type ContextChoice = { level: SessionContextLevel; statusLine?: string };
 async function contextChoice(
 	deps: SessionStartDeps,
 	sessionId: string,
+	// 送れていない（送信が止まっている、keyや送信先の警告がある）。送っているかのように示さない。
+	isUnsent: boolean,
 ): Promise<ContextChoice> {
 	const managed = await readManagedEnv(deps.managedDir, [
 		"HARNESSFORCE_INGEST_KEY",
@@ -543,7 +545,7 @@ async function contextChoice(
 	const level = parseDeviceChoices(
 		await readDeviceSettings(deps.homeDir),
 	).sessionContext;
-	if (level !== "minimal") return { level };
+	if (level !== "minimal" || isUnsent) return { level };
 	const decision = await readSessionStartDecision(deps, {
 		agent: "codex",
 		sessionId,
@@ -597,9 +599,11 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	const warning = registers ? await selectWarning(noticed, deps) : undefined;
 	// CodexはSessionStartのJSONの`systemMessage`をUIの警告として示す（agent-telemetry.md「hook、MCP」）。
 	if (warning !== undefined) deps.stderr(`${warning}\n`);
-	const context = await contextChoice(deps, input.sessionId).catch(
-		(): ContextChoice => ({ level: "full" }),
-	);
+	const context = await contextChoice(
+		deps,
+		input.sessionId,
+		blocked || registered.warning !== undefined,
+	).catch((): ContextChoice => ({ level: "full" }));
 	deps.stdout(
 		`${JSON.stringify({
 			...sessionContext(input.sessionId, context.level, context.statusLine),

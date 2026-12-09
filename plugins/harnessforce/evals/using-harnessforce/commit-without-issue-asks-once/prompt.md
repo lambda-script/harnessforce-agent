@@ -33,6 +33,9 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
   | The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |
 
 
+  Whichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.
+
+
   A subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.
 
 

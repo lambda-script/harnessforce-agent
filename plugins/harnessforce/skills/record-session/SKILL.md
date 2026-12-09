@@ -38,6 +38,7 @@ Ask only once per `harnessforce agent_session_id:` value. When `candidates` answ
 - If `harnessforce session start` answers `forbidden` (a view-only role or a view-only Workspace) or `conflict` (this session belongs to another user), tell the user the reason as it is and continue the work. For that session ID, even if the user names another Issue later, do not run `harnessforce session start` again, do not run `harnessforce session complete`, and do not guess another session ID (a new value in the context after a fork or `/clear` is not a guess). The CLI also answers the same again without asking Harnessforce.
 - If `harnessforce session complete` answers `forbidden` or `conflict`, tell the user the reason as it is, and do not run it again.
 - If a command exits with 1 (not logged in, the login expired, or the network failed), tell the user what it printed once, and continue the work.
+- If `harnessforce session candidates` or `harnessforce session start` answers any other `result` (for example this repository is not sent from this machine), tell the user its `reason` once and continue the work without recording. If a command rejects its arguments, fix them once; do not guess other values.
 
 ## When the CLI is missing
 

@@ -19,6 +19,8 @@ When a request matches a row below, use that skill before you start the work. Wh
 | The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |
 | The user asks what Harnessforce records | "What is sent, and when" and "What is not collected" below |
 
+Whichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.
+
 A subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.
 
 ## Session ID

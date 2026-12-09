@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
 	type ClientIdentity,
@@ -38,8 +39,12 @@ import {
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import { sessionContext } from "@harnessforce/agent-core/session-context";
+import {
+	sessionContext,
+	sessionContextLevelOf,
+} from "@harnessforce/agent-core/session-context";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveProjectRoot, resolveVcs } from "@harnessforce/agent-core/vcs";
 import {
@@ -171,7 +176,7 @@ type Resolved = {
 	sendConfiguration?: SendConfiguration;
 	// 許可していないsession。
 	isNotAllowed?: boolean;
-	// 注入するcontextの量。CLIが返さない（Workspace用のkey、CLIが無い、古いCLI）ならundefinedで、全文を注入する。
+	// 注入するcontextの量。CLIが返さなければundefinedで、`contextWithoutCli`で決める。
 	context?: ContextChoice;
 };
 
@@ -649,6 +654,33 @@ async function withUpdateLine(
 	});
 }
 
+/**
+ * CLIの答えが無い経路（送信先が無い、keyを読めない、401の印、対応外の版、開始の記録が無いresumeとcompact）の量。
+ * 利用者が選んだ`none`や`minimal`を全文で上書きせず、Codexのhookと同じく`config.json`を読む。Workspace用のkeyの端末は
+ * 判定の対象外で、全文とする。読めない`config.json`は、鍵が無い端末と同じく全文と読む。
+ */
+async function contextWithoutCli(deps: Deps): Promise<ContextChoice> {
+	const managed = await readManagedEnv(deps.managedDir, [
+		"HARNESSFORCE_INGEST_KEY",
+	]);
+	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
+	const text = await readFile(
+		join(deps.homeDir, ".harnessforce", "config.json"),
+		"utf8",
+	).catch(() => undefined);
+	let value: unknown;
+	try {
+		value = text === undefined ? undefined : JSON.parse(text);
+	} catch {
+		value = undefined;
+	}
+	return {
+		level: sessionContextLevelOf(
+			isObject(value) ? value.session_context : undefined,
+		),
+	};
+}
+
 // sourceや送信の結果によらず、session contextを必ず1回出す。resumeとcompactの後のcontextにもsession IDを残すためである。
 async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
@@ -680,12 +712,13 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			kind: "start",
 			...promptIdOf(input),
 		}).catch(logError(deps));
+	const context =
+		started.context ??
+		(await contextWithoutCli(deps).catch(
+			(): ContextChoice => ({ level: "full" }),
+		));
 	writeJson(deps, {
-		...sessionContext(
-			input.sessionId,
-			started.context?.level,
-			started.context?.statusLine,
-		),
+		...sessionContext(input.sessionId, context.level, context.statusLine),
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
 	// 選び直す手順は、出力した後で、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
