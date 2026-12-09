@@ -80,7 +80,7 @@ const isOurHelper = (value: unknown, isOurHead: (head: string) => boolean) =>
 			value.endsWith(suffix) && isOurHead(value.slice(0, -suffix.length)),
 	);
 // correlation.md「Codex」: `harnessforce login`が書く間隔。helperが1分ごとに転送口を確かめる。
-const HELPER_REFRESH_INTERVAL_MS = 60_000;
+export const HELPER_REFRESH_INTERVAL_MS = 60_000;
 const FORWARD_HOST = "127.0.0.1";
 // 前の版のloginがkeyを平文で書いたfileを置き換え、hookとMCPの設定を他の利用者に読ませないため、利用者のumaskに任せない（correlation.md「Codex」）。
 const FILE_MODE = 0o600;

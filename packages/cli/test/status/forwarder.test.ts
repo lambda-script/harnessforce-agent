@@ -133,6 +133,42 @@ describe("the forwarder line of harnessforce status", () => {
 		);
 	});
 
+	it("shows a later failure of the helper that is not its timeout, not the earlier cause of the forwarder", async () => {
+		const home = makeHome(codexOn);
+		await setUp(home);
+		writeLog(home, [
+			"2026-12-09T10:14:35.616Z forward[495] failed: port 14999 is used by another process",
+			"2026-12-09T10:20:01.000Z helper[600] failed: the forwarder could not be started",
+		]);
+		expect(await forwarderLine(linux(home))).toBe(
+			"Codex forwarder: not running (the forwarder could not be started)",
+		);
+	});
+
+	it("reads the reason a hook wrote, whose writer has a space in its name", async () => {
+		const home = makeHome(codexOn);
+		await setUp(home);
+		writeLog(home, [
+			"2026-12-09T10:20:01.000Z hook SessionStart[600] failed: forward.lock could not be taken",
+		]);
+		expect(await forwarderLine(linux(home))).toBe(
+			"Codex forwarder: not running (forward.lock could not be taken)",
+		);
+	});
+
+	it("does not show a reason logged while the forwarder ran, after it exited", async () => {
+		const home = makeHome(codexOn);
+		await setUp(home);
+		writeLog(home, [
+			"2026-12-09T10:12:04.559Z forward[173] listening on 127.0.0.1:14999, started by helper",
+			"2026-12-09T10:12:30.000Z helper[180] failed: forward.lock could not be taken",
+			"2026-12-09T10:20:00.000Z forward[173] exiting: idle",
+		]);
+		expect(await forwarderLine(linux(home))).toBe(
+			"Codex forwarder: not running. It starts with the next Codex session",
+		);
+	});
+
 	it("does not show a reason logged before the forwarder last started", async () => {
 		const home = makeHome(codexOn);
 		await setUp(home);
@@ -157,6 +193,20 @@ describe("the forwarder line of harnessforce status", () => {
 		);
 		expect(await forwarderLine(linux(home))).toBe(
 			`Codex forwarder: running on 127.0.0.1:${port} (started by helper), 2 Codex processes`,
+		);
+	});
+
+	it("counts one Codex process in the singular", async () => {
+		const home = makeDir();
+		await setUp(home);
+		const port = await serveHealth(home, { started_by: "login", sources: 1 });
+		mkdirSync(join(home, ".harnessforce"), { recursive: true });
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ ...codexOn, forward_port: port }),
+		);
+		expect(await forwarderLine(linux(home))).toBe(
+			`Codex forwarder: running on 127.0.0.1:${port} (started by login), 1 Codex process`,
 		);
 	});
 
@@ -215,4 +265,17 @@ describe("the forwarder line of harnessforce status", () => {
 			);
 		},
 	);
+
+	it("does not show the interval of a helper that is not Harnessforce's", async () => {
+		const home = makeHome(codexOn);
+		await setUp(home);
+		mkdirSync(join(home, ".codex"));
+		writeFileSync(
+			join(home, ".codex", "config.toml"),
+			'[otel]\nheaders_helper = "/usr/local/bin/other-helper"\n',
+		);
+		expect(await forwarderLine(linux(home))).toBe(
+			"Codex forwarder: not running. It starts with the next Codex session",
+		);
+	});
 });

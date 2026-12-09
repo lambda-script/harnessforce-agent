@@ -3,10 +3,12 @@ import type { Env } from "@harnessforce/agent-core/types";
 import { readDeviceSettings } from "../config/device-settings.js";
 import { forwardEligibility } from "../forward/config.js";
 import { checkHealth, type Health } from "../forward/health.js";
+import { REASONS } from "../forward/helper.js";
 import { forwardPaths, readClientMaterial } from "../forward/store.js";
 import {
 	CODEX_HELPER_ARGS,
 	codexConfigPath,
+	HELPER_REFRESH_INTERVAL_MS,
 	parseCodexConfig,
 	readCodexConfig,
 } from "../shared/codex-config.js";
@@ -20,8 +22,6 @@ export type ForwarderLineDeps = {
 	env: Env;
 };
 
-// `harnessforce login`が書く間隔。これと違えば、helperが転送口を確かめる間隔を示す。
-const LOGIN_REFRESH_INTERVAL_MS = 60_000;
 // 経路のうち、hookのevent名以外のもの。
 const NAMED_ROUTES = new Set(["helper", "login", "manual"]);
 
@@ -32,7 +32,7 @@ const processCount = (count: number) =>
 	`${count} Codex ${count === 1 ? "process" : "processes"}`;
 
 /**
- * `forward.log`の最後の失敗の理由。最後に受け始めた後に失敗が無ければundefined。
+ * `forward.log`の最後の失敗の理由。最後に受け始めた、または終了した後に失敗が無ければundefined。
  * 1行は`<時刻> <書いた側>[<pid>] <本文>`で、失敗の本文は`failed: <理由>`である（forward/log.ts）。
  */
 async function lastFailure(homeDir: string): Promise<string | undefined> {
@@ -41,15 +41,17 @@ async function lastFailure(homeDir: string): Promise<string | undefined> {
 	);
 	const failures: { writer: string; reason: string }[] = [];
 	for (const line of text.split("\n").reverse()) {
-		if (line.includes("] listening on ")) break;
+		if (line.includes("] listening on ") || line.includes("] exiting: ")) break;
 		const failed = line.indexOf("] failed: ");
 		if (failed < 0) continue;
 		const writer = line.slice(line.indexOf(" ") + 1, line.indexOf("["));
 		failures.push({ writer, reason: line.slice(failed + "] failed: ".length) });
 	}
-	// 転送口が書いた理由（番号を別のprocessが使っている、など）を、helperが後に書く「5秒で受け始めない」より優先する。
-	// 後者は前者の結果であり、原因を示さないためである。
-	return (failures.find((f) => f.writer === "forward") ?? failures[0])?.reason;
+	const [latest] = failures;
+	// 最後の理由がhelperの「5秒で受け始めない」なら、その前に転送口が書いた原因を示す。前者は後者の結果にすぎない。
+	if (latest?.reason === REASONS.slow)
+		return (failures.find((f) => f.writer === "forward") ?? latest).reason;
+	return latest?.reason;
 }
 
 function stateText(
@@ -91,7 +93,7 @@ async function refreshIntervalNote(
 		if (typeof helper !== "string" || !helper.endsWith(CODEX_HELPER_ARGS))
 			return undefined;
 		const interval = otel?.headers_helper_refresh_interval_ms;
-		if (interval === LOGIN_REFRESH_INTERVAL_MS) return undefined;
+		if (interval === HELPER_REFRESH_INTERVAL_MS) return undefined;
 		return typeof interval === "number"
 			? `Codex checks it every ${interval} ms`
 			: "Codex checks it at Codex's default interval, not every minute";
