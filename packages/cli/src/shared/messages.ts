@@ -178,7 +178,7 @@ export function contentEnabledMessage(content: ContentSettings): string {
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
+		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], harnessforce config get|set session-context [none|minimal|full], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",

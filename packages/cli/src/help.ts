@@ -236,6 +236,7 @@ Options:
   --json   Print one JSON object with "result": started, completed,
            candidates, a result of "harnessforce check", forbidden, conflict,
            already_asked, or organization_managed.
+  --help   Show this help.
 
 Sends:
   With the API token of "harnessforce login": the Issue lookup, the Issue
