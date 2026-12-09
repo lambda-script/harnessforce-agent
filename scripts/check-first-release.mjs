@@ -32,11 +32,26 @@ export async function npmHasVersion(spec) {
  * changesets/actionはchangesetが残っている間はpublishせずにversionを上げるため、0.1.0が未公開のpackageへの
  * changesetと、0.1.0以外のversionを拒否する。
  * 互換の別名`hf`は最初のpublishより前のbuildだけが持つため（correlation.md「コマンド名」）、未公開のpackageの`bin`に残っていれば拒否する。
+ * changesetsの`fixed`の組で、他のpackageが0.1.0を公開済みのpackageは、組の版で最初に公開する
+ * （client-collection-control.md「Claude Codeのplugin」: `harnessforce-mcp`は`harnessforce`と同じ版を持つ）。
  */
-export async function checkFirstRelease({ packages, changesets, isPublished }) {
+export async function checkFirstRelease({
+	packages,
+	changesets,
+	isPublished,
+	fixed = [],
+}) {
 	const problems = [];
+	const followsGroup = async (name) => {
+		const group = fixed.find((names) => names.includes(name)) ?? [];
+		for (const other of group)
+			if (other !== name && (await isPublished(`${other}@${FIRST_VERSION}`)))
+				return true;
+		return false;
+	};
 	for (const { name, version, bin } of packages) {
 		if (await isPublished(`${name}@${FIRST_VERSION}`)) continue;
+		if (await followsGroup(name)) continue;
 		if (bin !== undefined && typeof bin === "object" && "hf" in bin)
 			problems.push(
 				`${name} exposes the hf alias, which only builds before the first publish may have (correlation.md コマンド名)`,
@@ -74,7 +89,10 @@ function readRepository() {
 				readFileSync(new URL(`.changeset/${file}`, root), "utf8"),
 			),
 		}));
-	return { packages, changesets };
+	const { fixed } = JSON.parse(
+		readFileSync(new URL(".changeset/config.json", root), "utf8"),
+	);
+	return { packages, changesets, fixed };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

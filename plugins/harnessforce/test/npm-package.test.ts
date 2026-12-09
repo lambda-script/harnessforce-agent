@@ -55,7 +55,6 @@ describe("@harnessforce/claude-code-plugin", () => {
 		expect(listed).toEqual(
 			expect.arrayContaining([
 				".claude-plugin/plugin.json",
-				".mcp.json",
 				"hooks/hooks.json",
 				"scripts/harnessforce-hook.cjs",
 				"scripts/harnessforce-hook-main.cjs",
@@ -151,20 +150,9 @@ describe("@harnessforce/claude-code-plugin", () => {
 		expect(existsSync(join(npmDir, "codex/skills/setup/agents"))).toBe(false);
 	});
 
-	// 実行時のHARNESSFORCE_URLで上書きできる形のまま、CLIと同じbuildの既定の接続先を持つ。
-	it("points the MCP server at the CLI's default, overridable by HARNESSFORCE_URL", () => {
-		const { url } = readJson(
-			fileURLToPath(
-				new URL(
-					"../../../packages/cli/dist/build-config.json",
-					import.meta.url,
-				),
-			),
-		);
-		expect(
-			readJson(join(npmDir, ".mcp.json")).mcpServers.harnessforce.url,
-		).toBe(`\${HARNESSFORCE_URL:-${url}}/mcp`);
-	});
+	// client-collection-control.md「MCP serverの切り替え」: MCP serverは`harnessforce-mcp`のpluginだけが持つ。
+	it("ships no MCP server, which the harnessforce-mcp plugin has", () =>
+		expect(existsSync(join(npmDir, ".mcp.json"))).toBe(false));
 
 	it("packs the dot-directory and every file of the plugin", {
 		timeout: 60_000,
@@ -180,7 +168,6 @@ describe("@harnessforce/claude-code-plugin", () => {
 		expect(packed).toEqual(
 			expect.arrayContaining([
 				".claude-plugin/plugin.json",
-				".mcp.json",
 				"hooks/hooks.json",
 				"scripts/harnessforce-hook.cjs",
 				"package.json",

@@ -85,6 +85,7 @@ const COLLECTION_LINES = [
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
 	"session-context: full (not chosen)",
+	"Linked repositories: none",
 	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
 	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
 	`CLI ${pkg.version}, plugin not seen yet`,
@@ -162,6 +163,7 @@ describe("harnessforce status", () => {
 			outdated_agents: [],
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
 			otel_headers_helper: null,
+			repository_status: null,
 			collection: expect.objectContaining({
 				decision: expect.objectContaining({
 					result: "not_assigned",

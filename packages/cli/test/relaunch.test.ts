@@ -83,6 +83,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			"config",
 			"import",
 			"insights",
+			"link",
 			"login",
 			"logout",
 			"run",

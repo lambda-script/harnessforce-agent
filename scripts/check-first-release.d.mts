@@ -11,4 +11,5 @@ export function checkFirstRelease(input: {
 	packages: readonly Package[];
 	changesets: readonly Changeset[];
 	isPublished: (spec: string) => Promise<boolean>;
+	fixed?: readonly (readonly string[])[];
 }): Promise<void>;

@@ -17,7 +17,11 @@ import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it, vi } from "vitest";
 import { codeChallenge } from "../../src/login/pkce.js";
 import { mergeDeviceConfig } from "../support/allow.js";
-import { fakeKeychain, untouchableKeychain } from "../support/cli.js";
+import {
+	fakeKeychain,
+	PINNED_SHA,
+	untouchableKeychain,
+} from "../support/cli.js";
 import {
 	fakeBrowser,
 	issued,
@@ -65,7 +69,7 @@ const M = {
 	gate: "Could not apply the change on the receiving side. Nothing was changed. Try again",
 	saveFailed: "Could not save the ingest key. Run `harnessforce login` again",
 	pluginAutoUpdateOn:
-		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce login --no-plugin-auto-update` or use /plugin",
+		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce config set plugin-auto-update off` or use /plugin",
 	contentNotStored:
 		"This workspace does not store content, so sending content was not enabled. An owner or admin can turn it on under Collection & retention in the workspace settings, then run `harnessforce config set send-content on` again",
 	managed:
@@ -259,6 +263,8 @@ describe("harnessforce login", () => {
 			enabledPlugins: {
 				"other@market": true,
 				"harnessforce@harnessforce-agent": true,
+				// client-collection-control.md「MCP serverの切り替え」: `team`の構成はMCP serverを有効にする。
+				"harnessforce-mcp@harnessforce-agent": true,
 			},
 			extraKnownMarketplaces: {
 				"harnessforce-agent": {
@@ -1665,8 +1671,12 @@ describe("harnessforce login and plugin auto-update", () => {
 		]);
 		expect(result.code).toBe(0);
 		expect(result.out).not.toContain(M.pluginAutoUpdateOn);
+		// `harnessforce config set plugin-auto-update off`と同じく、導入済みの版のtagのcommitへ固定する。
 		expect(settings.extraKnownMarketplaces).toEqual({
-			"harnessforce-agent": { source: SOURCE, autoUpdate: false },
+			"harnessforce-agent": {
+				source: { ...SOURCE, ref: PINNED_SHA },
+				autoUpdate: false,
+			},
 		});
 	});
 

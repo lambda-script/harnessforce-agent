@@ -144,15 +144,19 @@ export function presetOfAnswer(
 	return chosen;
 }
 
+const projectLines = (projects: readonly ProjectChoice[]) => [
+	"Send the repositories of which Projects? Answer with the Project keys, separated by commas.",
+	...projects.map(
+		(project) => `  ${printable(project.key)}  ${repositoriesPhrase(project)}`,
+	),
+];
+
 export const projectsQuestion = (projects: readonly ProjectChoice[]) =>
-	[
-		"Send the repositories of which Projects? Answer with the Project keys, separated by commas.",
-		...projects.map(
-			(project) =>
-				`  ${printable(project.key)}  ${repositoriesPhrase(project)}`,
-		),
-		"Projects: ",
-	].join("\n");
+	[...projectLines(projects), "Projects: "].join("\n");
+
+/** `--connect-only`が画面の後に示す、2回目の質問。Projectが1つ以下なら空。setupが`--projects`の値を聞くのに使う。 */
+export const projectsChoiceLines = (projects: readonly ProjectChoice[]) =>
+	projects.length < 2 ? [] : ["", ...projectLines(projects)];
 
 /** `WEB,API`のようなProjectのkeyの一覧を、候補のidへ引く。知らないkeyがあれば、そのkeyを返す。 */
 export function projectIdsOf(

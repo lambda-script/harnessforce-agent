@@ -18,7 +18,7 @@
 		"egress:real": "turbo run build && pnpm --filter @harnessforce/cli egress:real",
 		"build": "turbo run build",
 		"check": "turbo run lint lint:root knip typecheck typecheck:root test test:root build",
-		"version-packages": "changeset version",
+		"version-packages": "changeset version && node scripts/write-marketplace-versions.mjs",
 		"release": "turbo run build && node scripts/check-publish-build.mjs && changeset publish"
 	},
 	"devDependencies": {

@@ -318,6 +318,9 @@ importers:
       '@harnessforce/agent-core':
         specifier: workspace:*
         version: link:../../packages/agent-core
+      '@harnessforce/claude-code-mcp-plugin':
+        specifier: workspace:*
+        version: link:../harnessforce-mcp/dist/npm
       '@harnessforce/cli':
         specifier: workspace:*
         version: link:../../packages/cli
@@ -336,6 +339,28 @@ importers:
       tsdown:
         specifier: ^0.23.0
         version: 0.23.8(oxc-resolver@11.25.0)(typescript@7.0.2)
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.0
+        version: 5.1.2(@types/node@26.6.11)(vite@8.3.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+    publishDirectory: dist/npm
+
+  plugins/harnessforce-mcp:
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.6.10
+        version: 2.6.10
+      '@harnessforce/agent-core':
+        specifier: workspace:*
+        version: link:../../packages/agent-core
+      '@harnessforce/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.11
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

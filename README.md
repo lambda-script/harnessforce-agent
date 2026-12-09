@@ -36,7 +36,8 @@ and tool input and output are sent only if you choose to send them, and file con
 | --- | --- | --- |
 | [`@harnessforce/cli`](packages/cli) | `harnessforce`: connects a machine to a Workspace, launches an agent for an Issue, imports past sessions | npm |
 | [`@harnessforce/semconv`](packages/semconv) | `hf.*` attribute names and the JSON Schemas of the ingest API | npm |
-| [`harnessforce` plugin](plugins/harnessforce) | Claude Code hooks, MCP server declaration, `record-session` and `propose-improvements` skills, `/harnessforce:setup` and `/harnessforce:insights` | npm (`@harnessforce/claude-code-plugin`), installed through the Claude Code marketplace in this repository |
+| [`harnessforce` plugin](plugins/harnessforce) | Claude Code hooks, `record-session` and `propose-improvements` skills, `/harnessforce:setup` and `/harnessforce:insights` | npm (`@harnessforce/claude-code-plugin`), installed through the Claude Code marketplace in this repository |
+| [`harnessforce-mcp` plugin](plugins/harnessforce-mcp) | The MCP server declaration, apart so that it can be turned off on its own | npm (`@harnessforce/claude-code-mcp-plugin`), installed by `harnessforce login` through the same marketplace |
 | `@harnessforce/agent-core` | Logic shared by `harnessforce` and the plugin hook, bundled into both | private |
 | `@harnessforce/test-support` | Test helpers | private |
 
@@ -69,11 +70,12 @@ codex plugin add harnessforce@harnessforce-agent
 Then type `$harnessforce:setup` in a Codex session. It runs the same steps as `/harnessforce:setup`, asking
 you to approve each CLI command it runs outside Codex's sandbox. Restart Codex, trust the harnessforce
 `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks when Codex asks (or in
-`/hooks`), log in to the MCP server with `codex mcp login harnessforce`, and type `$harnessforce:setup` again to
-confirm that the first event arrived. To set up Codex by hand instead, run `npm install -g @harnessforce/cli`,
-`harnessforce login` and `harnessforce import` in a terminal (to keep content from being sent, run
-`harnessforce config set send-content off` first), then do the same restart, hook trust and MCP login, and check
-the remaining steps with `harnessforce status`.
+`/hooks`), and, with the team preset, log in to the MCP server with `codex mcp login harnessforce`; then type
+`$harnessforce:setup` again to confirm that the first event arrived. To set up Codex by hand instead, run
+`npm install -g @harnessforce/cli` and `harnessforce login --preset metadata` or `harnessforce login --preset team`
+(add `--projects <key,...>` when the Workspace has more than one Project) in a terminal, and with the team preset
+`harnessforce import`, then do the same restart, hook trust and, with the team preset, MCP login, and check the
+remaining steps with `harnessforce status`.
 
 If `/plugin marketplace add` fails with `its source doesn't match its extraKnownMarketplaces entry`, the
 environment still registers an earlier local or git `harnessforce-agent` marketplace. Delete that marketplace
@@ -193,7 +195,7 @@ flowchart LR
   Issues through the Read API, imports past sessions, and sends the counts of `harnessforce insights` as
   analysis reports.
 - **Harnessforce** receives all of this through its ingest API, and serves the browser login, the Read API
-  and the MCP server at `<connection URL>/mcp`. The plugin only declares the MCP server.
+  and the MCP server at `<connection URL>/mcp`. The `harnessforce-mcp` plugin only declares the MCP server.
 - **`@harnessforce/semconv`** defines what both sides send and accept. `@harnessforce/agent-core` holds the
   logic shared by the CLI and the plugin hook and is bundled into both.
 

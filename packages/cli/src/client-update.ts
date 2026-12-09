@@ -9,6 +9,7 @@ import {
 import { ingestBaseFrom } from "@harnessforce/agent-core/ingest";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveCliDestinations } from "./destinations.js";
+import { stalePluginLine } from "./shared/plugin-minimum.js";
 import { userSettingsPath } from "./shared/settings.js";
 
 // client-updates.md「clientの扱い」のCLIの側。
@@ -66,10 +67,18 @@ export async function isSendingBlocked(deps: CliUpdateDeps): Promise<boolean> {
 export async function noticeUpdate(deps: CliUpdateDeps): Promise<void> {
 	const statePath = updateStatePath(deps.homeDir);
 	const state = await readUpdateState(statePath, deps.client.version);
-	if (!state) return;
-	const line = await noticeLine("cli", statePath, state, {
-		now: deps.now(),
-		env: deps.env,
-	});
+	const line =
+		state &&
+		(await noticeLine("cli", statePath, state, {
+			now: deps.now(),
+			env: deps.env,
+		}));
 	if (line) deps.stderr(`${line}\n`);
+	// client-updates.md「pluginが必要とするCLIの版」: 受け付ける最小の版より古いpluginへ、更新の1行を示す。
+	// `claude`を起動しない。hookが渡した版だけで判定し、commandを待たせない。
+	const plugin = await stalePluginLine({
+		env: deps.env,
+		homeDir: deps.homeDir,
+	}).catch(() => undefined);
+	if (plugin) deps.stderr(`${plugin}\n`);
 }

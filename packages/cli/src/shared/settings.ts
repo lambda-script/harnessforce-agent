@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
+import { MCP_PLUGIN_ID, PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import { MARKETPLACE_NAME } from "@harnessforce/agent-core/plugin-auto-update";
 import type { Env } from "@harnessforce/agent-core/types";
@@ -20,7 +21,6 @@ export type UserSettingsRead =
 	| { kind: "ok"; settings: Settings }
 	| { kind: "invalid" };
 
-const PLUGIN_ID = "harnessforce@harnessforce-agent";
 // user settingsは他のsecret（apiKeyHelperなど）を持ちうるため、新しいfileは所有者だけが読めるようにする。
 const NEW_FILE_MODE = 0o600;
 
@@ -71,14 +71,12 @@ const isMarketplacesValid = (value: unknown) =>
 export const hasWritableMarketplaces = (settings: Settings): boolean =>
 	MARKETPLACE_KEYS.every((key) => isMarketplacesValid(settings[key]));
 
-/**
- * marketplaceの登録の鍵の`harnessforce-agent`に、sourceと自動更新を書く。sourceと、利用者が切り替えた真偽値は残し、
- * turnOffのときだけ偽にする。自動更新が有効になったかも返す。
- */
-export function withPluginAutoUpdate(
-	settings: Settings,
-	turnOff: boolean,
-): { settings: Settings; isOn: boolean } {
+// client-collection-control.md「版の固定」: `on`は自動更新して固定を外し、`off`は自動更新を止めてtagへ固定する。
+export type PluginPin =
+	| { autoUpdate: true }
+	| { autoUpdate: false; ref: string };
+
+function marketplaceEntryOf(settings: Settings) {
 	const key =
 		settings.additionalMarketplaces !== undefined &&
 		settings.extraKnownMarketplaces === undefined
@@ -86,11 +84,39 @@ export function withPluginAutoUpdate(
 			: "extraKnownMarketplaces";
 	const marketplaces = (settings[key] as Settings | undefined) ?? {};
 	const entry = (marketplaces[MARKETPLACE_NAME] as Settings | undefined) ?? {};
-	const autoUpdate = turnOff
-		? false
-		: typeof entry.autoUpdate === "boolean"
-			? entry.autoUpdate
-			: true;
+	return { key, marketplaces, entry };
+}
+
+/**
+ * entryの`autoUpdate`が真偽値か（client-updates.md「Claude Codeのplugin」）。loginは、真偽値なら`autoUpdate`と`source.ref`を
+ * 変えない。利用者が`/plugin`で切り替えた値を、loginの再実行で戻さないためである。
+ */
+export const hasPluginAutoUpdate = (settings: Settings): boolean =>
+	typeof marketplaceEntryOf(settings).entry.autoUpdate === "boolean";
+
+const isHarnessforceSource = (source: unknown): source is Settings =>
+	isObject(source) &&
+	source.source === MARKETPLACE_SOURCE.source &&
+	source.repo === MARKETPLACE_SOURCE.repo;
+
+/**
+ * marketplaceの登録の鍵の`harnessforce-agent`に、sourceを書き、pinがあれば`autoUpdate`と`source.ref`を書く。
+ * 利用者が別のmarketplaceへ向けたsourceは変えない。自動更新が有効になったかも返す。
+ */
+export function withPluginAutoUpdate(
+	settings: Settings,
+	pin: PluginPin | undefined,
+): { settings: Settings; isOn: boolean; isPinned: boolean } {
+	const { key, marketplaces, entry } = marketplaceEntryOf(settings);
+	const current = entry.source ?? MARKETPLACE_SOURCE;
+	let source: unknown = current;
+	// Harnessforceのmarketplaceへ`source`を書いたか。利用者が別のsourceへ向けたentryには書かない。
+	const isPinned = pin !== undefined && isHarnessforceSource(current);
+	if (isPinned) {
+		const { ref: _ref, ...unpinned } = current;
+		source = pin.autoUpdate ? unpinned : { ...unpinned, ref: pin.ref };
+	}
+	const autoUpdate = pin?.autoUpdate ?? entry.autoUpdate;
 	return {
 		settings: {
 			...settings,
@@ -98,12 +124,13 @@ export function withPluginAutoUpdate(
 				...marketplaces,
 				[MARKETPLACE_NAME]: {
 					...entry,
-					source: entry.source ?? MARKETPLACE_SOURCE,
-					autoUpdate,
+					source,
+					...(autoUpdate === undefined ? {} : { autoUpdate }),
 				},
 			},
 		},
-		isOn: autoUpdate,
+		isOn: autoUpdate === true,
+		isPinned,
 	};
 }
 
@@ -145,12 +172,15 @@ const isUserHelper = (value: unknown, merge: UserSettingsMerge) =>
  * 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
  * otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
  * 利用者が別の送信先や別のhelperにした値は変えず、userValuesに返す。pluginのentryを利用者が`false`にしていれば`true`に戻さない。
+ * MCP serverのpluginは端末の選択`mcp`に合わせる（client-collection-control.md「MCP serverの切り替え」）。`off`では、
+ * 有効なentryだけを`false`にし、無いentryを作らない。
  */
 export function mergeUserSettings(
 	settings: Settings,
 	env: Readonly<Record<string, string>>,
 	otelHeadersHelper: string,
 	merge: UserSettingsMerge,
+	mcp: boolean,
 ): { settings: Settings; userValues: UserValue[] } {
 	const currentEnv = (settings.env as Settings | undefined) ?? {};
 	const userValues: UserValue[] = [];
@@ -179,6 +209,9 @@ export function mergeUserSettings(
 			enabledPlugins: {
 				...plugins,
 				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
+				...((mcp || plugins[MCP_PLUGIN_ID] !== undefined) && {
+					[MCP_PLUGIN_ID]: mcp,
+				}),
 			},
 		},
 		userValues,
@@ -208,7 +241,8 @@ export function withoutHarnessforceSettings(
 	// `false`は利用者の選択として残し、`true`へ戻す差分を検出する。
 	const plugins = Object.fromEntries(
 		Object.entries((enabledPlugins as Settings | undefined) ?? {}).filter(
-			([id, value]) => id !== PLUGIN_ID || value === false,
+			([id, value]) =>
+				id !== MCP_PLUGIN_ID && (id !== PLUGIN_ID || value === false),
 		),
 	);
 	if (Object.keys(plugins).length > 0) kept.enabledPlugins = plugins;

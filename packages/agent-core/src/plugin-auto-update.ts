@@ -44,6 +44,22 @@ async function managedFiles(managedDir: string): Promise<string[]> {
 }
 
 /**
+ * user settingsのentryがpluginを版に固定しているか（client-collection-control.md「版の固定」）。`source.ref`を持つentryを
+ * 固定とみなす。固定はloginと`harnessforce config set plugin-auto-update off`が`source.ref`を書いて行うためである。
+ */
+export async function isPluginPinned(
+	userSettingsPath: string,
+): Promise<boolean> {
+	const user = await readJsonObjectFile(userSettingsPath, noGuard);
+	const entry = marketplacesOf(user)?.[MARKETPLACE_NAME];
+	return (
+		isObject(entry) &&
+		isObject(entry.source) &&
+		typeof entry.source.ref === "string"
+	);
+}
+
+/**
  * Claude Codeがpluginを自動更新するとみなせるか（client-updates.md「表示」）。確かめられない場合は偽とし、outdatedを表示する。
  * user settingsのentryが真で、優先度の高いfileが同じ名前のentryを持たず、自動更新を止める変数が無い場合だけ真とする。
  */

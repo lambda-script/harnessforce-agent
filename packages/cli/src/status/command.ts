@@ -16,12 +16,14 @@ import {
 	type OnboardingStep,
 	type ReadOutcome,
 } from "../import/read-api.js";
+import type { AgentRun } from "../shared/agent-plugins.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
 import {
 	DESTINATION_MISMATCH_MESSAGE,
 	LOGIN_MESSAGES,
 	NOT_LOGGED_IN_MESSAGE,
 } from "../shared/messages.js";
+import { stalePluginLine } from "../shared/plugin-minimum.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import {
@@ -32,6 +34,10 @@ import {
 import { collectionLines, readCollectionStatus } from "./collection.js";
 import { forwarderLine } from "./forwarder.js";
 import { checkHookCli, type HookCliReader } from "./hook-cli.js";
+import {
+	readRepositoryServerStatus,
+	repositoryServerLines,
+} from "./repository.js";
 
 export type StatusDeps = {
 	env: Env;
@@ -46,6 +52,8 @@ export type StatusDeps = {
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
 	agentVersion: AgentVersionReader;
+	// `claude plugin list`で、版を渡さない古いpluginの版を読む。
+	agentRun: AgentRun;
 	platform: NodeJS.Platform;
 	// pluginのhookと同じ規則で見つけるCLI（onboarding.md「harnessforce status」の「hookが使うCLI」）。
 	hookCli: HookCliReader;
@@ -125,6 +133,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	}).authorizedFetch(deps.fetch);
 	// agentの起動（それぞれ上限1秒）を、Harnessforceへの読み取りと並べて待つ。
 	const outdatedAgents = readOutdatedAgents(deps.agentVersion);
+	const stalePlugin = stalePluginLine(deps).catch(() => undefined);
 	const onboarding = unwrap(
 		await fetchOnboarding(access.readApiBase, access.accessToken, readFetch),
 	);
@@ -165,11 +174,17 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		cwd: deps.cwd,
 		readHookCli: deps.hookCli,
 	});
-	const collection = await readCollectionStatus({
+	const allowDeps = {
 		...deps,
 		isClientUnsupported: false,
 		spawnBackground: () => {},
-	});
+	};
+	// 判定の前に読む。もう待たれていない送った依頼を消してから、判定の表の次の行を示すためである。
+	const server = await readRepositoryServerStatus(
+		allowDeps,
+		access.workspaceId,
+	).catch(() => undefined);
+	const collection = await readCollectionStatus(allowDeps);
 	if (json) {
 		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
 		if (hook.rewritten) deps.stderr(`${hook.rewritten}\n`);
@@ -181,6 +196,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				hook_cli: hook.hookCli,
 				otel_headers_helper: hook.otelHeadersHelper,
 				collection: collection.status,
+				repository_status: server ?? null,
 			})}\n`,
 		);
 		return 0;
@@ -203,11 +219,16 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		`${[
 			`${printable(onboarding.workspace_name)} (${onboarding.role})`,
 			...lines,
-			...(repositoryLine ? [repositoryLine] : []),
+			...(server
+				? repositoryServerLines(server)
+				: repositoryLine
+					? [repositoryLine]
+					: []),
 			...collectionLines(collection.status, collection.decision),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),
+			...[await stalePlugin].filter((line) => line !== undefined),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,
 		].join("\n")}\n`,

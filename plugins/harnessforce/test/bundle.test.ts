@@ -211,27 +211,28 @@ describe("built marketplace", () => {
 	const repositoryDefinition = (definition: string) =>
 		readJson(
 			fileURLToPath(new URL(`../../../${definition}`, import.meta.url)),
-		) as { plugins: object[] };
+		) as { plugins: { name: string }[] };
 	const servingBuildOutput = (definition: string) => {
 		const repository = repositoryDefinition(definition);
 		return {
 			...repository,
 			plugins: repository.plugins.map((entry) => ({
 				...entry,
-				source: "./plugins/harnessforce",
+				source: `./plugins/${entry.name}`,
 			})),
 		};
 	};
 
-	it("is a local marketplace that lists the harnessforce plugin from the build output", () => {
+	it("is a local marketplace that lists the harnessforce plugins from the build output", () => {
 		expect(
 			readJson(join(marketplace, ".claude-plugin/marketplace.json")),
 		).toEqual(servingBuildOutput(".claude-plugin/marketplace.json"));
-		expect(
-			readJson(
-				join(marketplace, "plugins/harnessforce/.claude-plugin/plugin.json"),
-			),
-		).toMatchObject({ name: "harnessforce" });
+		for (const name of ["harnessforce", "harnessforce-mcp"])
+			expect(
+				readJson(
+					join(marketplace, `plugins/${name}/.claude-plugin/plugin.json`),
+				),
+			).toMatchObject({ name });
 	});
 
 	// Codexは`.agents/plugins/marketplace.json`を先に読む。localのmarketplaceでもrepositoryと同じ名前とentryを読ませる。
@@ -326,7 +327,7 @@ describe("built marketplace", () => {
 			),
 		);
 		expect(
-			readJson(join(marketplace, "plugins/harnessforce/.mcp.json")),
+			readJson(join(marketplace, "plugins/harnessforce-mcp/.mcp.json")),
 		).toEqual({
 			mcpServers: {
 				harnessforce: {
@@ -475,8 +476,8 @@ describe("built marketplace", () => {
 				join(unpack(cliTarball), "dist/build-config.json"),
 			);
 			expect(
-				readJson(join(marketplace, "plugins/harnessforce/.mcp.json")).mcpServers
-					.harnessforce.url,
+				readJson(join(marketplace, "plugins/harnessforce-mcp/.mcp.json"))
+					.mcpServers.harnessforce.url,
 			).toBe(mcpUrl(url));
 		});
 	});

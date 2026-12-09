@@ -126,6 +126,7 @@ export const loggedInSettings = (workspaceId = "ws1") => ({
 	otelHeadersHelper: "harnessforce otel-headers",
 	enabledPlugins: {
 		"harnessforce@harnessforce-agent": true,
+		"harnessforce-mcp@harnessforce-agent": true,
 		"other@market": true,
 	},
 	extraKnownMarketplaces: {

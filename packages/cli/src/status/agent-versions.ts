@@ -44,11 +44,11 @@ const OUTDATED_LINES: Record<
 const VERSION_TIMEOUT_MS = 1000;
 
 // stdoutで最初に現れる`<数>.<数>.<数>`。続くpre-releaseとbuildの部分は読まない。
-function parseVersion(stdout: string | undefined): string | undefined {
+export function parseVersion(stdout: string | undefined): string | undefined {
 	return stdout?.match(/\d+\.\d+\.\d+/)?.[0];
 }
 
-function isOlder(version: string, minimum: string): boolean {
+export function isOlder(version: string, minimum: string): boolean {
 	const a = version.split(".").map(Number);
 	const b = minimum.split(".").map(Number);
 	for (let i = 0; i < 3; i += 1) {

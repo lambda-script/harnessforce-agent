@@ -65,6 +65,7 @@ describe("ci workflow", () => {
 			);
 		expect(check).toContainEqual(validate("\\."));
 		expect(check).toContainEqual(validate("plugins/harnessforce/dist/npm"));
+		expect(check).toContainEqual(validate("plugins/harnessforce-mcp/dist/npm"));
 		const firstValidate = check.findIndex((run) =>
 			run.includes("plugin validate"),
 		);
@@ -121,6 +122,12 @@ describe("ci workflow", () => {
 		expect(versionCheck.indexOf(versionScript as string)).toBeGreaterThan(
 			addChangeset,
 		);
+		// client-collection-control.md「Claude Codeのplugin」: 上げた版がmarketplaceのnpmのsourceに写ったことを確かめる。
+		expect(
+			versionCheck.indexOf(
+				"pnpm exec vitest run tests/plugin.test.ts tests/release-contract.test.ts",
+			),
+		).toBeGreaterThan(versionCheck.indexOf(versionScript as string));
 	});
 
 	// correlation.md「実行環境」: hookは端末のNode.js 18以上で動き、harnessforceも同じNode.jsで起動される。
