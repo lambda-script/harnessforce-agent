@@ -8,7 +8,12 @@ import type { CapturedRequest } from "@harnessforce/test-support/egress/receiver
 import type { EgressScenario } from "@harnessforce/test-support/egress/scenarios";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
-import { CONTEXT, type EgressFixture, egressFixture } from "../fixture.js";
+import {
+	CONTEXT,
+	dropPresetAfterLogin,
+	type EgressFixture,
+	egressFixture,
+} from "../fixture.js";
 
 // 送信の実物の回帰test: 実物のagentを動かす端末。一時のhomeと、`harnessforce`（保存先だけを差し替えたCLI）と
 // ブラウザの代わりを置いたPATHで、`harnessforce login`を手元の受け口へ行う。利用者のhomeとkeychainには触れない。
@@ -155,6 +160,7 @@ export async function realDevice(
 		CONTEXT.workspaceId,
 	])
 		await login(workspaceId);
+	dropPresetAfterLogin(scenario, fixture.home);
 	// loginを自分で行う場面は、login自体は`/v1/`へ送らないため、ingestへ届いた要求をそのまま数えられる。
 	const before = fixture.hf.receiver.requests.length;
 	const sessionRequests = () => fixture.hf.receiver.requests.slice(before);
