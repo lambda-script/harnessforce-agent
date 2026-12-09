@@ -1,0 +1,8 @@
+{
+	"name": "harnessforce-mcp",
+	"description": "The Harnessforce MCP server for Claude Code, apart from the harnessforce plugin so that it can be turned off on its own",
+	"author": { "name": "Lambda Script" },
+	"homepage": "https://harnessforce.dev",
+	"repository": "https://github.com/lambda-script/harnessforce-agent",
+	"license": "Apache-2.0"
+}

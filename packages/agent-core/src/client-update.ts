@@ -40,6 +40,10 @@ const UPDATE_COMMANDS: Record<ClientComponent, string> = {
 	cli: "npm install -g @harnessforce/cli@latest",
 	"claude-code-plugin": "claude plugin update harnessforce@harnessforce-agent",
 };
+// client-updates.md「更新の手順」: 固定した端末のpluginの1行。最新版を知らない状態（deprecated、unsupported）は版を置き換えて示す。
+export const pinnedPluginUpdateCommand = (latest: string | undefined) =>
+	`harnessforce login --plugin-version ${latest ?? "<version>"}`;
+
 const DISPLAY_NAMES: Record<ClientComponent, string> = {
 	cli: "CLI",
 	"claude-code-plugin": "plugin",
@@ -186,19 +190,26 @@ const utcDate = (instant: string) =>
 		day: "2-digit",
 	}).format(new Date(instant));
 
-export const unsupportedLine = (component: ClientComponent): string =>
-	`This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. Update it: \`${UPDATE_COMMANDS[component]}\``;
+export const unsupportedLine = (
+	component: ClientComponent,
+	command = UPDATE_COMMANDS[component],
+): string =>
+	`This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. Update it: \`${command}\``;
 
-// client-updates.md「表示」の文言。currentでは何も表示しない。
+// client-updates.md「表示」の文言。currentでは何も表示しない。isPinnedは、pluginを版に固定した端末。
 export function updateLine(
 	component: ClientComponent,
 	update: ClientUpdate,
+	isPinned = false,
 ): string | undefined {
 	const name = DISPLAY_NAMES[component];
-	const command = UPDATE_COMMANDS[component];
+	const command =
+		isPinned && component === "claude-code-plugin"
+			? pinnedPluginUpdateCommand(update.latest)
+			: UPDATE_COMMANDS[component];
 	switch (update.status) {
 		case "unsupported":
-			return unsupportedLine(component);
+			return unsupportedLine(component, command);
 		case "deprecated": {
 			const stops = `stops sending on ${utcDate(update.deadline ?? "")} (00:00 UTC)`;
 			return update.reason === "security"
@@ -264,7 +275,12 @@ export async function noticeLine(
 	component: ClientComponent,
 	statePath: string,
 	state: UpdateState,
-	options: { now: Date; env: Env; isSuppressed?: () => Promise<boolean> },
+	options: {
+		now: Date;
+		env: Env;
+		isSuppressed?: () => Promise<boolean>;
+		isPinned?: boolean;
+	},
 ): Promise<string | undefined> {
 	if (state.status === "outdated") {
 		if (
@@ -274,7 +290,7 @@ export async function noticeLine(
 			return undefined;
 		await markOutdatedShown(statePath, state, options.now).catch(() => {});
 	}
-	return updateLine(component, state);
+	return updateLine(component, state, options.isPinned);
 }
 
 type RecheckOptions = {

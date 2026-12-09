@@ -130,6 +130,21 @@ describe("SessionStart hook", () => {
 		},
 	);
 
+	// client-collection-control.md「既存の端末の更新」: 分かれたMCP serverのpluginを、loginを待たずに有効にする。
+	it.each([
+		["startup", 1],
+		["clear", 1],
+		["resume", 0],
+		["compact", 0],
+	])(
+		"enables the harnessforce-mcp plugin of a legacy device on source %s: %i",
+		async (source, times) => {
+			const h = harness();
+			await start(h, { source });
+			expect(h.mcpEnables()).toBe(times);
+		},
+	);
+
 	// semantic-conventions.md「要素の形」: 文字数はcode pointで数える。
 	it("accepts a session id of 256 code points beyond 256 UTF-16 units", async () => {
 		const sessionId = "\u{1F600}".repeat(256);

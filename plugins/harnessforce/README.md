@@ -13,7 +13,6 @@ and does not bundle the CLI (`/harnessforce:setup` installs `@harnessforce/cli` 
 | `SessionStart` and `UserPromptSubmit` hooks | Register each session and its config snapshot with Harnessforce |
 | `CwdChanged`, `Stop` and `PostToolUse` (`Write`, `Edit` and `Bash`) hooks | Record the repository and branch of the Git working trees a session works in, and send them at the end of a turn in which they changed |
 | `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses, and send the session usage summary |
-| MCP server `harnessforce` (`<connection URL>/mcp`, HTTP) | Tools to start a session, read an Issue, and complete a session |
 | Skill `using-harnessforce` | Which skill to use for which request, how to pass the session ID, what each hook sends, what is not collected, and the excuses to stop at. The `SessionStart` hook injects its body into the context of every session (the build embeds the same text into the hook and the CLI), and a test keeps its hook table equal to the hooks the plugin and Codex wire |
 | Skill `record-session` | Tells the agent when to start and complete a session |
 | Command `/harnessforce:setup` | Checks Node.js, installs the `harnessforce` CLI, connects with `harnessforce login --connect-only`, asks once for a preset (metadata or team) and, when the Workspace has more than one Project, for the Projects to send, writes the settings with `harnessforce login --preset`, imports past sessions with the team preset, and confirms the first event after a restart |
@@ -43,9 +42,15 @@ hooks, an MCP server URL it cannot expand, and the commands. Codex gets its hook
 
 The `codex/skills/` directory is not in `.claude-plugin/plugin.json`, so Claude Code does not list these skills.
 
-The hooks and the MCP server exist only in the build output, because their scripts and connection URL
-come from the build. The copy of the plugin in this repository has no hooks and no MCP server. See
+The hooks exist only in the build output, because their scripts come from the build. The copy of the
+plugin in this repository has no hooks. See
 [Building the local marketplace](../../docs/runbooks/local-marketplace.md).
+
+The MCP server `harnessforce` (`<connection URL>/mcp`, HTTP), with the tools to start a session, read an
+Issue and complete a session, is in the [`harnessforce-mcp` plugin](../harnessforce-mcp) of the same
+marketplace, so that it can be turned off on its own. `harnessforce login` enables and installs it when
+the device's `mcp` choice is on, and the first run of a new CLI and the `SessionStart` hook enable it on a
+machine that had the `harnessforce` plugin on before the split.
 
 ## Install
 

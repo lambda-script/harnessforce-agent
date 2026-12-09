@@ -245,6 +245,7 @@ export async function runLogin(
 			preset_version: 1,
 			send_content: true,
 			mcp: true,
+			plugin_auto_update: true,
 		});
 	const result = await runCli(["login", ...argv], {
 		keychain: fakeKeychain().keychain,

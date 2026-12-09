@@ -14,7 +14,8 @@ const COMMANDS = {
 		summary: "Log in and connect this machine to a Workspace",
 		text: `Usage: harnessforce login [--preset metadata|team] [--projects <key,...>]
                           [--send-content on|off] [--mcp on|off] [--dry-run]
-                          [--port <port>] [--no-plugin-auto-update]
+                          [--port <port>] [--plugin-version <version>]
+                          [--no-plugin-auto-update]
        harnessforce login --connect-only [--port <port>]
 
 When to use:
@@ -53,9 +54,13 @@ Options:
   --dry-run         Print the files, keys, and values it would write, and write
                     nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).
+  --plugin-version <version>
+                    Pin the Harnessforce plugin to that release, on a machine
+                    that pinned it ("harnessforce config set plugin-auto-update
+                    off"). Use it to move to another version.
   --no-plugin-auto-update
-                    Turn off automatic updates of the Harnessforce plugin in
-                    Claude Code. On by default; a value you set is kept.
+                    The same as "harnessforce config set plugin-auto-update
+                    off" before logging in.
 
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
@@ -125,6 +130,7 @@ Examples:
        harnessforce config get|set mcp [on|off]
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
        harnessforce config get|set session-context [none|minimal|full]
+       harnessforce config get|set plugin-auto-update [on|off]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
        harnessforce config add|remove exclude-repository <owner/name>
 
@@ -142,6 +148,9 @@ Settings:
                          input and output.
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
+  plugin-auto-update     Let Claude Code and Codex update the Harnessforce
+                         plugin (on, the default), or pin it to the version
+                         installed now (off).
   session-context        What the hook adds to each agent session: full (the
                          Harnessforce rules), minimal (the session ID, whether
                          the session is sent, and how to link it to an Issue),
@@ -159,6 +168,11 @@ What it does:
   Claude Code from sending them after a restart. Codex still sends tool
   arguments in full and tool output up to 2 KiB (Codex's default limit), and
   Harnessforce does not store them after "off".
+  "set plugin-auto-update" applies at once, even when the value is the same:
+  "off" pins the Claude Code marketplace to the commit of the release tag of
+  the installed plugin and adds the Codex marketplace again with that tag;
+  "on" removes the pin. Where there is nothing to apply it to yet, the next
+  "harnessforce login" applies it.
 
   "add include-project" agrees to send the repositories assigned to that
   Project, and "remove" withdraws it. "add exclude-repository" stops sending
@@ -171,7 +185,9 @@ What it does:
 
 Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
-  Workspace. Nothing else is sent.
+  Workspace. "set plugin-auto-update off" looks up the commit of the release
+  tag on GitHub and, when the plugin is not installed, the latest version on
+  npm. Nothing else is sent.
 
 Does not send:
   Anything for every other form.

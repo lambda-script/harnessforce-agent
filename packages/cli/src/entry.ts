@@ -33,6 +33,7 @@ import { startLoopback } from "./login/loopback.js";
 import { run } from "./main.js";
 import { relaunchHf } from "./relaunch.js";
 import { launchAgent } from "./run/process.js";
+import { createAgentRun } from "./shared/agent-plugins.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
 import { createHookCliReader } from "./status/hook-cli.js";
 import { createProcessIo } from "./top/process-io.js";
@@ -105,6 +106,7 @@ export async function main(
 			endStdout: () =>
 				new Promise<void>((resolve) => process.stdout.end(() => resolve())),
 			fetch: (url, init) => fetch(url, init),
+			lookupFetch: (url, init) => fetch(url, init),
 			openBrowser: (url) =>
 				openBrowser(url, {
 					platform: process.platform,
@@ -202,6 +204,11 @@ export async function main(
 				execPath: process.execPath,
 			}),
 			agentVersion: createAgentVersionReader({
+				platform: process.platform,
+				env: process.env,
+				cwd: process.cwd(),
+			}),
+			agentRun: createAgentRun({
 				platform: process.platform,
 				env: process.env,
 				cwd: process.cwd(),

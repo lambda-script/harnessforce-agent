@@ -11,12 +11,21 @@ const configOf = (home: string) =>
 	JSON.parse(readFileSync(configPath(home), "utf8")) as Record<string, unknown>;
 
 // 以前の`harnessforce login`は、user settingsの`env`へWorkspaceを必ず書いた。
-function loggedInBefore(options: { config?: string; codex?: string } = {}) {
+function loggedInBefore(
+	options: {
+		config?: string;
+		codex?: string;
+		enabledPlugins?: Record<string, boolean>;
+	} = {},
+) {
 	const home = tempDir("hf-migrate-");
 	mkdirSync(join(home, ".claude"));
 	writeFileSync(
 		join(home, ".claude", "settings.json"),
-		JSON.stringify({ env: { HARNESSFORCE_WORKSPACE_ID: "ws1" } }),
+		JSON.stringify({
+			env: { HARNESSFORCE_WORKSPACE_ID: "ws1" },
+			...(options.enabledPlugins && { enabledPlugins: options.enabledPlugins }),
+		}),
 	);
 	if (options.config !== undefined) {
 		mkdirSync(join(home, ".harnessforce"));
@@ -34,7 +43,48 @@ exporter = { otlp-http = { endpoint = "https://ingest.example.test/v1/logs", pro
 headers_helper = ["harnessforce", "otel-headers", "--agent", "codex"]
 `;
 
+const settingsOf = (home: string) =>
+	JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+
 describe("migrateDeviceSettings", () => {
+	// 自動更新でpluginが分かれた時点で、MCP serverが消えないようにする。
+	it("enables the harnessforce-mcp plugin where the harnessforce plugin was on", async () => {
+		const home = loggedInBefore({
+			enabledPlugins: { "harnessforce@harnessforce-agent": true },
+		});
+		await migrateDeviceSettings({}, home);
+		expect(settingsOf(home).enabledPlugins).toEqual({
+			"harnessforce@harnessforce-agent": true,
+			"harnessforce-mcp@harnessforce-agent": true,
+		});
+	});
+
+	it.each([
+		[{ "harnessforce@harnessforce-agent": false }],
+		[
+			{
+				"harnessforce@harnessforce-agent": true,
+				"harnessforce-mcp@harnessforce-agent": false,
+			},
+		],
+	])("leaves the plugins the user turned off: %j", async (enabledPlugins) => {
+		const home = loggedInBefore({ enabledPlugins });
+		await migrateDeviceSettings({}, home);
+		expect(settingsOf(home).enabledPlugins).toEqual(enabledPlugins);
+	});
+
+	// 移すのは最初の1回だけであり、後で利用者が外したpluginを戻さない。
+	it("does not enable harnessforce-mcp after the first run moved config.json", async () => {
+		const home = loggedInBefore({
+			config: JSON.stringify({ format_version: 1 }),
+			enabledPlugins: { "harnessforce@harnessforce-agent": true },
+		});
+		await migrateDeviceSettings({}, home);
+		expect(settingsOf(home).enabledPlugins).toEqual({
+			"harnessforce@harnessforce-agent": true,
+		});
+	});
+
 	it("records what the machine sent before as the defaults from before", async () => {
 		const home = loggedInBefore();
 		await migrateDeviceSettings({}, home);

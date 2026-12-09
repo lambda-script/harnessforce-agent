@@ -1,3 +1,4 @@
+import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
@@ -36,6 +37,8 @@ import {
 	type AssignedRepository,
 	listAssignedRepositories,
 } from "../import/read-api.js";
+import { type AgentRun, installClaudePlugin } from "../shared/agent-plugins.js";
+import { applyClaudeMarketplace } from "../shared/claude-marketplace.js";
 import { collectionLimits } from "../shared/collection-limits.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
@@ -47,6 +50,7 @@ import {
 import {
 	CONFIG_MESSAGES,
 	changedMeanwhileMessage,
+	codexAddFailedLine,
 	codexNotes,
 	contentEnabledMessage,
 	foreignChangeMessage,
@@ -62,6 +66,17 @@ import {
 } from "../shared/messages.js";
 import { discoverAuthorizationEndpoint } from "../shared/metadata.js";
 import {
+	assertPinnable,
+	checkCodexPin,
+	claudeRef,
+	codexPlugin,
+	latestPluginVersion,
+	movableTagLine,
+	PinFailed,
+	pinCodex,
+} from "../shared/plugin-pin.js";
+import {
+	hasPluginAutoUpdate,
 	hasWritableMarketplaces,
 	readUserSettings,
 	userSettingsPath,
@@ -100,6 +115,7 @@ import { nextStepLine } from "./next-step.js";
 import { createLoginSecrets, type LoginSecrets } from "./pkce.js";
 import {
 	CodexPlanFailed,
+	type DecidePluginPin,
 	ForeignChange,
 	type IssuedValues,
 	type LoginPlan,
@@ -137,6 +153,10 @@ export type LoginDeps = {
 	now: () => Date;
 	// `harnessforce status`と同じ規則で`codex --version`を読む。
 	agentVersion: AgentVersionReader;
+	// `claude plugin`と`codex plugin`を起動する。MCP serverのpluginを入れ、pluginを固定する。
+	agentRun: AgentRun;
+	// GitHubとnpmのregistryへの問い合わせ（pluginの版の固定）。Harnessforceへの版の申告を付けない。
+	lookupFetch: Fetch;
 	sleep: (ms: number) => Promise<void>;
 	// 転送口を起動し直すための、自身の起動のcommand。
 	forwardSelf: ForwardLaunch["self"];
@@ -150,8 +170,10 @@ export type LoginDeps = {
 export type LoginArgs = {
 	url: string | undefined;
 	port: number | undefined;
-	// `--no-plugin-auto-update`。Claude Codeのpluginの自動更新を止める。
+	// `--no-plugin-auto-update`。`harnessforce config set plugin-auto-update off`と同じく、pluginを導入済みの版へ固定する。
 	noPluginAutoUpdate: boolean;
+	// `--plugin-version <version>`。固定した端末を、その版のtagへ固定し直す（client-collection-control.md「版の固定」）。
+	pluginVersion: string | undefined;
 	// `--dry-run`。書くfileと鍵と値の差分を示し、何も書かず、通信もしない。
 	isDryRun: boolean;
 	// `--preset`、`--send-content`、`--mcp`で渡された端末の選択。
@@ -187,6 +209,8 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			connection,
 			isKernelKeyring,
 			isPluginAutoUpdateOn,
+			pinNotice,
+			codexPinVersion,
 			mcp,
 			repositories,
 			hasNoProject,
@@ -207,7 +231,10 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			LOGIN_MESSAGES.success,
 			...(isKernelKeyring ? [LOGIN_MESSAGES.savedToKernelKeyring] : []),
 			...(isPluginAutoUpdateOn ? [LOGIN_MESSAGES.pluginAutoUpdateOn] : []),
-			...(codexPath === undefined ? [] : [codexNotes(codexPath, mcp)]),
+			...(pinNotice === undefined ? [] : [pinNotice]),
+			...(codexPath === undefined
+				? []
+				: [codexNotes(codexPath, mcp, codexPinVersion)]),
 			...(oldCodex === undefined ? [] : [codexTooOldLine(oldCodex)]),
 			...(hasNoProject ? [LOGIN_MESSAGES.noProject] : []),
 			accessToken === undefined
@@ -237,6 +264,9 @@ type LoggedIn = {
 	connection: string;
 	isKernelKeyring: boolean;
 	isPluginAutoUpdateOn: boolean;
+	pinNotice: string | undefined;
+	// pluginを固定する端末で、Codexのpluginを入れる案内の`--ref`の版。固定しなければundefined。
+	codexPinVersion: string | null | undefined;
 	mcp: boolean;
 	// 接続の後に読んだ許可の一覧。読めなければundefined。
 	repositories: AssignedRepository[] | undefined;
@@ -288,12 +318,13 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 	);
 }
 
-// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
+// `--no-plugin-auto-update`と`--plugin-version`（どちらも版の固定を求める操作）を、構成が展開する既定より優先し、user settingsと
+// `config.json`を揃える。揃えないと`config get plugin-auto-update`がonを示し、Codexの案内に`--ref`が付かない。`--dry-run`の表示も同じ値にする。
 function withFlags(
 	additions: Record<string, unknown>,
 	args: LoginArgs,
 ): Record<string, unknown> {
-	return args.noPluginAutoUpdate
+	return args.noPluginAutoUpdate || args.pluginVersion !== undefined
 		? { ...additions, plugin_auto_update: false }
 		: additions;
 }
@@ -359,13 +390,14 @@ async function plan(
 ): Promise<LoginPlan> {
 	const loggedIn = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	try {
+		await checkPluginVersion(args, deps);
 		return await planLogin(
 			{
 				issued,
 				connection,
 				choices: chosen.choices,
 				additions: chosen.additions,
-				noPluginAutoUpdate: args.noPluginAutoUpdate,
+				decidePluginPin: pluginPinDecider(args, deps),
 				isDryRun: args.isDryRun || isRehearsal,
 			},
 			loggedIn.filter((id) => id !== DRY_RUN_WORKSPACE),
@@ -383,6 +415,7 @@ async function plan(
 			return stopWith(foreignChangeMessage(error.file, error.keys));
 		if (isStop(error)) throw error;
 		if (error instanceof CodexPlanFailed) return stop("codexSaveFailed");
+		if (error instanceof PinFailed) return stopWith(error.line);
 		// keyを発行する前の確かめと`--dry-run`では、keyは無い。読めないfileがあることを示す。
 		return stop(
 			args.isDryRun || isRehearsal ? "settingsUnreadable" : "saveFailed",
@@ -700,6 +733,20 @@ async function apply(
 		connected.save,
 	);
 	await removeConnection(deps.homeDir);
+	// 書いた固定を、Claude Codeが取得済みのmarketplaceの写しへ当ててから、MCP serverのpluginを同じ写しから入れる。
+	if (
+		planned.claudePin !== undefined &&
+		!(await applyClaudeMarketplace(
+			deps.agentRun,
+			userSettingsPath(deps.env, deps.homeDir),
+			planned.claudePin,
+		))
+	)
+		deps.stderr(`${LOGIN_MESSAGES.claudeMarketplaceNotSynced}\n`);
+	await installMcpPlugin(chosen, deps);
+	const codexPinVersion = chosen.choices.agents.has("codex")
+		? await pinCodexAtLogin(args, deps)
+		: undefined;
 	// 発行と保存は済んでいるため、Workspaceが本文を保存しないことを失敗とせず、設定の場所を示す。
 	const sendContent = chosen.choices.sendContent;
 	deps.stdout(`${contentNotice(issued.content, sendContent)}\n`);
@@ -717,11 +764,110 @@ async function apply(
 		connection: recordedUrl,
 		isKernelKeyring: connected.isKernelKeyring,
 		isPluginAutoUpdateOn: planned.isPluginAutoUpdateOn,
+		pinNotice: planned.pinNotice,
+		codexPinVersion,
 		mcp: chosen.choices.mcp,
 		repositories,
 		hasNoProject,
 		isImporting: await isImportingPreset(deps.homeDir),
 	};
+}
+
+// `--plugin-version`の版が固定に使えるかを、何かを書く前に1回だけ確かめる。Codexのmarketplaceを外した後に失敗させない。
+const pluginVersionChecks = new WeakMap<LoginArgs, Promise<void>>();
+function checkPluginVersion(args: LoginArgs, deps: LoginDeps): Promise<void> {
+	if (args.pluginVersion === undefined) return Promise.resolve();
+	if (args.isDryRun) {
+		const version = args.pluginVersion;
+		return Promise.resolve().then(() => assertPinnable(version));
+	}
+	let pending = pluginVersionChecks.get(args);
+	if (pending === undefined) {
+		pending = checkCodexPin(deps.lookupFetch, args.pluginVersion);
+		pluginVersionChecks.set(args, pending);
+	}
+	return pending;
+}
+
+// 固定する版の問い合わせ（`claude plugin list`、npm、GitHub）は、1回のloginで1回だけ行う。判定は、keyを発行する前の確かめと
+// 書く前の計画のそれぞれで、その時点の`plugin_auto_update`（対話で選んだ構成を含む）からやり直す。
+const pinRefs = new WeakMap<LoginArgs, ReturnType<typeof claudeRef>>();
+
+/**
+ * client-updates.md「Claude Codeのplugin」: entryが無いか`autoUpdate`が真偽値でない場合だけ、`plugin_auto_update`の値で書く。
+ * `--plugin-version`と`--no-plugin-auto-update`は、利用者が固定を求めた操作であり、真偽値があっても書く。
+ */
+function pluginPinDecider(args: LoginArgs, deps: LoginDeps): DecidePluginPin {
+	return async (settings, pluginAutoUpdate) => {
+		const none = { pin: undefined, notice: undefined };
+		const isRequested =
+			args.pluginVersion !== undefined || args.noPluginAutoUpdate;
+		if (!isRequested && hasPluginAutoUpdate(settings)) return none;
+		if (!isRequested && typeof pluginAutoUpdate !== "boolean") return none;
+		if (!isRequested && pluginAutoUpdate === true)
+			return { pin: { autoUpdate: true }, notice: undefined };
+		// `--dry-run`は通信しないため、固定するcommitを問い合わせず、置き換える形で示す。
+		if (args.isDryRun)
+			return {
+				pin: {
+					autoUpdate: false,
+					ref: `<commit of @harnessforce/claude-code-plugin@${args.pluginVersion ?? "<version>"}>`,
+				},
+				notice: undefined,
+			};
+		let pending = pinRefs.get(args);
+		if (pending === undefined) {
+			pending = claudeRef(pinDepsOf(deps), args.pluginVersion);
+			pinRefs.set(args, pending);
+		}
+		const ref = await pending;
+		return {
+			pin: { autoUpdate: false, ref: ref.ref },
+			notice: ref.isTagName ? movableTagLine(ref) : undefined,
+		};
+	};
+}
+
+const pinDepsOf = (deps: LoginDeps) => ({
+	agentRun: deps.agentRun,
+	agentVersion: deps.agentVersion,
+	lookupFetch: deps.lookupFetch,
+});
+
+/**
+ * client-collection-control.md「版の固定」のCodex: loginは登録済みのmarketplaceの`--ref`を変えない。`--plugin-version`だけは、
+ * pluginが入っていればその版のtagで付け直す。固定する端末では、pluginを入れる案内に付ける`--ref`の版を返す。
+ */
+async function pinCodexAtLogin(
+	args: LoginArgs,
+	deps: LoginDeps,
+): Promise<string | null | undefined> {
+	if (args.pluginVersion !== undefined) {
+		const installed = await codexPlugin(deps.agentRun);
+		if (installed.kind === "installed") {
+			const pinned = await pinCodex(deps.agentRun, args.pluginVersion);
+			if (pinned.kind === "add-failed")
+				deps.stderr(`${codexAddFailedLine(pinned.retry)}\n`);
+			if (pinned.kind === "remove-failed")
+				deps.stderr(`${LOGIN_MESSAGES.codexPinFailed}\n`);
+		}
+	}
+	const device = await readDeviceSettings(deps.homeDir);
+	if (device.kind === "unreadable" || device.value.plugin_auto_update !== false)
+		return undefined;
+	// 最新版を読めなければ、版を置き換える形で示す。
+	return (
+		args.pluginVersion ?? (await latestPluginVersion(deps.lookupFetch)) ?? null
+	);
+}
+
+// client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした端末で、利用者が打つcommandを増やさない。
+// 入れられなくても、Claude Codeは次の起動で`enabledPlugins`の有効なpluginを入れるため、loginを失敗にしない。
+async function installMcpPlugin(chosen: Chosen, deps: LoginDeps) {
+	if (!chosen.choices.mcp || !chosen.choices.agents.has("claude_code")) return;
+	const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID);
+	if (installed === "failed")
+		deps.stdout(`${LOGIN_MESSAGES.mcpPluginInstallFailed}\n`);
 }
 
 async function isImportingPreset(homeDir: string): Promise<boolean> {

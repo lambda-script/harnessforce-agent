@@ -28,7 +28,12 @@
 			"entry": ["src/main.ts", "src/entry.cjs", "src/insights-summary.mjs"],
 			"project": ["src/**", "test/**", "*.ts", "*.mjs"],
 			// entryと同じdirectoryへbuildが出力するbundleであり、sourceの隣には無い。
-			"ignoreUnresolved": ["./harnessforce-hook-main.cjs"]
+			"ignoreUnresolved": ["./harnessforce-hook-main.cjs"],
+			// marketplaceのbuildが`plugins/harnessforce-mcp/dist/npm`を写すため、turboの`^build`で先にbuildさせる。importはしない。
+			"ignoreDependencies": ["@harnessforce/claude-code-mcp-plugin"]
+		},
+		"plugins/harnessforce-mcp": {
+			"project": ["test/**", "*.ts", "*.mjs"]
 		}
 	},
 	// .mjsのscriptに型を与えるdeclarationであり、tscがimportから読む。

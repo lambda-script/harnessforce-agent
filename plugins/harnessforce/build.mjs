@@ -10,19 +10,19 @@ import {
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rawPlugin } from "@harnessforce/agent-core/raw-plugin";
-import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { buildConfigFrom } from "@harnessforce/cli/scripts/build-config.mjs";
 import { build } from "tsdown";
 
 const pluginDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = join(pluginDir, "../..");
-const cliDir = join(repoRoot, "packages/cli");
 const HOOK_ENTRY = "scripts/harnessforce-hook.cjs";
 // Claude Codeがexec形式のargsで展開するplaceholder。
 // biome-ignore lint/suspicious/noTemplateCurlyInString: JSのtemplateではなくClaude Codeのplaceholderである。
 const PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}";
 // scriptが止まった場合の保険（秒）。本体はgit 1秒、送信2秒で打ち切る。async hookにはtimeoutが強制されない。
 const HOOK_TIMEOUT_SECONDS = 10;
+// client-updates.md「版の申告」: 接続先を与えたbuildか。許可されない値は、出力を消す前にここで失敗させる。
+const isDevBuild = !buildConfigFrom(process.env).isDefault;
 // correlation.md「数えるhook」: Skill、Agent（旧名Task）とMCPのtoolだけを数える。src/usage/count.tsが数えるtoolと揃える。
 const COUNTED_TOOLS = "^(Skill|Agent|Task)$|^mcp__";
 // correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。Bashは先頭で移ったpathだけを
@@ -67,34 +67,6 @@ const hooksJson = () => ({
 			})),
 		]),
 	),
-});
-
-/**
- * correlation.md「接続先」: MCP serverのURLの既定値とCLIの既定の接続先は、同じbuildの入力から作る。
- * 同梱するCLIが別の値でbuildされていれば、2つが食い違うため失敗させる。
- */
-function connectionUrl() {
-	const { url } = buildConfigFrom(process.env);
-	const cliConfig = JSON.parse(
-		readFileSync(join(cliDir, "dist/build-config.json"), "utf8"),
-	);
-	if (cliConfig.url !== url)
-		throw new Error(
-			"packages/cli was built with a different HARNESSFORCE_BUILD_URL; build it again with the same value",
-		);
-	return parseAllowedUrl(url);
-}
-
-// correlation.md「接続先」: buildし直さずに、環境変数HARNESSFORCE_URL（user settingsのenvを含む）で宛先を上書きできる形にする。
-const MCP_URL_OVERRIDE = "${HARNESSFORCE_URL:-";
-
-const mcpJson = (connection) => ({
-	mcpServers: {
-		harnessforce: {
-			type: "http",
-			url: `${MCP_URL_OVERRIDE}${withoutExtras(connection)}}/mcp`,
-		},
-	},
 });
 
 /**
@@ -206,11 +178,11 @@ function writeCodexManifest(plugin, version) {
 }
 
 /**
- * pluginの本体（plugin.json、skill、command、`.mcp.json`、hook）を`plugin`に書く。
+ * pluginの本体（plugin.json、skill、command、hook）を`plugin`に書く。MCP serverは`harnessforce-mcp`のpluginが持つ。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
  * repositoryのhooks/hooks.jsonは空のままにし、scriptを持つこの出力にだけhookを配線する。
  */
-async function writePlugin(plugin, connection, version) {
+async function writePlugin(plugin, version) {
 	rmSync(plugin, { recursive: true, force: true });
 	// changesetsが上げるのはpackage.jsonのversionだけであるため、配るpluginのversionをそれに合わせる。
 	mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
@@ -226,10 +198,6 @@ async function writePlugin(plugin, connection, version) {
 	cpSync(join(pluginDir, "commands"), join(plugin, "commands"), {
 		recursive: true,
 	});
-	writeFileSync(
-		join(plugin, ".mcp.json"),
-		`${JSON.stringify(mcpJson(connection), null, 2)}\n`,
-	);
 	mkdirSync(join(plugin, "hooks"), { recursive: true });
 	writeFileSync(
 		join(plugin, "hooks/hooks.json"),
@@ -251,7 +219,7 @@ async function writePlugin(plugin, connection, version) {
 		// client-updates.md「版の申告」: hookの`User-Agent`に載せる版と、接続先を与えたbuildか。
 		define: {
 			__HF_PLUGIN_VERSION__: JSON.stringify(version),
-			__HF_DEV_BUILD__: JSON.stringify(!buildConfigFrom(process.env).isDefault),
+			__HF_DEV_BUILD__: JSON.stringify(isDevBuild),
 		},
 		dts: false,
 		logLevel: "warn",
@@ -269,7 +237,7 @@ async function writePlugin(plugin, connection, version) {
 		target: "node18",
 		dts: false,
 		define: {
-			__HF_DEV_BUILD__: JSON.stringify(!buildConfigFrom(process.env).isDefault),
+			__HF_DEV_BUILD__: JSON.stringify(isDevBuild),
 		},
 		logLevel: "warn",
 	});
@@ -279,10 +247,10 @@ async function writePlugin(plugin, connection, version) {
  * environments.md「接続先」: npmへpublishする`@harnessforce/claude-code-plugin`。
  * dist/npmがpackageのrootであり（package.jsonの`publishConfig.directory`）、CLIのtarballは同梱しない。
  */
-async function buildNpmPackage(connection) {
+async function buildNpmPackage() {
 	const outDir = join(pluginDir, "dist/npm");
 	const manifest = readJson(join(pluginDir, "package.json"));
-	await writePlugin(outDir, connection, manifest.version);
+	await writePlugin(outDir, manifest.version);
 	copy(join(pluginDir, "README.md"), join(outDir, "README.md"));
 	// directoryはsource側がpublishするdirectoryを指す設定であり、publishされるpackageには含めない。
 	const publishConfig = Object.fromEntries(
@@ -311,7 +279,8 @@ async function buildNpmPackage(connection) {
 	);
 }
 
-const LOCAL_PLUGIN_SOURCE = "./plugins/harnessforce";
+// 同じbuildで作るMCP serverのplugin（client-collection-control.md「MCP serverの切り替え」）。
+const mcpPluginDir = join(repoRoot, "plugins/harnessforce-mcp");
 
 /**
  * dist/marketplaceに、localのmarketplaceとして登録できるdirectoryを作る
@@ -337,7 +306,7 @@ async function buildMarketplace() {
 					...marketplace,
 					plugins: marketplace.plugins.map((entry) => ({
 						...entry,
-						source: LOCAL_PLUGIN_SOURCE,
+						source: `./plugins/${entry.name}`,
 					})),
 				},
 				null,
@@ -350,8 +319,15 @@ async function buildMarketplace() {
 		filter: (from) => !["package.json", "README.md"].includes(basename(from)),
 	});
 	writeShippedCliSteps(plugin, packCli(join(plugin, "cli")));
+	cpSync(
+		join(mcpPluginDir, "dist/npm"),
+		join(outDir, "plugins/harnessforce-mcp"),
+		{
+			recursive: true,
+			filter: (from) => !["package.json", "README.md"].includes(basename(from)),
+		},
+	);
 }
 
-const connection = connectionUrl();
-await buildNpmPackage(connection);
+await buildNpmPackage();
 await buildMarketplace();

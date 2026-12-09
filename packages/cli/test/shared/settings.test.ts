@@ -75,6 +75,7 @@ describe("user settings", () => {
 				{ HARNESSFORCE_WORKSPACE_ID: "ws1" },
 				HELPER,
 				merge,
+				false,
 			),
 		).toEqual({
 			settings: {
@@ -99,6 +100,7 @@ describe("user settings", () => {
 				{ OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base" },
 				HELPER,
 				merge,
+				false,
 			),
 		).toEqual({
 			settings: {
@@ -126,6 +128,7 @@ describe("user settings", () => {
 				{ OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base" },
 				HELPER,
 				merge,
+				false,
 			).settings.env,
 		).toEqual({
 			OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base",
@@ -138,8 +141,52 @@ describe("user settings", () => {
 				{},
 				HELPER,
 				merge,
+				false,
 			).settings.enabledPlugins,
 		).toEqual({ "harnessforce@harnessforce-agent": false }));
+
+	// client-collection-control.md「MCP serverの切り替え」: MCP serverのpluginは端末の選択`mcp`に合わせる。
+	describe("the harnessforce-mcp plugin", () => {
+		const pluginsAfter = (
+			enabledPlugins: Record<string, boolean>,
+			mcp: boolean,
+		) =>
+			mergeUserSettings({ enabledPlugins }, {}, HELPER, merge, mcp).settings
+				.enabledPlugins;
+
+		it("turns it on when the MCP server is chosen, even after /plugin turned it off", () => {
+			expect(pluginsAfter({}, true)).toEqual({
+				"harnessforce@harnessforce-agent": true,
+				"harnessforce-mcp@harnessforce-agent": true,
+			});
+			expect(
+				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": false }, true),
+			).toEqual({
+				"harnessforce-mcp@harnessforce-agent": true,
+				"harnessforce@harnessforce-agent": true,
+			});
+		});
+
+		it("turns it off when the MCP server is not chosen, and adds no entry", () => {
+			expect(
+				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": true }, false),
+			).toEqual({
+				"harnessforce-mcp@harnessforce-agent": false,
+				"harnessforce@harnessforce-agent": true,
+			});
+			expect(pluginsAfter({}, false)).toEqual({
+				"harnessforce@harnessforce-agent": true,
+			});
+		});
+
+		it("is a value login may change", () =>
+			expect(
+				withoutHarnessforceSettings(
+					{ enabledPlugins: { "harnessforce-mcp@harnessforce-agent": true } },
+					{ ...merge, includesStatusLine: false },
+				),
+			).toEqual({}));
+	});
 
 	describe("the part login must not change", () => {
 		const strip = (settings: Record<string, unknown>) =>
@@ -214,6 +261,7 @@ describe("user settings", () => {
 			},
 			HELPER,
 			merge,
+			false,
 		).settings;
 		expect(merged.env).toEqual({
 			...settings.env,

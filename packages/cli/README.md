@@ -29,8 +29,9 @@ harnessforce login
 
 | Command | What it does |
 | --- | --- |
-| `harnessforce login [--port <port>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
+| `harnessforce login [--port <port>] [--plugin-version <version>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
 | `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
+| `harnessforce config get plugin-auto-update` / `harnessforce config set plugin-auto-update on\|off` | Prints / applies at once whether Claude Code and Codex update the Harnessforce plugin. `off` pins it to the release of the installed version; `on` removes the pin |
 | `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. The choice stays when you log in again; `off` takes effect without the network |
 | `harnessforce otel-headers [--agent codex]` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`, or with `--agent codex` for Codex's `[otel].headers_helper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
@@ -197,10 +198,17 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    - `otelHeadersHelper`: `<launcher> otel-headers`, where `<launcher>` is the launcher in the fixed location
      below, or `harnessforce otel-headers` when the launcher does not point at this CLI or its path needs quoting
      (a space, as in `C:\Users\John Doe`)
-   - `enabledPlugins["harnessforce@harnessforce-agent"]`
+   - `enabledPlugins["harnessforce@harnessforce-agent"]`, and `enabledPlugins["harnessforce-mcp@harnessforce-agent"]`
+     as the device's `mcp` choice says. When it is on and Claude Code does not have the `harnessforce-mcp`
+     plugin, login runs `claude plugin install harnessforce-mcp@harnessforce-agent`.
    - `extraKnownMarketplaces["harnessforce-agent"]` (or `additionalMarketplaces` when only that alias is
-     present): the GitHub source and `autoUpdate: true`, so Claude Code updates the plugin in the
-     background. `--no-plugin-auto-update` writes `false`; a value you set yourself is kept.
+     present): the GitHub source, and, only when the entry has no `autoUpdate` boolean yet, `autoUpdate`
+     from `plugin_auto_update` in `~/.harnessforce/config.json`: `true`, so Claude Code updates the plugin in
+     the background, or `false` with `source.ref` set to the commit of the release tag
+     `@harnessforce/claude-code-plugin@<version>` (the tag name on Claude Code before 2.1.324). A boolean
+     already there, such as one you set in `/plugin`, is kept. `--plugin-version <version>` rewrites
+     `source.ref` to that version's tag, and `--no-plugin-auto-update` pins like
+     `harnessforce config set plugin-auto-update off`.
    - `statusLine`, only when its `command` starts with `harnessforce usage-limits`: an early CLI wrapped
      your status line with this command, which no longer exists, so the status line shows nothing. It
      first copies the settings file to `settings.json.harnessforce-backup-<UTC time>` (mode `0600`),

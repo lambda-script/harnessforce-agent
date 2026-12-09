@@ -26,12 +26,13 @@ expected …`). Read the host from the running `apps/web` instead of assuming it
 
 The build writes two outputs: `plugins/harnessforce/dist/npm`, the package published to npm as
 `@harnessforce/claude-code-plugin` (no CLI tarballs), and the marketplace directory
-`plugins/harnessforce/dist/marketplace` described below. The plugin in it
-contains:
+`plugins/harnessforce/dist/marketplace` described below. It also copies `plugins/harnessforce-mcp/dist/npm`, the
+`harnessforce-mcp` plugin published as `@harnessforce/claude-code-mcp-plugin`, into the marketplace. The
+plugins in it contain:
 
 - `hooks/hooks.json` and `scripts/`: the session registration hooks (see the
   [plugin README](../../plugins/harnessforce/README.md)).
-- `.mcp.json`: the Harnessforce MCP server `harnessforce` at `${HARNESSFORCE_URL:-<HARNESSFORCE_BUILD_URL>}/mcp`
+- `plugins/harnessforce-mcp/.mcp.json` (the `harnessforce-mcp` plugin): the Harnessforce MCP server `harnessforce` at `${HARNESSFORCE_URL:-<HARNESSFORCE_BUILD_URL>}/mcp`
   over HTTP. Claude Code expands it from the environment variable `HARNESSFORCE_URL` or the user settings
   `env` (`harnessforce login --url` writes it), so a build can be pointed elsewhere without rebuilding. See
   [Pointing `harnessforce` at another environment](../development.md#pointing-harnessforce-at-another-environment).
@@ -64,7 +65,8 @@ In Claude Code:
 `/harnessforce:setup` checks for Node.js 18 or later, installs the CLI from the build output, runs
 `harnessforce login` and `harnessforce import`, shows the remaining workspace steps from `harnessforce status`,
 and asks you to restart Claude Code. Run it again after the restart to
-confirm that the first event arrived.
+confirm that the first event arrived. When the chosen preset turns the MCP server on, `harnessforce login`
+enables and installs `harnessforce-mcp@harnessforce-agent` from the same marketplace.
 
 In Codex:
 

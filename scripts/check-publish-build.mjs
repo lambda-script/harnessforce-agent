@@ -35,6 +35,6 @@ const readJson = (path) =>
 if (process.argv[1] === fileURLToPath(import.meta.url))
 	checkPublishBuild({
 		cliBuildConfig: readJson("packages/cli/dist/build-config.json"),
-		pluginMcpUrl: readJson("plugins/harnessforce/dist/npm/.mcp.json").mcpServers
-			.harnessforce.url,
+		pluginMcpUrl: readJson("plugins/harnessforce-mcp/dist/npm/.mcp.json")
+			.mcpServers.harnessforce.url,
 	});

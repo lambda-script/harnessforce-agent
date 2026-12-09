@@ -1,3 +1,4 @@
+import { withLegacyMcpPlugin } from "@harnessforce/agent-core/mcp-plugin";
 import type { Env } from "@harnessforce/agent-core/types";
 import {
 	readDeviceSettings,
@@ -9,7 +10,11 @@ import {
 	readExistingCodexConfig,
 	withoutHarnessforce,
 } from "../shared/codex-config.js";
-import { userSettingsPath } from "../shared/settings.js";
+import {
+	readUserSettings,
+	userSettingsPath,
+	writeUserSettings,
+} from "../shared/settings.js";
 import { type Agent, LEGACY_DEFAULTS_KEY } from "./choices.js";
 
 // client-collection-control.md「既存の端末の更新」: この仕様より前の`harnessforce login`をした端末の`config.json`を、
@@ -59,9 +64,11 @@ export async function migrateDeviceSettings(
 		session_context: "full",
 		mcp: true,
 	};
-	await updateDeviceSettings(homeDir, (current) => {
+	let isMigrated = false;
+	const saved = await updateDeviceSettings(homeDir, (current) => {
 		// 読んでから書くまでの間に、他のprocessが移し終えた。
 		if (hasFormatVersion(current)) return undefined;
+		isMigrated = true;
 		const added = Object.keys(defaults).filter(
 			(key) => !Object.hasOwn(current, key),
 		);
@@ -71,4 +78,14 @@ export async function migrateDeviceSettings(
 			[LEGACY_DEFAULTS_KEY]: added,
 		};
 	});
+	if (saved === "ok" && isMigrated) await enableMcpPlugin(env, homeDir);
+}
+
+// 分かれたMCP serverのpluginを、loginの再実行を待たずに有効にする。移した回だけ行い、利用者が後で外したpluginを戻さない。
+async function enableMcpPlugin(env: Env, homeDir: string): Promise<void> {
+	const path = userSettingsPath(env, homeDir);
+	const current = await readUserSettings(path);
+	if (current.kind !== "ok") return;
+	const next = withLegacyMcpPlugin(current.settings);
+	if (next !== undefined) await writeUserSettings(path, next);
 }

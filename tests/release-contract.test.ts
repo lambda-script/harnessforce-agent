@@ -71,18 +71,21 @@ const readRunbook = () =>
 	readFileSync(new URL(`../${RUNBOOK}`, import.meta.url), "utf8");
 
 // environments.md「接続先」: 公開するplugin。buildの出力（dist/npm）をpackageのrootとして公開する。
-describe("plugin package", () => {
-	const plugin = read("plugins/harnessforce/package.json");
+describe.each([
+	["harnessforce", "@harnessforce/claude-code-plugin"],
+	["harnessforce-mcp", "@harnessforce/claude-code-mcp-plugin"],
+])("plugin package %s", (dir, name) => {
+	const plugin = read(`plugins/${dir}/package.json`);
 
-	it("is published from its build output as @harnessforce/claude-code-plugin", () => {
-		expect(plugin.name).toBe("@harnessforce/claude-code-plugin");
+	it(`is published from its build output as ${name}`, () => {
+		expect(plugin.name).toBe(name);
 		expect(plugin.private).toBeUndefined();
 		expect(plugin.publishConfig).toEqual({
 			access: "public",
 			provenance: true,
 			directory: "dist/npm",
 		});
-		expect(plugin.repository.directory).toBe("plugins/harnessforce");
+		expect(plugin.repository.directory).toBe(`plugins/${dir}`);
 	});
 
 	it("is covered by the first-release check as a public package", () =>
@@ -92,6 +95,28 @@ describe("plugin package", () => {
 				"utf8",
 			),
 		).toContain('"plugins"'));
+});
+
+// client-collection-control.md「Claude Codeのplugin」: 2つのpluginは同じ版を持ち、tagとmainのmarketplaceはその版をnpmのsourceに持つ。
+describe("plugin versions", () => {
+	it("bumps both plugins to the same version", () =>
+		expect(read(".changeset/config.json").fixed).toEqual([
+			[
+				"@harnessforce/claude-code-plugin",
+				"@harnessforce/claude-code-mcp-plugin",
+			],
+		]));
+
+	it("has the same version in both plugin packages", () =>
+		expect(read("plugins/harnessforce-mcp/package.json").version).toBe(
+			read("plugins/harnessforce/package.json").version,
+		));
+
+	// publishはversion pull requestのcommitにtagを付けるため、そのcommitのmarketplaceが版を持つ。
+	it("writes the bumped versions into the marketplaces in the version pull request", () =>
+		expect(read("package.json").scripts["version-packages"]).toBe(
+			"changeset version && node scripts/write-marketplace-versions.mjs",
+		));
 });
 
 describe("release workflow", () => {
