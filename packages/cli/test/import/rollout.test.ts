@@ -92,6 +92,7 @@ describe("parseRollout", () => {
 				model: "gpt-b",
 				inputTokens: 150,
 				outputTokens: 40,
+				cacheReadTokens: 50,
 				toolCalls: [
 					{ tool: "apply_patch", calls: 2 },
 					{ tool: "shell", calls: 1 },

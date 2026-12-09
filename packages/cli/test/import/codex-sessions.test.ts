@@ -100,6 +100,7 @@ describe("scanCodexSessions", () => {
 			unextractable: 0,
 			compressed: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			locations: [],
 			sessions: [
 				{
 					agent: "codex",
@@ -112,6 +113,7 @@ describe("scanCodexSessions", () => {
 					model: "gpt-a",
 					input_tokens: 6,
 					output_tokens: 5,
+					cache_read_tokens: 4,
 					tool_calls: [{ tool: "shell_x", calls: 1 }],
 					parser_version: CODEX_PARSER_VERSION,
 				},

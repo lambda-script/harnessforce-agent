@@ -32,6 +32,127 @@ function transcript(content: string): string {
 	return file;
 }
 
+describe("parseTranscript branches", () => {
+	const onBranch = (
+		gitBranch: string,
+		minute: number,
+		cwd = "/work/acme-web",
+	) =>
+		line({
+			type: "user",
+			sessionId: SESSION,
+			cwd,
+			gitBranch,
+			timestamp: `2026-09-20T01:${String(minute).padStart(2, "0")}:00Z`,
+			message: { role: "user", content: "x" },
+		});
+	const branchesOf = async (content: string) => {
+		const result = await parseTranscript(
+			transcript(content + response("m1", "claude-a", "2026-09-20T02:00:00Z")),
+		);
+		return result.kind === "session" ? result.session.branches : undefined;
+	};
+
+	it("keeps each branch a row worked on, without detached HEAD, the newest last", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("HEAD", 1) +
+					onBranch("eng-42-login", 2) +
+					onBranch("main", 3),
+			),
+		).toEqual(["eng-42-login", "main"]);
+	});
+
+	it("reads the branch of user and assistant lines only", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					line({
+						type: "attachment",
+						sessionId: SESSION,
+						cwd: "/work/acme-web",
+						gitBranch: "eng-42-login",
+						timestamp: "2026-09-20T01:05:00Z",
+					}),
+			),
+		).toEqual(["main"]);
+	});
+
+	it("keeps the branches of lines under the starting cwd", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("eng-7", 1, "/work/acme-web/.worktrees/eng-7") +
+					onBranch("eng-8", 2, "/work/acme-web"),
+			),
+		).toEqual(["main", "eng-7", "eng-8"]);
+	});
+
+	it("drops the branches from the first line outside the starting cwd, even after it comes back", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("eng-6", 1) +
+					onBranch("other-feature", 2, "/other/repo") +
+					onBranch("eng-7", 3),
+			),
+		).toEqual(["main", "eng-6"]);
+	});
+
+	it("treats a line without a cwd as outside the starting cwd", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					line({
+						type: "user",
+						sessionId: SESSION,
+						gitBranch: "eng-6",
+						timestamp: "2026-09-20T01:01:00Z",
+						message: { role: "user", content: "x" },
+					}) +
+					onBranch("eng-7", 2),
+			),
+		).toEqual(["main"]);
+	});
+
+	it.each([
+		[
+			"C:\\work\\acme-web",
+			"C:\\work\\acme-web\\.worktrees\\eng-7",
+			["main", "eng-7"],
+		],
+		["C:\\work\\acme-web", "C:\\work\\acme-web-2", ["main"]],
+		["/", "/work/acme-web", ["main", "eng-7"]],
+	])(
+		"compares %s with %s by its separators",
+		async (start, moved, expected) => {
+			expect(
+				await branchesOf(
+					onBranch("main", 0, start) + onBranch("eng-7", 1, moved),
+				),
+			).toEqual(expected);
+		},
+	);
+
+	it("compares the cwd as a path, not as a string prefix", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("other-feature", 1, "/work/acme-web-eng-42") +
+					onBranch("eng-7", 2),
+			),
+		).toEqual(["main"]);
+	});
+
+	it("keeps the ten newest branches", async () => {
+		const rows = Array.from({ length: 12 }, (_, i) => onBranch(`b${i}`, i));
+		expect(await branchesOf(rows.join(""))).toEqual(
+			Array.from({ length: 10 }, (_, i) => `b${i + 2}`),
+		);
+	});
+});
+
 describe("parseTranscript", () => {
 	it("extracts only the allowed metadata from a Claude Code transcript", async () => {
 		expect(await parseTranscript(FIXTURE)).toEqual({
@@ -42,12 +163,16 @@ describe("parseTranscript", () => {
 				firstPromptId: "prompt-1",
 				cwd: "/work/acme-web",
 				branch: "eng-42-login",
+				// 最後に現れたbranchが最後に並ぶ。
+				branches: ["other-branch", "eng-42-login"],
 				startedAt: "2026-09-20T01:00:00.000Z",
 				endedAt: "2026-09-20T01:12:00.000Z",
 				model: "claude-opus-5-5",
-				// 1つの応答が複数の行に分かれても、usageは1回だけ数える。cacheのtokenは含めない。
+				// 1つの応答が複数の行に分かれても、usageは1回だけ数える。inputTokensはcacheのtokenを含めない。
 				inputTokens: 136,
 				outputTokens: 31,
+				cacheReadTokens: 8000,
+				cacheCreationTokens: 4000,
 				toolCalls: [
 					{ tool: "Bash", calls: 2, failures: 1 },
 					{ tool: "mcp__harnessforce__start_session", calls: 1, failures: 0 },

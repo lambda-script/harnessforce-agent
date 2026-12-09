@@ -103,7 +103,8 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
   and `harnessforce login` keeps that choice. Codex still sends tool arguments in full and tool output up to 2 KiB (Codex's default
   limit) after that, and Harnessforce does not store them. Managed settings override this machine's setting. File contents are never sent. `harnessforce run` never turns on prompt or body
   logging, and `harnessforce import` sends no content, only session and first prompt IDs, start and end times, repository,
-  branch, model, token counts and per-tool call and failure counts.
+  branch, model, token counts and per-tool call and failure counts, and, for a Claude Code session that moved to
+  other branches, the repository and branch pairs it worked on (never paths).
 - **Hashes only:** the config snapshot describes CLAUDE.md files, rules, skills, agents, commands,
   settings and MCP servers by kind, scope, identifier and SHA-256 hash. Their contents, settings
   values and MCP server URLs, headers and environment are never sent. Hook and MCP server hashes

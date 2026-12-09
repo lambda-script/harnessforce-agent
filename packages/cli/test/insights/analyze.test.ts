@@ -19,11 +19,14 @@ const SESSION: TranscriptSession = {
 	sessionId: "s1",
 	firstPromptId: "p1",
 	cwd: "/work/web",
+	branches: [],
 	startedAt: "2026-09-20T01:00:00.000Z",
 	endedAt: "2026-09-20T02:00:00.000Z",
 	model: "claude-a",
 	inputTokens: 1,
 	outputTokens: 1,
+	cacheReadTokens: 0,
+	cacheCreationTokens: 0,
 	toolCalls: [],
 };
 
