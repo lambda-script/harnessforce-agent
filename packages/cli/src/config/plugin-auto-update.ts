@@ -15,6 +15,7 @@ import {
 } from "../shared/messages.js";
 import {
 	type CodexPlugin,
+	checkCodexPin,
 	claudeRef,
 	codexPlugin,
 	movableTagLine,
@@ -222,6 +223,8 @@ async function set(isOn: boolean, deps: PluginAutoUpdateDeps): Promise<number> {
 	// 書く前に、当てる値をすべて決める。決められなければ、どれも変えずに終える。
 	let claude: ClaudeTarget;
 	try {
+		if (codex?.kind === "installed" && !isOn)
+			await checkCodexPin(deps.lookupFetch, codex.version);
 		claude = await planClaude(isOn, agents.has("claude_code"), deps);
 	} catch (error) {
 		if (!(error instanceof PinFailed)) throw error;

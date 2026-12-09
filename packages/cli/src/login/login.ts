@@ -66,6 +66,7 @@ import {
 } from "../shared/messages.js";
 import { discoverAuthorizationEndpoint } from "../shared/metadata.js";
 import {
+	checkCodexPin,
 	claudeRef,
 	codexPlugin,
 	latestPluginVersion,
@@ -387,6 +388,7 @@ async function plan(
 ): Promise<LoginPlan> {
 	const loggedIn = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	try {
+		await checkPluginVersion(args, deps);
 		return await planLogin(
 			{
 				issued,
@@ -764,6 +766,18 @@ async function apply(
 		hasNoProject,
 		isImporting: await isImportingPreset(deps.homeDir),
 	};
+}
+
+// `--plugin-version`の版が固定に使えるかを、何かを書く前に1回だけ確かめる。Codexのmarketplaceを外した後に失敗させない。
+const pluginVersionChecks = new WeakMap<LoginArgs, Promise<void>>();
+function checkPluginVersion(args: LoginArgs, deps: LoginDeps): Promise<void> {
+	if (args.pluginVersion === undefined) return Promise.resolve();
+	let pending = pluginVersionChecks.get(args);
+	if (pending === undefined) {
+		pending = checkCodexPin(deps.lookupFetch, args.pluginVersion);
+		pluginVersionChecks.set(args, pending);
+	}
+	return pending;
 }
 
 // 固定する版の問い合わせ（`claude plugin list`、npm、GitHub）は、1回のloginで1回だけ行う。判定は、keyを発行する前の確かめと

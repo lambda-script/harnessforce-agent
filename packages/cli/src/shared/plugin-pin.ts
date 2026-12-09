@@ -18,6 +18,10 @@ const SHA_REF_MINIMUM = "2.1.324";
 const LOOKUP_TIMEOUT_MS = 10_000;
 const CODEX_TIMEOUT_MS = 120_000;
 
+// tagの`marketplace.json`がnpmのsourceに`version`を持つ最初のpluginの版。これより前のtagへ固定しても、Claude Codeと
+// Codexは入れ直しのたびにnpmの`latest`を入れるため、固定にならない（client-collection-control.md「版の固定」）。
+const FIRST_PINNABLE_VERSION = "0.10.0";
+
 // releaseが版ごとに作るtag。Claude CodeとCodexで共通である。
 const pluginTag = (version: string) => `${PLUGIN_PACKAGE}@${version}`;
 
@@ -86,6 +90,8 @@ async function tagSha(fetch: Fetch, tag: string): Promise<string | undefined> {
 }
 
 const LINES = {
+	notPinnable: (version: string) =>
+		`Harnessforce plugin ${version} cannot be pinned, because its release does not name the version to install. Pin ${FIRST_PINNABLE_VERSION} or later, so nothing was changed`,
 	unreadable:
 		"Could not read the Harnessforce plugin version from `claude plugin list`, so nothing was changed. Try again",
 	noVersion:
@@ -113,6 +119,7 @@ export async function claudeRef(
 		throw new PinFailed(LINES.unreadable);
 	const pinned = installed ?? (await latestPluginVersion(deps.lookupFetch));
 	if (pinned === undefined) throw new PinFailed(LINES.noVersion);
+	assertPinnable(pinned);
 	const tag = pluginTag(pinned);
 	// 版を読めないClaude Codeは、動かせないSHAで固定する。
 	if (claudeVersion !== undefined && isOlder(claudeVersion, SHA_REF_MINIMUM))
@@ -120,6 +127,25 @@ export async function claudeRef(
 	const sha = await tagSha(deps.lookupFetch, tag);
 	if (sha === undefined) throw new PinFailed(LINES.noSha(tag));
 	return { ref: sha, version: pinned, isTagName: false, claudeVersion };
+}
+
+function assertPinnable(version: string): void {
+	const parsed = parseVersion(version);
+	if (parsed === undefined || isOlder(parsed, FIRST_PINNABLE_VERSION))
+		throw new PinFailed(LINES.notPinnable(version));
+}
+
+/**
+ * Codexを固定する版のtagが固定に使えて、GitHubにあることを、marketplaceを外す前に確かめる。使えなければPinFailedを投げる。
+ */
+export async function checkCodexPin(
+	fetch: Fetch,
+	version: string,
+): Promise<void> {
+	assertPinnable(version);
+	const tag = pluginTag(version);
+	if ((await tagSha(fetch, tag)) === undefined)
+		throw new PinFailed(LINES.noSha(tag));
 }
 
 export const movableTagLine = (ref: ClaudeRef) =>

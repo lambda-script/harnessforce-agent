@@ -116,8 +116,8 @@ export const untouchableKeychain: Keychain = {
 };
 
 // pluginの版の固定の問い合わせ。npmの最新版とGitHubのtagのcommitを、決まった値で答える。
-export const PINNED_VERSION = "0.9.0";
-export const PINNED_SHA = "f1172af134c58f0daa1733ac0ab93a1957990658";
+export const PINNED_VERSION = "0.10.0";
+export const PINNED_SHA = "1f0a2b3c4d5e6f708192a3b4c5d6e7f801234567";
 export function fakeLookup(
 	options: { latest?: string; shas?: Record<string, string> } = {},
 ): Fetch {

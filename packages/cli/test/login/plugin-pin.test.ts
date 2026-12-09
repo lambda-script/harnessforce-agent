@@ -21,7 +21,7 @@ vi.mock("../../src/forward/store.js", async (importOriginal) =>
 // client-updates.md「Claude Codeのplugin」「Codexのplugin」、client-collection-control.md「版の固定」のloginの側。
 
 const SOURCE = { source: "github", repo: "lambda-script/harnessforce-agent" };
-const OLDER_SHA = "5028a6e1af908c7c7f5aa1c4812fc2f60ebd8c6b";
+const OTHER_SHA = "5028a6e1af908c7c7f5aa1c4812fc2f60ebd8c6b";
 const AUTO_UPDATE_ON =
 	"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce config set plugin-auto-update off` or use /plugin";
 
@@ -166,7 +166,7 @@ describe("harnessforce login and the plugin version", () => {
 				? {
 						ok: true,
 						stdout: JSON.stringify([
-							{ id: "harnessforce@harnessforce-agent", version: "0.8.1" },
+							{ id: "harnessforce@harnessforce-agent", version: "0.11.0" },
 						]),
 					}
 				: undefined;
@@ -174,10 +174,10 @@ describe("harnessforce login and the plugin version", () => {
 			device: { plugin_auto_update: false },
 			run,
 			lookup: {
-				shas: { "@harnessforce/claude-code-plugin@0.8.1": OLDER_SHA },
+				shas: { "@harnessforce/claude-code-plugin@0.11.0": OTHER_SHA },
 			},
 		});
-		expect(entry.source.ref).toBe(OLDER_SHA);
+		expect(entry.source.ref).toBe(OTHER_SHA);
 	});
 
 	// client-collection-control.md「版の固定」: 2.1.324より前は、動かせるtagの名前で固定し、そのことを示す。
@@ -244,14 +244,14 @@ describe("harnessforce login and the plugin version", () => {
 				},
 			},
 			device: { plugin_auto_update: false },
-			args: ["--plugin-version", "0.8.1"],
+			args: ["--plugin-version", "0.11.0"],
 			lookup: {
-				shas: { "@harnessforce/claude-code-plugin@0.8.1": OLDER_SHA },
+				shas: { "@harnessforce/claude-code-plugin@0.11.0": OTHER_SHA },
 			},
 		});
 		expect(result.code).toBe(0);
 		expect(entry).toEqual({
-			source: { ...SOURCE, ref: OLDER_SHA },
+			source: { ...SOURCE, ref: OTHER_SHA },
 			autoUpdate: false,
 		});
 	});
@@ -316,18 +316,37 @@ describe("harnessforce login, the plugin version and Codex", () => {
 		expect(result.out).toContain(install(""));
 	});
 
-	it("adds the marketplace again at the tag of --plugin-version when the plugin is installed", async () => {
-		const codex = codexRun("0.9.0");
+	it("removes nothing from Codex when the tag of --plugin-version does not exist", async () => {
+		const codex = codexRun(PINNED_VERSION);
 		const { result } = await login({
 			device: codexDevice(false),
-			args: ["--plugin-version", "0.8.1"],
+			args: ["--plugin-version", "0.99.0"],
 			run: codex.run,
+		});
+		expect(result.code).not.toBe(0);
+		expect(result.out + result.err).toContain(
+			"Could not look up the commit of @harnessforce/claude-code-plugin@0.99.0 on GitHub, so nothing was changed",
+		);
+		expect(codex.calls).not.toContainEqual(
+			expect.stringContaining("marketplace remove"),
+		);
+	});
+
+	it("adds the marketplace again at the tag of --plugin-version when the plugin is installed", async () => {
+		const codex = codexRun(PINNED_VERSION);
+		const { result } = await login({
+			device: codexDevice(false),
+			args: ["--plugin-version", "0.11.0"],
+			run: codex.run,
+			lookup: {
+				shas: { "@harnessforce/claude-code-plugin@0.11.0": OTHER_SHA },
+			},
 		});
 		expect(result.code).toBe(0);
 		expect(codex.calls).toEqual([
 			"plugin list --json",
 			"plugin marketplace remove harnessforce-agent",
-			"plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@0.8.1",
+			"plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@0.11.0",
 		]);
 	});
 });

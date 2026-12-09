@@ -188,7 +188,7 @@ describe("harnessforce config set plugin-auto-update", () => {
 
 	it("adds the Codex marketplace again at the tag of the installed version", async () => {
 		const home = machine({ agents: ["codex"] });
-		const codex = fakeCodex({ installed: "0.8.1" });
+		const codex = fakeCodex({ installed: PINNED_VERSION });
 		const off = await pluginAutoUpdate(home, "off", { agentRun: codex.run });
 		expect(off.code).toBe(0);
 		expect(off.out).toBe(
@@ -197,7 +197,7 @@ describe("harnessforce config set plugin-auto-update", () => {
 		expect(codex.calls).toEqual([
 			"plugin list --json",
 			"plugin marketplace remove harnessforce-agent",
-			"plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@0.8.1",
+			`plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@${PINNED_VERSION}`,
 		]);
 		codex.calls.length = 0;
 		await pluginAutoUpdate(home, "on", { agentRun: codex.run });
@@ -209,11 +209,11 @@ describe("harnessforce config set plugin-auto-update", () => {
 	it("names the add command to run again when it fails after the remove", async () => {
 		const home = machine({ agents: ["codex"] });
 		const result = await pluginAutoUpdate(home, "off", {
-			agentRun: fakeCodex({ installed: "0.9.0", addFails: true }).run,
+			agentRun: fakeCodex({ installed: PINNED_VERSION, addFails: true }).run,
 		});
 		expect(result.code).toBe(1);
 		expect(result.err).toContain(
-			"Could not add the Harnessforce marketplace back to Codex. Run `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@0.9.0`",
+			`Could not add the Harnessforce marketplace back to Codex. Run \`codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@${PINNED_VERSION}\``,
 		);
 		expect(configOf(home).plugin_auto_update).toBe(true);
 	});
@@ -221,7 +221,7 @@ describe("harnessforce config set plugin-auto-update", () => {
 	it("puts the Claude Code settings and config.json back when Codex fails", async () => {
 		const home = machine({ agents: ["claude_code", "codex"] });
 		const settingsBefore = readFileSync(settingsPath(home), "utf8");
-		const codex = fakeCodex({ installed: "0.9.0", addFails: true });
+		const codex = fakeCodex({ installed: PINNED_VERSION, addFails: true });
 		const result = await pluginAutoUpdate(home, "off", {
 			agentRun: async (command, args, timeoutMs) =>
 				command === "claude" && args[1] === "list"
@@ -246,15 +246,20 @@ describe("harnessforce config set plugin-auto-update", () => {
 	// 固定する版を問い合わせる間にClaude Code（`/plugin`）が書いた値を、読んだ時の内容で上書きしない。
 	it("changes nothing when the Claude Code settings change meanwhile", async () => {
 		const home = machine({ agents: ["claude_code", "codex"] });
-		const codex = fakeCodex({ installed: "0.9.0" });
+		const codex = fakeCodex({ installed: PINNED_VERSION });
 		const lookup = fakeLookup();
 		const result = await pluginAutoUpdate(home, "off", {
 			agentRun: async (command, args, timeoutMs) =>
 				command === "claude" && args[1] === "list"
 					? { ok: true, stdout: "[]" }
 					: codex.run(command, args, timeoutMs),
+			// Claude Codeの固定の問い合わせ（npmの最新版）の間に書き換える。
 			lookupFetch: async (url, init) => {
-				writeFileSync(settingsPath(home), JSON.stringify({ model: "sonnet" }));
+				if (url.host === "registry.npmjs.org")
+					writeFileSync(
+						settingsPath(home),
+						JSON.stringify({ model: "sonnet" }),
+					);
 				return lookup(url, init);
 			},
 		});
@@ -264,6 +269,19 @@ describe("harnessforce config set plugin-auto-update", () => {
 		);
 		expect(readFileSync(settingsPath(home), "utf8")).toBe(
 			JSON.stringify({ model: "sonnet" }),
+		);
+		expect(codex.calls).toEqual(["plugin list --json"]);
+		expect(configOf(home).plugin_auto_update).toBe(true);
+	});
+
+	// 0.9.0までのtagの`marketplace.json`は版を持たず、固定してもnpmの最新版が入る。外してから失敗しないよう、先に確かめる。
+	it("changes nothing for a version released before pinning worked", async () => {
+		const home = machine({ agents: ["codex"] });
+		const codex = fakeCodex({ installed: "0.9.0" });
+		const result = await pluginAutoUpdate(home, "off", { agentRun: codex.run });
+		expect(result.code).toBe(1);
+		expect(result.err).toContain(
+			"Harnessforce plugin 0.9.0 cannot be pinned, because its release does not name the version to install. Pin 0.10.0 or later, so nothing was changed",
 		);
 		expect(codex.calls).toEqual(["plugin list --json"]);
 		expect(configOf(home).plugin_auto_update).toBe(true);
