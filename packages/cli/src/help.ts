@@ -195,6 +195,60 @@ Examples:
   harnessforce check --issue ENG-42
 `,
 	},
+	session: {
+		summary:
+			"Link this agent session to an Issue (used by the record-session skill)",
+		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex>
+                                  --agent-session-id <ID> [--json]
+       harnessforce session candidates --agent-session-id <ID> <word>... [--json]
+       harnessforce session complete --session-id <session_id> [--json]
+
+When to use:
+  Your agent runs these to link its session to an Issue: when you name an
+  Issue, when the branch names one, or when it asks you once which Issue the
+  work is for. The session ID is the "harnessforce agent_session_id" line the
+  session starts with.
+
+What it does:
+  start       Decides as "harnessforce check --issue" does, then records the
+              session as a Session of the Issue and prints its session_id.
+  candidates  Searches the open Issues of this repository's Project for 1 to 3
+              words and prints up to 5, most recently updated first. Once it
+              has printed candidates, later calls in the session answer
+              already_asked.
+  complete    Records that the Session is complete, in the Workspace start
+              recorded it in.
+  After forbidden or conflict, start answers the same for that session without
+  asking Harnessforce again. On a machine that sends with a Workspace key your
+  organization distributed, every action answers organization_managed: record
+  with the Harnessforce MCP tools instead.
+
+Options:
+  --json   Print one JSON object with "result": started, completed,
+           candidates, a result of "harnessforce check", forbidden, conflict,
+           already_asked, or organization_managed.
+
+Sends:
+  With the API token of "harnessforce login": the Issue lookup, the Issue
+  search, the Session registration (Issue, agent, and session ID; no
+  repository, branch, or commit), and the completion.
+
+Does not send:
+  Prompts, code, or anything else from the session.
+
+Exit codes:
+  0  Recorded, or candidates printed.
+  6  Not recorded. The reason is printed.
+  1  Not logged in, the login expired, communication failed, or complete
+     found no registration of the Session.
+  2  Bad arguments.
+
+Examples:
+  harnessforce session start --issue ENG-42 --agent claude_code --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d
+  harnessforce session candidates --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d login timeout
+  harnessforce session complete --session-id 01990000-0000-7000-8000-000000000005
+`,
+	},
 	import: {
 		summary: "Send past local sessions to the Workspace",
 		text: `Usage: harnessforce import
@@ -257,7 +311,8 @@ Does not send:
 
 Exit codes:
   0  The status was read, whether or not steps remain.
-  1  Not logged in, the login expired, or communication failed.
+  1  Not logged in, the login expired, communication failed, or complete
+     found no registration of the Session.
   2  Bad arguments.
 
 Examples:
@@ -610,6 +665,7 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("forward"),
 	row("allow"),
 	row("hook"),
+	row("session"),
 	{
 		name: "insights record",
 		summary: "Store one suggestion (used by /harnessforce:insights)",
@@ -689,8 +745,14 @@ function editDistance(a: string, b: string): number {
 	return d[a.length]?.[b.length] ?? 0;
 }
 
-// 距離2以内で最も近い名前。同じ距離ならKNOWN_WORDSの順で先のもの。
+// dashだけが違う名前、無ければ距離2以内で最も近い名前。同じ距離ならKNOWN_WORDSの順で先のもの。
 function closestWord(word: string): string | undefined {
+	// `version`は`session`より`--version`に近い。dashだけが違う名前を先に選ぶ。
+	const bare = (name: string) => name.toLowerCase().replace(/^-+/, "");
+	const dashed = KNOWN_WORDS.find(
+		(known) => known !== word.toLowerCase() && bare(known) === bare(word),
+	);
+	if (dashed !== undefined) return dashed;
 	let best: { word: string; distance: number } | undefined;
 	for (const known of KNOWN_WORDS) {
 		const distance = editDistance(word.toLowerCase(), known);

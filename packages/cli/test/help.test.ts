@@ -49,7 +49,8 @@ describe("harnessforce --help", () => {
 
 	it("keeps the overview short enough to scan", async () => {
 		const r = await runCli(["--help"]);
-		expect(r.out.split("\n").length).toBeLessThan(30);
+		// 1つのcommandが1行。agentが起動する`session`を足して30行になった。
+		expect(r.out.split("\n").length).toBeLessThan(31);
 	});
 });
 

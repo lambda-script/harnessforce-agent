@@ -16,6 +16,7 @@ const SENDING_COMMANDS = new Set([
 	"import",
 	"status",
 	"hook",
+	"session",
 ]);
 const isSending = (argv: readonly string[]) =>
 	SENDING_COMMANDS.has(argv[0] ?? "") ||
