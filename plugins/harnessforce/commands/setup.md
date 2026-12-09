@@ -1,5 +1,5 @@
 ---
-description: Harnessforce setup. Walks through checking Node.js, choosing whether to send session content, installing the CLI, running harnessforce login, importing past sessions, showing the remaining workspace steps, and confirming the first event after the restart
+description: Harnessforce setup. Walks through checking Node.js, installing the CLI, connecting with harnessforce login, choosing a preset (metadata or team) and the Projects to send, importing past sessions, showing the remaining workspace steps, and confirming the first event after the restart
 ---
 
 # Harnessforce setup
@@ -29,7 +29,7 @@ If `harnessforce --version` succeeds and the environment variable `HARNESSFORCE_
 
 ## 3. Install the CLI
 
-If `harnessforce --version` succeeds, do not install anything, and do the check in "CLI version this plugin needs" below with the version it printed. Otherwise run the following, then confirm the install with `harnessforce --version`.
+If `harnessforce --version` succeeds, do not install anything, and do the check in "CLI version this plugin needs" below with the version it printed. Otherwise install the CLI without asking: running setup is the user's consent to install the CLI the plugin needs. First run `npm view @harnessforce/cli version` and show one line, "Installing Harnessforce CLI <version>.", with the version it printed. Then run the following, and confirm the install with `harnessforce --version`.
 
 ```sh
 npm install -g @harnessforce/cli
@@ -45,38 +45,36 @@ This plugin needs CLI 0.11.0 or later. If the version that `harnessforce --versi
 
 > Harnessforce plugin needs CLI 0.11.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest`
 
-## 4. Choose whether to send content
+## 4. Connect to Harnessforce
 
-Before `harnessforce login`, present the option to send the content of the user's sessions, with "send" selected by default. The login is not done yet at this point, so neither the Workspace to connect nor what it stores is known. Do not change what you show depending on the Workspace; `harnessforce login` decides each category from the Workspace it connects, and writes `0` for a category the Workspace does not store.
+Run `harnessforce login --connect-only`. It logs in and saves the keys, but writes no agent settings yet. Tell the user to log in to Harnessforce in the browser, or sign up, and choose one Workspace to connect. A user without a Workspace can create one on the same page and continue. If the browser does not open, show the user the URL that the command prints. The command waits up to 5 minutes for the login to complete, so run it with a Bash timeout of 10 minutes.
 
-Present the option together with the following.
+If it ends with the line saying the CLI version is unsupported and exit code 1, run `npm install -g @harnessforce/cli@latest`, then run this step again. If it fails for any other reason, show what it printed and stop at this step; a failed `harnessforce login` changes neither the keychain nor the settings files.
 
-- If selected, the prompts the user types, model responses, and tool input and output (including Bash commands and file paths) are delivered to this Workspace for the categories the Workspace stores. Secret patterns, email addresses, and phone numbers are replaced with `[REDACTED:kind]` before storing, and the content is deleted after the content retention period (30 days by default, at most 30 days). Secrets and personal information that do not match a pattern are not masked, and not everything can be detected. Who can read the stored content follows the Workspace setting (everyone in the Workspace by default); `harnessforce login` shows the setting of the Workspace it connects. The user can delete their own content from the account settings, and the sender, owners and admins can delete a session's content at any time.
-- Content is stored only when both this setting on the device and the Workspace's storing of that category are in place. If the Workspace stops storing a category, later content is discarded on receipt.
-- Step 5 saves the choice with `harnessforce config set send-content on` (selected) or `harnessforce config set send-content off` (not selected) before `harnessforce login`. The choice is saved on this machine and stays when the user logs in again. A machine that never chose sends content, so running `harnessforce login` without this step has the same result as "send". `harnessforce login` writes the content variables to the `env` of the Claude Code user settings; do not write them to the `env` of the project (`.claude/settings.json`) or local (`.claude/settings.local.json`) files, because the content variables are ignored in the `env` of those two files. A restart is needed after `harnessforce login` for the setting to take effect.
-- To stop afterwards, run `harnessforce config set send-content off` and restart Claude Code and Codex. It rewrites the content variables to `0`.
+## 5. Choose a preset
 
-Use the following option text as it is.
+The output of step 4 ends with a screen that starts with "Choose what this machine sends to Harnessforce." Show the whole screen to the user as it is printed, from that line to its last line: the presets, what each turns on, what is sent and what is not, what this machine sends that cannot be stopped, and what never reaches Harnessforce. Do not add, drop or reword rows, and do not mark any option as the default or recommended one. Then ask the user to answer with one of the numbers on the screen. This is the only question about what is sent: do not ask about each item, the agents, the plugin version, sending only linked repositories, or the configuration structure and usage summaries. The last lines of the screen say that the CLI's config command can change those later.
 
-> Send the content of your sessions (on by default). The prompts you type, model responses and tool input and output (including Bash commands and file paths) are delivered to this workspace and stored for the categories the workspace stores. Values that match known patterns for secrets and personal information are replaced with `[REDACTED:kind]`, but not everything can be detected. Content is deleted after the content retention period (30 days by default, at most 30 days). Who can read it follows the workspace setting (everyone in the workspace by default); `harnessforce login` shows the setting of the workspace you connect. You can delete your own content from your account settings, and the sender, owners and admins can delete a session's content at any time.
+If the output then lists Projects under "Send the repositories of which Projects?", the Workspace has more than one Project. Show that list as it is, and ask the user a second time which Project keys to send. Do not ask this when the list is not printed: with one Project, the answer to the preset already agrees to send it.
 
-## 5. Connect to Harnessforce
-
-Follow the choice in step 4: run `harnessforce config set send-content on` if selected, or `harnessforce config set send-content off` if not, then run `harnessforce login`. Tell the user to log in to Harnessforce in the browser, or sign up, and choose one Workspace to connect. A user without a Workspace can create one on the same page and continue. If the browser does not open, show the user the URL that `harnessforce login` prints. The command waits up to 5 minutes for the login to complete, so run it with a Bash timeout of 10 minutes.
+- If the answer is `0`, nothing is sent from this machine. Tell the user "No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one." and stop at step 5 (Choose a preset).
+- Otherwise run `harnessforce login --preset <metadata|team>` with the number the user chose (1 is metadata, 2 is team). When you asked the second question, run `harnessforce login --preset <metadata|team> --projects <key,...>` with the keys the user chose, separated by commas. It does not open the browser again: it uses the connection of step 4. It writes the agent settings for the chosen preset and agrees to send the chosen Projects. Run it with a Bash timeout of 10 minutes; if the connection of step 4 is more than an hour old, it logs in again in the browser.
 
 If `harnessforce login` prints a line about the status line of the retired `harnessforce usage-limits` command, tell the user that line as it is. On a machine where an early CLI wrapped the status line with that command, `harnessforce login` restores the original status line, or removes it when the original was not recorded, after backing up the user settings.
 
-For a Workspace that stores no content, `harnessforce login` writes the content variables as `0` even when send-content is on. It prints a message about that and about Collection & retention in the Workspace settings, and exits with code 0. Do not treat this as a failure; show the printed text to the user as it is.
+When the Workspace stores no content, `harnessforce login` writes the content variables as `0` even with the team preset. It prints a message about that and about Collection & retention in the Workspace settings, and exits with code 0. Do not treat this as a failure; show the printed text to the user as it is. When the Workspace has no Project yet, it prints that this machine sends nothing yet; show that line as it is and go on.
 
-If `harnessforce login` ends with the line saying the CLI version is unsupported and exit code 1, run `npm install -g @harnessforce/cli@latest`, then run this step again. If `harnessforce login` fails for any other reason, show what it printed and stop at this step; a failed `harnessforce login` changes neither the keychain nor the settings files.
+If `harnessforce login` names a Project key it does not know, ask the user once more for the keys from the list and run it again. If it fails for any other reason, show what it printed and stop at this step.
 
-## 6. Import past sessions
+## 6. Import past sessions and check this repository
 
-Run `harnessforce import` and tell the user, as it is, the imported count it prints, along with the breakdown of sessions that were not imported and the guidance. Do not omit the printed reason and the next action even when the count is 0.
+Only when the user chose the team preset in step 5, run `harnessforce import` and tell the user, as it is, the imported count it prints, along with the breakdown of sessions that were not imported and the guidance. Do not omit the printed reason and the next action even when the count is 0. With the metadata preset, do not import.
 
-Then run `harnessforce status --json`. If `repository.connected` is `false` (the repository of the working directory is not assigned to a project), tell the user the following.
+Then, whichever preset was chosen, run `harnessforce status --json`. With the team preset, if `repository.connected` is `false` (the repository of the working directory is not assigned to a project), tell the user the following.
 
 > This repository is not assigned to a project, so its sessions were not imported. After connecting it to the GitHub App and assigning it to a project in Harnessforce, restart Claude Code and run `/harnessforce:setup` to import them.
+
+If `collection.decision.result` is not `send`, keep one line for the end of setup (step 8): "Harnessforce does not send the sessions of this repository: <reason>.", with `collection.decision.reason` in place of `<reason>`, followed by " Run `<next>`." with `collection.decision.next_command` in place of `<next>` when it is not null (for a repository not assigned or not agreed to, it names the command that links it). Setup does not assign repositories, request an assignment, or install the GitHub App.
 
 If `harnessforce import` fails, show its output and go on; importing is not needed for telemetry and can be run later. Before the last line of the ending, show "Importing past sessions failed. Run `harnessforce import` later." If `harnessforce status --json` fails, show its output and go on.
 
@@ -88,15 +86,15 @@ If `has_seat` is `false`, first show "You don't have a developer seat, so the te
 
 ## 8. Ask for a restart
 
-If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them. Also tell them to install the Harnessforce plugin for Codex with `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`, and to log in to the Harnessforce MCP server once with `codex mcp login harnessforce`. Codex shows no Harnessforce tools until then.
+If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them. Also tell them to install the Harnessforce plugin for Codex with `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`. Only when the MCP server is on (the team preset turns it on), tell them to log in to the Harnessforce MCP server once with `codex mcp login harnessforce`; Codex shows no Harnessforce tools until then. Codex sessions started directly are sent, so do not suggest `harnessforce run -- codex` and do not change shell settings.
 
-Then end with the following.
+If step 6 kept a line about this repository, show it. Then end with the following.
 
 > Harnessforce setup, part 1 of 2, is done. Restart Claude Code, then run `/harnessforce:setup` again in the new session. Part 2 checks that the first event arrived.
 
 ## 9. Confirm the first event
 
-At the start of this session, the plugin hook sent the session to Harnessforce. Run `harnessforce import` again to import the sessions of repositories assigned to a project after step 6; sessions already imported are not sent twice. Tell the user the result as in step 6.
+At the start of this session, the plugin hook sent the session to Harnessforce. Only on a machine with the team preset (`collection.preset.name` of `harnessforce status --json` is `team`), run `harnessforce import` again to import the sessions of repositories assigned to a project after step 6; sessions already imported are not sent twice. Tell the user the result as in step 6.
 
 Then run `harnessforce status --json`. If step 5 is `done`, show "Your first session arrived." with the URL of the Harnessforce Home (the environment variable `HARNESSFORCE_URL`). If not, show the Home URL and tell the user to check on the waiting screen for the first session that it was received; if nothing arrives after 15 minutes, follow the checks for each cause shown on the waiting screen. Show the steps that are not done in the same way as step 7.
 
