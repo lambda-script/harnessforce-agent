@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { closed } from "../schemas/common.js";
+import { Agent, closed, Token } from "../schemas/common.js";
 
 // read-api.md「互換性」: agentが`GET /api/v1/workspace`の応答から読む項目の正本。
 // 本体の検査では`openResult`で未知のfieldを許す開いたobjectとして、agentの検査では閉じたobjectとして当てる。
@@ -159,3 +159,102 @@ export const REPOSITORY_LINK_REQUESTS = {
 } as const;
 
 export type RepositoryLinkRequestName = keyof typeof REPOSITORY_LINK_REQUESTS;
+
+// client-collection-control.md「CLIで記録する」: `harnessforce session`が呼ぶ4本の要求の正本。MCPの`get_issue`、
+// `list_issues`、`start_session`、`complete_session`と同じ処理を、`harnessforce login`のApiTokenで呼ぶ。
+// 要求は閉じたobjectとし、応答はCLIが読む項目だけを持つ（本体の検査では`openResult`で開く）。
+
+/** すべての要求が返しうる`code`（read-api.md エラー）。 */
+export const ISSUE_SESSION_COMMON_ERROR_CODES = [
+	"unauthorized",
+	"rate_limited",
+	"unavailable",
+] as const;
+
+const IssueIdentifier = Token(300);
+
+export const ISSUE_SESSION_REQUESTS = {
+	get_issue: {
+		method: "GET",
+		path: "/api/v1/issues/{identifier}",
+		query: null,
+		body: null,
+		statuses: [200],
+		/** `project`は、IssueのProjectとrepositoryのProjectを比べるために読む。 */
+		response: Type.Object(
+			{
+				identifier: IssueIdentifier,
+				title: Type.String(),
+				project: Type.Object(
+					{ key: Type.String(), name: Type.String() },
+					closed,
+				),
+			},
+			closed,
+		),
+		errorCodes: ["not_found"],
+	},
+	search_issues: {
+		method: "GET",
+		path: "/api/v1/issues",
+		/** `project`は固定のscopeで、`q`か`sort`と併せて必須。`list_issues`と同じ`issue.explore`を呼ぶ。 */
+		query: Type.Object(
+			{
+				project: Type.String({ minLength: 1 }),
+				q: Type.String(),
+				sort: Type.Literal("updated"),
+			},
+			closed,
+		),
+		body: null,
+		statuses: [200],
+		response: Type.Object(
+			{
+				items: Type.Array(
+					Type.Object(
+						{
+							id: Uuid,
+							identifier: IssueIdentifier,
+							title: Type.String(),
+							updated_at: Instant,
+						},
+						closed,
+					),
+				),
+				next_cursor: Type.Union([Type.String(), Type.Null()]),
+			},
+			closed,
+		),
+		errorCodes: ["invalid_request", "not_found"],
+	},
+	start_session: {
+		method: "POST",
+		path: "/api/v1/sessions",
+		query: null,
+		/** repository、branch、commitは渡さない。同じsessionをhookが登録して埋める（`start_session`と同じ）。 */
+		body: Type.Object(
+			{
+				issue_identifier: IssueIdentifier,
+				agent: Agent,
+				agent_session_id: Token(),
+			},
+			closed,
+		),
+		/** 201は新しく作った登録、200は既にある登録への再度の登録。 */
+		statuses: [201, 200],
+		response: Type.Object({ session_id: Uuid }, closed),
+		/** `conflict`は、tokenの所有者が同じsessionの登録を記録できない場合（他の人のsession）。 */
+		errorCodes: ["invalid_request", "forbidden", "not_found", "conflict"],
+	},
+	complete_session: {
+		method: "POST",
+		path: "/api/v1/sessions/{id}/complete",
+		query: null,
+		body: Type.Object({}, closed),
+		statuses: [200],
+		response: Type.Object({ session_id: Uuid, completed_at: Instant }, closed),
+		errorCodes: ["invalid_request", "forbidden", "not_found", "conflict"],
+	},
+} as const;
+
+export type IssueSessionRequestName = keyof typeof ISSUE_SESSION_REQUESTS;
