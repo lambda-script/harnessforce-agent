@@ -96,13 +96,13 @@ export const FORWARD_ATTRIBUTES: ForwardAttributes = {
 				"http.response.status_code": "send",
 				"error.message": "replace",
 			},
-			// telemetry-store.md「Session」: `success`が`"false"`の行をAPIエラーに数える。
+			// telemetry-store.md「Session」: `success`が`"false"`の行をAPIエラーに数える。APIエラーの判定はこのeventでは
+			// `success`だけを読むため、`error.message`は置かない。
 			"codex.websocket_request": {
 				...LOG_EVENT,
 				model: "send",
 				duration_ms: "send",
 				success: "send",
-				"error.message": "replace",
 			},
 			// telemetry-store.md「Session」のmodel、token数、costの推定: `event.kind`が`response.completed`の行の
 			// `model`、`input_token_count`、`cached_token_count`、`output_token_count`を読む。
@@ -151,7 +151,13 @@ export const FORWARD_ATTRIBUTES: ForwardAttributes = {
 				"skill.scope": "send",
 				"skill.plugin_id": "send",
 				"skill.invocation_type": "send",
+				// Sessionの会話の読み取りは全eventの行から`model`を読み、Codexはこのeventに`model`を付ける
+				// （agent-telemetry.md「event」の`codex.skill_invocation`）。
+				model: "send",
 			},
+			// telemetry-store.md「Session」: serverは属性を読まないeventもSessionを構成する行として読み、開始の時刻を取る。
+			// 会話の開始の設定（`mcp_servers`、`sandbox_policy`など）は読む所が無いため置かない。
+			"codex.conversation_starts": LOG_EVENT,
 		},
 	},
 	traces: {
