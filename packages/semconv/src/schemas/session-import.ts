@@ -15,6 +15,9 @@ export const SessionImportSchema = Type.Object(
 		model: Token(128),
 		input_tokens: Count,
 		output_tokens: Count,
+		// 古いCLIは送らない。
+		cache_read_tokens: Type.Optional(Count),
+		cache_write_tokens: Type.Optional(Count),
 		tool_calls: Type.Array(ToolCallSummary),
 		parser_version: SemVer,
 	},

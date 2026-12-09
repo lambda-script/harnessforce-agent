@@ -33,6 +33,7 @@ export type RolloutSession = {
 	model: string;
 	inputTokens: number;
 	outputTokens: number;
+	cacheReadTokens: number;
 	toolCalls: { tool: string; calls: number }[];
 };
 
@@ -61,6 +62,7 @@ class Accumulator {
 	private lastMs = Number.NEGATIVE_INFINITY;
 	private input: number | undefined;
 	private output: number | undefined;
+	private cacheRead = 0;
 	private sawResponse = false;
 	// modelごとの数と、最後に現れた順（同数なら最後に現れたmodelを選ぶ）。
 	private readonly models = new Map<string, { count: number; last: number }>();
@@ -134,7 +136,8 @@ class Accumulator {
 		const output = tokens(total.output_tokens);
 		if (input === undefined || output === undefined) return;
 		// 入力はcache readを含むため引く。cache writeは含まれないものとして引かず、reasoningは足さない。
-		this.input = Math.max(0, input - (tokens(total.cached_input_tokens) ?? 0));
+		this.cacheRead = tokens(total.cached_input_tokens) ?? 0;
+		this.input = Math.max(0, input - this.cacheRead);
 		this.output = output;
 	}
 
@@ -169,6 +172,7 @@ class Accumulator {
 				model,
 				inputTokens: this.input,
 				outputTokens: this.output,
+				cacheReadTokens: this.cacheRead,
 				toolCalls: [...this.tools]
 					.map(([tool, calls]) => ({ tool, calls }))
 					.sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0)),

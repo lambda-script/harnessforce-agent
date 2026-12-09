@@ -153,6 +153,10 @@ describe("harnessforce import", () => {
 				repository: "github.com/acme/web",
 				branch: "eng-42-login",
 				model: "claude-opus-5-5",
+				input_tokens: 10,
+				output_tokens: 2,
+				cache_read_tokens: 7,
+				cache_write_tokens: 3,
 			}),
 		]);
 		expect(JSON.stringify(hf.requests)).not.toContain("SECRET");
@@ -230,6 +234,7 @@ describe("harnessforce import", () => {
 					model: "gpt-5-codex",
 					input_tokens: 6,
 					output_tokens: 2,
+					cache_read_tokens: 4,
 					tool_calls: [{ tool: "apply_patch", calls: 1 }],
 				}),
 			]);

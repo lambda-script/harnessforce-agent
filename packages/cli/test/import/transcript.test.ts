@@ -45,9 +45,11 @@ describe("parseTranscript", () => {
 				startedAt: "2026-09-20T01:00:00.000Z",
 				endedAt: "2026-09-20T01:12:00.000Z",
 				model: "claude-opus-5-5",
-				// 1つの応答が複数の行に分かれても、usageは1回だけ数える。cacheのtokenは含めない。
+				// 1つの応答が複数の行に分かれても、usageは1回だけ数える。inputTokensはcacheのtokenを含めない。
 				inputTokens: 136,
 				outputTokens: 31,
+				cacheReadTokens: 8000,
+				cacheCreationTokens: 4000,
 				toolCalls: [
 					{ tool: "Bash", calls: 2, failures: 1 },
 					{ tool: "mcp__harnessforce__start_session", calls: 1, failures: 0 },

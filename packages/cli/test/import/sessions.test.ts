@@ -33,7 +33,12 @@ function transcript(sessionId: string, cwd: string, endedAt: string): string {
 			message: {
 				id: `m-${sessionId}`,
 				model: "claude-a",
-				usage: { input_tokens: 3, output_tokens: 4 },
+				usage: {
+					input_tokens: 3,
+					output_tokens: 4,
+					cache_read_input_tokens: 5,
+					cache_creation_input_tokens: 6,
+				},
 				content: [{ type: "text", text: "SECRET" }],
 			},
 		})
@@ -98,6 +103,8 @@ describe("scanSessions", () => {
 					model: "claude-a",
 					input_tokens: 3,
 					output_tokens: 4,
+					cache_read_tokens: 5,
+					cache_write_tokens: 6,
 					tool_calls: [],
 					parser_version: PARSER_VERSION,
 				},

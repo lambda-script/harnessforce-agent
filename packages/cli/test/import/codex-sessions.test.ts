@@ -112,6 +112,7 @@ describe("scanCodexSessions", () => {
 					model: "gpt-a",
 					input_tokens: 6,
 					output_tokens: 5,
+					cache_read_tokens: 4,
 					tool_calls: [{ tool: "shell_x", calls: 1 }],
 					parser_version: CODEX_PARSER_VERSION,
 				},

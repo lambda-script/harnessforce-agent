@@ -19,6 +19,8 @@ export type TranscriptSession = {
 	model: string;
 	inputTokens: number;
 	outputTokens: number;
+	cacheReadTokens: number;
+	cacheCreationTokens: number;
 	toolCalls: ToolCallSummary[];
 };
 
@@ -169,6 +171,8 @@ class Accumulator {
 	lastMs = Number.NEGATIVE_INFINITY;
 	inputTokens = 0;
 	outputTokens = 0;
+	cacheReadTokens = 0;
+	cacheCreationTokens = 0;
 	// 応答ごとのmodel。同じmessage.idの行（content blockごとに分かれる）は1つの応答とする。
 	readonly responses = new Map<string, string>();
 	readonly toolNames = new Map<string, string>();
@@ -324,6 +328,8 @@ class Accumulator {
 		const usage = isObject(message.usage) ? message.usage : {};
 		this.inputTokens += count(usage.input_tokens);
 		this.outputTokens += count(usage.output_tokens);
+		this.cacheReadTokens += count(usage.cache_read_input_tokens);
+		this.cacheCreationTokens += count(usage.cache_creation_input_tokens);
 	}
 
 	// semantic-conventions.md「Session import」: 応答の数が最も多いmodel。同数なら最後に使ったmodel。
@@ -369,6 +375,8 @@ class Accumulator {
 			model,
 			inputTokens: this.inputTokens,
 			outputTokens: this.outputTokens,
+			cacheReadTokens: this.cacheReadTokens,
+			cacheCreationTokens: this.cacheCreationTokens,
 			toolCalls: this.summarizeTools(),
 		};
 	}
