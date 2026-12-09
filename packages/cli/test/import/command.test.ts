@@ -1023,6 +1023,7 @@ describe("harnessforce import work locations", () => {
 
 	async function setupBranched(
 		options: Parameters<typeof startImportServer>[0] = {},
+		transcript = branchedMidway,
 	) {
 		const hf = await startImportServer(options);
 		const cwd = gitRepository();
@@ -1032,7 +1033,7 @@ describe("harnessforce import work locations", () => {
 				HARNESSFORCE_ENDPOINT: `${hf.ingestUrl}/`,
 				HARNESSFORCE_WORKSPACE_ID: "ws1",
 			},
-			{ s1: branchedMidway(cwd) },
+			{ s1: transcript(cwd) },
 		);
 		const keychain = initializedKeychain(hf.origin);
 		const run = (deps: Parameters<typeof runImport>[0] = {}) =>
@@ -1082,6 +1083,50 @@ describe("harnessforce import work locations", () => {
 		]);
 		expect(JSON.stringify(request?.body)).not.toContain(hf.origin);
 		expect(JSON.stringify(hf.requests)).not.toContain("SECRET");
+	});
+
+	it("sends no work locations when the session moved outside its starting cwd before the branch", async () => {
+		// mainで始め、許可していないrepositoryでother-featureを切り、開始時点のcwdへ戻ってeng-7で作業したsession。
+		const movedOut = (cwd: string) =>
+			row({
+				type: "user",
+				cwd,
+				gitBranch: "main",
+				timestamp: "2026-09-20T00:00:00Z",
+				message: { role: "user", content: "x" },
+			}) +
+			row({
+				type: "assistant",
+				cwd: "/other/repo",
+				gitBranch: "other-feature",
+				timestamp: "2026-09-20T00:10:00Z",
+				message: {
+					id: "m1",
+					model: "claude-opus-5-5",
+					usage: { input_tokens: 10, output_tokens: 2 },
+					content: [{ type: "text", text: "x" }],
+				},
+			}) +
+			row({
+				type: "assistant",
+				cwd,
+				gitBranch: "eng-7",
+				timestamp: "2026-09-20T00:30:00Z",
+				message: {
+					id: "m2",
+					model: "claude-opus-5-5",
+					usage: { input_tokens: 10, output_tokens: 2 },
+					content: [{ type: "text", text: "x" }],
+				},
+			});
+		const { hf, run, locationRequests } = await setupBranched({}, movedOut);
+		expect(await run()).toEqual({
+			code: 0,
+			out: "Sessions imported: 1\n",
+			err: "",
+		});
+		expect(locationRequests()).toEqual([]);
+		expect(JSON.stringify(hf.requests)).not.toContain("other-feature");
 	});
 
 	it("sends the work locations again for sessions already imported", async () => {

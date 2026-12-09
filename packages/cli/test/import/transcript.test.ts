@@ -33,11 +33,15 @@ function transcript(content: string): string {
 }
 
 describe("parseTranscript branches", () => {
-	const onBranch = (gitBranch: string, minute: number) =>
+	const onBranch = (
+		gitBranch: string,
+		minute: number,
+		cwd = "/work/acme-web",
+	) =>
 		line({
 			type: "user",
 			sessionId: SESSION,
-			cwd: "/work/acme-web",
+			cwd,
 			gitBranch,
 			timestamp: `2026-09-20T01:${String(minute).padStart(2, "0")}:00Z`,
 			message: { role: "user", content: "x" },
@@ -60,18 +64,50 @@ describe("parseTranscript branches", () => {
 		).toEqual(["eng-42-login", "main"]);
 	});
 
-	it("reads the branch of lines of any type", async () => {
+	it("reads the branch of user and assistant lines only", async () => {
 		expect(
 			await branchesOf(
 				onBranch("main", 0) +
 					line({
 						type: "attachment",
 						sessionId: SESSION,
+						cwd: "/work/acme-web",
 						gitBranch: "eng-42-login",
 						timestamp: "2026-09-20T01:05:00Z",
 					}),
 			),
-		).toEqual(["main", "eng-42-login"]);
+		).toEqual(["main"]);
+	});
+
+	it("keeps the branches of lines under the starting cwd", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("eng-7", 1, "/work/acme-web/.worktrees/eng-7") +
+					onBranch("eng-8", 2, "/work/acme-web"),
+			),
+		).toEqual(["main", "eng-7", "eng-8"]);
+	});
+
+	it("drops the branches from the first line outside the starting cwd, even after it comes back", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("eng-6", 1) +
+					onBranch("other-feature", 2, "/other/repo") +
+					onBranch("eng-7", 3),
+			),
+		).toEqual(["main", "eng-6"]);
+	});
+
+	it("compares the cwd as a path, not as a string prefix", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("other-feature", 1, "/work/acme-web-eng-42") +
+					onBranch("eng-7", 2),
+			),
+		).toEqual(["main"]);
 	});
 
 	it("keeps the ten newest branches", async () => {

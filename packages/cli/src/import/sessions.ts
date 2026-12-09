@@ -96,7 +96,8 @@ export function toSessionImport(
 }
 
 /**
- * correlation.md「sessionの作業位置」: transcriptの各行の`gitBranch`を、sessionのrepositoryとの組にする。行の`cwd`からは
+ * correlation.md「sessionの作業位置」: transcriptの`user`と`assistant`の行のうち、`cwd`が開始時点の`cwd`の外へ出る前の行の
+ * `gitBranch`（transcript.ts）を、sessionのrepositoryとの組にする。行の`cwd`からは
  * repositoryを求めない。取り込む時点ではworktreeを消していることがあり、求めた値が記録した時点の値と異なりうるためである。
  * 開始時点のbranch（登録が持つ値）だけで作業したsessionは、登録で結び付くため作業位置を作らない。
  */
