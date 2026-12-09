@@ -112,6 +112,15 @@ describe("harnessforce <command> --help", () => {
 		expect(out).not.toContain("never written to a plain file");
 	});
 
+	// mcpはClaude Codeの`enabledPlugins`の`harnessforce-mcp`とCodexの`[mcp_servers.harnessforce]`の両方を切り替える。
+	it.each([[["login", "--help"]], [["config", "--help"]]])(
+		"says mcp turns the MCP server on for both agents in %j",
+		async (argv) => {
+			const out = (await runCli(argv)).out.replace(/\s+/g, " ");
+			expect(out).toContain("MCP server for Claude Code and Codex");
+		},
+	);
+
 	it("passes --help after the separator to the launched agent", async () => {
 		const r = await runCli([
 			"run",

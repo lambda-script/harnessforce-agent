@@ -70,6 +70,9 @@ const EXIT_NOT_ALLOWED = 6;
 
 // 送信の上限時間（2秒）とは別に数える起動の上限時間。
 const HF_TIMEOUT_MS = 1000;
+// sessionの開始の判定の上限時間。CLIは、許可の写しを一度も持たない端末でだけ、最初の写しを最大5秒待つ
+// （correlation.md「実行環境」）。SessionStartのhookの10秒から、送信の2秒を引いた内に収める。
+const SESSION_START_TIMEOUT_MS = 7000;
 const HF_OUTPUT_LIMIT_BYTES = 64 * 1024;
 const BEARER = /^Bearer (\S+)$/;
 const FAILURES: Record<number, AllowRead> = {
@@ -189,6 +192,7 @@ function createHfRunner({
 }: ReaderOptions): (
 	cwd: string,
 	args: readonly string[],
+	timeoutMs?: number,
 ) => Promise<ExecResult | undefined> {
 	// PATHに無ければ、CLIの固定の場所のCLIをhook自身のNode.jsで起動する。PATHの`node`に依らない。
 	const fixedCommandLine = async (args: readonly string[]) => {
@@ -197,7 +201,7 @@ function createHfRunner({
 			? undefined
 			: { file: execPath, args: [entry, ...args], verbatim: false };
 	};
-	return async (cwd, args) => {
+	return async (cwd, args, timeoutMs = HF_TIMEOUT_MS) => {
 		const context = {
 			platform,
 			env,
@@ -218,7 +222,7 @@ function createHfRunner({
 		if (!command) return undefined;
 		// hookの上限時間を、kernelのkeyringからSecret Serviceへ移す処理で使わせない（correlation.md「CLI」）。
 		return exec(command.file, command.args, {
-			timeoutMs: HF_TIMEOUT_MS,
+			timeoutMs,
 			windowsVerbatimArguments: command.verbatim,
 			env: {
 				...env,
@@ -241,16 +245,20 @@ export function createAllowReader(
 		]);
 		// 引数を配列の定数で書くのは、scripts/check-required-cli.mjsがpluginの起動するcommandとoptionをここから読むためである。
 		const result = request.starts
-			? await run(cwd, [
-					"allow",
-					"--agent",
-					"claude_code",
-					"--session-start",
-					"--session-id",
-					sessionId,
-					"--cwd",
+			? await run(
 					cwd,
-				])
+					[
+						"allow",
+						"--agent",
+						"claude_code",
+						"--session-start",
+						"--session-id",
+						sessionId,
+						"--cwd",
+						cwd,
+					],
+					SESSION_START_TIMEOUT_MS,
+				)
 			: await run(cwd, [
 					"allow",
 					"--agent",

@@ -15,6 +15,9 @@ export type EgressScenario = {
 	config(context: ScenarioContext): Record<string, unknown>;
 	// sessionを起動するrepository。`disallowed`はProjectに割り当てていないrepository。
 	location: "allowed" | "disallowed";
+	// `harnessforce login`は構成を選ばない端末へ何も書かない。trueの組み合わせは`preset: "team"`を足してloginし、agentの設定と鍵まで
+	// 書かせた後、loginが書いた`config.json`から`preset`と`preset_version`だけを消す。ほかの値（`mcp`を含む）は`config`のままである。
+	dropsPresetAfterLogin?: true;
 	expects: {
 		// hookのHTTP（session registration、作業位置）とテレメトリのkeyが出るか。
 		isSessionSent: boolean;
@@ -110,6 +113,19 @@ export const EGRESS_SCENARIOS: readonly EgressScenario[] = [
 			}),
 		location: "allowed",
 		expects: { isSessionSent: true, isConfigAndUsageSent: false },
+	},
+	{
+		// 構成を選んでいない端末は何も送らない。ほかの選択はすべて送る側にして、構成の有無だけで止まることを確かめる。
+		name: "device that has not chosen a preset",
+		config: (context) =>
+			chosen(context, {
+				send_content: true,
+				require_link: false,
+				omit_config_and_usage: false,
+			}),
+		location: "allowed",
+		dropsPresetAfterLogin: true,
+		expects: { isSessionSent: false, isConfigAndUsageSent: false },
 	},
 	{
 		// この仕様より前のloginをした端末を更新した後の`config.json`（CLIの移行が書く形）。

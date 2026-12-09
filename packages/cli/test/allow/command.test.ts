@@ -548,12 +548,47 @@ describe("harnessforce allow", () => {
 		const spawned: (readonly string[])[] = [];
 		const first = await start(home, "/work/web", {
 			spawnBackground: (args) => spawned.push(args),
+			sleep: async () => undefined,
 		});
 		expect(first.code).toBe(6);
 		expect(JSON.parse(first.out).result).toBe("copy_stale");
 		expect(spawned).toEqual([REFRESH_ARGS]);
 		writeAllowCopy(home, "ws1", [WEB]);
 		expect((await start(home, "/work/web")).code).toBe(0);
+	});
+
+	// client-collection-control.md「既存の端末の更新」「写しの鮮度」: この仕様より前の端末を更新した直後の最初のsessionも、
+	// 背景の取得が書く最初の写しを待って判定する。待たなければ、そのsessionの登録は送られない。
+	it("waits at session start for the first copy that the background refresh writes", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, {
+			preset: "team",
+			agents: ["claude_code"],
+			require_link: false,
+			include_projects: { ws1: "all" },
+			workspace_id: "ws1",
+		});
+		let slept = 0;
+		const first = await start(home, "/work/web", {
+			spawnBackground: () => undefined,
+			sleep: async () => {
+				slept += 1;
+				if (slept === 3) writeAllowCopy(home, "ws1", [WEB]);
+			},
+		});
+		expect(first.code).toBe(0);
+		expect(slept).toBe(3);
+	});
+
+	it("does not wait at session start once a copy has been fetched", async () => {
+		let slept = 0;
+		const result = await start(allowedHome(), "/work/web", {
+			sleep: async () => {
+				slept += 1;
+			},
+		});
+		expect(result.code).toBe(0);
+		expect(slept).toBe(0);
 	});
 
 	it("starts one background refresh when the copy is older than 1 hour, and not again within 5 minutes", async () => {

@@ -50,7 +50,8 @@ Options:
   --send-content on|off
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
-  --mcp on|off      Turn on the Harnessforce MCP server for Codex.
+  --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
+                    Codex.
   --dry-run         Print the files, keys, and values it would write, and write
                     nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).
@@ -143,7 +144,7 @@ Settings:
                          afterwards keeps the preset name, and
                          "harnessforce status" shows the difference.
   agents                 The agents "harnessforce login" configures.
-  mcp                    The Harnessforce MCP server for Codex.
+  mcp                    The Harnessforce MCP server for Claude Code and Codex.
   send-content           Send the prompts you type, model responses and tool
                          input and output.
   require-link           Send only repositories linked on this machine.

@@ -150,6 +150,9 @@ const COLLECTION_MESSAGES = {
 	applyWithLogin: "Run `harnessforce login` to apply it to the agent settings",
 	noPreset:
 		"No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
+	// この仕様より前の端末は、構成の名前を持たないまま従来どおり送る（client-collection-control.md「既存の端末の更新」）。
+	legacyPreset:
+		"No preset is chosen on this machine, so it sends as it did before presets. Choose one with `harnessforce config preset metadata|team`",
 	notLoggedIn:
 		"You are not logged in to Harnessforce. Run `harnessforce login`",
 	// 2つの鍵を知らない版のCLIへ戻すと、選択は効かない。
@@ -407,9 +410,20 @@ const shown = (value: unknown) =>
 			? printable(value)
 			: "not set";
 
-/** 選んだ構成と、今の版の構成との差の行。`harnessforce status`も同じ行を示す。 */
-export function presetLines(status: PresetStatus | null): string[] {
-	if (status === null) return [COLLECTION_MESSAGES.noPreset];
+/**
+ * 選んだ構成と、今の版の構成との差の行。`harnessforce status`も同じ行を示す。
+ * hasPresetは判定と同じ値（`parseDeviceChoices`）を渡し、送るかの判定と食い違う行を示さない。
+ */
+export function presetLines(
+	status: PresetStatus | null,
+	hasPreset: boolean,
+): string[] {
+	if (status === null)
+		return [
+			hasPreset
+				? COLLECTION_MESSAGES.legacyPreset
+				: COLLECTION_MESSAGES.noPreset,
+		];
 	const { name, version, latest_version: latest } = status;
 	return [
 		`preset: ${name} (version ${version ?? "unknown"})`,
@@ -433,7 +447,7 @@ async function getPreset(deps: CollectionConfigDeps): Promise<number> {
 	}
 	const managed = await readManagedFile(deps.managedFile);
 	deps.stdout(
-		`${[...presetLines(presetStatus(settings.value)), ...managedLines(managed)].join("\n")}\n`,
+		`${[...presetLines(presetStatus(settings.value), parseDeviceChoices(settings).hasPreset), ...managedLines(managed)].join("\n")}\n`,
 	);
 	return 0;
 }

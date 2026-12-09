@@ -6,7 +6,12 @@ import type { EgressScenario } from "@harnessforce/test-support/egress/scenarios
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { startLoopback } from "../../src/login/loopback.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
-import { CONTEXT, type EgressFixture, egressFixture } from "./fixture.js";
+import {
+	CONTEXT,
+	dropPresetAfterLogin,
+	type EgressFixture,
+	egressFixture,
+} from "./fixture.js";
 
 export { CONTEXT };
 
@@ -85,6 +90,7 @@ export async function egressDevice(
 			throw new Error(`login to the fake Harnessforce failed: ${result.err}`);
 	};
 	for (const workspaceId of logins) await login(workspaceId);
+	dropPresetAfterLogin(scenario, home);
 	const before = hf.receiver.requests.length;
 
 	return {

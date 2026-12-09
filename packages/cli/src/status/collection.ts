@@ -21,6 +21,7 @@ import {
 	type PresetStatus,
 	presetStatus,
 } from "../config/presets.js";
+import { forwardPortOf } from "../forward/config.js";
 import { foundAgents } from "../login/choices.js";
 import {
 	type CollectionLimits,
@@ -124,8 +125,9 @@ function sendsOf(
 	};
 }
 
-// CodexのOTLPは、headers helperがsessionの作業directoryを受け取らないため、repositoryで止められない
-// （client-collection-control.md「Codex」）。対象のagentにCodexを選んでloginした端末は、どのdirectoryでも送る。
+// Codexの`[otel]`が転送口を向いていない端末（転送口の前のloginの後、移行が済んでいない）では、userの`config.toml`の`[otel]`が
+// Harnessforceへ直接送り、repositoryで止まらない（client-collection-control.md「Codex」）。転送口の番号を記録した端末だけ、
+// 転送口がsessionごとに止めるため、Claude Codeと同じ判定で示す。止めていないものを止めたと示さない。
 const REPOSITORY_INDEPENDENT: ReadonlySet<Decision["result"]> = new Set([
 	"not_logged_in",
 	"client_unsupported",
@@ -138,8 +140,9 @@ function withCodexTelemetry(
 	decision: Decision,
 	sends: Sends,
 	sendsContent: boolean,
+	isForwarded: boolean,
 ): Sends {
-	if (agent !== "codex") return sends;
+	if (agent !== "codex" || isForwarded) return sends;
 	const telemetry = !REPOSITORY_INDEPENDENT.has(decision.result);
 	// 本文も同じOTLPに載るため、repositoryで止まらない。
 	return { ...sends, telemetry, content: telemetry && sendsContent };
@@ -147,7 +150,11 @@ function withCodexTelemetry(
 
 export async function readCollectionStatus(
 	deps: CollectionStatusDeps,
-): Promise<{ status: CollectionStatus; decision: Decision }> {
+): Promise<{
+	status: CollectionStatus;
+	decision: Decision;
+	hasPreset: boolean;
+}> {
 	const settings = await readDeviceSettings(deps.homeDir);
 	const choices = parseDeviceChoices(settings);
 	const value = settings.kind === "ok" ? settings.value : {};
@@ -179,6 +186,7 @@ export async function readCollectionStatus(
 								sendsContent,
 							),
 							sendsContent,
+							forwardPortOf(settings) !== undefined,
 						),
 			]),
 		),
@@ -259,7 +267,7 @@ export async function readCollectionStatus(
 		plugin_version: (await readPluginVersion(deps.homeDir)) ?? null,
 		keep_version_notice: (await keepVersionLine(deps.homeDir)) ?? null,
 	};
-	return { status, decision };
+	return { status, decision, hasPreset: choices.hasPreset };
 }
 
 const SOURCE_LABELS: Record<Source, string> = {
@@ -292,6 +300,7 @@ function sendsLine(agent: Agent, sends: Sends): string {
 export function collectionLines(
 	status: CollectionStatus,
 	decision: Decision,
+	hasPreset: boolean,
 ): string[] {
 	const { reason, nextCommand } = explain(decision);
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
@@ -316,7 +325,7 @@ export function collectionLines(
 				]
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
-		...presetLines(status.preset),
+		...presetLines(status.preset, hasPreset),
 		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,

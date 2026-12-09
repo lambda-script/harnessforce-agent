@@ -31,7 +31,7 @@ const LOCK_LIMIT_MS = 6_000;
 const POLL_MS = 100;
 const EXIT_FAILED = 1;
 
-const REASONS = {
+export const REASONS = {
 	open: "the forwarder directory is readable by other users",
 	material: "the certificate or the token is missing; run harnessforce login",
 	untrusted: (port: number) => `port ${port} is used by another process`,

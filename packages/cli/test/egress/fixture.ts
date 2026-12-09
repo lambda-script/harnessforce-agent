@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type FakeHarnessforce,
@@ -99,7 +99,10 @@ export async function egressFixture(
 	mkdirSync(join(home, ".harnessforce"));
 	writeFileSync(
 		join(home, ".harnessforce", "config.json"),
-		JSON.stringify(scenario.config(CONTEXT)),
+		JSON.stringify({
+			...scenario.config(CONTEXT),
+			...(scenario.dropsPresetAfterLogin ? { preset: "team" } : {}),
+		}),
 	);
 
 	const work = tempDir("hf-egress-work-");
@@ -123,4 +126,16 @@ export async function egressFixture(
 		otherCwd: isAllowed ? disallowed : allowed,
 		workDir: work,
 	};
+}
+
+/** `dropsPresetAfterLogin`の組み合わせで、loginが書いた`config.json`から構成の名前と版だけを消す。 */
+export function dropPresetAfterLogin(scenario: EgressScenario, home: string) {
+	if (!scenario.dropsPresetAfterLogin) return;
+	const path = join(home, ".harnessforce", "config.json");
+	const {
+		preset: _preset,
+		preset_version: _version,
+		...rest
+	} = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+	writeFileSync(path, JSON.stringify(rest));
 }

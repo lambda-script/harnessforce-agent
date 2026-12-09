@@ -544,6 +544,8 @@ describe("harnessforce status and what this machine sends", () => {
 		const { run, home } = await setup();
 		mergeDeviceConfig(home, {
 			exclude_repositories: { ws1: ["github.com/acme/web"] },
+			// loginか移行が、Codexの`[otel]`を転送口へ向けた端末。
+			forward_port: 14318,
 		});
 		const result = await run();
 		expect(result.code).toBe(0);
@@ -552,16 +554,32 @@ describe("harnessforce status and what this machine sends", () => {
 			"Collection here: not sending: this repository is excluded on this machine. Run `harnessforce config remove exclude-repository acme/web`",
 		);
 		expect(lines).toContain(`Claude Code: ${NOTHING_SENT}`);
-		// Codexのテレメトリは、userの`config.toml`の`[otel]`が直接送る。端末で止めるのは後の単位（転送口）であり、
-		// 止めていないものを止めたと示さない。
-		expect(lines).toContain(
-			"Codex: session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
-		);
+		// Codexのテレメトリは転送口がsessionごとに止める（client-collection-control.md「Codex」）。送らないsessionのOTLPを送ると示さない。
+		expect(lines).toContain(`Codex: ${NOTHING_SENT}`);
 		const json = JSON.parse((await run(["--json"])).out);
 		expect(json.collection.decision).toMatchObject({
 			result: "excluded",
 			next_command: "harnessforce config remove exclude-repository acme/web",
 		});
+		expect(json.collection.sends.codex).toMatchObject({
+			hooks: false,
+			telemetry: false,
+			content: false,
+		});
+	});
+
+	// Codexの`[otel]`が転送口を向いていない端末（移行が済んでいない）は、userの`config.toml`がHarnessforceへ直接送る。
+	// 止めていないものを止めたと示さない。
+	it("says that Codex telemetry is sent from an excluded repository while Codex does not send through the forwarder", async () => {
+		const { run, home } = await setup();
+		mergeDeviceConfig(home, {
+			exclude_repositories: { ws1: ["github.com/acme/web"] },
+		});
+		const lines = linesOf((await run()).out);
+		expect(lines).toContain(
+			"Codex: session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
+		);
+		const json = JSON.parse((await run(["--json"])).out);
 		expect(json.collection.sends.codex).toMatchObject({
 			hooks: false,
 			telemetry: true,
@@ -660,6 +678,10 @@ describe("harnessforce status and what this machine sends", () => {
 		);
 		const out = (await run()).out;
 		expect(out).toContain("Collection here: sending (Workspace ws1)\n");
+		expect(out).toContain(
+			"No preset is chosen on this machine, so it sends as it did before presets. Choose one with `harnessforce config preset metadata|team`\n",
+		);
+		expect(out).not.toContain("sends nothing");
 		const sources = linesOf(out).filter((line) =>
 			/^(Agents|send-content|require-link|omit-config-and-usage|Projects this machine)/.test(
 				line,
