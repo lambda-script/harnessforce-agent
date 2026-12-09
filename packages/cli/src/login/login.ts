@@ -267,10 +267,24 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 		{ env: deps.env, homeDir: deps.homeDir },
 	);
 	if (resolved.kind === "unreadable") return stop("deviceSettingsUnwritable");
-	if (resolved.kind === "ok") return { kind: "chosen", chosen: resolved };
+	if (resolved.kind === "ok")
+		return {
+			kind: "chosen",
+			chosen: { ...resolved, additions: withFlags(resolved.additions, args) },
+		};
 	if (deps.ask !== undefined && !args.isDryRun)
 		return { kind: "ask", additions: resolved.additions };
 	return stop("presetMissing");
+}
+
+// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
+function withFlags(
+	additions: Record<string, unknown>,
+	args: LoginArgs,
+): Record<string, unknown> {
+	return args.noPluginAutoUpdate
+		? { ...additions, plugin_auto_update: false }
+		: additions;
 }
 
 // 接続の後に聞く端末の、keyを発行する前の確かめに使う選択。本文もMCP serverも使わない構成で、書けないfileを先に見つける。
@@ -589,15 +603,9 @@ async function apply(
 		);
 		if (resolved.kind !== "ok")
 			return connectOnly([LOGIN_MESSAGES.deviceSettingsUnwritable], 1);
-		chosen = resolved;
+		chosen = { ...resolved, additions: withFlags(resolved.additions, args) };
 		presetChosenNow = true;
 	}
-	// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。
-	if (args.noPluginAutoUpdate)
-		chosen = {
-			...chosen,
-			additions: { ...chosen.additions, plugin_auto_update: false },
-		};
 
 	// 構成を選んだ時に、送るProjectへの同意まで済ませる（client-collection-control.md「setupが聞くこと」）。
 	// `harnessforce config preset`で構成だけを選んだ端末も、このWorkspaceへの同意が無ければここで決める。

@@ -710,6 +710,13 @@ describe("harnessforce login --dry-run", () => {
 		]);
 		expect(result.code).toBe(0);
 		expect(readDevice(home.home).plugin_auto_update).toBe(false);
+		const dryRun = await loginIn(makeHome(), [
+			"--preset",
+			"team",
+			"--no-plugin-auto-update",
+			"--dry-run",
+		]);
+		expect(dryRun.result.out).toContain("plugin_auto_update = false");
 	});
 
 	// 同「既存の端末の更新」: 移行が付けた既定をすべて選び直しても、この仕様より前の端末は構成を選んだ端末のままである。
