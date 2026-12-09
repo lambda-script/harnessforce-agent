@@ -169,7 +169,8 @@ export async function allowedLocations(
 }
 
 /**
- * `harnessforce otel-headers`の判定。agentのprocessごとに最初の1回だけ判定し、再実行では記録した結果を返す
+ * `harnessforce otel-headers`の判定。agentのprocessごとに最初の1回だけ判定し、再実行では記録した結果を返す。
+ * 最初の写しを待って取れなかった結果は記録せず、次の実行で判定し直す
  * （client-collection-control.md「Claude Code」）。agentのprocessを特定できなければ、記録せず毎回判定する。
  */
 export async function decideForAgentProcess(
@@ -190,7 +191,7 @@ export async function decideForAgentProcess(
 	const state = await readStateAfterFirstCopies(deps);
 	await refreshInBackground(deps, state);
 	const decision = await decideAt(deps, state, agent, cwd);
-	if (process)
+	if (process && !isWaitingForFirstCopy(state, decision))
 		await writeProcessDecision(
 			deps.homeDir,
 			process,
