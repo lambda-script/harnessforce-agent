@@ -111,6 +111,7 @@ import {
 	presetQuestion,
 	presetScreen,
 	projectIdsOf,
+	projectsChoiceLines,
 	projectsOf,
 	projectsQuestion,
 } from "./preset-screen.js";
@@ -628,6 +629,7 @@ async function apply(
 					LOGIN_MESSAGES.connected,
 					"",
 					screen(),
+					...projectsChoiceLines(projects),
 				]);
 
 	let chosen: Chosen;

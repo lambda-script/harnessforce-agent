@@ -370,8 +370,8 @@ describe("setup command", () => {
 			"Check Node.js",
 			"Check whether this run is after the restart",
 			"Install the CLI",
-			"Choose whether to send content",
 			"Connect to Harnessforce",
+			"Choose a preset",
 			"Import past sessions",
 			"`harnessforce import`",
 			"Ask for a restart",
@@ -381,47 +381,53 @@ describe("setup command", () => {
 		expect(positions).toEqual([...positions].sort((a, b) => a - b));
 	});
 
-	// onboarding.md「チェックリスト」の手順4「自分の端末で設定する」: harnessforce loginの前に、本文データを送る設定の選択肢を、「送る」を選んだ状態で示す。
-	it("shows the content choice before harnessforce login, selected by default", () => {
-		const choice = "Send the content of your sessions (on by default).";
-		expect(body).toMatch(
-			/Before `harnessforce login`, present the option[^\n]*"send" selected by default/,
+	// spec「setupが聞くこと」: 接続してから構成の画面をそのまま示し、構成を1回だけ聞く。Projectが2つ以上なら2回目にProjectを聞く。
+	it("connects first, shows the preset screen as printed, and asks once for the preset", () => {
+		const step = body.slice(
+			body.indexOf("## 5. Choose a preset"),
+			body.indexOf("## 6. Import past sessions"),
 		);
-		expect(body).toContain(choice);
-		expect(body.indexOf(choice)).toBeLessThan(
-			body.indexOf("Tell the user to log in to Harnessforce"),
+		expect(body).toContain("`harnessforce login --connect-only`");
+		expect(step).toContain(
+			"Show the whole screen to the user as it is printed",
 		);
+		expect(step).toContain("This is the only question about what is sent");
+		expect(step).toContain(
+			"`harnessforce login --preset <metadata|team> --projects <key,...>`",
+		);
+		expect(body).toContain(
+			'- No preset was chosen (step 5): "No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one."',
+		);
+		expect(step).toContain(
+			"tell the user to choose the same Workspace as in step 4",
+		);
+		expect(body.indexOf("`harnessforce login --connect-only`")).toBeLessThan(
+			body.indexOf("`harnessforce login --preset <metadata|team>`"),
+		);
+		expect(body).not.toContain("send-content");
 	});
 
-	it("shows what sending stores, the two conditions, and how to stop", () => {
-		expect(body).toContain("`[REDACTED:kind]`");
-		expect(body).toContain(
-			"content retention period (30 days by default, at most 30 days)",
+	// 手順9: importするかを、先に実行した`harnessforce status --json`の構成で決める。
+	it("reads the status before deciding whether to import after the restart", () => {
+		const step = body.slice(body.indexOf("## 9. Confirm the first event"));
+		const positions = indexesOf(step, [
+			"First run `harnessforce status --json`",
+			"`collection.preset.name` is `team`",
+			"run `harnessforce import` again",
+		]);
+		expect(positions.every((position) => position >= 0)).toBe(true);
+		expect(positions).toEqual([...positions].sort((a, b) => a - b));
+	});
+
+	it("imports past sessions only with the team preset and keeps the line about this repository", () => {
+		const step = body.slice(
+			body.indexOf("## 6. Import past sessions"),
+			body.indexOf("## 7. Show the remaining steps"),
 		);
-		expect(body).toContain("not everything can be detected");
-		expect(body).toContain(
-			"tool input and output (including Bash commands and file paths)",
+		expect(step).toContain(
+			"Only when the user chose the team preset in step 5, run `harnessforce import`",
 		);
-		expect(body).toMatch(
-			/Who can read the stored content follows the Workspace setting/,
-		);
-		expect(body).not.toMatch(/Owners and Admins cannot read it either/);
-		expect(body).toMatch(
-			/both this setting on the device and the Workspace's storing of that category/,
-		);
-		expect(body).toMatch(
-			/stops storing a category, later content is discarded on receipt/,
-		);
-		expect(body).toContain(
-			"run `harnessforce config set send-content on` if selected, or `harnessforce config set send-content off` if not, then run `harnessforce login`",
-		);
-		expect(body).toMatch(/stays when the user logs in again/);
-		expect(body).toMatch(
-			/writes the content variables to the `env` of the Claude Code user settings; do not write them to the `env` of the project[^\n]*local/,
-		);
-		expect(body).toMatch(
-			/run `harnessforce config set send-content off` and restart Claude Code and Codex. It rewrites the content variables to `0`/,
-		);
+		expect(step).toContain("`collection.decision.result` is not `send`");
 	});
 
 	// 他のpluginのhookのerrorは、止まらずに、Harnessforceのhookでないことを利用者へ伝える。
@@ -466,7 +472,7 @@ describe("setup command", () => {
 	// onboarding.md「setupの手順」の手順5: loginが退役した利用枠のstatusLineを直した1行を、そのまま利用者へ伝える。
 	it("passes on the line about the retired usage-limits status line in the connect step", () => {
 		const connectStep = body.slice(
-			body.indexOf("## 5. Connect to Harnessforce"),
+			body.indexOf("## 5. Choose a preset"),
 			body.indexOf("## 6. Import past sessions"),
 		);
 		expect(connectStep).toContain(
@@ -493,7 +499,7 @@ describe("setup command", () => {
 
 	it("relays what harnessforce login prints when the workspace stores no content", () => {
 		expect(body).toMatch(
-			/`harnessforce login` writes the content variables as `0` even when send-content is on/,
+			/`harnessforce login` writes the content variables as `0` even with the team preset/,
 		);
 		expect(body).toContain("Collection & retention in the Workspace settings");
 		expect(body).toMatch(/exits with code 0/);
@@ -545,9 +551,9 @@ describe("Codex setup skill", () => {
 			expect(own).toContain(forCodex(line));
 	});
 
-	it("presents the same content option, selected by default, before the login", () =>
-		expect(section(body, "## 4. Choose whether to send content")).toContain(
-			quotes(section(claudeCode, "## 4. Choose whether to send content"))[0],
+	it("asks for the preset in the same step as /harnessforce:setup", () =>
+		expect(section(body, "## 5. Choose a preset")).toContain(
+			"This is the only question about what is sent",
 		));
 
 	it("goes on past other plugins' hook errors and tells the user they are not from Harnessforce", () => {
@@ -555,16 +561,12 @@ describe("Codex setup skill", () => {
 		expect(body).not.toContain("do not mention them");
 	});
 
-	it("says in the content choice that Codex sends tool arguments and output whatever the user chooses", () =>
-		expect(section(body, "## 4. Choose whether to send content")).toContain(
-			"Whatever the user chooses, Codex sends tool arguments in full and tool output up to 2 KiB (Codex's default limit) to Harnessforce. When the user does not select the option, Harnessforce does not store them.",
-		));
-
 	it("asks to run the CLI outside the sandbox with a reason, and keeps the version checks inside", () => {
 		const rule = section(body, "## Running outside the sandbox");
 		for (const command of [
 			"`npm install -g`",
-			"`harnessforce login`",
+			"`harnessforce login --connect-only`",
+			"`harnessforce login --preset`",
 			"`harnessforce import`",
 			"`harnessforce status --json`",
 		])
@@ -574,11 +576,6 @@ describe("Codex setup skill", () => {
 			/Run `node --version` and `harnessforce --version` in the sandbox/,
 		);
 	});
-
-	it("runs the content choice and the login as one command, for one approval", () =>
-		expect(section(body, "## 5. Connect to Harnessforce")).toContain(
-			"`harnessforce config set send-content on && harnessforce login` if selected, or `harnessforce config set send-content off && harnessforce login` if not",
-		));
 
 	// 手順2: Codexのsessionに`HARNESSFORCE_WORKSPACE_ID`は無く、hookが加える行で再起動の後かを決める。
 	it("decides the run after the restart from the session id line the hook adds", () => {
@@ -597,6 +594,10 @@ describe("Codex setup skill", () => {
 		expect(step).toMatch(
 			/Otherwise go on to step 3[^\n]*every reason `harnessforce status --json` fails/,
 		);
+		// 手順4で接続しただけの端末（構成を選んでいない）は、やり直すと構成を聞く手順へ戻る。
+		expect(step).toMatch(
+			/`collection.preset` in the output is not `null`[^\n]*go to step 8/,
+		);
 	});
 
 	it("tells the restart, the hook trust and the MCP login in this order, without the plugin commands", () => {
@@ -606,11 +607,12 @@ describe("Codex setup skill", () => {
 			"`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop`",
 			"`codex mcp login harnessforce`",
 		]);
+		expect(step).toContain("only when the MCP server is on");
 		expect(positions.every((position) => position >= 0)).toBe(true);
 		expect(positions).toEqual([...positions].sort((a, b) => a - b));
 		expect(body).not.toContain("codex plugin marketplace add");
 		expect(body).not.toContain("codex plugin add");
-		expect(section(body, "## 5. Connect to Harnessforce")).toMatch(
+		expect(section(body, "## 5. Choose a preset")).toMatch(
 			/two commands that install the Harnessforce plugin for Codex and how to pin it\. Do not tell the user those lines/,
 		);
 	});

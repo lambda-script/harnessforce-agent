@@ -122,7 +122,10 @@ describe("the plugin's CLI invocations", () => {
 				options: ["--agent", "--all", "--json", "--no-send"],
 			},
 			{ command: ["insights", "record"], options: [] },
-			{ command: ["login"], options: [] },
+			{
+				command: ["login"],
+				options: ["--connect-only", "--preset", "--projects"],
+			},
 			{ command: ["logout"], options: [] },
 			{ command: ["otel-headers"], options: [] },
 			{ command: ["run"], options: ["--issue"] },

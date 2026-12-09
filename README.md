@@ -69,11 +69,12 @@ codex plugin add harnessforce@harnessforce-agent
 Then type `$harnessforce:setup` in a Codex session. It runs the same steps as `/harnessforce:setup`, asking
 you to approve each CLI command it runs outside Codex's sandbox. Restart Codex, trust the harnessforce
 `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse` and `Stop` hooks when Codex asks (or in
-`/hooks`), log in to the MCP server with `codex mcp login harnessforce`, and type `$harnessforce:setup` again to
-confirm that the first event arrived. To set up Codex by hand instead, run `npm install -g @harnessforce/cli`,
-`harnessforce login` and `harnessforce import` in a terminal (to keep content from being sent, run
-`harnessforce config set send-content off` first), then do the same restart, hook trust and MCP login, and check
-the remaining steps with `harnessforce status`.
+`/hooks`), and, with the team preset, log in to the MCP server with `codex mcp login harnessforce`; then type
+`$harnessforce:setup` again to confirm that the first event arrived. To set up Codex by hand instead, run
+`npm install -g @harnessforce/cli` and `harnessforce login --preset metadata` or `harnessforce login --preset team`
+(add `--projects <key,...>` when the Workspace has more than one Project) in a terminal, and with the team preset
+`harnessforce import`, then do the same restart, hook trust and, with the team preset, MCP login, and check the
+remaining steps with `harnessforce status`.
 
 If `/plugin marketplace add` fails with `its source doesn't match its extraKnownMarketplaces entry`, the
 environment still registers an earlier local or git `harnessforce-agent` marketplace. Delete that marketplace

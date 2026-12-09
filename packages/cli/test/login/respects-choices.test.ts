@@ -611,6 +611,34 @@ describe("harnessforce login and the choices of this machine", () => {
 		);
 	});
 
+	// setupは`--connect-only`の出力だけで2回目の質問を作り、答えは2回で済む。
+	it("lists the Projects after the screen with --connect-only when there are two", async () => {
+		const home = makeHome("{}");
+		const server = await startCredentialsServer(
+			listed(
+				["WEB", ["github.com/acme/web"]],
+				["API", ["github.com/acme/api", "github.com/acme/db"]],
+			),
+		);
+		const { result } = await loginIn(home, ["--connect-only"], { server });
+		expect(result.code).toBe(0);
+		expect(result.out).toContain(
+			[
+				"Send the repositories of which Projects? Answer with the Project keys, separated by commas.",
+				"  API  github.com/acme/api, github.com/acme/db: 2 repositories",
+				"  WEB  github.com/acme/web: 1 repository",
+				"",
+			].join("\n"),
+		);
+		const single = makeHome("{}");
+		const one = await loginIn(single, ["--connect-only"], {
+			server: await startCredentialsServer(
+				listed(["WEB", ["github.com/acme/web"]]),
+			),
+		});
+		expect(one.result.out).not.toContain("Send the repositories");
+	});
+
 	it("chooses only the preset in a Workspace without a Project, and sends nothing", async () => {
 		const home = makeHome("{}");
 		const server = await startCredentialsServer(listed());
