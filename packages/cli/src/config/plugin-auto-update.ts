@@ -6,6 +6,7 @@ import {
 import type { Env } from "@harnessforce/agent-core/types";
 import { parseDeviceChoices } from "../allow/choices.js";
 import { tilde } from "../login/plan.js";
+import { applyClaudeMarketplace } from "../shared/claude-marketplace.js";
 import { changesOf, formatChanges } from "../shared/config-diff.js";
 import {
 	codexAddFailedLine,
@@ -66,6 +67,8 @@ const LINES = {
 		"Not applied to Claude Code, which is not a chosen agent on this machine",
 	claudeNoEntry:
 		"Not applied to Claude Code yet: `harnessforce login` has not registered the Harnessforce marketplace. The next `harnessforce login` applies it",
+	claudeNotSynced:
+		"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` again",
 	codexNotChosen:
 		"Not applied to Codex, which is not a chosen agent on this machine",
 	codexMissing:
@@ -94,6 +97,8 @@ type ClaudeTarget =
 			path: string;
 			before: Record<string, unknown>;
 			after: Record<string, unknown>;
+			// Harnessforceのsourceへ書いた固定。Claude Codeの写しへ当てる。
+			pin: PluginPin | undefined;
 			notice: string | undefined;
 	  };
 
@@ -115,12 +120,13 @@ async function planClaude(
 		pin = { autoUpdate: false, ref: ref.ref };
 		notice = ref.isTagName ? movableTagLine(ref) : undefined;
 	}
-	const { settings } = withPluginAutoUpdate(current.settings, pin);
+	const { settings, isPinned } = withPluginAutoUpdate(current.settings, pin);
 	return {
 		kind: "apply",
 		path,
 		before: current.settings,
 		after: settings,
+		pin: isPinned ? pin : undefined,
 		notice,
 	};
 }
@@ -178,8 +184,16 @@ async function set(isOn: boolean, deps: PluginAutoUpdateDeps): Promise<number> {
 			return 1;
 		}
 	}
-	if (claude.kind === "apply")
+	let isSynced = true;
+	if (claude.kind === "apply") {
 		await writeUserSettings(claude.path, claude.after);
+		if (claude.pin !== undefined)
+			isSynced = await applyClaudeMarketplace(
+				deps.agentRun,
+				claude.path,
+				claude.pin,
+			);
+	}
 	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
 		...current,
 		plugin_auto_update: isOn,
@@ -193,6 +207,7 @@ async function set(isOn: boolean, deps: PluginAutoUpdateDeps): Promise<number> {
 	const skipped = [
 		...(claude.kind === "skip" ? [claude.line] : []),
 		...(claude.kind === "apply" && claude.notice ? [claude.notice] : []),
+		...(isSynced ? [] : [LINES.claudeNotSynced]),
 		...(codex === undefined
 			? [LINES.codexNotChosen]
 			: [codexSkipLine(codex)].filter((line) => line !== undefined)),

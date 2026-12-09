@@ -226,6 +226,77 @@ describe("harnessforce config set plugin-auto-update", () => {
 	});
 });
 
+// Claude Code 2.1.340は、取得済みのmarketplaceの写しの`ref`をsettingsで変えても写しを変えず、`claude plugin marketplace add`は
+// settingsのentryから`autoUpdate`を消した。
+describe("harnessforce config set plugin-auto-update and the copy Claude Code has", () => {
+	function fakeClaude(home: string, addOk = true) {
+		const calls: string[] = [];
+		const run: AgentRun = async (command, args) => {
+			if (command !== "claude") return undefined;
+			calls.push(args.join(" "));
+			if (args[1] === "list")
+				return {
+					ok: true,
+					stdout: JSON.stringify([
+						{ id: "harnessforce@harnessforce-agent", version: PINNED_VERSION },
+					]),
+				};
+			if (!addOk) return { ok: false, stdout: "" };
+			const settings = JSON.parse(readFileSync(settingsPath(home), "utf8"));
+			delete settings.extraKnownMarketplaces["harnessforce-agent"].autoUpdate;
+			writeFileSync(settingsPath(home), JSON.stringify(settings));
+			return { ok: true, stdout: "" };
+		};
+		return { run, calls };
+	}
+
+	it("adds the marketplace again at the pin and writes autoUpdate back", async () => {
+		const home = machine();
+		const claude = fakeClaude(home);
+		const off = await pluginAutoUpdate(home, "off", { agentRun: claude.run });
+		expect(off.code).toBe(0);
+		expect(claude.calls).toEqual([
+			"plugin list --json",
+			`plugin marketplace add lambda-script/harnessforce-agent@${PINNED_SHA}`,
+		]);
+		expect(entryOf(home)).toEqual({
+			source: { ...SOURCE, ref: PINNED_SHA },
+			autoUpdate: false,
+		});
+
+		claude.calls.length = 0;
+		await pluginAutoUpdate(home, "on", { agentRun: claude.run });
+		expect(claude.calls).toEqual([
+			"plugin marketplace add lambda-script/harnessforce-agent",
+		]);
+		expect(entryOf(home)).toEqual({ source: SOURCE, autoUpdate: true });
+	});
+
+	it("says so when Claude Code does not take the marketplace again", async () => {
+		const home = machine();
+		const result = await pluginAutoUpdate(home, "off", {
+			agentRun: fakeClaude(home, false).run,
+		});
+		expect(result.code).toBe(0);
+		expect(result.out).toContain(
+			"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` again",
+		);
+		expect(entryOf(home).autoUpdate).toBe(false);
+	});
+
+	// 利用者が別のmarketplaceへ向けたentryは、`autoUpdate`だけを変え、写しを付け直さない。
+	it("leaves a source the user chose alone", async () => {
+		const own = { source: "directory", path: "/opt/market" };
+		const home = machine({ entry: { source: own, autoUpdate: true } });
+		const claude = fakeClaude(home);
+		await pluginAutoUpdate(home, "off", { agentRun: claude.run });
+		expect(entryOf(home)).toEqual({ source: own, autoUpdate: false });
+		expect(claude.calls).not.toContainEqual(
+			expect.stringContaining("marketplace add"),
+		);
+	});
+});
+
 describe("harnessforce config get plugin-auto-update", () => {
 	it.each([
 		[true, "on"],

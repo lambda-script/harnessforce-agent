@@ -38,6 +38,7 @@ import {
 	listAssignedRepositories,
 } from "../import/read-api.js";
 import { type AgentRun, installClaudePlugin } from "../shared/agent-plugins.js";
+import { applyClaudeMarketplace } from "../shared/claude-marketplace.js";
 import { collectionLimits } from "../shared/collection-limits.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
@@ -728,6 +729,13 @@ async function apply(
 		connected.save,
 	);
 	await removeConnection(deps.homeDir);
+	// 書いた固定を、Claude Codeが取得済みのmarketplaceの写しへ当ててから、MCP serverのpluginを同じ写しから入れる。
+	if (planned.claudePin !== undefined)
+		await applyClaudeMarketplace(
+			deps.agentRun,
+			userSettingsPath(deps.env, deps.homeDir),
+			planned.claudePin,
+		);
 	await installMcpPlugin(chosen, deps);
 	const codexPinVersion = chosen.choices.agents.has("codex")
 		? await pinCodexAtLogin(args, deps)

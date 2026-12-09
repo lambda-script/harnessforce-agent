@@ -75,6 +75,8 @@ export type LoginPlan = {
 	isPluginAutoUpdateOn: boolean;
 	// pluginを固定した値に伴う1行（2.1.324より前のClaude Codeでtagの名前で固定した場合）。
 	pinNotice: string | undefined;
+	// Harnessforceのmarketplaceへ書いた自動更新と固定。書いた後にClaude Codeの写しへ当てる。
+	claudePin: PluginPin | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
 };
@@ -232,6 +234,7 @@ export async function planLogin(
 		codex,
 		isPluginAutoUpdateOn: claude?.isPluginAutoUpdateOn ?? false,
 		pinNotice: claude?.pinNotice,
+		claudePin: claude?.claudePin,
 		statusLineNotice: claude?.statusLineNotice,
 		hasRetiredStatusLine: claude?.hasRetiredStatusLine ?? true,
 	};
@@ -247,6 +250,7 @@ async function planClaudeCode(
 ): Promise<{
 	isPluginAutoUpdateOn: boolean;
 	pinNotice: string | undefined;
+	claudePin: PluginPin | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
 }> {
@@ -294,7 +298,10 @@ async function planClaudeCode(
 		choices.mcp,
 	);
 	const decided = await args.decidePluginPin(before, pluginAutoUpdate);
-	const { settings, isOn } = withPluginAutoUpdate(merged.settings, decided.pin);
+	const { settings, isOn, isPinned } = withPluginAutoUpdate(
+		merged.settings,
+		decided.pin,
+	);
 	const includesStatusLine = repair.settings !== before;
 	guard(
 		label,
@@ -314,6 +321,7 @@ async function planClaudeCode(
 	return {
 		isPluginAutoUpdateOn: isOn,
 		pinNotice: decided.notice,
+		claudePin: isPinned ? decided.pin : undefined,
 		statusLineNotice: repair.notice,
 		hasRetiredStatusLine: hasRetiredStatusLine(settings),
 	};

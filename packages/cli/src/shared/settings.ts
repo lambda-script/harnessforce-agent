@@ -106,11 +106,13 @@ const isHarnessforceSource = (source: unknown): source is Settings =>
 export function withPluginAutoUpdate(
 	settings: Settings,
 	pin: PluginPin | undefined,
-): { settings: Settings; isOn: boolean } {
+): { settings: Settings; isOn: boolean; isPinned: boolean } {
 	const { key, marketplaces, entry } = marketplaceEntryOf(settings);
 	const current = entry.source ?? MARKETPLACE_SOURCE;
 	let source: unknown = current;
-	if (pin !== undefined && isHarnessforceSource(current)) {
+	// Harnessforceのmarketplaceへ`source`を書いたか。利用者が別のsourceへ向けたentryには書かない。
+	const isPinned = pin !== undefined && isHarnessforceSource(current);
+	if (isPinned) {
 		const { ref: _ref, ...unpinned } = current;
 		source = pin.autoUpdate ? unpinned : { ...unpinned, ref: pin.ref };
 	}
@@ -128,6 +130,7 @@ export function withPluginAutoUpdate(
 			},
 		},
 		isOn: autoUpdate === true,
+		isPinned,
 	};
 }
 

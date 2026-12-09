@@ -192,3 +192,29 @@ export async function pinCodex(
 		? { kind: "ok" }
 		: { kind: "add-failed", retry: codexAddCommand(version) };
 }
+
+export type ClaudeSync = "synced" | "skipped" | "no-agent" | "failed";
+
+/**
+ * Claude Codeが取得済みのmarketplaceの写しを、settingsの`source`（`ref`）に合わせて付け直す。Claude Code 2.1.340は、取得済みの写しの
+ * `ref`をsettingsで変えても、`claude plugin marketplace update`と起動で写しを変えなかったためである。`add`はsettingsのentryから
+ * `autoUpdate`を消すため、呼び出し側が書き戻す。refがtagの名前（`@`を含む）の場合は`owner/repo@ref`の形で渡せないため、付け直さない。
+ */
+export async function syncClaudeMarketplace(
+	run: AgentRun,
+	ref: string | undefined,
+): Promise<ClaudeSync> {
+	if (ref?.includes("@")) return "skipped";
+	const added = await run(
+		"claude",
+		[
+			"plugin",
+			"marketplace",
+			"add",
+			ref === undefined ? REPOSITORY : `${REPOSITORY}@${ref}`,
+		],
+		CODEX_TIMEOUT_MS,
+	).catch(() => undefined);
+	if (added === undefined) return "no-agent";
+	return added.ok ? "synced" : "failed";
+}

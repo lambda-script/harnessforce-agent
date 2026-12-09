@@ -120,6 +120,24 @@ describe("harnessforce login and the plugin version", () => {
 		},
 	);
 
+	// 書いた固定を、Claude Codeが取得済みのmarketplaceの写しへ当て、`add`が消す`autoUpdate`を書き戻す。
+	it("adds the marketplace again in Claude Code at the pin", async () => {
+		const calls: string[] = [];
+		const run: AgentRun = async (command, args) => {
+			if (command !== "claude") return undefined;
+			calls.push(args.join(" "));
+			return { ok: true, stdout: args[1] === "list" ? "[]" : "" };
+		};
+		const { entry } = await login({
+			device: { plugin_auto_update: false },
+			run,
+		});
+		expect(calls).toContain(
+			`plugin marketplace add lambda-script/harnessforce-agent@${PINNED_SHA}`,
+		);
+		expect(entry.autoUpdate).toBe(false);
+	});
+
 	it("pins to the version that claude plugin list shows", async () => {
 		const run: AgentRun = async (command, args) =>
 			command === "claude" && args[1] === "list"
