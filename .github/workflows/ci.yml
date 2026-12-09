@@ -39,6 +39,7 @@ jobs:
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
       - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict .
       - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict plugins/harnessforce/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict plugins/harnessforce-mcp/dist/npm
 
   # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
   # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。
@@ -61,11 +62,14 @@ jobs:
           cat > .changeset/ci-version-packages.md <<'EOF'
           ---
           "@harnessforce/cli": patch
+          "@harnessforce/claude-code-plugin": patch
           ---
 
           Check the version script in CI.
           EOF
       - run: pnpm run version-packages
+      # 2つのpluginが同じ版へ上がり、marketplaceのnpmのsourceがその版を持つこと（client-collection-control.md「Claude Codeのplugin」）。
+      - run: pnpm exec vitest run tests/plugin.test.ts tests/release-contract.test.ts
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node || 'from .node-version' }})

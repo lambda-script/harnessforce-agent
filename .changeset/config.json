@@ -2,7 +2,9 @@
 	"$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
 	"changelog": "@changesets/cli/changelog",
 	"commit": false,
-	"fixed": [],
+	"fixed": [
+		["@harnessforce/claude-code-plugin", "@harnessforce/claude-code-mcp-plugin"]
+	],
 	"linked": [],
 	"access": "public",
 	"baseBranch": "main",

@@ -114,4 +114,37 @@ describe("checkFirstRelease", () => {
 			"@harnessforce/cli@0.1.0",
 		]);
 	});
+
+	// client-collection-control.md「Claude Codeのplugin」: 後から足したpluginは、組の版で最初に公開する。
+	describe("a package in a fixed group", () => {
+		const group = [
+			"@harnessforce/claude-code-plugin",
+			"@harnessforce/claude-code-mcp-plugin",
+		];
+		const mcp = {
+			name: "@harnessforce/claude-code-mcp-plugin",
+			version: "0.9.0",
+		};
+
+		it("first publishes at the version of a group member on the registry", async () =>
+			await expect(
+				checkFirstRelease({
+					packages: [mcp],
+					changesets: [{ file: "plugin.md", names: [mcp.name] }],
+					isPublished: async (spec) =>
+						spec === "@harnessforce/claude-code-plugin@0.1.0",
+					fixed: [group],
+				}),
+			).resolves.toBeUndefined());
+
+		it("still starts at 0.1.0 when no member of the group is on the registry", async () =>
+			await expect(
+				checkFirstRelease({
+					packages: [mcp],
+					changesets: [],
+					isPublished: notOnRegistry,
+					fixed: [group],
+				}),
+			).rejects.toThrow("@harnessforce/claude-code-mcp-plugin is 0.9.0"));
+	});
 });

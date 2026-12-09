@@ -37,6 +37,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
 		"@harnessforce/agent-core": "workspace:*",
+		"@harnessforce/claude-code-mcp-plugin": "workspace:*",
 		"@harnessforce/cli": "workspace:*",
 		"@harnessforce/semconv": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",

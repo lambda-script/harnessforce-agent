@@ -14,26 +14,41 @@ describe("plugin skeleton", () => {
 		expect(marketplace.plugins).toEqual([
 			expect.objectContaining({
 				name: "harnessforce",
-				source: {
+				source: expect.objectContaining({
 					source: "npm",
 					package: "@harnessforce/claude-code-plugin",
-				},
+				}),
+			}),
+			// client-collection-control.md「MCP serverの切り替え」: MCP serverだけを持つplugin。
+			expect.objectContaining({
+				name: "harnessforce-mcp",
+				source: expect.objectContaining({
+					source: "npm",
+					package: "@harnessforce/claude-code-mcp-plugin",
+				}),
 			}),
 		]);
 		expect(plugin.name).toBe("harnessforce");
+		expect(
+			read("plugins/harnessforce-mcp/.claude-plugin/plugin.json").name,
+		).toBe("harnessforce-mcp");
 	});
 
-	// environments.md「接続先」: versionを指定せず、npmのlatestを導入する。
-	it("installs the plugin from npm at the latest version", () => {
-		const [entry] = marketplace.plugins;
-		expect(entry.source).not.toHaveProperty("version");
-		expect(entry).not.toHaveProperty("version");
+	// client-collection-control.md「Claude Codeのplugin」: 版を持たないnpmのsourceは置かない。releaseの
+	// `version-packages`が、changesetsの上げたpackageの版をここへ写す（scripts/write-marketplace-versions.mjs）。
+	it("installs each plugin from npm at the version of its package", () => {
+		for (const entry of marketplace.plugins) {
+			const dir =
+				entry.name === "harnessforce-mcp" ? "harnessforce-mcp" : "harnessforce";
+			const pkg = read(`plugins/${dir}/package.json`);
+			expect(entry.source).toEqual({
+				source: "npm",
+				package: pkg.name,
+				version: pkg.version,
+			});
+			expect(entry).not.toHaveProperty("version");
+		}
 	});
-
-	it("names the npm package the plugin package publishes", () =>
-		expect(read("plugins/harnessforce/package.json").name).toBe(
-			marketplace.plugins[0].source.package,
-		));
 
 	// hookのscriptはbuildの出力（plugins/harnessforce/dist/marketplace）にだけある。repositoryから直接導入しても存在しないscriptを起動しない。
 	it("wires no hooks in the repository copy of the plugin", () =>
