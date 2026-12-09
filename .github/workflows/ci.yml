@@ -13,7 +13,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # release PR（changeset-release/main）は、版とCHANGELOGを更新するだけで、codeは直前にCIが通ったmainと同じである。
+  # mainへのmergeのたびにPRが作り直されるため、3つのOSのtestを走らせず、差分が版を上げる変更だけであることを確かめる。
+  # 同じ名前のbranchをforkから出しても、head repositoryが違うため全jobが走る。
+  release-pr:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - run: node scripts/check-release-pr.mjs
+
   check:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -44,6 +62,7 @@ jobs:
   # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
   # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。
   version-packages:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -72,6 +91,7 @@ jobs:
       - run: pnpm exec vitest run tests/plugin.test.ts tests/release-contract.test.ts
 
   test:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     name: test (${{ matrix.os }}, node ${{ matrix.node || 'from .node-version' }})
     strategy:
       # 1つのOSの失敗で他のOSの結果を捨てない。
@@ -103,6 +123,7 @@ jobs:
   # correlation.md「実行環境」: hookは端末のNode.js 18以上で動き、harnessforceも同じNode.jsで起動される。
   # 開発とbuildは.node-versionのNode.jsで行い、build済みの成果物だけを18で実行する。
   node18-runtime:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -131,7 +152,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [check, version-packages, test, node18-runtime]
+    needs: [check, version-packages, test, node18-runtime, release-pr]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
