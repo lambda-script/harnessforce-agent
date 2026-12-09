@@ -59,6 +59,7 @@ import {
 	runIssue,
 	runWithoutHarnessforce,
 } from "./run/run.js";
+import { parseSessionArgs, sessionCommand } from "./session/command.js";
 import { fixedCliContext } from "./shared/fixed-cli.js";
 import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
@@ -405,6 +406,18 @@ export async function run(
 		if ("error" in checkArgs) return fail(usageError(command, checkArgs.error));
 		return noticed(async () =>
 			checkCommand(checkArgs, { ...(await allowDeps()), git: cli.git }),
+		);
+	}
+	if (command === "session") {
+		const sessionArgs = parseSessionArgs(rest);
+		if ("error" in sessionArgs)
+			return fail(usageError(command, sessionArgs.error));
+		return noticed(async () =>
+			sessionCommand(sessionArgs, {
+				...(await allowDeps()),
+				git: cli.git,
+				managedDir: cli.managedDir,
+			}),
 		);
 	}
 	if (command === "import")

@@ -8,13 +8,20 @@ import { onTestFinished } from "vitest";
 
 export type Reply = { status: number; body?: unknown; delayMs?: number };
 
-type ReadApiRequest = { url: string; headers: IncomingHttpHeaders };
+type ReadApiRequest = {
+	method: string;
+	url: string;
+	headers: IncomingHttpHeaders;
+	body?: unknown;
+};
 
-// apps/webのRead APIの代わり。`/issues/{identifier}`と`/issues?query=`だけを持つ。
+// apps/webのRead APIの代わり。`/issues/{identifier}`、`/issues`の一覧、`POST /sessions`と`/sessions/{id}/complete`だけを持つ。
 export async function startReadApi(
 	options: {
 		issue?: (identifier: string) => Reply;
-		list?: (query: string | null) => Reply;
+		list?: (query: string | null, params: URLSearchParams) => Reply;
+		// `POST /api/v1/sessions`と`/sessions/{id}/complete`の応答。pathは`/api/v1`より後ろ。
+		post?: (path: string, body: unknown) => Reply;
 		basePath?: string;
 		// token endpointの応答。無ければ`refreshed`の組を返す。
 		refresh?: Reply;
@@ -22,8 +29,18 @@ export async function startReadApi(
 ) {
 	const requests: ReadApiRequest[] = [];
 	const basePath = options.basePath ?? "";
-	const server = createServer((req, res) => {
-		requests.push({ url: req.url ?? "", headers: req.headers });
+	const server = createServer(async (req, res) => {
+		let text = "";
+		for await (const chunk of req) text += chunk;
+		const isJson = (req.headers["content-type"] ?? "").includes("json");
+		const body =
+			text === "" || !isJson ? undefined : (JSON.parse(text) as unknown);
+		requests.push({
+			method: req.method ?? "",
+			url: req.url ?? "",
+			headers: req.headers,
+			...(body === undefined ? {} : { body }),
+		});
 		const url = new URL(req.url ?? "/", "http://read-api.test");
 		const prefix = `${basePath}/api/v1/issues`;
 		const reply = (r: Reply) => {
@@ -50,10 +67,18 @@ export async function startReadApi(
 					body: JSON.parse(storedToken("ws1", "refreshed", TOKEN_EXPIRY)),
 				},
 			);
+		const apiPrefix = `${basePath}/api/v1`;
+		if (req.method === "POST" && url.pathname.startsWith(`${apiPrefix}/`))
+			return reply(
+				options.post?.(url.pathname.slice(apiPrefix.length), body) ?? {
+					status: 404,
+					body: { code: "not_found", message: "" },
+				},
+			);
 		if (req.method !== "GET") return reply({ status: 405 });
 		if (url.pathname === prefix)
 			return reply(
-				options.list?.(url.searchParams.get("query")) ?? {
+				options.list?.(url.searchParams.get("query"), url.searchParams) ?? {
 					status: 200,
 					body: { items: [], next_cursor: null },
 				},

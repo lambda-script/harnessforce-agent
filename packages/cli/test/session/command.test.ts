@@ -1,0 +1,351 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { storedToken } from "@harnessforce/test-support/api-token";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { describe, expect, it } from "vitest";
+import type { CliDeps } from "../../src/main.js";
+import {
+	issueBody,
+	type Reply,
+	startReadApi,
+	TOKEN_EXPIRY,
+} from "../run/read-api.js";
+import { allowRepositories, fakeGit } from "../support/allow.js";
+import { fakeKeychain, runCli } from "../support/cli.js";
+
+// client-collection-control.md「CLIで記録する」: record-sessionのskillと道案内が起動する`harnessforce session`。
+
+const WEB = "github.com/acme/web";
+const DIRS = {
+	"/work/web": "git@github.com:acme/web.git",
+	"/work/other": "git@github.com:acme/other.git",
+};
+const SESSION_ID = "01990000-0000-7000-8000-000000000005";
+const AGENT_SESSION_ID = "3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d";
+const ENG_ISSUE = (id: string): Reply => ({
+	status: 200,
+	body: { ...issueBody(id), project: { key: "ENG", name: "Eng" } },
+});
+
+type ApiOptions = Parameters<typeof startReadApi>[0];
+
+async function setup(options: ApiOptions = {}, deps: Partial<CliDeps> = {}) {
+	const api = await startReadApi({ issue: ENG_ISSUE, ...options });
+	const home = tempDir("hf-session-home-");
+	allowRepositories(home, "ws1", [
+		{ repository: WEB, project_id: "p1", project_key: "ENG" },
+	]);
+	const run = (argv: string[], cwd = "/work/web") =>
+		runCli(["session", ...argv], {
+			env: { HARNESSFORCE_URL: api.base },
+			git: fakeGit(DIRS) as never,
+			hookGit: fakeGit(DIRS) as never,
+			homeDir: home,
+			cwd,
+			keychain: fakeKeychain({
+				items: {
+					"ws1:api-token": storedToken("ws1", "token", TOKEN_EXPIRY),
+					"ws1:url-origin": new URL(api.base).origin,
+				},
+			}).keychain,
+			...deps,
+		});
+	const posts = () =>
+		api.requests
+			.filter((r) => r.method === "POST" && r.url.includes("/api/v1/"))
+			.map((r) => ({ url: r.url, body: r.body }));
+	return { api, run, posts };
+}
+
+const startArgs = (issue = "ENG-42", agentSessionId = AGENT_SESSION_ID) => [
+	"start",
+	"--issue",
+	issue,
+	"--agent",
+	"claude_code",
+	"--agent-session-id",
+	agentSessionId,
+	"--json",
+];
+
+const registered: ApiOptions = {
+	post: (path) =>
+		path === "/sessions"
+			? { status: 201, body: { session_id: SESSION_ID } }
+			: {
+					status: 200,
+					body: {
+						session_id: SESSION_ID,
+						completed_at: "2026-12-09T01:00:00.000Z",
+					},
+				},
+};
+
+describe("harnessforce session start", () => {
+	it("registers the session with the Issue, the agent and its session ID, and nothing else", async () => {
+		const { run, posts } = await setup(registered);
+		const result = await run(startArgs());
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out)).toEqual({
+			result: "started",
+			session_id: SESSION_ID,
+			issue: "ENG-42",
+		});
+		expect(posts()).toEqual([
+			{
+				url: "/api/v1/sessions",
+				body: {
+					issue_identifier: "ENG-42",
+					agent: "claude_code",
+					agent_session_id: AGENT_SESSION_ID,
+				},
+			},
+		]);
+	});
+
+	it("tells the agent the command that completes the Session", async () => {
+		const { run } = await setup(registered);
+		const args = startArgs().filter((arg) => arg !== "--json");
+		expect((await run(args)).out).toBe(
+			`Linked this session to Issue ENG-42 (Session ${SESSION_ID}).\nWhen the work ends, run \`harnessforce session complete --session-id ${SESSION_ID}\`\n`,
+		);
+	});
+
+	// 判定と比べる関数は`check --issue`と同じ。送らないrepositoryでは、Issueも解決しない。
+	it("records nothing from a repository this machine does not send", async () => {
+		const { api, run } = await setup(registered);
+		const result = await run(startArgs(), "/work/other");
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toMatchObject({
+			result: "not_assigned",
+			next_command: "harnessforce link",
+		});
+		expect(api.requests).toEqual([]);
+	});
+
+	it("records nothing for an Issue of another Project", async () => {
+		const { run, posts } = await setup({
+			...registered,
+			issue: (id) => ({
+				status: 200,
+				body: { ...issueBody(id), project: { key: "OPS", name: "Ops" } },
+			}),
+		});
+		const result = await run(startArgs("OPS-1"));
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out).result).toBe("issue_project_mismatch");
+		expect(posts()).toEqual([]);
+	});
+
+	it("answers issue_not_found for an Issue the Workspace does not have", async () => {
+		const { run, posts } = await setup({ ...registered, issue: undefined });
+		const result = await run(startArgs("ENG-404"));
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out).result).toBe("issue_not_found");
+		expect(posts()).toEqual([]);
+	});
+
+	// Red Flagsの「conflictの後に呼び直さない」を、skillを読めないagentでも守る。
+	it.each([
+		[409, "conflict"],
+		[403, "forbidden"],
+	])(
+		"answers %s with %s and does not ask Harnessforce again in the same session",
+		async (status, result) => {
+			const { run, posts } = await setup({
+				post: () => ({ status, body: { code: result, message: "" } }),
+			});
+			const first = await run(startArgs());
+			expect(first.code).toBe(6);
+			expect(JSON.parse(first.out).result).toBe(result);
+			const again = await run(startArgs("ENG-43"));
+			expect(JSON.parse(again.out).result).toBe(result);
+			expect(posts()).toHaveLength(1);
+			// 別のsessionは記録の対象が違う。
+			await run(startArgs("ENG-42", "another-session"));
+			expect(posts()).toHaveLength(2);
+		},
+	);
+
+	it("says how to log in when this machine has no API token", async () => {
+		const { run } = await setup(registered, {
+			keychain: fakeKeychain({ items: {} }).keychain,
+		});
+		const result = await run(startArgs());
+		expect(result.code).toBe(1);
+		expect(result.err).toContain("harnessforce login");
+	});
+
+	// 組織が配ったWorkspace用のkeyの端末は、この仕様の判定の対象外で、CLIのApiTokenも持たない。
+	it("answers organization_managed on a machine with a distributed Workspace key", async () => {
+		const managedDir = tempDir("hf-session-managed-");
+		writeFileSync(
+			join(managedDir, "managed-settings.json"),
+			JSON.stringify({ env: { HARNESSFORCE_INGEST_KEY: "hf_ik_org" } }),
+		);
+		const { api, run } = await setup(registered, { managedDir });
+		for (const args of [
+			startArgs(),
+			["candidates", "--agent-session-id", AGENT_SESSION_ID, "login", "--json"],
+			["complete", "--session-id", SESSION_ID, "--json"],
+		]) {
+			const result = await run(args);
+			expect(result.code).toBe(6);
+			expect(JSON.parse(result.out).result).toBe("organization_managed");
+		}
+		expect(api.requests).toEqual([]);
+	});
+});
+
+describe("harnessforce session candidates", () => {
+	const listed = (
+		byWord: Record<string, string[]>,
+		seen: URLSearchParams[] = [],
+	): ApiOptions => ({
+		list: (_query, params) => {
+			seen.push(params);
+			const word = (params.get("q") ?? "").split(" ").at(-1) ?? "";
+			return {
+				status: 200,
+				body: {
+					items: (byWord[word] ?? []).map((identifier) => ({
+						id: SESSION_ID,
+						...issueBody(identifier),
+						updated_at: "2026-12-09T00:00:00.000Z",
+					})),
+					next_cursor: null,
+				},
+			};
+		},
+	});
+
+	it("searches the open Issues of the repository's Project per word and returns up to 5 without duplicates", async () => {
+		const seen: URLSearchParams[] = [];
+		const { run } = await setup(
+			listed(
+				{
+					login: ["ENG-1", "ENG-2", "ENG-3"],
+					timeout: ["ENG-2", "ENG-4", "ENG-5", "ENG-6"],
+				},
+				seen,
+			),
+		);
+		const result = await run([
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"login",
+			"timeout",
+			"--json",
+		]);
+		expect(result.code).toBe(0);
+		expect(
+			JSON.parse(result.out).candidates.map(
+				(c: { identifier: string }) => c.identifier,
+			),
+		).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"]);
+		expect(seen.map((params) => Object.fromEntries(params))).toEqual([
+			{
+				project: "ENG",
+				q: "-status:resolved,not_planned login",
+				sort: "updated",
+			},
+			{
+				project: "ENG",
+				q: "-status:resolved,not_planned timeout",
+				sort: "updated",
+			},
+		]);
+	});
+
+	it("tells the agent to ask once and the command to run after the user chooses", async () => {
+		const { run } = await setup(listed({ login: ["ENG-1"] }));
+		const result = await run([
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"login",
+		]);
+		expect(result.out).toBe(
+			[
+				"Open Issues that may match this work:",
+				"  ENG-1  Title of ENG-1",
+				`Ask the user once in this session whether to link the work to an existing Issue. If they choose one, run \`harnessforce session start --issue <identifier> --agent <claude_code|codex> --agent-session-id ${AGENT_SESSION_ID}\``,
+				"",
+			].join("\n"),
+		);
+	});
+
+	it("answers already_asked to the second call in the same session", async () => {
+		const { run, api } = await setup(listed({ login: ["ENG-1"] }));
+		const args = [
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"login",
+			"--json",
+		];
+		await run(args);
+		const searches = api.requests.length;
+		const again = await run(args);
+		expect(again.code).toBe(6);
+		expect(JSON.parse(again.out).result).toBe("already_asked");
+		expect(api.requests).toHaveLength(searches);
+	});
+
+	it.each([
+		[["login", "status:open"]],
+		[["-login"]],
+		[["a", "b", "c", "d"]],
+		[[]],
+	])("refuses the words %j", async (words) => {
+		const result = await runCli([
+			"session",
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			...words,
+		]);
+		expect(result.code).toBe(2);
+	});
+});
+
+describe("harnessforce session complete", () => {
+	it("records the completion of the Session", async () => {
+		const { run, posts } = await setup(registered);
+		const result = await run([
+			"complete",
+			"--session-id",
+			SESSION_ID,
+			"--json",
+		]);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out)).toEqual({
+			result: "completed",
+			session_id: SESSION_ID,
+			completed_at: "2026-12-09T01:00:00.000Z",
+		});
+		expect(posts()).toEqual([
+			{ url: `/api/v1/sessions/${SESSION_ID}/complete`, body: {} },
+		]);
+	});
+
+	it("answers conflict for a Session another user recorded", async () => {
+		const { run } = await setup({
+			post: () => ({ status: 409, body: { code: "conflict", message: "" } }),
+		});
+		const result = await run([
+			"complete",
+			"--session-id",
+			SESSION_ID,
+			"--json",
+		]);
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out).result).toBe("conflict");
+	});
+
+	it("refuses a session ID that is not a Session's", async () =>
+		expect(
+			(await runCli(["session", "complete", "--session-id", "s-1"])).code,
+		).toBe(2));
+});

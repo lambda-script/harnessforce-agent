@@ -85,6 +85,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			"insights",
 			"logout",
 			"run",
+			"session",
 			"status",
 		]);
 	});

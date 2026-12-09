@@ -80,7 +80,7 @@ export function parseCheckArgs(
 // session registrationの`issue_identifier`の制約（空白を含まない1〜300文字）。
 const ISSUE_IDENTIFIER = /^\S{1,300}$/;
 
-type IssueCheck =
+export type IssueCheck =
 	| { kind: "decided"; decision: Decision }
 	// Issueを解決できなかった（通信の失敗、loginの期限切れ）。判定の結果ではない。
 	| { kind: "unresolved"; message: string };
@@ -89,7 +89,7 @@ type IssueCheck =
  * client-collection-control.md「Issueを指した送信」: `send`の判定に加えてIssueを解決し、IssueのProjectとrepositoryのProjectを比べる。
  * Issueの解決にだけserverへ問い合わせる。`harnessforce run --issue`も同じ関数を使う。
  */
-async function checkIssue(
+export async function checkIssue(
 	deps: AllowDeps,
 	decision: Decision,
 	identifier: string,
@@ -146,7 +146,7 @@ async function checkIssue(
 	};
 }
 
-const ISSUE_MESSAGES = {
+export const ISSUE_MESSAGES = {
 	notLoggedIn:
 		"Could not resolve the Issue because you are not logged in to Harnessforce. Run `harnessforce login`",
 	expired:
