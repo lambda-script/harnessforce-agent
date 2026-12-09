@@ -27,6 +27,8 @@ import {
 // hook、`otel-headers`、`run`、`check`が使う判定の入口。どれも同じ関数（decide）で決め、最初の結果を記録する。
 
 export type AllowDeps = RefreshDeps & {
+	// 組織が配る`/etc/harnessforce/managed.json`の場所（`managedFileFor`）。読まない端末（Windows）とtestでは無い。
+	managedFile: string | undefined;
 	git: RunGit;
 	// CLIの状態のfileの更新の状態が`unsupported`か（client-updates.md「送信の停止」）。
 	isClientUnsupported: boolean;
@@ -50,11 +52,11 @@ async function refreshInBackground(
 // 一度も取得していない写しを、その場で取得する。実行時の変数を取り除いてから動く経路（`run`、`status`）だけが使う。
 // この仕様より前の端末を更新した直後に、最初のsessionが送られなくなることを防ぐ。
 async function readStateWithCopies(deps: AllowDeps): Promise<AllowState> {
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const missing = workspacesWithoutCopy(state);
 	if (missing.length === 0) return state;
 	await refreshCopies(missing, deps);
-	return readAllowState(deps.env, deps.homeDir);
+	return readAllowState(deps.env, deps.homeDir, deps.managedFile);
 }
 
 // helperが、一度も取得していない写しを待つ上限と、確かめる間隔。
@@ -65,7 +67,7 @@ const FIRST_COPY_POLL_MS = 100;
 // 「Node.jsの実行時の変数」）。一度も取得していない写しは、起動し直される背景のprocessに取得させ、書かれるのを待つ。
 // 待たずに判定すると、この仕様より前の端末を更新した直後のagentのprocessが、最後まで送らないと記録される。
 async function readStateAfterFirstCopies(deps: AllowDeps): Promise<AllowState> {
-	let state = await readAllowState(deps.env, deps.homeDir);
+	let state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	if (workspacesWithoutCopy(state).length === 0) return state;
 	if (await claimRefreshAttempt(deps.homeDir, deps.now()))
 		deps.spawnBackground(REFRESH_ARGS);
@@ -75,7 +77,7 @@ async function readStateAfterFirstCopies(deps: AllowDeps): Promise<AllowState> {
 		waitedMs += FIRST_COPY_POLL_MS
 	) {
 		await deps.sleep(FIRST_COPY_POLL_MS);
-		state = await readAllowState(deps.env, deps.homeDir);
+		state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	}
 	return state;
 }
@@ -109,7 +111,7 @@ export async function decideSessionStart(
 ): Promise<Decision> {
 	const { agent, sessionId, cwd, link = {} } = request;
 	const recorded = await readSessionDecision(deps.homeDir, agent, sessionId);
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	await refreshInBackground(deps, state);
 	// 親を持たないsessionを、agentのprocessの一覧に足す。記録の済んだsessionを別のprocessが再開した場合も足す。
 	// subagentは足さず、親と同じsessionとして数える（client-collection-control.md「sessionへの振り分け」）。
@@ -147,7 +149,7 @@ export async function allowedLocations(
 	request: SessionRequest & { workspaceId: string },
 	repositories: readonly string[],
 ): Promise<string[]> {
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	return repositories.filter((repository) => {
 		const decision = decideRepository(
 			state,
@@ -179,7 +181,7 @@ export async function decideForAgentProcess(
 	if (recorded) {
 		await refreshInBackground(
 			deps,
-			await readAllowState(deps.env, deps.homeDir),
+			await readAllowState(deps.env, deps.homeDir, deps.managedFile),
 		);
 		return recorded;
 	}
@@ -202,7 +204,7 @@ export async function decideHere(
 	cwd: string,
 	agent: Agent | undefined = undefined,
 ): Promise<Decision> {
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	return decideAt(deps, state, agent, cwd);
 }
 

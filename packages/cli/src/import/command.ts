@@ -48,6 +48,8 @@ import {
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 export type ImportDeps = {
+	// 組織が配る`/etc/harnessforce/managed.json`の場所（`managedFileFor`）。読まない端末（Windows）とtestでは無い。
+	managedFile: string | undefined;
 	env: Env;
 	keychain: Keychain;
 	stdout: (text: string) => void;
@@ -353,7 +355,7 @@ async function runImport(deps: ImportDeps): Promise<number> {
 	const opened: WorkspaceAccess[] = [];
 	for (const workspaceId of workspaceIds)
 		opened.push(await openWorkspace(workspaceId, deps));
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const blocked = deviceBlock(state, deps.now());
 	if (blocked) stopWith(notImportedLine(blocked));
 	let code = 0;

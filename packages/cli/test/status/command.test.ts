@@ -88,6 +88,9 @@ const COLLECTION_LINES = [
 	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
 	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
 	`CLI ${pkg.version}, plugin not seen yet`,
+	"Sent from this machine and cannot be stopped:",
+	"  - Logs, metrics, and traces of an agent process that started in a repository that sends, for work it later does in a repository that does not (moving during a session, and with Claude Code, later sessions in the same process)",
+	"  - user.email and organization.id on Claude Code's logs, metrics, and traces (Claude Code always adds them and has no setting to stop them)",
 ];
 
 // onboarding.md「harnessforce status」。

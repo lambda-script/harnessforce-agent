@@ -56,7 +56,7 @@ const isDirectory = (path: string) =>
 	);
 
 // 端末で見つかったagent。agentが自分の設定のdirectoryを作るため、それの有無で見分ける。
-async function foundAgents(env: Env, homeDir: string): Promise<Agent[]> {
+export async function foundAgents(env: Env, homeDir: string): Promise<Agent[]> {
 	const found = await Promise.all(
 		AGENTS.map(async (agent) =>
 			(await isDirectory(AGENT_DIRS[agent](env, homeDir))) ? agent : undefined,
@@ -103,6 +103,8 @@ export async function resolveLoginChoices(
 	settings: DeviceSettings,
 	flags: ChoiceFlags,
 	deps: { env: Env; homeDir: string },
+	// 組織が配った構成。選んだ構成がこれと違う端末は、構成を選んでいない端末として聞き直す。
+	managedPreset?: PresetName,
 ): Promise<ResolvedChoices> {
 	if (settings.kind === "unreadable") return { kind: "unreadable" };
 	const { value } = settings;
@@ -135,7 +137,11 @@ export async function resolveLoginChoices(
 		)
 			additions[choice] = flagged;
 	}
-	if (!hasPreset(effective)) return { kind: "needsPreset", additions };
+	if (
+		!hasPreset(effective) ||
+		(managedPreset !== undefined && effective.preset !== managedPreset)
+	)
+		return { kind: "needsPreset", additions };
 	const agents = (found ?? value.agents) as Agent[];
 	return {
 		kind: "ok",

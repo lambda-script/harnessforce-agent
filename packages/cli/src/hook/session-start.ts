@@ -79,6 +79,8 @@ export type SessionStartDeps = {
 	homeDir: string;
 	// Claude Codeのmanaged settingsのfileのdirectory。組織が配るWorkspace用のkeyと送信先を読む。
 	managedDir: string;
+	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
+	managedFile: string | undefined;
 	now: () => Date;
 	git: RunGit;
 	fetch: Fetch;

@@ -238,6 +238,26 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(existsSync(codexPath(home.home))).toBe(false);
 	});
 
+	// client-collection-control.md「非対話の導入と、組織が配る構成」: 配られた構成と違う`--preset`では、認証の前に止まる。
+	it("stops before logging in with a preset other than the one in managed.json", async () => {
+		const home = makeHome();
+		mkdirSync(join(home.home, ".codex"));
+		const managedFile = join(home.home, "managed.json");
+		writeFileSync(managedFile, JSON.stringify({ preset: "metadata" }));
+		const server = await startCredentialsServer();
+		const result = await runLogin(["--preset", "team"], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			managedFile,
+		});
+		expect(result.code).toBe(1);
+		expect(result.err).toContain("allows only the preset");
+		expect(server.credentialRequests).toEqual([]);
+		expect(existsSync(codexPath(home.home))).toBe(false);
+	});
+
 	// client-collection-control.md「構成」: 構成の中身を項目ごとに展開し、名前と版を記録する。Projectが1つなら同意まで済ませる。
 	it("expands the preset, consents to the only Project, and writes settings only for the agents found", async () => {
 		const home = makeHome("{}");

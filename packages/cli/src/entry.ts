@@ -16,6 +16,7 @@ import {
 	createProcessReader,
 	findAgentProcess,
 } from "./allow/agent-process.js";
+import { managedFileFor } from "./config/managed-file.js";
 import type { Keychain } from "./credentials/keychain.js";
 import { createOsKeychain } from "./credentials/os-keychain.js";
 import {
@@ -114,6 +115,7 @@ export async function main(
 			startLoopback,
 			homeDir: homedir(),
 			managedDir: managedDirFor(process.platform),
+			managedFile: managedFileFor(process.platform),
 			defaultUrl,
 			devBuild: !isDefault,
 			callbackTimeoutMs: CALLBACK_TIMEOUT_MS,

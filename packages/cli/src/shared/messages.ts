@@ -16,6 +16,11 @@ export const LOGIN_MESSAGES = {
 	// client-collection-control.md「loginが聞くこと、書くもの」: 対話できない端末で構成が決まらない。何も書かずに終える。
 	presetMissing:
 		"Choose what this machine sends before logging in: answer the question of `harnessforce login` in a terminal, or pass `--preset metadata|team` (with `--projects <key,...>` when the Workspace has more than one Project). Nothing was sent to Harnessforce",
+	// client-collection-control.md「非対話の導入と、組織が配る構成」。
+	presetNotManaged:
+		"This machine's organization allows only the preset in /etc/harnessforce/managed.json. Choose that preset. Nothing was sent to Harnessforce",
+	managedFileInvalid:
+		"/etc/harnessforce/managed.json cannot be read, so no preset can be chosen and this machine sends nothing. Ask the administrator who placed it to fix it",
 	projectsUnreadable:
 		"Could not read the Projects of the Workspace, so no preset or Projects were chosen and no agent settings were written. Run `harnessforce login` again",
 	// 同「setupが聞くこと」: Projectが無いWorkspaceでは構成だけを選び、何も送らない。

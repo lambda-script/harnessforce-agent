@@ -528,6 +528,7 @@ export async function run(
 			env: cli.env,
 			homeDir: cli.homeDir,
 			managedDir: cli.managedDir,
+			managedFile: cli.managedFile,
 			now: cli.now,
 			git: cli.hookGit,
 			fetch: cli.fetch,

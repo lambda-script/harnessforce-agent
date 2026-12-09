@@ -4,6 +4,10 @@ import {
 } from "@harnessforce/agent-core/session-context";
 import { PRESETS, type PresetName } from "../config/presets.js";
 import type { AssignedRepository } from "../import/read-api.js";
+import {
+	type CollectionLimits,
+	limitLines,
+} from "../shared/collection-limits.js";
 import type { ContentSettings } from "../shared/login-settings.js";
 import { CONTENT_READERS } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
@@ -62,10 +66,19 @@ function sourceLine(projects: readonly ProjectChoice[]): string {
 export type ScreenInput = {
 	projects: readonly ProjectChoice[];
 	content: ContentSettings;
+	// 組織が配った構成。選択肢をこの1つと「今は送らない」に絞る。
+	managedPreset?: PresetName | undefined;
+	// 端末で見つかったagentとOSに当てはまる、止められないものと欠けるもの。
+	limits?: CollectionLimits;
 };
 
 /** 構成の画面。最後の行は答え方。 */
-export function presetScreen({ projects, content }: ScreenInput): string {
+export function presetScreen({
+	projects,
+	content,
+	managedPreset,
+	limits,
+}: ScreenInput): string {
 	const isContentStored =
 		content.isPromptsStored || content.isModelAndToolsStored;
 	const contentReaders = isContentStored
@@ -73,39 +86,60 @@ export function presetScreen({ projects, content }: ScreenInput): string {
 		: "This Workspace does not store content yet, so none is kept until an admin turns it on";
 	const team = PRESETS.team.values.session_context;
 	const metadata = PRESETS.metadata.values.session_context;
+	const options: Record<PresetName, string[]> = {
+		metadata: [
+			`  1) metadata  ${sourceLine(projects)} send sessions, tokens, cost, tool names and counts,`,
+			"               the structure of the configuration, and skill usage counts.",
+			"               Content (prompts, responses, tool input and output) is not sent.",
+			"               Work on an Issue is linked to it as a Session",
+			`               (about ${contextKb(metadata)} KB of guidance is added at session start).`,
+			"               The plugin updates automatically unless you pin its version.",
+		],
+		team: [
+			"  2) team      All of metadata, plus content.",
+			`               ${contentReaders}.`,
+			"               Imports past sessions (without content), and turns on the MCP server",
+			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
+			"               Issues are linked the same way as metadata.",
+			"               The plugin updates automatically unless you pin its version.",
+		],
+	};
+	const offered = managedPreset === undefined ? PRESET_ORDER : [managedPreset];
 	return [
 		"Choose what this machine sends to Harnessforce.",
+		...(managedPreset === undefined
+			? []
+			: [`Your organization allows only ${managedPreset} on this machine.`]),
 		"",
-		`  1) metadata  ${sourceLine(projects)} send sessions, tokens, cost, tool names and counts,`,
-		"               the structure of the configuration, and skill usage counts.",
-		"               Content (prompts, responses, tool input and output) is not sent.",
-		"               Work on an Issue is linked to it as a Session",
-		`               (about ${contextKb(metadata)} KB of guidance is added at session start).`,
-		"               The plugin updates automatically unless you pin its version.",
-		"  2) team      All of metadata, plus content.",
-		`               ${contentReaders}.`,
-		"               Imports past sessions (without content), and turns on the MCP server",
-		`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
-		"               Issues are linked the same way as metadata.",
-		"               The plugin updates automatically unless you pin its version.",
+		...offered.flatMap((name) => options[name]),
 		"  0) Not now: nothing is sent",
 		"",
+		...(limits === undefined ? [] : [...limitLines(limits), ""]),
 		"Later, `harnessforce config` can pin the plugin version, send only the repositories",
 		"you link, and stop sending the configuration structure and usage summaries.",
 	].join("\n");
 }
 
-export const PRESET_QUESTION = "Choose 1, 2 or 0: ";
+const PRESET_ORDER: readonly PresetName[] = ["metadata", "team"];
+const NUMBERS: Record<PresetName, string> = { metadata: "1", team: "2" };
 
-// 「0」は構成を選ばない。答えになっていなければundefined。
+export const presetQuestion = (managedPreset?: PresetName) =>
+	managedPreset === undefined
+		? "Choose 1, 2 or 0: "
+		: `Choose ${NUMBERS[managedPreset]} or 0: `;
+
+// 「0」は構成を選ばない。答えになっていない、または組織が配った構成と違えばundefined。
 export function presetOfAnswer(
 	answer: string,
+	managedPreset?: PresetName,
 ): PresetName | "not_now" | undefined {
 	const trimmed = answer.trim().toLowerCase();
-	if (trimmed === "1" || trimmed === "metadata") return "metadata";
-	if (trimmed === "2" || trimmed === "team") return "team";
 	if (trimmed === "0") return "not_now";
-	return undefined;
+	const chosen = PRESET_ORDER.find(
+		(name) => trimmed === NUMBERS[name] || trimmed === name,
+	);
+	if (managedPreset !== undefined && chosen !== managedPreset) return undefined;
+	return chosen;
 }
 
 export const projectsQuestion = (projects: readonly ProjectChoice[]) =>
