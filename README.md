@@ -120,7 +120,9 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
   pinned by `harnessforce login`, and the plugin reads a Workspace key only from the managed settings file, so a
   repository's `.claude/settings.json` cannot redirect them.
 - **Fails quietly:** the hooks always exit 0 and give up after 2 seconds (1 second at session end); a
-  session is never blocked.
+  session is never blocked. Only until this machine first fetches the list of repositories assigned to Projects (the
+  first session after updating from a version before collection presets), the session start waits up to 7 seconds
+  for it.
 - **Diagrams are not sent to Harnessforce:** the plugin's experimental `diagram` skill downloads mermaid-cli
   and Chromium on first render, and fetches the logos it draws from public icon sites, which see the names of
   the products in a diagram ([details](plugins/harnessforce/README.md#diagram-skill)).

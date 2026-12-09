@@ -63,9 +63,9 @@ async function readStateWithCopies(deps: AllowDeps): Promise<AllowState> {
 const FIRST_COPY_WAIT_MS = 5_000;
 const FIRST_COPY_POLL_MS = 100;
 
-// `harnessforce otel-headers`は実行時の変数を取り除かずに動くため、ApiTokenを自分では送らない（correlation.md
-// 「Node.jsの実行時の変数」）。一度も取得していない写しは、起動し直される背景のprocessに取得させ、書かれるのを待つ。
-// 待たずに判定すると、この仕様より前の端末を更新した直後のagentのprocessが、最後まで送らないと記録される。
+// `harnessforce otel-headers`とsessionの開始の判定は実行時の変数を取り除かずに動くため、ApiTokenを自分では送らない
+// （correlation.md「Node.jsの実行時の変数」）。一度も取得していない写しは、起動し直される背景のprocessに取得させ、
+// 書かれるのを待つ。待たずに判定すると、この仕様より前の端末を更新した直後の最初のsessionとagentのprocessが送られない。
 async function readStateAfterFirstCopies(deps: AllowDeps): Promise<AllowState> {
 	let state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	if (workspacesWithoutCopy(state).length === 0) return state;
@@ -111,7 +111,9 @@ export async function decideSessionStart(
 ): Promise<Decision> {
 	const { agent, sessionId, cwd, link = {} } = request;
 	const recorded = await readSessionDecision(deps.homeDir, agent, sessionId);
-	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
+	const state = recorded
+		? await readAllowState(deps.env, deps.homeDir, deps.managedFile)
+		: await readStateAfterFirstCopies(deps);
 	await refreshInBackground(deps, state);
 	// 親を持たないsessionを、agentのprocessの一覧に足す。記録の済んだsessionを別のprocessが再開した場合も足す。
 	// subagentは足さず、親と同じsessionとして数える（client-collection-control.md「sessionへの振り分け」）。

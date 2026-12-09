@@ -47,7 +47,10 @@ function fakeExec(result: ExecResult) {
 	const exec: ExecHf = async (file, args, options) => {
 		calls.push({ file, args, verbatim: options.windowsVerbatimArguments });
 		envs.push(options.env);
-		expect(options.timeoutMs).toBe(1000);
+		// correlation.md「実行環境」: sessionの開始の判定だけは、最初の許可の写しを待てる長さにする。
+		expect(options.timeoutMs).toBe(
+			args.join(" ").includes("--session-start") ? 7000 : 1000,
+		);
 		return result;
 	};
 	return { exec, calls, envs };
