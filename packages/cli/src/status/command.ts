@@ -16,12 +16,14 @@ import {
 	type OnboardingStep,
 	type ReadOutcome,
 } from "../import/read-api.js";
+import type { AgentRun } from "../shared/agent-plugins.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
 import {
 	DESTINATION_MISMATCH_MESSAGE,
 	LOGIN_MESSAGES,
 	NOT_LOGGED_IN_MESSAGE,
 } from "../shared/messages.js";
+import { stalePluginLine } from "../shared/plugin-minimum.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import {
@@ -46,6 +48,8 @@ export type StatusDeps = {
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
 	agentVersion: AgentVersionReader;
+	// `claude plugin list`で、版を渡さない古いpluginの版を読む。
+	agentRun: AgentRun;
 	platform: NodeJS.Platform;
 	// pluginのhookと同じ規則で見つけるCLI（onboarding.md「harnessforce status」の「hookが使うCLI」）。
 	hookCli: HookCliReader;
@@ -125,6 +129,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	}).authorizedFetch(deps.fetch);
 	// agentの起動（それぞれ上限1秒）を、Harnessforceへの読み取りと並べて待つ。
 	const outdatedAgents = readOutdatedAgents(deps.agentVersion);
+	const stalePlugin = stalePluginLine(deps).catch(() => undefined);
 	const onboarding = unwrap(
 		await fetchOnboarding(access.readApiBase, access.accessToken, readFetch),
 	);
@@ -208,6 +213,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),
+			...[await stalePlugin].filter((line) => line !== undefined),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,
 		].join("\n")}\n`,
