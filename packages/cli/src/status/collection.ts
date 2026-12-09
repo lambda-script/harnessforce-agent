@@ -150,7 +150,11 @@ function withCodexTelemetry(
 
 export async function readCollectionStatus(
 	deps: CollectionStatusDeps,
-): Promise<{ status: CollectionStatus; decision: Decision }> {
+): Promise<{
+	status: CollectionStatus;
+	decision: Decision;
+	hasPreset: boolean;
+}> {
 	const settings = await readDeviceSettings(deps.homeDir);
 	const choices = parseDeviceChoices(settings);
 	const value = settings.kind === "ok" ? settings.value : {};
@@ -263,7 +267,7 @@ export async function readCollectionStatus(
 		plugin_version: (await readPluginVersion(deps.homeDir)) ?? null,
 		keep_version_notice: (await keepVersionLine(deps.homeDir)) ?? null,
 	};
-	return { status, decision };
+	return { status, decision, hasPreset: choices.hasPreset };
 }
 
 const SOURCE_LABELS: Record<Source, string> = {
@@ -296,6 +300,7 @@ function sendsLine(agent: Agent, sends: Sends): string {
 export function collectionLines(
 	status: CollectionStatus,
 	decision: Decision,
+	hasPreset: boolean,
 ): string[] {
 	const { reason, nextCommand } = explain(decision);
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
@@ -320,7 +325,7 @@ export function collectionLines(
 				]
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
-		...presetLines(status.preset),
+		...presetLines(status.preset, hasPreset),
 		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,

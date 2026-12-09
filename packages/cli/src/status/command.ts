@@ -224,7 +224,11 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				: repositoryLine
 					? [repositoryLine]
 					: []),
-			...collectionLines(collection.status, collection.decision),
+			...collectionLines(
+				collection.status,
+				collection.decision,
+				collection.hasPreset,
+			),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),

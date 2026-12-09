@@ -59,6 +59,14 @@ describe("presetStatus", () => {
 
 describe("harnessforce config preset", () => {
 	it("says no preset is chosen, then expands the chosen one and keeps the restrictions", async () => {
+		const fresh = tempDir("hf-preset-home-");
+		mergeDeviceConfig(fresh, { omit_config_and_usage: true });
+		expect(await config(fresh, "preset")).toEqual({
+			code: 0,
+			out: "No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`\n",
+			err: "",
+		});
+		// client-collection-control.md「既存の端末の更新」: この仕様より前の端末は、構成の名前を持たないまま従来どおり送る。
 		const home = tempDir("hf-preset-home-");
 		mergeDeviceConfig(home, {
 			omit_config_and_usage: true,
@@ -66,7 +74,7 @@ describe("harnessforce config preset", () => {
 		});
 		expect(await config(home, "preset")).toEqual({
 			code: 0,
-			out: "No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`\n",
+			out: "No preset is chosen on this machine, so it sends as it did before presets. Choose one with `harnessforce config preset metadata|team`\n",
 			err: "",
 		});
 		expect(await config(home, "preset", "metadata")).toEqual({

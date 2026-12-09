@@ -678,6 +678,10 @@ describe("harnessforce status and what this machine sends", () => {
 		);
 		const out = (await run()).out;
 		expect(out).toContain("Collection here: sending (Workspace ws1)\n");
+		expect(out).toContain(
+			"No preset is chosen on this machine, so it sends as it did before presets. Choose one with `harnessforce config preset metadata|team`\n",
+		);
+		expect(out).not.toContain("sends nothing");
 		const sources = linesOf(out).filter((line) =>
 			/^(Agents|send-content|require-link|omit-config-and-usage|Projects this machine)/.test(
 				line,
