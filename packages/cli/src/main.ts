@@ -51,6 +51,7 @@ import {
 	type InsightsCommandDeps,
 	insightsCommand,
 } from "./insights/insights.js";
+import { linkCommand, parseLinkArgs } from "./link/command.js";
 import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
 import { otelHeaders } from "./otel-headers.js";
@@ -157,6 +158,18 @@ function parseForwardArgs(
 	if (extra !== undefined) return { error: unexpectedArgument(extra) };
 	return { startedBy: value };
 }
+
+// `harnessforce link`が、login済みでない端末で行う`harnessforce login`の認証（client-collection-control.md「repositoryの紐付け」の手順1）。
+// 引数なしの`harnessforce login`と同じく、構成を選んでいない対話できる端末では構成の画面で聞く。
+const LINK_LOGIN_ARGS: LoginArgs = {
+	url: undefined,
+	port: undefined,
+	noPluginAutoUpdate: false,
+	isDryRun: false,
+	choices: {},
+	projects: undefined,
+	isConnectOnly: false,
+};
 
 // `harnessforce login`の引数。--portの値は1〜65535の整数（correlation.md「CLI」）。
 // --urlは検証者と開発者の接続先の上書きで、利用者向けのUSAGEには載せない。
@@ -465,6 +478,18 @@ export async function run(
 				...(await allowDeps()),
 				git: cli.git,
 				managedDir: cli.managedDir,
+			}),
+		);
+	}
+	if (command === "link") {
+		const linkArgs = parseLinkArgs(rest);
+		if ("error" in linkArgs) return fail(usageError(command, linkArgs.error));
+		return guarded(async () =>
+			linkCommand(linkArgs, {
+				...(await allowDeps()),
+				git: cli.git,
+				managedDir: cli.managedDir,
+				login: () => login(LINK_LOGIN_ARGS, cli),
 			}),
 		);
 	}

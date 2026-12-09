@@ -32,6 +32,10 @@ import {
 import { collectionLines, readCollectionStatus } from "./collection.js";
 import { forwarderLine } from "./forwarder.js";
 import { checkHookCli, type HookCliReader } from "./hook-cli.js";
+import {
+	readRepositoryServerStatus,
+	repositoryServerLines,
+} from "./repository.js";
 
 export type StatusDeps = {
 	env: Env;
@@ -165,11 +169,17 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		cwd: deps.cwd,
 		readHookCli: deps.hookCli,
 	});
-	const collection = await readCollectionStatus({
+	const allowDeps = {
 		...deps,
 		isClientUnsupported: false,
 		spawnBackground: () => {},
-	});
+	};
+	// 判定の前に読む。もう待たれていない送った依頼を消してから、判定の表の次の行を示すためである。
+	const server = await readRepositoryServerStatus(
+		allowDeps,
+		access.workspaceId,
+	).catch(() => undefined);
+	const collection = await readCollectionStatus(allowDeps);
 	if (json) {
 		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
 		if (hook.rewritten) deps.stderr(`${hook.rewritten}\n`);
@@ -181,6 +191,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				hook_cli: hook.hookCli,
 				otel_headers_helper: hook.otelHeadersHelper,
 				collection: collection.status,
+				repository_status: server ?? null,
 			})}\n`,
 		);
 		return 0;
@@ -203,7 +214,11 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		`${[
 			`${printable(onboarding.workspace_name)} (${onboarding.role})`,
 			...lines,
-			...(repositoryLine ? [repositoryLine] : []),
+			...(server
+				? repositoryServerLines(server)
+				: repositoryLine
+					? [repositoryLine]
+					: []),
 			...collectionLines(collection.status, collection.decision),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),

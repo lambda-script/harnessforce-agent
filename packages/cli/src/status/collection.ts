@@ -5,7 +5,11 @@ import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
 import { type AllowDeps, decideHereWithCopies } from "../allow/engine.js";
 import { decisionJson, explain } from "../allow/messages.js";
-import { readAllowState } from "../allow/state.js";
+import {
+	type AllowState,
+	identifyRepository,
+	readAllowState,
+} from "../allow/state.js";
 import { keepVersionLine, presetLines } from "../config/collection.js";
 import {
 	readDeviceSettings,
@@ -72,6 +76,18 @@ export type CollectionStatus = {
 	consented_projects: Record<string, "all" | string[]>;
 	consented_projects_source: Source;
 	copies: { workspace: string; fetched_at: string | null }[];
+	// 紐付けたrepository（`harnessforce link`）。`require_link`が`on`の端末では、送りうるrepositoryの一覧である。
+	// `project`は写しで分かればkey、分からなければid。読めない`links`はnull。
+	links:
+		| {
+				repository: string;
+				workspace: string;
+				project: string | null;
+				request_waiting: boolean;
+		  }[]
+		| null;
+	// forkの`origin`で、`upstream`が割り当て済みのとき（`fork_of_assigned`）の`upstream`。
+	fork_upstream: string | null;
 	cli_version: string;
 	// pluginのhookが最後に渡した版。hookがまだ動いていなければnull。
 	plugin_version: string | null;
@@ -219,6 +235,22 @@ export async function readCollectionStatus(
 			}),
 		),
 		consented_projects_source: sourceOf("include_projects"),
+		links:
+			choices.links === "invalid"
+				? null
+				: [...choices.links].map(([repository, link]) => ({
+						repository,
+						workspace: link.workspaceId,
+						project:
+							projectKeyOf(state, link.workspaceId, link.projectId) ??
+							link.projectId ??
+							null,
+						request_waiting: link.assignmentRequestId !== undefined,
+					})),
+		fork_upstream:
+			decision.result === "fork_of_assigned"
+				? ((await identifyRepository(deps.cwd, deps.git)).upstream ?? null)
+				: null,
 		copies: state.workspaces.map(({ workspaceId, copy }) => ({
 			workspace: workspaceId,
 			fetched_at: copy ? new Date(copy.fetchedAtMs).toISOString() : null,
@@ -294,6 +326,8 @@ export function collectionLines(
 		...(choices.session_context.value === "none"
 			? [SESSION_CONTEXT_NONE_LINE]
 			: []),
+		...forkLines(status.fork_upstream),
+		...linkLines(status.links, choices.require_link.value),
 		...consented,
 		...status.copies.map(
 			({ workspace, fetched_at }) =>
@@ -302,6 +336,51 @@ export function collectionLines(
 		`CLI ${status.cli_version}, plugin ${status.plugin_version ?? "not seen yet"}`,
 		...(status.keep_version_notice ? [status.keep_version_notice] : []),
 		...limitLines(status.limits),
+	];
+}
+
+// 写しにある、そのProjectのkey。
+function projectKeyOf(
+	state: AllowState,
+	workspaceId: string,
+	projectId: string | undefined,
+): string | undefined {
+	if (projectId === undefined) return undefined;
+	const copy = state.workspaces.find(
+		(w) => w.workspaceId === workspaceId,
+	)?.copy;
+	for (const entry of copy?.repositories.values() ?? [])
+		if (entry.projectId === projectId) return entry.projectKey;
+	return undefined;
+}
+
+const forkLines = (upstream: string | null): string[] =>
+	upstream === null
+		? []
+		: [
+				`origin is a fork and its upstream ${printable(upstream)} is assigned. Run \`harnessforce link\` to assign the fork, or point origin at ${printable(upstream)}`,
+			];
+
+function linkLines(
+	links: CollectionStatus["links"],
+	isRequired: boolean,
+): string[] {
+	const title = isRequired
+		? "Linked repositories (require-link is on, so only these can be sent)"
+		: "Linked repositories";
+	if (links === null)
+		return [`${title}: cannot be read from ~/.harnessforce/config.json`];
+	if (links.length === 0) return [`${title}: none`];
+	return [
+		`${title}:`,
+		...links.map(
+			(link) =>
+				`  ${printable(link.repository)}: Workspace ${printable(link.workspace)}, ${
+					link.request_waiting
+						? `request to add it to Project ${printable(link.project ?? "")} waiting`
+						: `Project ${printable(link.project ?? "unknown")}`
+				}`,
+		),
 	];
 }
 
