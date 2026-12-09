@@ -60,11 +60,12 @@ function invocationLines(markdown) {
 const stringLiterals = (code) =>
 	[...code.matchAll(/"([^"]*)"/g)].map(([, literal]) => literal);
 
-// hookは`run(cwd, [...])`でharnessforceを起動する（plugins/harnessforce/src/user-key.ts）。
+// hookは`run(cwd, [...])`か、上限時間を定数で渡す`run(cwd, [...], TIMEOUT_MS)`でharnessforceを起動する
+// （plugins/harnessforce/src/user-key.ts）。
 function hookLines(source) {
-	return [...source.matchAll(/\brun\(\s*\w+,\s*\[([^\]]*)\],?\s*\)/g)].map(
-		([, args]) => `harnessforce ${stringLiterals(args).join(" ")}`,
-	);
+	return [
+		...source.matchAll(/\brun\(\s*\w+,\s*\[([^\]]*)\],?\s*(?:\w+,?\s*)?\)/g),
+	].map(([, args]) => `harnessforce ${stringLiterals(args).join(" ")}`);
 }
 
 // skillのscriptは`harnessforceCommand([...])`で起動し、利用者の引数のうちALLOWED_FLAGSに許したものだけを、spread（`...`）で
