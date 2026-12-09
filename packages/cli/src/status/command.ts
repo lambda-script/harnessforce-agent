@@ -205,7 +205,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	const lines = [...(onboarding.admin_steps ?? []), ...onboarding.steps]
 		.sort((a, b) => a.step - b.step)
 		.map(stepLine);
-	const forwarder = await forwarderLine(deps.homeDir);
+	const forwarder = await forwarderLine(deps);
 	// この仕様より前の端末へ、選び直す手順を1回だけ示す（client-collection-control.md「既存の端末の更新」）。
 	const legacy = await dueLegacyNotice(deps.homeDir, "status").catch(
 		() => undefined,
