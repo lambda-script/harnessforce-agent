@@ -10,6 +10,7 @@ describe("collectionLimits", () => {
 		const limits = collectionLimits(["claude_code"], "linux");
 		expect(ids(limits.not_stoppable)).toEqual([
 			"agent_process_moved",
+			"claude_code_resumed_elsewhere",
 			"claude_code_identity",
 		]);
 		expect(limits.missing).toEqual([]);

@@ -91,6 +91,7 @@ const COLLECTION_LINES = [
 	`CLI ${pkg.version}, plugin not seen yet`,
 	"Sent from this machine and cannot be stopped:",
 	"  - Logs, metrics, and traces of an agent process that started in a repository that sends, for work it later does in a repository that does not (moving during a session, and with Claude Code, later sessions in the same process)",
+	"  - Logs, metrics, and traces of a Claude Code process that resumed a session in another directory, sent to the Workspace of the directory it resumed in if that is a repository that sends (including a session that was not sent when it started)",
 	"  - user.email and organization.id on Claude Code's logs, metrics, and traces (Claude Code always adds them and has no setting to stop them)",
 ];
 
