@@ -57,6 +57,7 @@ const input = (overrides: Partial<DecisionInput> = {}): DecisionInput => ({
 	repository: WEB,
 	upstream: undefined,
 	workspaces: [workspace("ws1", ASSIGNED)],
+	managed: { kind: "absent" },
 	nowMs: NOW,
 	...overrides,
 });

@@ -85,6 +85,8 @@ export type AnalyzeOptions = {
 };
 
 export type InsightsDeps = {
+	// 組織が配る`/etc/harnessforce/managed.json`の場所（`managedFileFor`）。読まない端末（Windows）とtestでは無い。
+	managedFile: string | undefined;
 	env: Env;
 	keychain: Keychain;
 	stdout: (text: string) => void;
@@ -486,7 +488,11 @@ async function analyzeUnderLock(
 		})),
 	].sort(byStart);
 	// 分析して送るsessionは、hookと同じ判定関数で選ぶ: この端末が、このWorkspaceへ送ると判定したrepositoryのsessionである。
-	const allowState = await readAllowState(deps.env, deps.homeDir);
+	const allowState = await readAllowState(
+		deps.env,
+		deps.homeDir,
+		deps.managedFile,
+	);
 	const isSentHere = (s: InsightsSession, repository: string) => {
 		const decision = decideRepository(
 			allowState,

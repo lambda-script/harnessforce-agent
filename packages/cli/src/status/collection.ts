@@ -11,7 +11,18 @@ import {
 	readDeviceSettings,
 	readSendContent,
 } from "../config/device-settings.js";
-import { type PresetStatus, presetStatus } from "../config/presets.js";
+import { managedLines } from "../config/managed-file.js";
+import {
+	type PresetName,
+	type PresetStatus,
+	presetStatus,
+} from "../config/presets.js";
+import { foundAgents } from "../login/choices.js";
+import {
+	type CollectionLimits,
+	collectionLimits,
+	limitLines,
+} from "../shared/collection-limits.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
@@ -46,6 +57,17 @@ export type CollectionStatus = {
 	};
 	// 選んだ構成と、今の版の構成との差（client-collection-control.md「構成」）。選んでいなければnull。
 	preset: PresetStatus | null;
+	// 組織が配った構成とWorkspace（`/etc/harnessforce/managed.json`）。fileが無ければnull。
+	managed:
+		| { readable: false }
+		| {
+				readable: true;
+				preset: PresetName | null;
+				workspaces: Record<string, string>;
+		  }
+		| null;
+	// 端末で見つかったagentとOSに当てはまる、止められないものと欠けるもの。
+	limits: CollectionLimits;
 	// Workspaceごとの、同意したProject。
 	consented_projects: Record<string, "all" | string[]>;
 	consented_projects_source: Source;
@@ -60,6 +82,7 @@ export type CollectionStatusDeps = AllowDeps & {
 	managedDir: string;
 	cwd: string;
 	cliVersion: string;
+	platform: NodeJS.Platform;
 };
 
 const SENDS_ALL: Sends = {
@@ -144,7 +167,7 @@ export async function readCollectionStatus(
 			]),
 		),
 	) as Record<Agent, Sends>;
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const decision = await decisionOf(undefined);
 	const status: CollectionStatus = {
 		decision: decisionJson(decision),
@@ -175,6 +198,20 @@ export async function readCollectionStatus(
 					},
 		},
 		preset: presetStatus(value),
+		managed:
+			state.managed.kind === "absent"
+				? null
+				: state.managed.kind === "invalid"
+					? { readable: false }
+					: {
+							readable: true,
+							preset: state.managed.preset ?? null,
+							workspaces: Object.fromEntries(state.managed.workspaces),
+						},
+		limits: collectionLimits(
+			await foundAgents(deps.env, deps.homeDir),
+			deps.platform,
+		),
 		consented_projects: Object.fromEntries(
 			state.workspaces.map(({ workspaceId }) => {
 				const included = choices.includedProjects(workspaceId);
@@ -248,6 +285,7 @@ export function collectionLines(
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
 		...presetLines(status.preset),
+		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,
@@ -263,5 +301,16 @@ export function collectionLines(
 		),
 		`CLI ${status.cli_version}, plugin ${status.plugin_version ?? "not seen yet"}`,
 		...(status.keep_version_notice ? [status.keep_version_notice] : []),
+		...limitLines(status.limits),
 	];
+}
+
+function managedStatusLines(managed: CollectionStatus["managed"]): string[] {
+	if (managed === null) return [];
+	if (!managed.readable) return managedLines({ kind: "invalid" });
+	return managedLines({
+		kind: "ok",
+		preset: managed.preset ?? undefined,
+		workspaces: new Map(Object.entries(managed.workspaces)),
+	});
 }

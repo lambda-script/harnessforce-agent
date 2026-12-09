@@ -50,6 +50,8 @@ export type StatusDeps = {
 	// pluginのhookと同じ規則で見つけるCLI（onboarding.md「harnessforce status」の「hookが使うCLI」）。
 	hookCli: HookCliReader;
 	managedDir: string;
+	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
+	managedFile: string | undefined;
 	cliVersion: string;
 };
 

@@ -10,6 +10,7 @@ import {
 	updateDeviceSettings,
 	withDeviceSettingsLock,
 } from "../config/device-settings.js";
+import { managedLines, readManagedFile } from "../config/managed-file.js";
 import { isPresetName, PRESETS, type PresetName } from "../config/presets.js";
 import {
 	parseStoredApiToken,
@@ -35,6 +36,7 @@ import {
 	type AssignedRepository,
 	listAssignedRepositories,
 } from "../import/read-api.js";
+import { collectionLimits } from "../shared/collection-limits.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
 import {
@@ -74,6 +76,7 @@ import {
 import {
 	type Ask,
 	type ChoiceFlags,
+	foundAgents,
 	type LoginChoices,
 	resolveLoginChoices,
 } from "./choices.js";
@@ -103,9 +106,9 @@ import {
 	planLogin,
 } from "./plan.js";
 import {
-	PRESET_QUESTION,
 	type ProjectChoice,
 	presetOfAnswer,
+	presetQuestion,
 	presetScreen,
 	projectIdsOf,
 	projectsOf,
@@ -125,6 +128,8 @@ export type LoginDeps = {
 	homeDir: string;
 	// managed settingsのfileの基点のdirectory。本文の変数を持つかを読む。
 	managedDir: string;
+	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
+	managedFile: string | undefined;
 	// buildの入力で与えた既定の接続先（correlation.md「接続先」）。
 	defaultUrl: string;
 	callbackTimeoutMs: number;
@@ -261,10 +266,12 @@ type Choice =
 /** 端末の選択を決める。対話できない端末で構成が決まらなければ、何も書かずに必要なflagを示して終える。 */
 async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 	if (args.isConnectOnly) return { kind: "chosen", chosen: CONNECT_ONLY };
+	const managedPreset = await managedPresetOrStop(args.choices.preset, deps);
 	const resolved = await resolveLoginChoices(
 		await readDeviceSettings(deps.homeDir),
 		args.choices,
 		{ env: deps.env, homeDir: deps.homeDir },
+		managedPreset,
 	);
 	if (resolved.kind === "unreadable") return stop("deviceSettingsUnwritable");
 	if (resolved.kind === "ok")
@@ -274,7 +281,10 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 		};
 	if (deps.ask !== undefined && !args.isDryRun)
 		return { kind: "ask", additions: resolved.additions };
-	return stop("presetMissing");
+	// 配られた構成がある端末では、渡すべき構成がそれだけであることを示す。
+	return stop(
+		managedPreset === undefined ? "presetMissing" : "presetNotManaged",
+	);
 }
 
 // `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
@@ -285,6 +295,23 @@ function withFlags(
 	return args.noPluginAutoUpdate
 		? { ...additions, plugin_auto_update: false }
 		: additions;
+}
+
+// 組織が配った構成。配られた構成と違う`--preset`と、読めないfileでは、何も書かずに終える。
+async function managedPresetOrStop(
+	flagged: PresetName | undefined,
+	deps: LoginDeps,
+): Promise<PresetName | undefined> {
+	const managed = await readManagedFile(deps.managedFile);
+	if (managed.kind === "invalid") return stop("managedFileInvalid");
+	const managedPreset = managed.kind === "ok" ? managed.preset : undefined;
+	if (
+		managedPreset !== undefined &&
+		flagged !== undefined &&
+		flagged !== managedPreset
+	)
+		return stop("presetNotManaged");
+	return managedPreset;
 }
 
 // 接続の後に聞く端末の、keyを発行する前の確かめに使う選択。本文もMCP serverも使わない構成で、書けないfileを先に見つける。
@@ -549,7 +576,19 @@ async function apply(
 			deps.now().getTime(),
 		).catch(() => undefined);
 	const projects = repositories === undefined ? [] : projectsOf(repositories);
-	const screen = () => presetScreen({ projects, content: issued.content });
+	const managed = await readManagedFile(deps.managedFile);
+	const managedPreset = managed.kind === "ok" ? managed.preset : undefined;
+	const limits = collectionLimits(
+		await foundAgents(deps.env, deps.homeDir),
+		deps.platform,
+	);
+	const screen = () =>
+		presetScreen({
+			projects,
+			content: issued.content,
+			managedPreset,
+			limits,
+		});
 
 	// agentの設定を書かずに終える。続けて`harnessforce login`を実行すれば、認証をやり直さずに書く。
 	const connectOnly = async (
@@ -584,14 +623,19 @@ async function apply(
 	if (args.isConnectOnly)
 		return repositories === undefined
 			? unreadable()
-			: connectOnly([LOGIN_MESSAGES.connected, "", screen()]);
+			: connectOnly([
+					...managedLines(managed),
+					LOGIN_MESSAGES.connected,
+					"",
+					screen(),
+				]);
 
 	let chosen: Chosen;
 	let presetChosenNow = args.choices.preset !== undefined;
 	if (choice.kind === "chosen") chosen = choice.chosen;
 	else {
 		if (repositories === undefined) return unreadable();
-		const preset = await askPreset(screen(), deps.ask);
+		const preset = await askPreset(screen(), deps.ask, managedPreset);
 		// 発行したkeyは保存し、次の`harnessforce login --preset`が認証をやり直さずに書けるようにする。
 		if (preset === undefined)
 			return connectOnly([LOGIN_MESSAGES.presetMissing], 1);
@@ -600,6 +644,7 @@ async function apply(
 			await readDeviceSettings(deps.homeDir),
 			{ ...args.choices, preset },
 			{ env: deps.env, homeDir: deps.homeDir },
+			managedPreset,
 		);
 		if (resolved.kind !== "ok")
 			return connectOnly([LOGIN_MESSAGES.deviceSettingsUnwritable], 1);
@@ -690,14 +735,15 @@ const ASK_LIMIT = 3;
 async function askPreset(
 	screen: string,
 	ask: Ask | undefined,
+	managedPreset: PresetName | undefined,
 ): Promise<PresetName | "not_now" | undefined> {
 	if (ask === undefined) return undefined;
 	for (let i = 0; i < ASK_LIMIT; i += 1) {
 		const answer = await ask(
-			`${i === 0 ? `${screen}\n\n` : ""}${PRESET_QUESTION}`,
+			`${i === 0 ? `${screen}\n\n` : ""}${presetQuestion(managedPreset)}`,
 		);
 		if (answer === undefined) return undefined;
-		const preset = presetOfAnswer(answer);
+		const preset = presetOfAnswer(answer, managedPreset);
 		if (preset !== undefined) return preset;
 	}
 	return undefined;
