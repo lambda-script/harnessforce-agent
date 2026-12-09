@@ -134,19 +134,28 @@ async function runIn(
 const resultOf = (out: string) =>
 	(JSON.parse(out) as { result: string }).result;
 
+// 入口ごとに1つのtest。どの入口が食い違ったかを名指し、Windowsのrunnerでもgitを起動する回数を1つのtestの時間に収める。
 describe.each(SCENARIOS)("the decision $name agrees", (scenario) => {
 	const expected = scenario.name;
 	const isSent = expected === "send";
-
-	it("in check, status, the hook, otel-headers, session, run and link", async () => {
+	const machine = async () => {
 		const { t } = await setup(scenario);
-		const run = (argv: string[]) => runIn(t, argv, {});
-		const check = resultOf((await run(["check", "--json"])).out);
-		expect(check).toBe(expected);
+		return { t, run: (argv: string[]) => runIn(t, argv, {}) };
+	};
 
+	it("in check", async () => {
+		const { run } = await machine();
+		expect(resultOf((await run(["check", "--json"])).out)).toBe(expected);
+	});
+
+	it("in status", async () => {
+		const { run } = await machine();
 		const status = JSON.parse((await run(["status", "--json"])).out);
 		expect(status.collection.decision.result).toBe(expected);
+	});
 
+	it("in the hook", async () => {
+		const { t, run } = await machine();
 		const hook = await run([
 			"allow",
 			"--agent",
@@ -158,11 +167,16 @@ describe.each(SCENARIOS)("the decision $name agrees", (scenario) => {
 			t.cwd,
 		]);
 		expect(resultOf(hook.out)).toBe(expected);
+	});
 
-		const helper = await run(["otel-headers"]);
-		expect(helper.code === 0).toBe(isSent);
+	it("in otel-headers", async () => {
+		const { run } = await machine();
+		expect((await run(["otel-headers"])).code === 0).toBe(isSent);
+	});
 
-		// record-sessionのskillは`harnessforce session start`を起動する。送るrepositoryではIssueの解決へ進む。
+	// record-sessionのskillは`harnessforce session start`を起動する。送るrepositoryではIssueの解決へ進む。
+	it("in session start", async () => {
+		const { run } = await machine();
 		const session = await run([
 			"session",
 			"start",
@@ -176,13 +190,19 @@ describe.each(SCENARIOS)("the decision $name agrees", (scenario) => {
 		]);
 		if (isSent) expect(session.code).not.toBe(6);
 		else expect(resultOf(session.out)).toBe(expected);
+	});
 
+	it("in run", async () => {
+		const { run } = await machine();
 		const started = await run(["run", "--issue", "ENG-1", "--", "claude"]);
 		const notStarted = `The agent was not started: ${explain({ result: expected, workspaceId: undefined, project: { key: "ENG" }, repository: WEB }).reason}`;
 		if (isSent) expect(started.err).not.toContain("The agent was not started");
 		else expect(started.err).toContain(notStarted);
+	});
 
-		// `link`は最後に`check`の結果を1行で示す。`--remove`はserverへ問い合わせず、紐付けを外した後の判定を示す。
+	// `link`は最後に`check`の結果を1行で示す。`--remove`はserverへ問い合わせず、紐付けを外した後の判定を示す。
+	it("in link", async () => {
+		const { run } = await machine();
 		const link = await run(["link", "--remove"]);
 		const after = resultOf((await run(["check", "--json"])).out);
 		expect(link.out).toContain(`harnessforce check: ${after}:`);
@@ -193,15 +213,17 @@ describe.each(SCENARIOS)("the decision $name agrees", (scenario) => {
 		}
 	});
 
-	it("in import and insights", async () => {
-		const imported = await setup(scenario);
-		await runIn(imported.t, ["import"], {});
-		expect(imported.t.hf.sessionBodies().flat().length > 0).toBe(isSent);
+	it("in import", async () => {
+		const { t } = await setup(scenario);
+		await runIn(t, ["import"], {});
+		expect(t.hf.sessionBodies().flat().length > 0).toBe(isSent);
+	});
 
-		const analyzed = await setup(scenario);
-		await analyzed.t.run([], {
+	it("in insights", async () => {
+		const { t } = await setup(scenario);
+		await t.run([], {
 			importGit: createImportGit(process.platform, process.env, process.cwd()),
 		});
-		expect(analyzed.t.reportBodies().flat().length > 0).toBe(isSent);
+		expect(t.reportBodies().flat().length > 0).toBe(isSent);
 	});
 });
