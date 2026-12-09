@@ -405,7 +405,7 @@ describe("harnessforce link: a repository not assigned to a Project", () => {
 
 	it("waits for the request already sent when a Member asks for another Project", async () => {
 		const repository = repo(WEB);
-		const { run, config } = await oneWorkspace({
+		const { server, run, check, config } = await oneWorkspace({
 			role: "member",
 			repositories: [repository],
 			requests: [
@@ -420,9 +420,17 @@ describe("harnessforce link: a repository not assigned to a Project", () => {
 		});
 		const result = await run(["link", "--project", "ENG"]);
 		expect(result.out).toContain(
-			"A request to add acme/web to another Project is already waiting",
+			"A request to add acme/web to another Project is already waiting, so no new request was made. This machine does not send it to that Project unless you agree",
 		);
-		expect(config().include_projects).toEqual({ ws1: [OPS.id] });
+		// 利用者が選んでいないProjectへは同意しない。割り当てられても、もう一度`link`するまで送らない。
+		expect(config().include_projects).toEqual({ ws1: [] });
+		expect((await check()).result).toBe("assignment_requested");
+		(server.state.repositories[0] as FakeRepository).projectId = OPS.id;
+		await run(["allow", "--refresh"]);
+		expect(await check()).toMatchObject({
+			result: "not_consented",
+			project: "OPS",
+		});
 	});
 
 	it("does not send when an Admin assigns it to another Project than the request", async () => {
@@ -755,7 +763,7 @@ describe("harnessforce link: a fork", () => {
 		);
 		const { ask } = answers("2");
 		const fixOrigin = await run(["link"], { cwd: "/work/fork", ask });
-		expect(fixOrigin.code).toBe(0);
+		expect(fixOrigin.code).toBe(6);
 		expect(fixOrigin.out).toContain("Point origin at acme/app");
 		expect(config().links).toBeUndefined();
 	});
@@ -858,5 +866,115 @@ describe("harnessforce link on a machine that is not logged in", () => {
 		expect(result.code).not.toBe(0);
 		// loginの手順の文言で止まる（接続先に届かない）。linkの記録は書かない。
 		expect(result.err).not.toBe("");
+	});
+});
+
+// 読めなかったものを、無い、または送る側の値として扱わない。
+describe("harnessforce link when Harnessforce cannot answer", () => {
+	it("does not treat an Owner as a Member when the role cannot be read", async () => {
+		const { server, run, config } = await oneWorkspace({
+			repositories: [repo(WEB)],
+		});
+		server.state.unavailable.push("/api/v1/onboarding");
+		const result = await run(["link", "--project", "ENG"]);
+		expect(result.code).toBe(1);
+		expect(server.state.requests).toEqual([]);
+		expect(server.state.calls.some((c) => c.method !== "GET")).toBe(false);
+		expect(config().links).toBeUndefined();
+	});
+
+	it("does not skip the fork question when the upstream cannot be read", async () => {
+		const { server, run, config } = await oneWorkspace({
+			role: "owner",
+			repositories: [repo(UPSTREAM, { projectId: ENG.id }), repo(FORK)],
+		});
+		server.state.unavailable.push("repository-status:acme/app");
+		const result = await run(["link", "--project", "OPS"], {
+			cwd: "/work/fork",
+		});
+		expect(result.code).toBe(1);
+		expect(server.state.calls.some((c) => c.method === "PUT")).toBe(false);
+		expect(config().links).toBeUndefined();
+	});
+
+	it("asks which Workspace when another Workspace could not be read", async () => {
+		const one = await startLinkServer({
+			projects: [ENG],
+			repositories: [repo(WEB, { projectId: ENG.id })],
+		});
+		const two = await startLinkServer({ projects: [OPS] });
+		two.state.unavailable.push("repository-status:acme/web");
+		const { run, config } = machine([
+			{ id: "ws1", server: one },
+			{ id: "ws2", server: two },
+		]);
+		const result = await run(["link"]);
+		expect(result.code).toBe(1);
+		expect(result.err).toContain("Choose one with `--workspace <id>`");
+		expect(config().links).toBeUndefined();
+		expect((await run(["link", "--workspace", "ws1"])).code).toBe(0);
+	});
+
+	it("does not overwrite a consent that is not in the expected form", async () => {
+		const { home, run } = await oneWorkspace(
+			{ repositories: [repo(WEB, { projectId: ENG.id })] },
+			{ include_projects: { ws1: "some" } },
+		);
+		const result = await run(["link"]);
+		expect(result.code).toBe(1);
+		expect(
+			JSON.parse(
+				readFileSync(join(home, ".harnessforce", "config.json"), "utf8"),
+			).include_projects,
+		).toEqual({ ws1: "some" });
+	});
+
+	it("refuses --create-project for a repository already assigned", async () => {
+		const { server, run, config } = await oneWorkspace({
+			repositories: [repo(WEB, { projectId: ENG.id })],
+		});
+		const result = await run(["link", "--create-project", "Web"]);
+		expect(result.code).toBe(1);
+		expect(result.err).toContain(
+			"acme/web is already assigned to Project ENG, so no Project is created",
+		);
+		expect(server.state.projects).toHaveLength(2);
+		expect(config().links).toBeUndefined();
+	});
+});
+
+describe("harnessforce status with two Workspaces", () => {
+	it("finds the repository in the Workspace that has it, not only the current one", async () => {
+		const one = await startLinkServer({ projects: [ENG] });
+		const two = await startLinkServer({
+			projects: [OPS],
+			repositories: [repo(WEB, { projectId: OPS.id })],
+		});
+		const { run } = machine(
+			[
+				{ id: "ws1", server: one },
+				{ id: "ws2", server: two },
+			],
+			{ include_projects: { ws1: [], ws2: [OPS.id] } },
+		);
+		const status = JSON.parse((await run(["status", "--json"])).out);
+		expect(status.repository_status).toMatchObject({
+			state: "assigned",
+			workspace: "ws2",
+			workspaces_checked: ["ws1", "ws2"],
+		});
+		expect(status.collection.decision.result).toBe("send");
+	});
+
+	it("says not_in_workspace only when no Workspace has it", async () => {
+		const one = await startLinkServer({ projects: [ENG] });
+		const two = await startLinkServer({ projects: [OPS] });
+		const { run } = machine([
+			{ id: "ws1", server: one },
+			{ id: "ws2", server: two },
+		]);
+		expect((await run(["status"])).out).toContain(
+			"This repository (acme/web) is not in any Workspace you are logged in to (ws1, ws2): the Harnessforce GitHub App has not imported it (not_in_workspace)",
+		);
 	});
 });

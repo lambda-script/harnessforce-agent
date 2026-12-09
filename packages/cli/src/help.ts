@@ -287,8 +287,9 @@ Does not send:
 Exit codes:
   0  Linked (the printed check result may still be waiting for an answer), or
      the link was removed.
-  6  Cannot be sent: not a GitHub repository, the Viewer role, or the import
-     did not finish within 10 minutes.
+  6  Cannot be sent: not a GitHub repository, the Viewer role, the import
+     did not finish within 10 minutes, or you chose to point origin at the
+     upstream of a fork.
   1  Not logged in, the login expired, communication failed, or the link could
      not be recorded.
   2  Bad arguments.

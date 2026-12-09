@@ -76,6 +76,8 @@ export async function startLinkServer(
 		// 契約から外れた要求と応答。testの終わりに空であることを確かめる。
 		violations: [] as string[],
 		calls: [] as { method: string; path: string; body?: unknown }[],
+		// 503で答える要求。`/api/v1/onboarding`のようなpathか、`repository-status:<owner>/<name>`。
+		unavailable: [] as string[],
 	};
 	const findRepository = (name: string) => {
 		const wanted =
@@ -179,7 +181,9 @@ export async function startLinkServer(
 					body: JSON.parse(storedToken("ws1", "refreshed", TOKEN_EXPIRY)),
 				},
 			};
-		if (method === "GET" && path === "/api/v1/onboarding")
+		if (method === "GET" && path === "/api/v1/onboarding") {
+			if (state.unavailable.includes(path))
+				return { reply: error(503, "unavailable") };
 			return {
 				reply: {
 					status: 200,
@@ -191,6 +195,7 @@ export async function startLinkServer(
 					},
 				},
 			};
+		}
 		if (method === "GET" && path === "/api/v1/repositories")
 			return {
 				reply: {
@@ -225,6 +230,8 @@ export async function startLinkServer(
 			};
 		if (method === "GET" && path === "/api/v1/cli/repository-status") {
 			const name = url.searchParams.get("repository") ?? "";
+			if (state.unavailable.includes(`repository-status:${name}`))
+				return { reply: error(503, "unavailable") };
 			if (state.role === "viewer")
 				return { name: "repository_status", reply: error(403, "forbidden") };
 			return {

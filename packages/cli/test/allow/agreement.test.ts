@@ -186,6 +186,11 @@ describe.each(SCENARIOS)("the decision $name agrees", (scenario) => {
 		const link = await run(["link", "--remove"]);
 		const after = resultOf((await run(["check", "--json"])).out);
 		expect(link.out).toContain(`harnessforce check: ${after}:`);
+		// 紐付けの無い端末では、外す紐付けが無く、判定は変わらない。
+		if (scenario.config.links === undefined) {
+			expect(after).toBe(expected);
+			expect(link.out).toContain(`harnessforce check: ${expected}:`);
+		}
 	});
 
 	it("in import and insights", async () => {

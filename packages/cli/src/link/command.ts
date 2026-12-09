@@ -291,15 +291,17 @@ async function askUntil<T>(
 // login済みのWorkspaceが2つ以上あり、そのrepositoryを持つWorkspaceが1つに決まらなければ、一覧から選ばせる。
 async function chooseWorkspace(
 	candidates: readonly Candidate[],
+	// 問い合わせたすべてのWorkspaceを読めたか。読めなかったWorkspaceを持っていないとは言えないため、自動では選ばない。
+	isEveryRead: boolean,
 	deps: LinkDeps,
 ): Promise<Candidate> {
 	const [only] = candidates;
-	if (candidates.length === 1 && only) return only;
+	if (isEveryRead && candidates.length === 1 && only) return only;
 	const imported = candidates.filter(
 		(c) => c.status.kind === "ok" && c.status.value.isImported,
 	);
 	const [importedOnly] = imported;
-	if (imported.length === 1 && importedOnly) return importedOnly;
+	if (isEveryRead && imported.length === 1 && importedOnly) return importedOnly;
 	const choices = imported.length > 1 ? imported : candidates;
 	const list = choices
 		.map((c, i) => `  ${i + 1}. ${workspaceLabel(c)}`)
@@ -458,7 +460,7 @@ async function waitForImport(
 	return undefined;
 }
 
-type Assigned = { projectId: string; requestId?: string };
+type Assigned = { projectId: string; requestId?: string; isConsented: boolean };
 
 async function assignOrRequest(
 	args: LinkArgs,
@@ -467,8 +469,11 @@ async function assignOrRequest(
 	deps: LinkDeps,
 ): Promise<Assigned> {
 	const { api } = candidate;
-	const repositoryId = status.repositoryId as string;
+	const { repositoryId } = status;
 	const role = candidate.onboarding?.role;
+	// ロールが読めなければ、割り当てるか依頼するかを決められない。
+	if (repositoryId === undefined || role === undefined)
+		return stopWith(MESSAGES.failed);
 	const isAdmin = role === "owner" || role === "admin";
 	const project = await resolveProject(
 		await pickProject(args, api, status, deps, isAdmin),
@@ -491,7 +496,7 @@ async function assignOrRequest(
 		deps.stdout(
 			`Assigned ${shortName(status.repository)} to Project ${printable(project.key)}\n`,
 		);
-		return { projectId: project.id };
+		return { projectId: project.id, isConsented: true };
 	}
 	const requested = await api.call((base, accessToken) =>
 		requestAssignment(base, repositoryId, project.id, accessToken, deps.fetch),
@@ -502,13 +507,19 @@ async function assignOrRequest(
 		return stopWith(MESSAGES.requestForbidden);
 	if (requested.kind !== "ok") return stopWith(MESSAGES.failed);
 	// 同じrepositoryで待っている依頼にまとめられた場合、依頼したProjectは指したものと違いうる。
+	// 利用者が選んでいないProjectへは同意を記録せず、割り当てられても送らない。
 	const requestedProject = requested.value.projectId;
+	const isConsented = requestedProject === project.id;
 	deps.stdout(
-		requestedProject === project.id
+		isConsented
 			? `Asked the Owners and Admins to add ${shortName(status.repository)} to Project ${printable(project.key)}. It is sent once they do; you do not need to run anything again\n`
-			: `A request to add ${shortName(status.repository)} to another Project is already waiting; this machine waits for that request. It is sent once an Owner or Admin answers it\n`,
+			: `A request to add ${shortName(status.repository)} to another Project is already waiting, so no new request was made. This machine does not send it to that Project unless you agree: run \`harnessforce link\` again once it is assigned\n`,
 	);
-	return { projectId: requestedProject, requestId: requested.value.id };
+	return {
+		projectId: requestedProject,
+		requestId: requested.value.id,
+		isConsented,
+	};
 }
 
 // forkの`origin`で、`upstream`が割り当て済み。forkを割り当てるか、`origin`を本体にするかを選ばせる。
@@ -523,7 +534,8 @@ async function confirmFork(
 	const read = await candidate.api.call((base, accessToken) =>
 		readRepositoryStatus(base, shortName(upstream), accessToken, deps.fetch),
 	);
-	if (read.kind !== "ok" || read.value.project === undefined) return true;
+	if (read.kind !== "ok") return failed(read);
+	if (read.value.project === undefined) return true;
 	deps.stdout(
 		`${shortName(target.repository)} is a fork: its upstream ${shortName(upstream)} is assigned to Project ${printable(read.value.project.key)}, but the fork is not.\n`,
 	);
@@ -579,7 +591,13 @@ async function linkRepository(
 	);
 	const candidates = read.filter((c): c is Candidate => c !== undefined);
 	if (candidates.length === 0) return stopWith(MESSAGES.notLoggedIn);
-	const candidate = await chooseWorkspace(candidates, deps);
+	const isEveryRead = read.every(
+		(c) =>
+			c !== undefined &&
+			(c.status.kind === "ok" || c.status.kind === "forbidden") &&
+			c.onboarding !== undefined,
+	);
+	const candidate = await chooseWorkspace(candidates, isEveryRead, deps);
 	const { api } = candidate;
 	// Viewerは利用者用のIngestKeyを持てないため、`not_logged_in`と同じ扱いとする。
 	if (
@@ -595,7 +613,7 @@ async function linkRepository(
 		status.project === undefined &&
 		!(await confirmFork(args, candidate, target, deps))
 	)
-		return 0;
+		return EXIT_NOT_ALLOWED;
 	if (!status.isImported) {
 		const imported = await waitForImport(api, status, deps);
 		if (imported === undefined) {
@@ -608,6 +626,10 @@ async function linkRepository(
 	}
 	let assigned: Assigned;
 	if (status.project !== undefined) {
+		if (args.createProject !== undefined)
+			return stopWith(
+				`${shortName(status.repository)} is already assigned to Project ${printable(status.project.key)}, so no Project is created. Run \`harnessforce link\` without \`--create-project\``,
+			);
 		if (args.project !== undefined && args.project !== status.project.key)
 			return stopWith(
 				`${shortName(status.repository)} is assigned to Project ${printable(status.project.key)}, not ${printable(args.project)}. Change the assignment in Harnessforce, or run \`harnessforce link\` without \`--project\``,
@@ -615,15 +637,20 @@ async function linkRepository(
 		deps.stdout(
 			`${shortName(status.repository)} is assigned to Project ${printable(status.project.key)} (${printable(status.project.name)})\n`,
 		);
-		assigned = { projectId: status.project.id };
+		assigned = { projectId: status.project.id, isConsented: true };
 	} else assigned = await assignOrRequest(args, candidate, status, deps);
-	const recorded = await recordLink(deps.homeDir, target.repository, {
-		workspaceId: api.workspaceId,
-		projectId: assigned.projectId,
-		...(assigned.requestId === undefined
-			? {}
-			: { assignmentRequestId: assigned.requestId }),
-	});
+	const recorded = await recordLink(
+		deps.homeDir,
+		target.repository,
+		{
+			workspaceId: api.workspaceId,
+			projectId: assigned.projectId,
+			...(assigned.requestId === undefined
+				? {}
+				: { assignmentRequestId: assigned.requestId }),
+		},
+		assigned.isConsented,
+	);
 	if (recorded.write !== "ok") writeFailure(recorded.write);
 	if (recorded.replacedWorkspaceId !== undefined)
 		deps.stdout(

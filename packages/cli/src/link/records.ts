@@ -45,11 +45,14 @@ function withConsent(
 	if (!isObject(included)) return undefined;
 	const current = included[workspaceId];
 	if (current === "all") return included;
-	const ids =
-		Array.isArray(current) &&
-		current.every((id): id is string => typeof id === "string")
-			? current
-			: [];
+	if (current === undefined) return { ...included, [workspaceId]: [projectId] };
+	// 形の違う同意は書き換えず、`links`と同じく理由を示して止める。
+	if (
+		!Array.isArray(current) ||
+		!current.every((id): id is string => typeof id === "string")
+	)
+		return undefined;
+	const ids = current;
 	return {
 		...included,
 		[workspaceId]: ids.includes(projectId) ? ids : [...ids, projectId],
@@ -64,12 +67,16 @@ export async function recordLink(
 	homeDir: string,
 	repository: string,
 	link: LinkRecord,
+	// 利用者が選んだProjectへの紐付けか。他人の依頼にまとめられたProjectへは同意しない。
+	isConsented: boolean,
 ): Promise<{ write: LinkWrite; replacedWorkspaceId?: string }> {
 	let replacedWorkspaceId: string | undefined;
 	let isInvalid = false;
 	const write = await updateDeviceSettings(homeDir, (current) => {
 		const links = linksOf(current);
-		const consent = withConsent(current, link.workspaceId, link.projectId);
+		const consent = isConsented
+			? withConsent(current, link.workspaceId, link.projectId)
+			: (current.include_projects ?? {});
 		if (!links || !consent) {
 			isInvalid = true;
 			return undefined;

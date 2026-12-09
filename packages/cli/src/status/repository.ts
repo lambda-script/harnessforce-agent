@@ -1,6 +1,6 @@
 import { parseDeviceChoices } from "../allow/choices.js";
 import type { AllowDeps } from "../allow/engine.js";
-import { identifyRepository } from "../allow/state.js";
+import { identifyRepository, loggedInWorkspaceIds } from "../allow/state.js";
 import { readDeviceSettings } from "../config/device-settings.js";
 import { pinnedWorkspaceOf, readManagedFile } from "../config/managed-file.js";
 import { workspaceCall } from "../link/api-session.js";
@@ -20,6 +20,8 @@ type ServerState = "not_in_workspace" | "not_assigned" | "assigned";
 export type RepositoryServerStatus = {
 	repository: string;
 	workspace: string;
+	// 問い合わせたWorkspace。紐付けも組織の指定も無ければ、login済みのすべて。
+	workspaces_checked: string[];
 	state: ServerState;
 	project: string | null;
 	pending_request: { project: string; requested_at: string } | null;
@@ -51,21 +53,40 @@ export async function readRepositoryServerStatus(
 	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
 	const link =
 		choices.links === "invalid" ? undefined : choices.links.get(repository);
-	const workspace =
+	const fixed =
 		link?.workspaceId ??
-		pinnedWorkspaceOf(await readManagedFile(deps.managedFile), repository) ??
-		loggedInWorkspaceId;
-	const call = await workspaceCall(workspace, deps);
-	const read = await call?.((base, accessToken) =>
-		readRepositoryStatus(
-			base,
-			repository.split("/").slice(1).join("/"),
-			accessToken,
-			deps.fetch,
-		),
-	);
-	if (read?.kind !== "ok") return undefined;
-	const status = read.value;
+		pinnedWorkspaceOf(await readManagedFile(deps.managedFile), repository);
+	// `not_in_workspace`は、login済みのどのWorkspaceにも無いことである。紐付けも組織の指定も無ければ、すべてに問い合わせる。
+	const checked =
+		fixed !== undefined
+			? [fixed]
+			: [
+					loggedInWorkspaceId,
+					...(await loggedInWorkspaceIds(deps.env, deps.homeDir)).filter(
+						(id) => id !== loggedInWorkspaceId,
+					),
+				];
+	const reads: { workspace: string; status: RepositoryStatus }[] = [];
+	for (const workspace of checked) {
+		const call = await workspaceCall(workspace, deps);
+		const read = await call?.((base, accessToken) =>
+			readRepositoryStatus(
+				base,
+				repository.split("/").slice(1).join("/"),
+				accessToken,
+				deps.fetch,
+			),
+		);
+		// 1つでも読めなければ、無いとは言えない。
+		if (read?.kind !== "ok") return undefined;
+		reads.push({ workspace, status: read.value });
+	}
+	const chosen =
+		reads.find((r) => r.status.project !== undefined) ??
+		reads.find((r) => r.status.isImported) ??
+		reads[0];
+	if (chosen === undefined) return undefined;
+	const { workspace, status } = chosen;
 	const sentRequest =
 		link?.workspaceId === workspace ? link.assignmentRequestId : undefined;
 	// 送った依頼が待っている依頼として返らず、repositoryがどのProjectにも割り当てられていない。断られた、依頼したProjectが
@@ -81,6 +102,7 @@ export async function readRepositoryServerStatus(
 	return {
 		repository,
 		workspace,
+		workspaces_checked: checked,
 		state: stateOf(status),
 		project: status.project?.key ?? null,
 		pending_request: status.pendingRequest
@@ -109,9 +131,13 @@ export function repositoryServerLines(
 ): string[] {
 	const name = shortName(status.repository);
 	const workspace = printable(status.workspace);
+	const where =
+		status.workspaces_checked.length > 1
+			? `any Workspace you are logged in to (${status.workspaces_checked.map(printable).join(", ")})`
+			: `Workspace ${workspace}`;
 	const stateLine =
 		status.state === "not_in_workspace"
-			? `This repository (${name}) is not in Workspace ${workspace}: the Harnessforce GitHub App has not imported it (not_in_workspace). Run \`harnessforce link\``
+			? `This repository (${name}) is not in ${where}: the Harnessforce GitHub App has not imported it (not_in_workspace). Run \`harnessforce link\``
 			: status.state === "not_assigned"
 				? `This repository (${name}) is in Workspace ${workspace} but not assigned to a Project (not_assigned)`
 				: `This repository (${name}) is assigned to Project ${printable(status.project ?? "")} in Workspace ${workspace}`;
