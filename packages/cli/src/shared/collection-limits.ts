@@ -20,6 +20,11 @@ const NOT_STOPPABLE: readonly LimitRow[] = [
 		text: "Logs, metrics, and traces of an agent process that started in a repository that sends, for work it later does in a repository that does not (moving during a session, and with Claude Code, later sessions in the same process)",
 	},
 	{
+		id: "claude_code_resumed_elsewhere",
+		agents: ["claude_code"],
+		text: "Logs, metrics, and traces of a Claude Code process that resumed a session in another directory, sent to the Workspace of the directory it resumed in if that is a repository that sends (including a session that was not sent when it started)",
+	},
+	{
 		id: "claude_code_identity",
 		agents: ["claude_code"],
 		text: "user.email and organization.id on Claude Code's logs, metrics, and traces (Claude Code always adds them and has no setting to stop them)",

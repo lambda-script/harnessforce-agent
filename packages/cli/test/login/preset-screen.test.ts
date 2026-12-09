@@ -14,6 +14,7 @@ import {
 	projectIdsOf,
 	projectsOf,
 } from "../../src/login/preset-screen.js";
+import { collectionLimits } from "../../src/shared/collection-limits.js";
 
 const content = {
 	isPromptsStored: true,
@@ -58,6 +59,39 @@ describe("the preset screen", () => {
 				},
 			}),
 		).toContain("This Workspace does not store content yet");
+	});
+
+	it("lists every row of the spec's table of what cannot be stopped that applies to the agents found", () => {
+		// client-collection-control.md「止められないもの」の表。この版のCLIに当てはまらない「この仕様より前のCLI」の行は含まない。
+		const rowsOfSpec = {
+			claude_code: [
+				"agent_process_moved",
+				"claude_code_resumed_elsewhere",
+				"claude_code_identity",
+			],
+			codex: ["agent_process_moved"],
+		} as const;
+		for (const [agent, ids] of Object.entries(rowsOfSpec)) {
+			const limits = collectionLimits(
+				[agent as "claude_code" | "codex"],
+				"linux",
+			);
+			expect(limits.not_stoppable.map(({ id }) => id)).toEqual(ids);
+			const screen = presetScreen({ projects, content, limits });
+			for (const { text } of limits.not_stoppable)
+				expect(screen).toContain(`  - ${text}`);
+		}
+	});
+
+	it("says that the MCP server connects in any repository when team is offered", () => {
+		const connection = "It connects when the agent starts, in any repository";
+		expect(presetScreen({ projects, content })).toContain(connection);
+		expect(
+			presetScreen({ projects, content, managedPreset: "team" }),
+		).toContain(connection);
+		expect(
+			presetScreen({ projects, content, managedPreset: "metadata" }),
+		).not.toContain(connection);
 	});
 
 	it("reads the answers", () => {

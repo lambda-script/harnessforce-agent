@@ -117,10 +117,18 @@ export function presetScreen({
 		"  0) Not now: nothing is sent",
 		"",
 		...(limits === undefined ? [] : [...limitLines(limits), ""]),
+		...(offered.includes("team") ? [...MCP_CONNECTION_LINES, ""] : []),
 		"Later, `harnessforce config` can pin the plugin version, send only the repositories",
 		"you link, and stop sending the configuration structure and usage summaries.",
 	].join("\n");
 }
+
+// session-scope.md「MCP serverへの接続」: MCP serverを有効にする構成は、repositoryによらず接続する。
+const MCP_CONNECTION_LINES = [
+	"Choosing team also sends, from this machine:",
+	"  - The connection to the MCP server. It connects when the agent starts, in any repository",
+	"    (the name of the repository is not sent)",
+];
 
 const PRESET_ORDER: readonly PresetName[] = ["metadata", "team"];
 const NUMBERS: Record<PresetName, string> = { metadata: "1", team: "2" };
