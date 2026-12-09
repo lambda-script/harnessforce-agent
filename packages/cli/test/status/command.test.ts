@@ -534,11 +534,8 @@ describe("harnessforce status and what this machine sends", () => {
 			"Collection here: not sending: this repository is excluded on this machine. Run `harnessforce config remove exclude-repository acme/web`",
 		);
 		expect(lines).toContain(`Claude Code: ${NOTHING_SENT}`);
-		// Codexのテレメトリは、userの`config.toml`の`[otel]`が直接送る。端末で止めるのは後の単位（転送口）であり、
-		// 止めていないものを止めたと示さない。
-		expect(lines).toContain(
-			"Codex: session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
-		);
+		// Codexのテレメトリは転送口がsessionごとに止める（client-collection-control.md「Codex」）。送らないsessionのOTLPを送ると示さない。
+		expect(lines).toContain(`Codex: ${NOTHING_SENT}`);
 		const json = JSON.parse((await run(["--json"])).out);
 		expect(json.collection.decision).toMatchObject({
 			result: "excluded",
@@ -546,8 +543,8 @@ describe("harnessforce status and what this machine sends", () => {
 		});
 		expect(json.collection.sends.codex).toMatchObject({
 			hooks: false,
-			telemetry: true,
-			content: true,
+			telemetry: false,
+			content: false,
 		});
 	});
 

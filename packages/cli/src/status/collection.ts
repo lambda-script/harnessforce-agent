@@ -85,27 +85,6 @@ function sendsOf(
 	};
 }
 
-// CodexのOTLPは、headers helperがsessionの作業directoryを受け取らないため、repositoryで止められない
-// （client-collection-control.md「Codex」）。対象のagentにCodexを選んでloginした端末は、どのdirectoryでも送る。
-const REPOSITORY_INDEPENDENT: ReadonlySet<Decision["result"]> = new Set([
-	"not_logged_in",
-	"client_unsupported",
-	"no_preset",
-	"agent_not_selected",
-]);
-
-function withCodexTelemetry(
-	agent: Agent,
-	decision: Decision,
-	sends: Sends,
-	sendsContent: boolean,
-): Sends {
-	if (agent !== "codex") return sends;
-	const telemetry = !REPOSITORY_INDEPENDENT.has(decision.result);
-	// 本文も同じOTLPに載るため、repositoryで止まらない。
-	return { ...sends, telemetry, content: telemetry && sendsContent };
-}
-
 export async function readCollectionStatus(
 	deps: CollectionStatusDeps,
 ): Promise<{ status: CollectionStatus; decision: Decision }> {
@@ -131,14 +110,9 @@ export async function readCollectionStatus(
 				// Workspace用のkeyの端末は、配った組織が送信を決める。
 				hasManagedKey && agent === "claude_code"
 					? { ...SENDS_ALL, content: isContentManaged || sendsContent }
-					: withCodexTelemetry(
-							agent,
+					: sendsOf(
 							await decisionOf(agent),
-							sendsOf(
-								await decisionOf(agent),
-								choices.omitConfigAndUsage,
-								sendsContent,
-							),
+							choices.omitConfigAndUsage,
 							sendsContent,
 						),
 			]),
