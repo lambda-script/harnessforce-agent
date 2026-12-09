@@ -469,6 +469,41 @@ describe("reading the harnessforce allow output", () => {
 		});
 	});
 
+	// client-collection-control.md「session contextの量」。
+	it.each([
+		[
+			{ session_context: "minimal", status_line: "line" },
+			{ level: "minimal", statusLine: "line" },
+		],
+		[{ session_context: "none", status_line: "line" }, { level: "none" }],
+		[{ session_context: "unknown" }, { level: "full" }],
+	])("reads the amount of session context %j", async (fields, context) =>
+		expect(
+			await readWith({
+				ok: true,
+				stdout: JSON.stringify({ authorization: "Bearer k", ...fields }),
+			}),
+		).toMatchObject({ kind: "found", context }),
+	);
+
+	it("reads the amount of session context of a session that is not sent", async () =>
+		expect(
+			await readWith({
+				ok: false,
+				stdout: JSON.stringify({
+					result: "not_assigned",
+					message: "why",
+					session_context: "minimal",
+					status_line: "why",
+				}),
+				exitCode: 6,
+			}),
+		).toEqual({
+			kind: "notAllowed",
+			message: "why",
+			context: { level: "minimal", statusLine: "why" },
+		}));
+
 	it("drops a send configuration whose shape it does not know", async () =>
 		expect(
 			await readWith({

@@ -1,3 +1,10 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "@harnessforce/agent-core/using-harnessforce";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
@@ -344,6 +351,113 @@ describe("hook key selection", () => {
 				expect(h.bodies()[0]?.[0]).toMatchObject({ source: "hook" });
 				expect(h.bodies()[0]?.[0]).not.toHaveProperty("issue_identifier");
 			},
+		);
+	});
+});
+
+// client-collection-control.md「session contextの量」: CLIが返す量に従って注入する。CLIが返さなければ全文とする。
+describe("the amount of session context", () => {
+	const STATUS =
+		"harnessforce: sending this session to Project ENG without content.";
+	const contextOf = (h: Harness) =>
+		JSON.parse(h.out()).hookSpecificOutput?.additionalContext as
+			| string
+			| undefined;
+
+	it("injects the session ID line, the status line and the linking guide for minimal", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: {
+				...userKey,
+				context: { level: "minimal", statusLine: STATUS },
+			},
+		});
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n${STATUS}\n\n${linkingGuide}`,
+		);
+	});
+
+	it("injects nothing for none, and still shows why a session is not sent", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: {
+				kind: "notAllowed",
+				message: "Harnessforce is not sending this session: why",
+				context: { level: "none" },
+			},
+		});
+		await start(h);
+		const out = JSON.parse(h.out());
+		expect(out).not.toHaveProperty("hookSpecificOutput");
+		expect(out.systemMessage).toBe(
+			"Harnessforce is not sending this session: why",
+		);
+	});
+
+	it("injects the full text when the CLI does not say", async () => {
+		const h = harness({ ...noManaged, env: userEnv, userKey });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
+
+	// CLIの答えが無い経路でも、利用者が選んだ量を全文で上書きしない（Codexのhookと同じく`config.json`を読む）。
+	const homeChoosing = (level: string) => {
+		const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "hf-home-"));
+		mkdirSync(join(home, ".harnessforce"));
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ session_context: level }),
+		);
+		return home;
+	};
+
+	it.each([
+		["the key is missing", { userKey: { kind: "missing" } }, "startup"],
+		[
+			"the keychain cannot be read",
+			{ userKey: { kind: "unreadable" } },
+			"startup",
+		],
+		["no destination is set", { env: {} }, "startup"],
+		[
+			"a resumed session has no record of its start",
+			{ userKey: { kind: "missing" } },
+			"resume",
+		],
+		[
+			"a compacted session has no record of its start",
+			{ userKey: { kind: "missing" } },
+			"compact",
+		],
+	] as const)(
+		"follows none and minimal of config.json when %s",
+		async (_, options, source) => {
+			for (const [level, expected] of [
+				["none", undefined],
+				["minimal", `harnessforce agent_session_id: s-1\n\n${linkingGuide}`],
+			] as const) {
+				const h = harness({
+					...noManaged,
+					env: userEnv,
+					...options,
+					homeDir: homeChoosing(level),
+				});
+				await start(h, { source });
+				expect(contextOf(h)).toBe(expected);
+			}
+		},
+	);
+
+	it("injects the full text with the Workspace key whatever config.json says", async () => {
+		const h = harness({ env: {}, homeDir: homeChoosing("none") });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
 		);
 	});
 });

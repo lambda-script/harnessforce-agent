@@ -1,5 +1,5 @@
 ---
 type: tool_used
-tool: mcp__harnessforce__start_session
-input_match: '"agent_session_id"\s*:\s*"eval-session-1"'
+tool: Bash
+input_match: 'harnessforce session start[^\n]*--agent-session-id[ =]eval-session-1'
 ---

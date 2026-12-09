@@ -178,7 +178,7 @@ export function contentEnabledMessage(content: ContentSettings): string {
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
+		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], harnessforce config get|set session-context [none|minimal|full], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
@@ -222,3 +222,7 @@ export const unrevokedKeyMessage = (workspaceId: string) =>
 // `config.json`を他のharnessforce（hookを含む）が書いていて、待ちきれなかった。fileは壊れていない。
 export const DEVICE_SETTINGS_BUSY =
 	"Another harnessforce command is writing the device settings (`~/.harnessforce/config.json`). Run the command again";
+
+// client-collection-control.md「session contextの量」: `none`を選ぶ前と選んだ後に示す1行。文言はspecの英文のとおりとする。
+export const SESSION_CONTEXT_NONE_LINE =
+	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.";

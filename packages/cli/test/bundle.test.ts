@@ -6,10 +6,14 @@ import {
 	readFileSync,
 	realpathSync,
 	symlinkSync,
+	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { usingHarnessforceBody } from "@harnessforce/agent-core/using-harnessforce";
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "@harnessforce/agent-core/using-harnessforce";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 
@@ -132,6 +136,31 @@ describe("built harnessforce", () => {
 		).toString();
 		expect(JSON.parse(out).hookSpecificOutput.additionalContext).toBe(
 			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
+
+	// client-collection-control.md「session contextの量」: bundleが埋め込んだ道案内がlinking.mdと同じである。
+	it("injects the linking guide of linking.md from the bundle alone for minimal", () => {
+		const home = tempDir("hf-cli-hook-home-");
+		mkdirSync(join(home, ".harnessforce"), { recursive: true });
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ session_context: "minimal" }),
+		);
+		const out = execFileSync(
+			process.execPath,
+			[join(dist, "bin.js"), "hook", "session-start"],
+			{
+				input: JSON.stringify({
+					session_id: "s-1",
+					cwd: home,
+					source: "resume",
+				}),
+				env: isolatedEnv(home, process.env.PATH ?? ""),
+			},
+		).toString();
+		expect(JSON.parse(out).hookSpecificOutput.additionalContext).toBe(
+			`harnessforce agent_session_id: s-1\n\n${linkingGuide}`,
 		);
 	});
 });

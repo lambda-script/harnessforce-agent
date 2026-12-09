@@ -1,6 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { usingHarnessforceBody } from "@harnessforce/agent-core/using-harnessforce";
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "@harnessforce/agent-core/using-harnessforce";
 import { SessionRegistrationSchema } from "@harnessforce/semconv";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -749,5 +752,61 @@ describe("harnessforce hook session-start config snapshot", () => {
 		const again = setup({ codexConfig: 'model = "gpt-5.5"\n' });
 		await again.run(undefined, { hookTmpDir: tmp });
 		expect(snapshotsOf(again.sent)).toEqual([]);
+	});
+});
+
+// client-collection-control.md「session contextの量」: Codexのhookも、pluginのhookと同じ量を注入する。
+describe("the amount of session context", () => {
+	const additionalContextOf = (out: string) =>
+		JSON.parse(out).hookSpecificOutput?.additionalContext as string | undefined;
+
+	it("injects the session ID line, the sending status and the linking guide for minimal", async () => {
+		const { run, home } = setup();
+		mergeDeviceConfig(home, {
+			session_context: "minimal",
+			send_content: false,
+		});
+		const result = await run();
+		expect(additionalContextOf(result.out)).toBe(
+			`harnessforce agent_session_id: sess-1\nharnessforce: sending this session without content.\n\n${linkingGuide}`,
+		);
+	});
+
+	it("injects the reason a session is not sent for minimal", async () => {
+		const { run, home } = setup({ allows: false });
+		mergeDeviceConfig(home, { session_context: "minimal" });
+		allowRepositories(home, WORKSPACE, ["github.com/acme/other"]);
+		const context = additionalContextOf((await run()).out) ?? "";
+		expect(context.split("\n")[1]).toMatch(
+			/^Harnessforce is not sending this session: /,
+		);
+		expect(context.endsWith(linkingGuide)).toBe(true);
+	});
+
+	it("injects nothing for none but still shows why the session is not sent", async () => {
+		const { run, home } = setup({ allows: false });
+		mergeDeviceConfig(home, { session_context: "none" });
+		allowRepositories(home, WORKSPACE, ["github.com/acme/other"]);
+		const out = JSON.parse((await run()).out);
+		expect(out).not.toHaveProperty("hookSpecificOutput");
+		expect(out.systemMessage).toMatch(
+			/^Harnessforce is not sending this session: /,
+		);
+	});
+
+	// 送れていない端末で、送っているかのように示さない。
+	it("leaves out the sending status for minimal when the key is missing", async () => {
+		const { run, home } = setup({ keychain: { items: {} } });
+		mergeDeviceConfig(home, { session_context: "minimal" });
+		const out = JSON.parse((await run()).out);
+		expect(out.hookSpecificOutput.additionalContext).toBe(
+			`harnessforce agent_session_id: sess-1\n\n${linkingGuide}`,
+		);
+		expect(out.systemMessage).toEqual(expect.any(String));
+	});
+
+	it("injects the full text on a machine that never chose", async () => {
+		const { run } = setup();
+		expect(JSON.parse((await run()).out)).toMatchObject(context("sess-1"));
 	});
 });

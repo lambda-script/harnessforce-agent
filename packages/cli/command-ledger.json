@@ -441,6 +441,42 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce session start --agent claude_code --agent-session-id <agent_session_id> --issue ENG-42 --json",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.10.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce session candidates --agent-session-id <agent_session_id> --json",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.10.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce session complete --json --session-id <session_id>",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.10.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce session --help",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.10.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce status --json",
 			"location": "plugin:skills",
 			"versions": {

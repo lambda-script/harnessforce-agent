@@ -15,16 +15,16 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
   ## The rule
 
 
-  When a request matches a row below, use that skill before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills calls the Harnessforce MCP tools a row names, in the same order; a row that names no tools does not apply to it.
+  When a request matches a row below, use that skill before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.
 
 
   | When | Use |
 
   | \x2D\x2D\x2D | \x2D\x2D\x2D |
 
-  | The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `start_session` and `get_issue` at the start, `complete_session` at the end |
+  | The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |
 
-  | The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: ask the user once whether to link an existing Issue |
+  | The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |
 
   | `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |
 
@@ -33,15 +33,18 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
   | The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |
 
 
+  Whichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.
+
+
   A subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.
 
 
   ## Session ID
 
 
-  - Pass the value of the last `harnessforce agent_session_id:` line in the context to `start_session`.
+  - Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.
 
-  - When the line is missing, the hook did not run. Do not guess an ID, and do not call `start_session` or `complete_session`. `record-session` says what to tell the user.
+  - When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.
 
 
   ## What is sent, and when
@@ -74,7 +77,7 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   - Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the default; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex telemetry carries tool arguments in full and tool output up to 2 KiB (Codex's default limit) whatever the user chose; after `harnessforce config set send-content off`, Harnessforce does not store them.
 
-  - Never put these contents, secrets, or environment variable values in MCP tool input or in a record.
+  - Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.
 
 
   ## Red Flags
@@ -89,21 +92,21 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |
 
-  | The session ID line is missing, so I will guess it and call `start_session` | Do not guess. A guessed ID links the Session to no agent session |
+  | The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |
 
   | This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |
 
   | I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |
 
-  | The Issue was named after the work began, so it is too late to record | Call `start_session` when the Issue is named. The Session covers the earlier work too |
+  | The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |
 
   | I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |
 
-  | Summarizing the content before recording would help | Do not pass content to a tool. It goes beyond what is collected |
+  | Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |
 
   | A warning appeared, but I can ignore it | Sending is not working. Tell the user |
 
-  | `start_session` returned `conflict`, so I will call it again or try another session ID | This session belongs to another user. Do not call it again or guess an ID. Tell the user why it cannot be linked |
+  | `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |
 
 
   ## Priority

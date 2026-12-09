@@ -119,6 +119,25 @@ export function notSendingLine(decision: Decision): string {
 	return `Harnessforce is not sending this session: ${reason}${next}`;
 }
 
+/**
+ * client-collection-control.md「session contextの量」: `minimal`が注入する送信の状態の1行。何も示さない結果
+ * （選ばれていないagent、login済みのWorkspaceが無い）ではundefined。本文を送るかは`send_content`が`true`の場合だけ「送る」と読む。
+ */
+export function contextStatusLine(
+	decision: Decision,
+	sendContent: boolean | "unreadable",
+): string | undefined {
+	if (
+		decision.result === "agent_not_selected" ||
+		decision.result === "not_logged_in"
+	)
+		return undefined;
+	if (decision.result !== "send") return notSendingLine(decision);
+	const project = decision.project?.key ?? decision.project?.id;
+	const to = project === undefined ? "" : ` to Project ${printable(project)}`;
+	return `harnessforce: sending this session${to} ${sendContent === true ? "with" : "without"} content.`;
+}
+
 // `harnessforce check --json`の形。
 export function decisionJson(decision: Decision) {
 	const { reason, nextCommand } = explain(decision);

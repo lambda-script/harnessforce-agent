@@ -104,6 +104,7 @@ The component `source` is the scope (`user` or `repository`).
 
 - A suggestion for a repeatable loop is a prompt in the form of a command or a skill (`loop_prompt`), and it must include stopping conditions. The stopping conditions are both the maximum number of repetitions and the points where a person checks (for example before creating a Pull Request, or when the same failure happens twice in a row).
 - In the prompt, replace each point where a person intervened in the evidence sessions with either a stopping condition or a step the agent does by itself.
+- For `loop.kind=issue_to_pr`, suggest a skill the user places in `~/.claude/skills/<name>/SKILL.md` or `.claude/skills/<name>/SKILL.md` and starts as `/<name>`. Its steps link the work to the Issue with `harnessforce session start --issue <identifier> --agent <agent> --agent-session-id <agent_session_id> --json` at the start and `harnessforce session complete --session-id <session_id> --json` at the end, taking `<agent_session_id>` from the last `harnessforce agent_session_id:` line in the context and skipping both commands when the line is missing. They create the Pull Request with `gh`.
 
 ## Record, then show
 

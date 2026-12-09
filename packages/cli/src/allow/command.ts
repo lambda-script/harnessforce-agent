@@ -1,5 +1,8 @@
 import { join } from "node:path";
-import { readDeviceSettings } from "../config/device-settings.js";
+import {
+	readDeviceSettings,
+	readSendContent,
+} from "../config/device-settings.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
@@ -15,7 +18,12 @@ import {
 	readSessionStartDecision,
 } from "./engine.js";
 import { dueLegacyNotice, markLegacyNoticeShown } from "./legacy-notice.js";
-import { decisionJson, explain, notSendingLine } from "./messages.js";
+import {
+	contextStatusLine,
+	decisionJson,
+	explain,
+	notSendingLine,
+} from "./messages.js";
 import { readBaseOf, refreshAllCopies } from "./refresh.js";
 import { readSendConfiguration } from "./send-configuration.js";
 import { readUserKey } from "./user-key.js";
@@ -309,8 +317,30 @@ async function recordPluginVersion(deps: AllowCommandDeps): Promise<void> {
 	await writeJsonFile(pluginVersionPath(deps.homeDir), { version });
 }
 
+// hookが注入するcontextの量と、`minimal`の送信の状態の1行（client-collection-control.md「session contextの量」）。
+async function contextFields(
+	decision: Decision,
+	homeDir: string,
+): Promise<{ session_context: string; status_line?: string }> {
+	const settings = await readDeviceSettings(homeDir);
+	const level = parseDeviceChoices(settings).sessionContext;
+	if (level !== "minimal") return { session_context: level };
+	const line = contextStatusLine(
+		decision,
+		await readSendContent(homeDir).catch(() => "unreadable" as const),
+	);
+	return {
+		session_context: level,
+		...(line === undefined ? {} : { status_line: line }),
+	};
+}
+
 // 許可しない結果。SessionStartのhookは`message`を1行で示し、警告にはしない。選ばれていないagentには何も示さない。
-function refuse(decision: Decision | undefined, deps: Output): number {
+function refuse(
+	decision: Decision | undefined,
+	deps: Output,
+	context: Awaited<ReturnType<typeof contextFields>> | undefined = undefined,
+): number {
 	const isSilent =
 		decision === undefined ||
 		decision.result === "agent_not_selected" ||
@@ -320,6 +350,7 @@ function refuse(decision: Decision | undefined, deps: Output): number {
 		`${JSON.stringify({
 			result: decision?.result ?? null,
 			...(message === undefined ? {} : { message }),
+			...context,
 		})}\n`,
 	);
 	// login済みのWorkspaceが無い端末は、keyが無い端末と同じ終了コードにする。hookが「送信が未設定」の警告を選ぶためである。
@@ -361,6 +392,7 @@ async function permit(
 			...(isSessionStart
 				? { send_configuration: await readSendConfiguration(deps.homeDir) }
 				: {}),
+			...(await contextFields(decision, deps.homeDir)),
 			...(notice === undefined ? {} : { notice }),
 		})}\n`,
 	);
@@ -384,7 +416,12 @@ export async function allowCommand(
 	}
 	if (args.kind === "session-start") {
 		const decision = await decideSessionStart(deps, args);
-		if (decision.result !== "send") return refuse(decision, deps);
+		if (decision.result !== "send")
+			return refuse(
+				decision,
+				deps,
+				await contextFields(decision, deps.homeDir),
+			);
 		return permit(
 			decision,
 			decision.repository ? [decision.repository] : [],
@@ -401,7 +438,13 @@ export async function allowCommand(
 		return 0;
 	}
 	if (decision?.result !== "send" || workspaceId === undefined)
-		return refuse(decision, deps);
+		return refuse(
+			decision,
+			deps,
+			decision === undefined
+				? undefined
+				: await contextFields(decision, deps.homeDir),
+		);
 	const repositories = await allowedLocations(
 		deps,
 		{ ...args, workspaceId },

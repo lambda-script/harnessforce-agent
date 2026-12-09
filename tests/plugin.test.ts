@@ -198,22 +198,46 @@ describe("session recording skill", () => {
 		expect(frontmatter.description.length).toBeLessThanOrEqual(1024);
 	});
 
-	it("walks the agent through the MCP tools in the order of the spec", () => {
+	// client-collection-control.md「CLIで記録する」「CLIとMCPの順」: CLIを先に使い、MCPのtoolは`organization_managed`の端末だけで使う。
+	it("walks the agent through the harnessforce session commands in the order of the spec", () => {
 		const positions = indexesOf(body, [
-			"`start_session`",
-			"`get_issue`",
-			"`complete_session`",
+			"`harnessforce session start --issue <identifier> --agent <agent> --agent-session-id <agent_session_id> --json`",
+			"`harnessforce session candidates --agent-session-id <agent_session_id> <word>... --json`",
+			"`harnessforce session complete --session-id <session_id> --json`",
 		]);
 		expect(positions.every((position) => position >= 0)).toBe(true);
 		expect(positions).toEqual([...positions].sort((a, b) => a - b));
 	});
 
-	// correlation.md「MCP」: ログインの画面で対象のWorkspaceとProjectを1つずつ選ぶ。
-	it("says the first MCP login chooses a Workspace and a Project", () =>
-		expect(body).toContain("choose a Workspace and a Project"));
+	it("uses the MCP tools only on a machine that answers organization_managed", () => {
+		const section =
+			/## When the machine is managed by your organization\n([\s\S]*?)\n## /.exec(
+				body,
+			)?.[1];
+		for (const tool of [
+			"`start_session`",
+			"`get_issue`",
+			"`list_issues`",
+			"`complete_session`",
+		]) {
+			expect(section).toContain(tool);
+			expect(body.split(tool)).toHaveLength(2);
+		}
+		expect(body).toMatch(
+			/Use the Harnessforce MCP tools only when a command answers `organization_managed`/,
+		);
+	});
 
-	it("passes the agent_session_id from the context to start_session", () =>
-		expect(body).toMatch(/`agent_session_id`[^\n]*`start_session`/));
+	it("passes the agent for Claude Code and Codex", () =>
+		expect(body).toContain(
+			"Pass `--agent claude_code` in Claude Code and `--agent codex` in Codex.",
+		));
+
+	// correlation.md「Codexの仕組みが強いる差」: networkと`~/.harnessforce`を使うため、sandboxの外での実行の承認を経る。
+	it("says Codex runs the commands outside the sandbox", () =>
+		expect(body).toMatch(
+			/in Codex[^\n]*approve running it outside the sandbox/,
+		));
 
 	// correlation.md「session context」: SessionStartのhookがadditionalContextへ書く文言と同じ形を読む。
 	it("reads the session id from the line the SessionStart hook adds", () =>
@@ -224,26 +248,19 @@ describe("session recording skill", () => {
 	it("uses the last session id in the context", () =>
 		expect(body).toMatch(/several[^\n]*last/));
 
-	it("calls start_session again when the latest session id changes", () =>
+	it("starts again when the latest session id changes", () =>
 		expect(body).toMatch(
-			/differs[^\n]*call `start_session` once more[^\n]*`complete_session`/,
+			/differs[^\n]*run `harnessforce session start` once more[^\n]*`harnessforce session complete`/,
 		));
 
-	// correlation.md「MCP」: Codexは未ログインのserverのtoolを黙って示さないため、toolが無ければ1回だけ案内する。
-	it("tells the user how to log in once when the Harnessforce tools are missing", () =>
+	it("tells the user once to install the CLI when it is missing", () =>
 		expect(body).toContain(
-			"> The Harnessforce MCP server is not connected, so the Issue cannot be read and the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session. If Codex has no MCP server named harnessforce, add it first as the Harnessforce docs for Codex describe",
+			'"The Harnessforce CLI is not installed, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `$harnessforce:setup`"',
 		));
 
-	// Codex 0.172.0 の agent は、案内を言い換えて login の command を落とすか、途中の応答だけで伝えて最後の応答から落とした。
-	it("relays the login message word for word in the final reply", () =>
-		expect(body).toMatch(
-			/word for word\. Do not shorten or reword it, and keep both the Claude Code and the Codex commands[^\n]*Put it in your final reply of that turn, not only in a progress update/,
-		));
-
-	it("says Codex users log in with codex mcp login", () =>
-		expect(body).toMatch(
-			/In Codex, the user logs in once with `codex mcp login harnessforce`/,
+	it("tells the user once how to log in when an organization-managed machine has no MCP tools either", () =>
+		expect(body).toContain(
+			'"This machine is managed by your organization, and the Harnessforce MCP server is not connected, so the Session cannot be recorded. In Claude Code, run `/mcp` and sign in to harnessforce. In Codex, run `codex mcp login harnessforce`, then start a new session"',
 		));
 
 	// correlation.md「skill」: hookが動いていない端末への直し方は、Claude CodeとCodexのどちらもsetupである。
@@ -254,39 +271,43 @@ describe("session recording skill", () => {
 
 	it("does not guess a session id missing from the context", () =>
 		expect(body).toMatch(
-			/do not guess[^\n]*do not call `start_session` or `complete_session`/,
+			/do not guess[^\n]*do not run `harnessforce session start` or `harnessforce session complete`/,
 		));
 
-	// correlation.md「skill」: 同じsessionをhookが登録し、空の項目を埋めるため、start_sessionにrepository等を渡さない。
-	it("does not pass the repository, branch or commit to start_session", () =>
+	// correlation.md「skill」: 同じsessionをhookが登録し、空の項目を埋めるため、repository等を渡さない。
+	it("does not pass the repository, branch or commit", () =>
 		expect(body).toMatch(
 			/Do not pass the repository, branch, or commit[^\n]*hook/,
 		));
 
-	// correlation.md「MCP」: start_sessionのforbiddenとconflictは同じtokenとsessionでは変わらず、推測したIDは別のsessionに結び付く。
-	it("tells the user and stops recording when start_session returns forbidden or conflict", () => {
+	// correlation.md「MCP」: forbiddenとconflictは同じtokenとsessionでは変わらず、推測したIDは別のsessionに結び付く。
+	it("tells the user and stops recording after forbidden or conflict", () => {
 		expect(body).toContain("## When the Session cannot be linked");
 		expect(body).toMatch(
-			/`start_session` returns `forbidden`[^\n]*or `conflict`[^\n]*tell the user the reason as it is and continue the work[^\n]*`get_issue`[^\n]*continue with it/,
+			/`harnessforce session start` answers `forbidden`[^\n]*or `conflict`[^\n]*tell the user the reason as it is and continue the work/,
 		);
 		expect(body).toMatch(
-			/returns `forbidden` or `conflict` for the Issue the user picked[^\n]*do not ask again for that session ID/,
+			/even if the user names another Issue later, do not run `harnessforce session start` again[^\n]*do not run `harnessforce session complete`[^\n]*do not guess another session ID/,
 		);
 		expect(body).toMatch(
-			/even if the user names another Issue later, do not call `start_session` again[^\n]*do not call `complete_session`[^\n]*do not guess another session ID/,
-		);
-		expect(body).toMatch(
-			/`complete_session` returns `forbidden` or `conflict`[^\n]*do not call it again/,
+			/`harnessforce session complete` answers `forbidden` or `conflict`[^\n]*do not run it again/,
 		);
 	});
 
 	// correlation.md「Issueを指定しない作業」: 既存のIssueから選ぶかを1回だけ尋ねる。
 	it("asks once to pick an existing Issue for committing work without one", () => {
 		expect(body).toContain("## When no Issue is specified");
+		expect(body).toMatch(/Show the `candidates` it returns \(at most 5\)/);
+		expect(body).toContain(
+			"Ask only once per `harnessforce agent_session_id:` value. When `candidates` answers `already_asked`",
+		);
 		expect(body).toContain("`-status:resolved,not_planned <word>`");
-		expect(body).toMatch(/at most 5 Issues, most recently updated first/);
-		expect(body).toMatch(/do not ask again while the value stays the same/);
 	});
+
+	it("never passes content to the commands", () =>
+		expect(body).toContain(
+			"Never pass prompts, code, or secrets to these commands.",
+		));
 
 	it("records no Plan, Decision or Definition of Done and creates no Issue", () => {
 		for (const gone of [

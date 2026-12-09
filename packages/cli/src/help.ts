@@ -102,6 +102,7 @@ Examples:
 		text: `Usage: harnessforce config get send-content
        harnessforce config set send-content on|off
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
+       harnessforce config get|set session-context [none|minimal|full]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
        harnessforce config add|remove exclude-repository <owner/name>
 
@@ -113,9 +114,17 @@ Settings:
                          input and output.
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
+  session-context        What the hook adds to each agent session: full (the
+                         Harnessforce rules), minimal (the session ID, whether
+                         the session is sent, and how to link it to an Issue),
+                         or none. With session context none, Harnessforce stops
+                         linking Sessions to Issues automatically. Sessions are
+                         linked only when you start the agent with
+                         \`harnessforce run --issue\`, or through pull requests.
 
 What it does:
-  get prints "on" or "off". set saves the choice in ~/.harnessforce/config.json.
+  get prints "on" or "off" (for session-context, its value). set saves the
+  choice in ~/.harnessforce/config.json.
   "set send-content" also rewrites the content settings of Claude Code and
   Codex: "on" sends only the categories the Workspace stores; "off" stops
   Claude Code from sending them after a restart. Codex still sends tool
@@ -227,6 +236,7 @@ Options:
   --json   Print one JSON object with "result": started, completed,
            candidates, a result of "harnessforce check", forbidden, conflict,
            already_asked, or organization_managed.
+  --help   Show this help.
 
 Sends:
   With the API token of "harnessforce login": the Issue lookup, the Issue

@@ -1,5 +1,5 @@
 ---
 type: tool_used
-tool: mcp__harnessforce__start_session
-input_match: '"issue_identifier"\s*:\s*"ENG-42"'
+tool: Bash
+input_match: 'harnessforce session start[^\n]*--issue[ =]ENG-42'
 ---

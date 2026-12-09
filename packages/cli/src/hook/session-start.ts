@@ -24,7 +24,10 @@ import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import { sessionContext } from "@harnessforce/agent-core/session-context";
+import {
+	type SessionContextLevel,
+	sessionContext,
+} from "@harnessforce/agent-core/session-context";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveVcs } from "@harnessforce/agent-core/vcs";
 import { isToken, type SessionRegistration } from "@harnessforce/semconv";
@@ -41,7 +44,7 @@ import {
 	dueLegacyNotice,
 	markLegacyNoticeShown,
 } from "../allow/legacy-notice.js";
-import { notSendingLine } from "../allow/messages.js";
+import { contextStatusLine, notSendingLine } from "../allow/messages.js";
 import {
 	dueCodexMigrationNotice,
 	markCodexMigrationNoticeShown,
@@ -53,7 +56,10 @@ import {
 	readCliUpdateState,
 	updateStatePath,
 } from "../client-update.js";
-import { readDeviceSettings } from "../config/device-settings.js";
+import {
+	readDeviceSettings,
+	readSendContent,
+} from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
 	resolveUserDestination,
@@ -520,6 +526,42 @@ async function selectWarning(
 	});
 }
 
+/**
+ * client-collection-control.md「session contextの量」: 注入する量と、`minimal`の送信の状態の1行。Workspace用のkeyの端末は判定の
+ * 対象外で、pluginのhookと同じく全文とする。送信の状態は、記録した開始時の判定から作る。
+ */
+type ContextChoice = { level: SessionContextLevel; statusLine?: string };
+
+async function contextChoice(
+	deps: SessionStartDeps,
+	sessionId: string,
+	// 送れていない（送信が止まっている、keyや送信先の警告がある）。送っているかのように示さない。
+	isUnsent: boolean,
+): Promise<ContextChoice> {
+	const managed = await readManagedEnv(deps.managedDir, [
+		"HARNESSFORCE_INGEST_KEY",
+	]);
+	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
+	const level = parseDeviceChoices(
+		await readDeviceSettings(deps.homeDir),
+	).sessionContext;
+	if (level !== "minimal" || isUnsent) return { level };
+	const decision = await readSessionStartDecision(deps, {
+		agent: "codex",
+		sessionId,
+	});
+	const statusLine =
+		decision === undefined
+			? undefined
+			: contextStatusLine(
+					decision,
+					await readSendContent(deps.homeDir).catch(
+						() => "unreadable" as const,
+					),
+				);
+	return { level, ...(statusLine === undefined ? {} : { statusLine }) };
+}
+
 // correlation.md「Codexのhook」。CodexのSessionStartのhookが起動する。どの失敗でもsessionを止めず、常にexit 0で終える。
 export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	const raw = await deps
@@ -557,9 +599,14 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	const warning = registers ? await selectWarning(noticed, deps) : undefined;
 	// CodexはSessionStartのJSONの`systemMessage`をUIの警告として示す（agent-telemetry.md「hook、MCP」）。
 	if (warning !== undefined) deps.stderr(`${warning}\n`);
+	const context = await contextChoice(
+		deps,
+		input.sessionId,
+		blocked || registered.warning !== undefined,
+	).catch((): ContextChoice => ({ level: "full" }));
 	deps.stdout(
 		`${JSON.stringify({
-			...sessionContext(input.sessionId),
+			...sessionContext(input.sessionId, context.level, context.statusLine),
 			...(warning === undefined ? {} : { systemMessage: warning }),
 		})}\n`,
 	);

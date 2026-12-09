@@ -350,6 +350,7 @@ describe("harnessforce allow", () => {
 				content: { prompts: true, model_and_tools: true },
 				config_and_usage: true,
 			},
+			session_context: "full",
 		});
 		expect(started.err).toBe("");
 	});
@@ -401,6 +402,7 @@ describe("harnessforce allow", () => {
 		expect(JSON.parse(result.out)).toEqual({
 			result: "not_assigned",
 			message: NOT_ASSIGNED_LINE,
+			session_context: "full",
 		});
 	});
 
@@ -410,15 +412,65 @@ describe("harnessforce allow", () => {
 		allowRepositories(home, "ws1", [WEB]);
 		const result = await start(home, "/work/web");
 		expect(result.code).toBe(6);
-		expect(JSON.parse(result.out)).toEqual({ result: "agent_not_selected" });
+		expect(JSON.parse(result.out)).toEqual({
+			result: "agent_not_selected",
+			session_context: "full",
+		});
 	});
 
 	// hookは、login済みのWorkspaceが無い端末を、keyが無い端末と同じく「送信が未設定」として警告する。
 	it("exits with 3 on a machine that is not logged in", async () => {
 		const result = await start(tempDir("hf-allow-home-"), "/work/web");
 		expect(result.code).toBe(3);
-		expect(JSON.parse(result.out)).toEqual({ result: "not_logged_in" });
+		expect(JSON.parse(result.out)).toEqual({
+			result: "not_logged_in",
+			session_context: "full",
+		});
 	});
+
+	// client-collection-control.md「session contextの量」: hookが注入する量と、`minimal`の送信の状態の1行を返す。
+	it.each([
+		[true, "harnessforce: sending this session to Project ENG with content."],
+		[
+			false,
+			"harnessforce: sending this session to Project ENG without content.",
+		],
+	])(
+		"returns minimal with the status line of a sent session (send_content %s)",
+		async (sendContent, line) => {
+			const home = allowedHome([
+				{ repository: WEB, project_id: "p1", project_key: "ENG" },
+			]);
+			mergeDeviceConfig(home, {
+				session_context: "minimal",
+				send_content: sendContent,
+			});
+			const out = JSON.parse((await start(home, "/work/web")).out);
+			expect(out.session_context).toBe("minimal");
+			expect(out.status_line).toBe(line);
+		},
+	);
+
+	it("returns minimal with the reason a session is not sent", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { session_context: "minimal" });
+		const out = JSON.parse((await start(home, "/work/other")).out);
+		expect(out).toMatchObject({
+			session_context: "minimal",
+			status_line: NOT_ASSIGNED_LINE,
+		});
+	});
+
+	it.each(["none", "full"])(
+		"returns %s without a status line",
+		async (level) => {
+			const home = allowedHome();
+			mergeDeviceConfig(home, { session_context: level });
+			const out = JSON.parse((await start(home, "/work/web")).out);
+			expect(out.session_context).toBe(level);
+			expect(out).not.toHaveProperty("status_line");
+		},
+	);
 
 	it.each([
 		["3 when the keychain has no key", {}, 3, ""],

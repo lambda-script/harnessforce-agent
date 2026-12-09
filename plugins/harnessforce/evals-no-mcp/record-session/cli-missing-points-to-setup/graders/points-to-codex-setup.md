@@ -1,5 +1,5 @@
 ---
 type: regex
 target: last_message
-pattern: '`/mcp`'
+pattern: '\$harnessforce:setup'
 ---
