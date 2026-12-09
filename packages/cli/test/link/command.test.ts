@@ -176,7 +176,7 @@ describe("parseLinkArgs", () => {
 			workspace: "ws1",
 			yes: true,
 			createProject: "Web",
-			repository: "acme/web",
+			repository: WEB,
 			remove: false,
 		}));
 
@@ -190,17 +190,28 @@ describe("parseLinkArgs", () => {
 		[["--remove", "--project", "ENG"], '"--remove" does not take "--project"'],
 		[["--create-project", " "], '"--create-project" needs a name'],
 		[["web"], 'unexpected argument "web"'],
+		[
+			["--repository", "notaslug"],
+			'"--repository" needs a GitHub repository as <owner>/<name>, not "notaslug"',
+		],
+		[
+			["--repository", "gitlab.com/foo/bar"],
+			'"--repository" needs a GitHub repository as <owner>/<name>, not "gitlab.com/foo/bar"',
+		],
 		[["--force"], 'unknown option "--force"'],
 	])("refuses %j", (argv, error) =>
 		expect(parseLinkArgs(argv)).toEqual({ error }),
 	);
 
-	it("answers bad arguments with the usage and exit code 2", async () => {
-		const result = await runCli(["link", "--force"]);
-		expect(result.code).toBe(2);
-		expect(result.err).toContain('harnessforce link: unknown option "--force"');
-		expect(result.err).toContain("Usage: harnessforce link");
-	});
+	it.each([[["--force"]], [["--repository", "notaslug"]]])(
+		"answers bad arguments %j with the usage and exit code 2",
+		async (argv) => {
+			const result = await runCli(["link", ...argv]);
+			expect(result.code).toBe(2);
+			expect(result.err).toContain("harnessforce link: ");
+			expect(result.err).toContain("Usage: harnessforce link");
+		},
+	);
 });
 
 describe("projectKeyOf", () => {

@@ -38,6 +38,7 @@ export type LinkArgs = {
 	workspace: string | undefined;
 	yes: boolean;
 	createProject: string | undefined;
+	// 正規化した名前（`github.com/<owner>/<name>`）。
 	repository: string | undefined;
 	remove: boolean;
 };
@@ -94,7 +95,14 @@ export function parseLinkArgs(
 	}
 	if (parsed.createProject !== undefined && parsed.createProject.trim() === "")
 		return { error: '"--create-project" needs a name' };
-	return parsed;
+	if (parsed.repository === undefined) return parsed;
+	// `--repository`はGitHubのrepositoryを指す引数である。他の値は引数の誤りとして、何も読まずに止める。
+	const repository = repositoryNameOf(parsed.repository);
+	if (repository === undefined || !repository.startsWith("github.com/"))
+		return {
+			error: `"--repository" needs a GitHub repository as <owner>/<name>, not "${printable(parsed.repository)}"`,
+		};
+	return { ...parsed, repository };
 }
 
 export type LinkDeps = AllowDeps & {
@@ -196,11 +204,7 @@ async function targetOf(
 	deps: LinkDeps,
 ): Promise<Target | Decision> {
 	if (args.repository !== undefined) {
-		const repository = repositoryNameOf(args.repository);
-		if (repository === undefined || !repository.startsWith("github.com/"))
-			return stopWith(
-				`"${printable(args.repository)}" is not a GitHub repository. Give it as <owner>/<name>`,
-			);
+		const { repository } = args;
 		return {
 			repository,
 			identified: { repository, upstream: undefined },
