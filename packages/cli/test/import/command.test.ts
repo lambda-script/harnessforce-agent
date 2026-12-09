@@ -1035,7 +1035,7 @@ describe("harnessforce import work locations", () => {
 			{ s1: branchedMidway(cwd) },
 		);
 		const keychain = initializedKeychain(hf.origin);
-		const run = () =>
+		const run = (deps: Parameters<typeof runImport>[0] = {}) =>
 			runImport({
 				homeDir: home.home,
 				keychain: keychain.keychain,
@@ -1044,12 +1044,13 @@ describe("harnessforce import work locations", () => {
 					process.env,
 					process.cwd(),
 				),
+				...deps,
 			});
 		const locationRequests = () =>
 			hf.requests.filter(
 				(r) => r.path === "POST /ingest/v1/sessions/locations",
 			);
-		return { hf, run, locationRequests };
+		return { hf, home, run, locationRequests };
 	}
 
 	it("sends the branches the session worked on with the user key after the session", async () => {
@@ -1095,6 +1096,50 @@ describe("harnessforce import work locations", () => {
 			locationRequests()[0]?.body,
 			locationRequests()[0]?.body,
 		]);
+	});
+
+	it("resends the work locations after 429", async () => {
+		const { run, locationRequests } = await setupBranched({
+			locations: [{ status: 429, headers: { "retry-after": "1" } }],
+		});
+		const sleeps: number[] = [];
+		expect(
+			await run({
+				sleep: async (ms) => {
+					sleeps.push(ms);
+				},
+			}),
+		).toMatchObject({ code: 0, err: "" });
+		expect(sleeps).toEqual([1000]);
+		expect(locationRequests()).toHaveLength(2);
+	});
+
+	it("sends no work locations when the sessions could not be sent", async () => {
+		const { run, locationRequests } = await setupBranched({
+			ingest: [{ status: 500 }],
+		});
+		expect(await run()).toEqual({ code: 1, out: "", err: SEND_FAILED });
+		expect(locationRequests()).toEqual([]);
+	});
+
+	it("deletes the copy and says the key was revoked when the work locations are refused with 401", async () => {
+		const { home, run } = await setupBranched({
+			locations: [{ status: 401 }],
+		});
+		const copy = join(
+			home.home,
+			".harnessforce",
+			"allow",
+			"copies",
+			"ws1.json",
+		);
+		expect(existsSync(copy)).toBe(true);
+		expect(await run()).toEqual({
+			code: 1,
+			out: "Sessions imported: 1\n",
+			err: "Your ingest key has been revoked. Run `harnessforce login`\n",
+		});
+		expect(existsSync(copy)).toBe(false);
 	});
 
 	it("fails so that the next import sends them again when the work locations are not accepted", async () => {
