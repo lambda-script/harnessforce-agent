@@ -407,6 +407,18 @@ describe("setup command", () => {
 		expect(body).not.toContain("send-content");
 	});
 
+	// 手順9: importするかを、先に実行した`harnessforce status --json`の構成で決める。
+	it("reads the status before deciding whether to import after the restart", () => {
+		const step = body.slice(body.indexOf("## 9. Confirm the first event"));
+		const positions = indexesOf(step, [
+			"First run `harnessforce status --json`",
+			"`collection.preset.name` is `team`",
+			"run `harnessforce import` again",
+		]);
+		expect(positions.every((position) => position >= 0)).toBe(true);
+		expect(positions).toEqual([...positions].sort((a, b) => a - b));
+	});
+
 	it("imports past sessions only with the team preset and keeps the line about this repository", () => {
 		const step = body.slice(
 			body.indexOf("## 6. Import past sessions"),
