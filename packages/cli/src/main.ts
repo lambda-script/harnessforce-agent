@@ -175,6 +175,7 @@ const LINK_LOGIN_ARGS: LoginArgs = {
 	isDryRun: false,
 	choices: {},
 	projects: undefined,
+	pluginVersion: undefined,
 	isConnectOnly: false,
 };
 
