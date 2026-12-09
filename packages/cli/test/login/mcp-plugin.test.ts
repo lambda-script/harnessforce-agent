@@ -26,6 +26,7 @@ function fakeClaude(options: { listed?: object[]; installs?: boolean }) {
 		calls.push([command, ...args].join(" "));
 		if (args[1] === "list")
 			return { ok: true, stdout: JSON.stringify(options.listed ?? []) };
+		if (args[1] === "marketplace") return { ok: true, stdout: "" };
 		return { ok: options.installs ?? true, stdout: "" };
 	};
 	return { run, calls };

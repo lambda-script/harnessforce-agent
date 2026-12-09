@@ -92,11 +92,23 @@ export async function claudePluginVersion(
 	return typeof found.version === "string" ? found.version : undefined;
 }
 
-export type PluginInstall = "installed" | "present" | "no-agent" | "failed";
+export type PluginInstall =
+	| "installed"
+	| "present"
+	| "no-agent"
+	| "deferred"
+	| "failed";
+
+const install = (run: AgentRun, pluginId: string) =>
+	run("claude", ["plugin", "install", pluginId], INSTALL_TIMEOUT_MS).catch(
+		() => undefined,
+	);
 
 /**
  * 入っていなければ`claude plugin install`で入れる（client-collection-control.md「MCP serverの切り替え」）。
- * `claude`が無い端末は、Claude Codeが起動時に`enabledPlugins`の有効なpluginを入れるため、何もしない。
+ * 端末のmarketplaceの写しが分ける前のものなら、写しを更新して入れ直す。
+ * `claude`が無い端末と、marketplaceをまだ取得していない端末（user settingsに書いただけ）は、Claude Codeが次の起動で
+ * `enabledPlugins`の有効なpluginを入れるため、何もしない。
  */
 export async function installClaudePlugin(
 	run: AgentRun,
@@ -104,11 +116,15 @@ export async function installClaudePlugin(
 ): Promise<PluginInstall> {
 	const version = await claudePluginVersion(run, pluginId);
 	if (typeof version === "string") return "present";
-	const installed = await run(
+	const first = await install(run, pluginId);
+	if (first === undefined) return "no-agent";
+	if (first.ok) return "installed";
+	const marketplace = pluginId.slice(pluginId.indexOf("@") + 1);
+	const updated = await run(
 		"claude",
-		["plugin", "install", pluginId],
+		["plugin", "marketplace", "update", marketplace],
 		INSTALL_TIMEOUT_MS,
 	).catch(() => undefined);
-	if (installed === undefined) return "no-agent";
-	return installed.ok ? "installed" : "failed";
+	if (!updated?.ok) return "deferred";
+	return (await install(run, pluginId))?.ok ? "installed" : "failed";
 }

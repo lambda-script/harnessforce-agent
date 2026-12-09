@@ -54,11 +54,39 @@ describe("installClaudePlugin", () => {
 			"no-agent",
 		));
 
-	it("reports a failed install", async () =>
-		expect(
-			await installClaudePlugin(
-				answering({ ok: true, stdout: "[]" }, false),
-				ID,
-			),
-		).toBe("failed"));
+	const recording = (answers: Record<string, boolean>) => {
+		const calls: string[] = [];
+		let installs = 0;
+		const run: AgentRun = async (_, args) => {
+			calls.push(args.join(" "));
+			if (args[1] === "list") return { ok: true, stdout: "[]" };
+			if (args[1] === "install") {
+				installs += 1;
+				return { ok: installs > 1 && answers.retry === true, stdout: "" };
+			}
+			return { ok: answers.update === true, stdout: "" };
+		};
+		return { run, calls };
+	};
+
+	// 分ける前の写しには`harnessforce-mcp`が無い。
+	it("updates an old copy of the marketplace and installs again", async () => {
+		const claude = recording({ update: true, retry: true });
+		expect(await installClaudePlugin(claude.run, ID)).toBe("installed");
+		expect(claude.calls).toEqual([
+			"plugin list --json",
+			`plugin install ${ID}`,
+			"plugin marketplace update harnessforce-agent",
+			`plugin install ${ID}`,
+		]);
+	});
+
+	// user settingsに書いただけのmarketplaceは、Claude Codeが次の起動で取得し、有効なpluginを入れる。
+	it("leaves the install to the next start when the marketplace is not fetched yet", async () =>
+		expect(await installClaudePlugin(recording({}).run, ID)).toBe("deferred"));
+
+	it("reports a failed install after the update", async () =>
+		expect(await installClaudePlugin(recording({ update: true }).run, ID)).toBe(
+			"failed",
+		));
 });
