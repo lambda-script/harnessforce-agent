@@ -14,6 +14,7 @@ These are the steps of `/harnessforce:setup` in Claude Code, for Codex.
 Setup ends only at one of the endings below, and the last line of the ending is the text shown here, as it is. Do not tell the user that setup has ended at any other point, and do not use words that say setup is finished ("complete", "done" and so on) except in the second ending of part 2.
 
 - Node.js is missing or below 18 (step 1): the text in step 1.
+- No preset was chosen (step 5): "No preset was chosen, so this machine sends nothing. Run `$harnessforce:setup` again to choose one."
 - Stopped part way: "Harnessforce setup stopped at step {n} ({name}). Fix the cause shown above, then run `$harnessforce:setup` again. Steps already done are safe to repeat." Replace `{n}` and `{name}` with the number and the heading of the step that failed.
 - End of part 1 (step 8): "Harnessforce setup, part 1 of 2, is done. Restart Codex, trust the Harnessforce hooks when Codex asks (or in `/hooks`), then run `$harnessforce:setup` again in the new session. Part 2 checks that the first event arrived."
 - End of part 2 (step 9): "Harnessforce setup is complete."
@@ -39,8 +40,8 @@ First run `node --version`. If the command is not found, or the version is below
 Run `harnessforce --version`. If it succeeds, run `harnessforce status --json`.
 
 - If both succeed and the context of this session has a `harnessforce agent_session_id:` line (the Codex SessionStart hook adds it), the hooks are trusted and running, and this is a session restarted after `harnessforce login`. Skip steps 3 to 8 and go to step 9. Before step 9, do only the check in "CLI version this plugin needs" (in step 3) with the version that `harnessforce --version` printed: the plugin may have been updated after `harnessforce login` while the CLI was not.
-- If both succeed and the context has no such line, this machine is logged in but the hooks are not running yet. Skip steps 3 to 7 and go to step 8.
-- Otherwise go on to step 3. This includes every reason `harnessforce status --json` fails (not logged in, the login expired, a different destination, a network failure): `harnessforce login --connect-only` in step 4 logs in again, and a network failure stops setup at step 4.
+- If both succeed, the context has no such line, and `collection.preset` in the output is not `null`, this machine is logged in with a preset but the hooks are not running yet. Skip steps 3 to 7 and go to step 8.
+- Otherwise go on to step 3. This includes a machine that connected in step 4 but chose no preset (`collection.preset` is `null`), and every reason `harnessforce status --json` fails (not logged in, the login expired, a different destination, a network failure): `harnessforce login --connect-only` in step 4 logs in again, and a network failure stops setup at step 4.
 
 ## 3. Install the CLI
 
@@ -72,8 +73,8 @@ The output of step 4 ends with a screen that starts with "Choose what this machi
 
 If the output then lists Projects under "Send the repositories of which Projects?", the Workspace has more than one Project. Show that list as it is, and ask the user a second time which Project keys to send. Do not ask this when the list is not printed: with one Project, the answer to the preset already agrees to send it.
 
-- If the answer is `0`, nothing is sent from this machine. Tell the user "No preset was chosen, so this machine sends nothing. Run `$harnessforce:setup` again to choose one." and stop at step 5 (Choose a preset).
-- Otherwise run `harnessforce login --preset <metadata|team>` with the number the user chose (1 is metadata, 2 is team). When you asked the second question, run `harnessforce login --preset <metadata|team> --projects <key,...>` with the keys the user chose, separated by commas. It does not open the browser again: it uses the connection of step 4. It writes the agent settings for the chosen preset and agrees to send the chosen Projects. Run it with a timeout of 10 minutes; if the connection of step 4 is more than an hour old, it logs in again in the browser.
+- If the answer is `0`, nothing is sent from this machine. End setup with the line of that ending in "How setup ends".
+- Otherwise run `harnessforce login --preset <metadata|team>` with the number the user chose (1 is metadata, 2 is team). When you asked the second question, run `harnessforce login --preset <metadata|team> --projects <key,...>` with the keys the user chose, separated by commas. It does not open the browser again: it uses the connection of step 4. It writes the agent settings for the chosen preset and agrees to send the chosen Projects. Run it with a timeout of 10 minutes; if the connection of step 4 is more than an hour old, it logs in again in the browser. In that case, tell the user to choose the same Workspace as in step 4: the screen and the Projects the user answered belong to that Workspace.
 
 If `harnessforce login` prints a line about the status line of the retired `harnessforce usage-limits` command, tell the user that line as it is.
 
@@ -91,7 +92,7 @@ Then, whichever preset was chosen, run `harnessforce status --json`. With the te
 
 > This repository is not assigned to a project, so its sessions were not imported. After connecting it to the GitHub App and assigning it to a project in Harnessforce, restart Codex and run `$harnessforce:setup` to import them.
 
-If `collection.decision.result` is not `send`, keep one line for the end of setup (step 8): "Harnessforce does not send the sessions of this repository: <reason>.", with `collection.decision.reason` in place of `<reason>`, followed by " Run `<next>`." with `collection.decision.next_command` in place of `<next>` when it is not null (for a repository not assigned or not agreed to, it names the command that links it). Setup does not assign repositories, request an assignment, or install the GitHub App.
+If `collection.decision.result` is not `send`, do not show the text above about the repository, and keep one line for the end of setup (step 8): "Harnessforce does not send the sessions of this repository: <reason>.", with `collection.decision.reason` in place of `<reason>`, followed by " Run `<next>`." with `collection.decision.next_command` in place of `<next>` when it is not null (for a repository not assigned or not agreed to, it names the command that links it). Setup does not assign repositories, request an assignment, or install the GitHub App.
 
 If `harnessforce import` fails, show its output and go on; importing is not needed for telemetry and can be run later. Before the last line of the ending, show "Importing past sessions failed. Run `harnessforce import` later." If `harnessforce status --json` fails, show its output and go on.
 

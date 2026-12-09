@@ -395,8 +395,11 @@ describe("setup command", () => {
 		expect(step).toContain(
 			"`harnessforce login --preset <metadata|team> --projects <key,...>`",
 		);
+		expect(body).toContain(
+			'- No preset was chosen (step 5): "No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one."',
+		);
 		expect(step).toContain(
-			"No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one.",
+			"tell the user to choose the same Workspace as in step 4",
 		);
 		expect(body.indexOf("`harnessforce login --connect-only`")).toBeLessThan(
 			body.indexOf("`harnessforce login --preset <metadata|team>`"),
@@ -578,6 +581,10 @@ describe("Codex setup skill", () => {
 		);
 		expect(step).toMatch(
 			/Otherwise go on to step 3[^\n]*every reason `harnessforce status --json` fails/,
+		);
+		// 手順4で接続しただけの端末（構成を選んでいない）は、やり直すと構成を聞く手順へ戻る。
+		expect(step).toMatch(
+			/`collection.preset` in the output is not `null`[^\n]*go to step 8/,
 		);
 	});
 

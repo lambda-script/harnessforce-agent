@@ -11,6 +11,7 @@ Go through the steps below in order, interacting with the user. Run this setup w
 Setup ends only at one of the endings below, and the last line of the ending is the text shown here, as it is. Do not tell the user that setup has ended at any other point, and do not use words that say setup is finished ("complete", "done" and so on) except in the second ending of part 2.
 
 - Node.js is missing or below 18 (step 1): the text in step 1.
+- No preset was chosen (step 5): "No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one."
 - Stopped part way: "Harnessforce setup stopped at step {n} ({name}). Fix the cause shown above, then run `/harnessforce:setup` again. Steps already done are safe to repeat." Replace `{n}` and `{name}` with the number and the heading of the step that failed.
 - End of part 1 (step 8): "Harnessforce setup, part 1 of 2, is done. Restart Claude Code, then run `/harnessforce:setup` again in the new session. Part 2 checks that the first event arrived."
 - End of part 2 (step 9): "Harnessforce setup is complete."
@@ -57,8 +58,8 @@ The output of step 4 ends with a screen that starts with "Choose what this machi
 
 If the output then lists Projects under "Send the repositories of which Projects?", the Workspace has more than one Project. Show that list as it is, and ask the user a second time which Project keys to send. Do not ask this when the list is not printed: with one Project, the answer to the preset already agrees to send it.
 
-- If the answer is `0`, nothing is sent from this machine. Tell the user "No preset was chosen, so this machine sends nothing. Run `/harnessforce:setup` again to choose one." and stop at step 5 (Choose a preset).
-- Otherwise run `harnessforce login --preset <metadata|team>` with the number the user chose (1 is metadata, 2 is team). When you asked the second question, run `harnessforce login --preset <metadata|team> --projects <key,...>` with the keys the user chose, separated by commas. It does not open the browser again: it uses the connection of step 4. It writes the agent settings for the chosen preset and agrees to send the chosen Projects. Run it with a Bash timeout of 10 minutes; if the connection of step 4 is more than an hour old, it logs in again in the browser.
+- If the answer is `0`, nothing is sent from this machine. End setup with the line of that ending in "How setup ends".
+- Otherwise run `harnessforce login --preset <metadata|team>` with the number the user chose (1 is metadata, 2 is team). When you asked the second question, run `harnessforce login --preset <metadata|team> --projects <key,...>` with the keys the user chose, separated by commas. It does not open the browser again: it uses the connection of step 4. It writes the agent settings for the chosen preset and agrees to send the chosen Projects. Run it with a Bash timeout of 10 minutes; if the connection of step 4 is more than an hour old, it logs in again in the browser. In that case, tell the user to choose the same Workspace as in step 4: the screen and the Projects the user answered belong to that Workspace.
 
 If `harnessforce login` prints a line about the status line of the retired `harnessforce usage-limits` command, tell the user that line as it is. On a machine where an early CLI wrapped the status line with that command, `harnessforce login` restores the original status line, or removes it when the original was not recorded, after backing up the user settings.
 
@@ -74,7 +75,7 @@ Then, whichever preset was chosen, run `harnessforce status --json`. With the te
 
 > This repository is not assigned to a project, so its sessions were not imported. After connecting it to the GitHub App and assigning it to a project in Harnessforce, restart Claude Code and run `/harnessforce:setup` to import them.
 
-If `collection.decision.result` is not `send`, keep one line for the end of setup (step 8): "Harnessforce does not send the sessions of this repository: <reason>.", with `collection.decision.reason` in place of `<reason>`, followed by " Run `<next>`." with `collection.decision.next_command` in place of `<next>` when it is not null (for a repository not assigned or not agreed to, it names the command that links it). Setup does not assign repositories, request an assignment, or install the GitHub App.
+If `collection.decision.result` is not `send`, do not show the text above about the repository, and keep one line for the end of setup (step 8): "Harnessforce does not send the sessions of this repository: <reason>.", with `collection.decision.reason` in place of `<reason>`, followed by " Run `<next>`." with `collection.decision.next_command` in place of `<next>` when it is not null (for a repository not assigned or not agreed to, it names the command that links it). Setup does not assign repositories, request an assignment, or install the GitHub App.
 
 If `harnessforce import` fails, show its output and go on; importing is not needed for telemetry and can be run later. Before the last line of the ending, show "Importing past sessions failed. Run `harnessforce import` later." If `harnessforce status --json` fails, show its output and go on.
 
@@ -94,9 +95,9 @@ If step 6 kept a line about this repository, show it. Then end with the followin
 
 ## 9. Confirm the first event
 
-At the start of this session, the plugin hook sent the session to Harnessforce. Only on a machine with the team preset (`collection.preset.name` of `harnessforce status --json` is `team`), run `harnessforce import` again to import the sessions of repositories assigned to a project after step 6; sessions already imported are not sent twice. Tell the user the result as in step 6.
+At the start of this session, the plugin hook sent the session to Harnessforce. First run `harnessforce status --json`. Only when its `collection.preset.name` is `team`, run `harnessforce import` again to import the sessions of repositories assigned to a project after step 6; sessions already imported are not sent twice. Tell the user the result as in step 6.
 
-Then run `harnessforce status --json`. If step 5 is `done`, show "Your first session arrived." with the URL of the Harnessforce Home (the environment variable `HARNESSFORCE_URL`). If not, show the Home URL and tell the user to check on the waiting screen for the first session that it was received; if nothing arrives after 15 minutes, follow the checks for each cause shown on the waiting screen. Show the steps that are not done in the same way as step 7.
+Then, from the result of `harnessforce status --json`: if step 5 is `done`, show "Your first session arrived." with the URL of the Harnessforce Home (the environment variable `HARNESSFORCE_URL`). If not, show the Home URL and tell the user to check on the waiting screen for the first session that it was received; if nothing arrives after 15 minutes, follow the checks for each cause shown on the waiting screen. Show the steps that are not done in the same way as step 7.
 
 If `harnessforce import` fails, show its output, go on, and show "Importing past sessions failed. Run `harnessforce import` later." before the last line. If `harnessforce status --json` fails, show its output and the Home URL, and still end with the line below: the settings were made in step 5, so not being able to read the status is not a failure of setup.
 
