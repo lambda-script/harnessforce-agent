@@ -2,7 +2,13 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import type { CliDeps } from "../src/main.js";
-import { allowRepositories, fakeGit, writeAllowCopy } from "./support/allow.js";
+import {
+	allowRepositories,
+	fakeGit,
+	mergeDeviceConfig,
+	SELECTED,
+	writeAllowCopy,
+} from "./support/allow.js";
 import { fakeKeychain, runCli } from "./support/cli.js";
 
 // 利用者用のkeyは、helperのcwdのrepositoryを許可した端末にだけ出す。`ws1`が`github.com/acme/web`を割り当てている。
@@ -388,6 +394,30 @@ describe("harnessforce otel-headers", () => {
 					agentProcess: async () => ({ pid: 4243, startedAt: "2000" }),
 				}),
 			).toMatchObject({ code: 6, out: "" });
+		});
+
+		// client-collection-control.md「写しの鮮度」: 最初の写しを待って取れなかった結果は、背景の取得が終われば変わるため
+		// agentのprocessの判定として記録しない。記録すると、更新直後に起動したClaude Codeは写しが届いても終わるまで送らない。
+		it("does not record the decision of the agent process while the first copy is still missing", async () => {
+			const home = tempDir("hf-helper-home-");
+			mergeDeviceConfig(home, {
+				...SELECTED,
+				include_projects: { ws1: "all" },
+				workspace_id: "ws1",
+			});
+			const deps = {
+				env: userEnv,
+				keychain: pinned(),
+				homeDir: home,
+				agentProcess: async () => ({ pid: 4242, startedAt: "1000" }),
+			};
+			expect(await runHelper(deps)).toMatchObject({ code: 6, out: "" });
+			writeAllowCopy(home, "ws1", ["github.com/acme/web"]);
+			expect(await runHelper(deps)).toEqual({
+				code: 0,
+				out: header("hf_ik_ws1_user"),
+				err: "",
+			});
 		});
 	});
 

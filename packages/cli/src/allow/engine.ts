@@ -13,6 +13,7 @@ import {
 import {
 	claimRefreshAttempt,
 	type RefreshDeps,
+	readRefreshAttemptMs,
 	refreshCopies,
 } from "./refresh.js";
 import {
@@ -59,20 +60,24 @@ async function readStateWithCopies(deps: AllowDeps): Promise<AllowState> {
 	return readAllowState(deps.env, deps.homeDir, deps.managedFile);
 }
 
-// helperが、一度も取得していない写しを待つ上限と、確かめる間隔。
+// helperが、一度も取得していない写しを、背景の取得を起動してから待つ上限と、確かめる間隔。
 const FIRST_COPY_WAIT_MS = 5_000;
 const FIRST_COPY_POLL_MS = 100;
 
 // `harnessforce otel-headers`とsessionの開始の判定は実行時の変数を取り除かずに動くため、ApiTokenを自分では送らない
 // （correlation.md「Node.jsの実行時の変数」）。一度も取得していない写しは、起動し直される背景のprocessに取得させ、
 // 書かれるのを待つ。待たずに判定すると、この仕様より前の端末を更新した直後の最初のsessionとagentのprocessが送られない。
+// 待つのは取得を起動してから5秒の間だけである。起動は5分に1回までのため、写しを取得できない端末（オフライン）が
+// sessionの開始のたびに5秒待つことはない。
 async function readStateAfterFirstCopies(deps: AllowDeps): Promise<AllowState> {
 	let state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	if (workspacesWithoutCopy(state).length === 0) return state;
 	if (await claimRefreshAttempt(deps.homeDir, deps.now()))
 		deps.spawnBackground(REFRESH_ARGS);
+	const attemptedAtMs = await readRefreshAttemptMs(deps.homeDir);
+	if (attemptedAtMs === undefined) return state;
 	for (
-		let waitedMs = 0;
+		let waitedMs = Math.max(0, deps.now() - attemptedAtMs);
 		waitedMs < FIRST_COPY_WAIT_MS && workspacesWithoutCopy(state).length > 0;
 		waitedMs += FIRST_COPY_POLL_MS
 	) {
@@ -169,7 +174,8 @@ export async function allowedLocations(
 }
 
 /**
- * `harnessforce otel-headers`の判定。agentのprocessごとに最初の1回だけ判定し、再実行では記録した結果を返す
+ * `harnessforce otel-headers`の判定。agentのprocessごとに最初の1回だけ判定し、再実行では記録した結果を返す。
+ * 最初の写しを待って取れなかった結果は記録せず、次の実行で判定し直す
  * （client-collection-control.md「Claude Code」）。agentのprocessを特定できなければ、記録せず毎回判定する。
  */
 export async function decideForAgentProcess(
@@ -190,7 +196,7 @@ export async function decideForAgentProcess(
 	const state = await readStateAfterFirstCopies(deps);
 	await refreshInBackground(deps, state);
 	const decision = await decideAt(deps, state, agent, cwd);
-	if (process)
+	if (process && !isWaitingForFirstCopy(state, decision))
 		await writeProcessDecision(
 			deps.homeDir,
 			process,

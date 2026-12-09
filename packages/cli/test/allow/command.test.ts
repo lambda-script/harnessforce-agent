@@ -580,6 +580,41 @@ describe("harnessforce allow", () => {
 		expect(slept).toBe(3);
 	});
 
+	// 写しを取得できない端末（オフライン）は、背景の取得を起動した時だけ待ち、sessionの開始のたびには待たない。
+	// 同じ取得を待つ別のprocess（同時に起動したhookとhelper）は、起動から5秒の間は待つ。
+	it("waits for the first copy only within 5 seconds of starting a background refresh", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, {
+			preset: "team",
+			agents: ["claude_code"],
+			require_link: false,
+			include_projects: { ws1: "all" },
+			workspace_id: "ws1",
+		});
+		const startedMs = Date.now();
+		let nowMs = startedMs;
+		const spawned: (readonly string[])[] = [];
+		const startAt = async (atMs: number) => {
+			nowMs = atMs;
+			let slept = 0;
+			const result = await start(home, "/work/web", {
+				now: () => new Date(nowMs),
+				spawnBackground: (args) => spawned.push(args),
+				sleep: async () => {
+					slept += 1;
+				},
+			});
+			expect(result.code).toBe(6);
+			return slept;
+		};
+		expect(await startAt(startedMs)).toBe(50);
+		expect(await startAt(startedMs + 2_000)).toBe(30);
+		expect(await startAt(startedMs + 60_000)).toBe(0);
+		expect(spawned).toEqual([REFRESH_ARGS]);
+		expect(await startAt(startedMs + 6 * 60_000)).toBe(50);
+		expect(spawned).toEqual([REFRESH_ARGS, REFRESH_ARGS]);
+	});
+
 	it("does not wait at session start once a copy has been fetched", async () => {
 		let slept = 0;
 		const result = await start(allowedHome(), "/work/web", {
