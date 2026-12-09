@@ -5,6 +5,7 @@ import {
 } from "@harnessforce/agent-core/session-context";
 import { normalizeRepository } from "@harnessforce/semconv";
 import type { DeviceSettings } from "../config/device-settings.js";
+import { isPresetName } from "../config/presets.js";
 
 // client-collection-control.md「端末の選択」「設定のfileの形」: `config.json`のうち、送るかを決める鍵の読み方。
 // 鍵が無い、型が合わない、読めない値は、送らない側の値として読む。
@@ -129,7 +130,9 @@ export function parseDeviceChoices(settings: DeviceSettings): DeviceChoices {
 		return stringsOf(excluded[workspaceId]);
 	};
 	return {
-		hasPreset: typeof value.preset === "string" || legacyDefaults.size > 0,
+		// loginと同じ判定: 知っている構成の名前か、移行が付けた「この仕様より前の既定」の鍵（空になっても）。
+		hasPreset:
+			isPresetName(value.preset) || Array.isArray(value[LEGACY_DEFAULTS_KEY]),
 		legacyDefaults,
 		agents: parseAgents(value.agents),
 		requireLink: restriction(value.require_link),

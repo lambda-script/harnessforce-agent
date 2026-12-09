@@ -21,7 +21,7 @@ import { fakeKeychain, runCli, untouchableKeychain } from "../support/cli.js";
 
 const NOW = Date.parse("2026-09-27T00:00:00Z");
 const USAGE =
-	"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], harnessforce config get|set session-context [none|minimal|full], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>\n";
+	"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>\n";
 const OFF =
 	"Content is no longer sent from Claude Code on this machine. Codex still sends tool arguments in full and tool output up to 2 KiB (Codex's default limit), and Harnessforce does not store them. Restart Claude Code and Codex to apply\n";
 const MANAGED =

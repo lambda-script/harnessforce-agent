@@ -35,6 +35,7 @@ export function mergeDeviceConfig(
 /** 構成を選び、両方のagentを対象にした端末。 */
 export const SELECTED = {
 	preset: "team",
+	preset_version: 1,
 	agents: ["claude_code", "codex"],
 	require_link: false,
 	omit_config_and_usage: false,

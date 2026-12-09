@@ -1132,13 +1132,9 @@ describe("harnessforce login", () => {
 					{ prompts: true, model_and_tools: true },
 					'{"env":{"OTEL_LOG_USER_PROMPTS":"1"}}',
 				);
-				// 真偽値でない値は選ばれていない。対話できない端末では、何も発行せずにflagを示して終える。
-				expect(result).toEqual({
-					code: 1,
-					out: "",
-					err: "Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off`. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded\n",
-				});
-				expect(env).toEqual({ OTEL_LOG_USER_PROMPTS: "1" });
+				// 構成を選んだ端末で真偽値でない値は、送らない側で読む（client-collection-control.md「端末の選択」）。
+				expect(result.code).toBe(0);
+				expect(env).toMatchObject({ OTEL_LOG_USER_PROMPTS: "0" });
 			},
 		);
 
@@ -2062,7 +2058,7 @@ describe("harnessforce login and the device settings", () => {
 		const home = makeHome();
 		if (agents) mergeDeviceConfig(home.home, { preset: "team", agents });
 		mergeDeviceConfig(home.home, device);
-		const result = await runLogin(["--send-content", "on", "--mcp", "on"], {
+		const result = await runLogin(["--preset", "team"], {
 			homeDir: home.home,
 			defaultUrl: server.base,
 			keychain,
@@ -2164,9 +2160,18 @@ describe("harnessforce login and the device settings", () => {
 		);
 	});
 
-	it("writes no copy when the list cannot be read", async () => {
-		const { home, result } = await login(["claude_code"]);
-		expect(result.code).toBe(0);
+	// 一覧を読めなければ、Projectが無いと示さず、構成もagentの設定も書かない。keyは保存し、次のloginが認証をやり直さない。
+	it("writes no copy, no preset and no agent settings when the list cannot be read, and keeps the key", async () => {
+		const { home, items, result } = await login(["claude_code"], {
+			repositories: [{ status: 503 }],
+		});
+		expect(result).toMatchObject({
+			code: 1,
+			out: "Could not read the Projects of the Workspace, so no preset or Projects were chosen and no agent settings were written. Run `harnessforce login` again\n",
+		});
 		expect(existsSync(copyPath(home.home))).toBe(false);
+		expect(deviceOf(home.home)).not.toHaveProperty("include_projects");
+		expect(existsSync(join(home.home, ".claude", "settings.json"))).toBe(false);
+		expect(items.size).toBeGreaterThan(0);
 	});
 });

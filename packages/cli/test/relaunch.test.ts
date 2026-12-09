@@ -83,6 +83,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			"config",
 			"import",
 			"insights",
+			"login",
 			"logout",
 			"run",
 			"session",
@@ -95,7 +96,9 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			? ["config", "set", "send-content", "on"]
 			: dir === "allow"
 				? ["allow", "--refresh"]
-				: [dir];
+				: dir === "login"
+					? ["login", "--preset", "metadata"]
+					: [dir];
 	it.each(sendingDirs)(
 		"relaunches harnessforce %s, which sends an ApiToken",
 		async (command) => {

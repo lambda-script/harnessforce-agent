@@ -79,6 +79,7 @@ const COLLECTION_LINES = [
 	"Collection here: sending (Workspace ws1)",
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"preset: team (version 1)",
 	"Agents: Claude Code, Codex (this machine's choice)",
 	"send-content: on (not chosen)",
 	"require-link: off (this machine's choice)",

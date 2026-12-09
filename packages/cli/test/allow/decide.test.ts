@@ -284,6 +284,23 @@ describe("decide", () => {
 				.result,
 		).toBe("no_preset"));
 
+	// client-collection-control.md「既存の端末の更新」: 移行の印が空になっても、この仕様より前の端末は送り続ける。知らない構成の名前は送らない。
+	it("treats the mark of a device from before this spec as a preset even when empty, and an unknown preset as none", () => {
+		const choicesOf = (value: Record<string, unknown>) =>
+			parseDeviceChoices({
+				kind: "ok",
+				value: {
+					format_version: 1,
+					agents: ["claude_code", "codex"],
+					include_projects: { ws1: "all" },
+					...value,
+				},
+			}).hasPreset;
+		expect(choicesOf({ legacy_defaults: [] })).toBe(true);
+		expect(choicesOf({ preset: "everything" })).toBe(false);
+		expect(choicesOf({})).toBe(false);
+	});
+
 	it("uses a copy whose fetch time is in the future (the clock moved back)", () =>
 		expect(
 			decide(

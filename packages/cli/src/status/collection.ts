@@ -6,11 +6,12 @@ import type { Decision } from "../allow/decide.js";
 import { type AllowDeps, decideHereWithCopies } from "../allow/engine.js";
 import { decisionJson, explain } from "../allow/messages.js";
 import { readAllowState } from "../allow/state.js";
-import { keepVersionLine } from "../config/collection.js";
+import { keepVersionLine, presetLines } from "../config/collection.js";
 import {
 	readDeviceSettings,
 	readSendContent,
 } from "../config/device-settings.js";
+import { type PresetStatus, presetStatus } from "../config/presets.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
@@ -43,6 +44,8 @@ export type CollectionStatus = {
 		omit_config_and_usage: { value: boolean; source: Source };
 		session_context: { value: SessionContextLevel; source: Source };
 	};
+	// 選んだ構成と、今の版の構成との差（client-collection-control.md「構成」）。選んでいなければnull。
+	preset: PresetStatus | null;
 	// Workspaceごとの、同意したProject。
 	consented_projects: Record<string, "all" | string[]>;
 	consented_projects_source: Source;
@@ -171,6 +174,7 @@ export async function readCollectionStatus(
 						source: sourceOf("session_context"),
 					},
 		},
+		preset: presetStatus(value),
 		consented_projects: Object.fromEntries(
 			state.workspaces.map(({ workspaceId }) => {
 				const included = choices.includedProjects(workspaceId);
@@ -243,6 +247,7 @@ export function collectionLines(
 				]
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
+		...presetLines(status.preset),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,

@@ -15,7 +15,7 @@ import { runCli } from "../support/cli.js";
 const WEB = "github.com/acme/web";
 const KEEP_VERSION =
 	"Older versions of the Harnessforce CLI ignore require-link and omit-config-and-usage. Do not downgrade the CLI, and keep the plugin version pinned\n";
-const USAGE_START = "Usage: harnessforce config get|set";
+const USAGE_START = "Usage: harnessforce config preset";
 
 const configOf = (home: string) =>
 	JSON.parse(

@@ -205,51 +205,88 @@ describe("harnessforce login on a machine without the content setting", () => {
 });
 
 describe("harnessforce login and the choices of this machine", () => {
-	const NEW_MACHINE_LINE =
-		"Choose what this machine sends before logging in: answer the questions of `harnessforce login` in a terminal, or pass `--send-content on|off` and `--mcp on|off`. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded\n";
+	const PRESET_MISSING =
+		"Choose what this machine sends before logging in: answer the question of `harnessforce login` in a terminal, or pass `--preset metadata|team` (with `--projects <key,...>` when the Workspace has more than one Project). Nothing was sent to Harnessforce\n";
+	// 2026-09-28T01:00:00Zに切れるaccess tokenを、保存した後のloginでも使える時刻。
+	const now = () => new Date("2026-09-28T00:00:00Z");
+	const listed = (...projects: [key: string, repositories: string[]][]) => ({
+		repositories: [
+			{
+				status: 200,
+				body: {
+					items: projects.flatMap(([key, repositories]) =>
+						repositories.map((repository) => ({
+							repository,
+							project_id: `id-${key}`,
+							project_key: key,
+						})),
+					),
+					next_cursor: null,
+				},
+			},
+		],
+	});
 
 	it("stops before logging in on a machine that cannot ask, and names the flags", async () => {
 		const home = makeHome();
 		mkdirSync(join(home.home, ".codex"));
 		const { result, server } = await loginIn(home);
-		expect(result).toEqual({ code: 1, out: "", err: NEW_MACHINE_LINE });
+		expect(result).toEqual({ code: 1, out: "", err: PRESET_MISSING });
 		expect(server.credentialRequests).toEqual([]);
-		// 見つかったagentだけを対象にする。
-		expect(readDevice(home.home)).toMatchObject({ agents: ["codex"] });
+		expect(readDevice(home.home)).toEqual({ format_version: 1 });
 		expect(home.read()).toBeUndefined();
 		expect(existsSync(codexPath(home.home))).toBe(false);
 	});
 
-	it("writes the choices passed as flags and names only the rest", async () => {
-		const home = makeHome();
-		const { result } = await loginIn(home, ["--send-content", "off"]);
-		expect(result.code).toBe(1);
-		expect(result.err).toContain("pass `--mcp on|off`.");
-		expect(readDevice(home.home)).toMatchObject({ send_content: false });
-	});
-
-	it("logs in with every choice passed as flags and writes settings only for the agents found", async () => {
+	// client-collection-control.md「構成」: 構成の中身を項目ごとに展開し、名前と版を記録する。Projectが1つなら同意まで済ませる。
+	it("expands the preset, consents to the only Project, and writes settings only for the agents found", async () => {
 		const home = makeHome("{}");
-		const { result } = await loginIn(home, [
-			"--send-content",
-			"off",
-			"--mcp",
-			"off",
-		]);
+		const server = await startCredentialsServer(
+			listed(["WEB", ["github.com/acme/web", "github.com/acme/api"]]),
+		);
+		const { result } = await loginIn(home, ["--preset", "metadata"], {
+			server,
+		});
 		expect(result.code).toBe(0);
 		expect(readDevice(home.home)).toMatchObject({
 			agents: ["claude_code"],
+			preset: "metadata",
+			preset_version: 1,
 			send_content: false,
 			mcp: false,
+			session_context: "minimal",
+			require_link: false,
+			omit_config_and_usage: false,
+			plugin_auto_update: true,
+			include_projects: { ws1: ["id-WEB"] },
 		});
 		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
 		// Codexを使わない端末に`config.toml`を作らない。
 		expect(existsSync(codexPath(home.home))).toBe(false);
 	});
 
+	it("keeps a restriction chosen before the first preset, and changes one value with a flag", async () => {
+		const home = makeHome("{}");
+		mergeDeviceConfig(home.home, { require_link: true });
+		const { result } = await loginIn(home, [
+			"--preset",
+			"team",
+			"--mcp",
+			"off",
+		]);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({
+			preset: "team",
+			send_content: true,
+			mcp: false,
+			session_context: "full",
+			require_link: true,
+		});
+	});
+
 	it("records no agent on a machine where it finds none, so a later login can choose the agent installed after", async () => {
 		const home = makeHome();
-		const flags = ["--send-content", "off", "--mcp", "off"];
+		const flags = ["--preset", "metadata"];
 		const first = await loginIn(home, flags);
 		expect(first.result.code).toBe(0);
 		expect(readDevice(home.home)).not.toHaveProperty("agents");
@@ -268,7 +305,7 @@ describe("harnessforce login and the choices of this machine", () => {
 		const server = await startCredentialsServer({
 			credentials: { status: 500 },
 		});
-		const stopped = await runLogin(["--send-content", "off", "--mcp", "off"], {
+		const stopped = await runLogin(["--preset", "metadata"], {
 			homeDir: home.home,
 			defaultUrl: server.base,
 			keychain: fakeKeychain().keychain,
@@ -276,18 +313,14 @@ describe("harnessforce login and the choices of this machine", () => {
 			selectsAgents: false,
 		});
 		expect(stopped.code).not.toBe(0);
-		expect(readDevice(home.home)).not.toHaveProperty("send_content");
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
 		expect(readDevice(home.home)).not.toHaveProperty("agents");
 
-		const { result } = await loginIn(
-			home,
-			["--send-content", "off", "--mcp", "off"],
-			{
-				keepsDiff: true,
-			},
-		);
+		const { result } = await loginIn(home, ["--preset", "metadata"], {
+			keepsDiff: true,
+		});
 		expect(result.code).toBe(0);
-		expect(result.err).toContain("  + send_content = false\n");
+		expect(result.err).toContain('  + preset = "metadata"\n');
 		expect(result.err).toContain('  + agents = ["claude_code"]\n');
 	});
 
@@ -333,6 +366,7 @@ describe("harnessforce login and the choices of this machine", () => {
 		const home = metadataHome();
 		mergeDeviceConfig(home.home, {
 			send_content: true,
+			include_projects: { ws1: "all" },
 			legacy_defaults: ["send_content", "include_projects"],
 		});
 		const { result } = await loginIn(home, ["--send-content", "on"], {
@@ -343,11 +377,45 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(readDevice(home.home).send_content).toBe(true);
 	});
 
-	it("asks for the choices it lacks in a terminal and records the answers", async () => {
+	// 接続した後に止まっても、発行したkeyと接続の記録は残し、次のloginは認証をやり直さない。
+	it("keeps the new key when --projects names an unknown key, and the next login does not log in again", async () => {
+		const home = makeHome("{}");
+		const { keychain } = fakeKeychain();
+		const server = await startCredentialsServer(
+			listed(
+				["WEB", ["github.com/acme/web"]],
+				["API", ["github.com/acme/api"]],
+			),
+		);
+		const run = (argv: string[]) =>
+			runLogin(argv, {
+				homeDir: home.home,
+				defaultUrl: server.base,
+				keychain,
+				openBrowser: fakeBrowser().open,
+				selectsAgents: false,
+				now,
+			});
+		const unknown = await run(["--preset", "metadata", "--projects", "OPS"]);
+		expect(unknown.code).toBe(1);
+		expect(unknown.out).toContain("No Project has the key OPS.");
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
+		const second = await run(["--preset", "metadata", "--projects", "WEB"]);
+		expect(second.code).toBe(0);
+		expect(server.credentialRequests).toHaveLength(1);
+	});
+
+	// client-collection-control.md「非対話の導入と、組織が配る構成」: 対話できる端末では、setupと同じ画面で聞く。
+	it("asks for the preset on the screen in a terminal, then for the Projects when there are two", async () => {
 		const home = makeHome("{}");
 		const questions: string[] = [];
-		const answers = ["maybe", "off", "on"];
-		const server = await startCredentialsServer();
+		const answers = ["maybe", "2", "API, NOPE", "API"];
+		const server = await startCredentialsServer(
+			listed(
+				["WEB", ["github.com/acme/web"]],
+				["API", ["github.com/acme/api"]],
+			),
+		);
 		const result = await runLogin([], {
 			homeDir: home.home,
 			defaultUrl: server.base,
@@ -360,25 +428,53 @@ describe("harnessforce login and the choices of this machine", () => {
 			},
 		});
 		expect(result.code).toBe(0);
-		// 答えが`on`か`off`でなければ聞き直す。
-		expect(questions).toHaveLength(3);
-		expect(questions[0]).toMatch(/^Send content/);
-		expect(questions[2]).toMatch(/MCP server/);
+		expect(questions[0]).toMatch(
+			/^Choose what this machine sends to Harnessforce\./,
+		);
+		expect(questions[0]).toContain("  1) metadata");
+		expect(questions[0]).toContain("  2) team");
+		expect(questions[0]).toContain("  0) Not now: nothing is sent");
+		// 答えになっていなければ、問いだけを聞き直す。
+		expect(questions[1]).toBe("Choose 1, 2 or 0: ");
+		expect(questions[2]).toContain("  API  github.com/acme/api: 1 repository");
+		expect(questions).toHaveLength(4);
 		expect(readDevice(home.home)).toMatchObject({
-			send_content: false,
-			mcp: true,
+			preset: "team",
+			include_projects: { ws1: ["id-API"] },
 		});
 	});
 
-	// stdinを閉じた（Ctrl-D）端末では答えが返らない。残りの項目を聞かずに、flagを示して終える。
-	it("stops asking once a question goes unanswered, and names the flags", async () => {
+	it("writes no agent settings when the answer is not now, and keeps the key", async () => {
 		const home = makeHome("{}");
-		const questions: string[] = [];
+		const { keychain, items } = fakeKeychain();
 		const server = await startCredentialsServer();
 		const result = await runLogin([], {
 			homeDir: home.home,
 			defaultUrl: server.base,
-			keychain: fakeKeychain().keychain,
+			keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async () => "0",
+		});
+		expect(result.code).toBe(0);
+		expect(result.out).toContain(
+			"No preset was chosen, so this machine sends nothing.",
+		);
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
+		expect(home.read()).toBe("{}");
+		expect(items.has("ws1:ingest-key")).toBe(true);
+	});
+
+	// stdinを閉じた（Ctrl-D）端末では答えが返らない。発行したkeyは保存し、flagを示して終える。
+	it("stops asking once a question goes unanswered, keeps the key, and names the flags", async () => {
+		const home = makeHome("{}");
+		const questions: string[] = [];
+		const { keychain, items } = fakeKeychain();
+		const server = await startCredentialsServer();
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain,
 			openBrowser: fakeBrowser().open,
 			selectsAgents: false,
 			ask: async (question) => {
@@ -388,14 +484,127 @@ describe("harnessforce login and the choices of this machine", () => {
 		});
 		expect(result.code).toBe(1);
 		expect(questions).toHaveLength(1);
-		expect(result.err).toContain("`--send-content on|off` and `--mcp on|off`");
-		expect(server.metadataRequests()).toEqual([]);
+		expect(result.out).toBe(PRESET_MISSING);
+		expect(home.read()).toBe("{}");
+		expect(items.has("ws1:ingest-key")).toBe(true);
 	});
 
-	it("does not ask for a choice already made", async () => {
+	it("does not ask for a preset already chosen", async () => {
 		const home = metadataHome();
 		const { result } = await loginIn(home);
 		expect(result.code).toBe(0);
+	});
+
+	// 同「非対話の導入と、組織が配る構成」: Projectが2つ以上なら`--projects`が要る。接続は済ませ、次のloginは認証をやり直さない。
+	it("asks for --projects without writing agent settings, and the next login uses the same connection", async () => {
+		const home = makeHome("{}");
+		const browser = fakeBrowser();
+		const { keychain } = fakeKeychain();
+		const server = await startCredentialsServer(
+			listed(
+				["WEB", ["github.com/acme/web"]],
+				["API", ["github.com/acme/api"]],
+			),
+		);
+		const run = (argv: string[]) =>
+			runLogin(argv, {
+				homeDir: home.home,
+				defaultUrl: server.base,
+				keychain,
+				openBrowser: browser.open,
+				selectsAgents: false,
+				now,
+			});
+		const first = await run(["--preset", "metadata"]);
+		expect(first).toMatchObject({
+			code: 1,
+			out: "This Workspace has more than one Project. Run `harnessforce login --preset <name> --projects <key,...>` with the keys of the Projects to send (API, WEB). Nothing is sent until you choose\n",
+		});
+		expect(home.read()).toBe("{}");
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
+
+		const unknown = await run([
+			"--preset",
+			"metadata",
+			"--projects",
+			"WEB,OPS",
+		]);
+		expect(unknown.code).toBe(1);
+		expect(unknown.out).toContain(
+			"No Project has the key OPS. The Projects of this Workspace: API, WEB. No agent settings were written",
+		);
+
+		const second = await run(["--preset", "metadata", "--projects", "WEB"]);
+		expect(second.code).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({
+			preset: "metadata",
+			include_projects: { ws1: ["id-WEB"] },
+		});
+		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+		// 認証は最初の1回だけである。
+		expect(server.credentialRequests).toHaveLength(1);
+		expect(browser.opened).toHaveLength(1);
+	});
+
+	// 同「setupが聞くこと」: setupは接続だけを済ませ、構成の画面を示してから聞く。
+	it("connects with --connect-only, shows the screen, and the following login writes without logging in again", async () => {
+		const home = makeHome("{}");
+		const browser = fakeBrowser();
+		const { keychain, items } = fakeKeychain();
+		const server = await startCredentialsServer(
+			listed(["WEB", ["github.com/acme/web", "github.com/acme/api"]]),
+		);
+		const run = (argv: string[]) =>
+			runLogin(argv, {
+				homeDir: home.home,
+				defaultUrl: server.base,
+				keychain,
+				openBrowser: browser.open,
+				selectsAgents: false,
+				now,
+			});
+		const connected = await run(["--connect-only"]);
+		expect(connected.code).toBe(0);
+		expect(connected.out).toContain(
+			"Connected to Harnessforce. No agent settings were written yet",
+		);
+		expect(connected.out).toContain(
+			"  1) metadata  From Project WEB (github.com/acme/web, github.com/acme/api: 2 repositories),",
+		);
+		expect(items.has("ws1:ingest-key")).toBe(true);
+		expect(home.read()).toBe("{}");
+		expect(readDevice(home.home)).toMatchObject({ workspace_id: "ws1" });
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
+
+		const applied = await run(["--preset", "team"]);
+		expect(applied.code).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({
+			preset: "team",
+			include_projects: { ws1: ["id-WEB"] },
+		});
+		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+		expect(server.credentialRequests).toHaveLength(1);
+		expect(browser.opened).toHaveLength(1);
+		// 書いた後は記録を消し、次のloginは認証をやり直す。
+		expect(existsSync(join(home.home, ".harnessforce", "connected.json"))).toBe(
+			false,
+		);
+	});
+
+	it("chooses only the preset in a Workspace without a Project, and sends nothing", async () => {
+		const home = makeHome("{}");
+		const server = await startCredentialsServer(listed());
+		const { result } = await loginIn(home, ["--preset", "metadata"], {
+			server,
+		});
+		expect(result.code).toBe(0);
+		expect(result.out).toContain(
+			"This Workspace has no Project with a repository yet, so this machine sends nothing.",
+		);
+		expect(readDevice(home.home)).toMatchObject({
+			preset: "metadata",
+			include_projects: { ws1: [] },
+		});
 	});
 });
 
@@ -451,8 +660,8 @@ describe("harnessforce login --dry-run", () => {
 		const before = readFileSync(devicePath(home.home), "utf8");
 		const { result } = await loginIn(home, [
 			"--dry-run",
-			"--send-content",
-			"on",
+			"--preset",
+			"team",
 			"--mcp",
 			"off",
 		]);
@@ -469,5 +678,58 @@ describe("harnessforce login --dry-run", () => {
 			server,
 		});
 		expect(result.out).toContain("No settings change\n");
+	});
+	// 同「setupが聞くこと」: `harnessforce config preset`で構成だけを選んだ端末も、loginがProjectへの同意を済ませる。
+	it("agrees to the only Project on a machine that chose its preset without a login", async () => {
+		const home = metadataHome();
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).include_projects).toEqual({
+			ws1: ["p-web"],
+		});
+	});
+
+	// 同「構成」: 過去のsessionを取り込むのはteamだけである。
+	it("suggests importing past sessions with the team preset only", async () => {
+		const metadata = await loginIn(makeHome(), ["--preset", "metadata"]);
+		expect(metadata.result.code).toBe(0);
+		expect(metadata.result.out).not.toContain("harnessforce import");
+		const team = await loginIn(makeHome(), ["--preset", "team"]);
+		expect(team.result.code).toBe(0);
+		expect(team.result.out).toContain(
+			"Next: run `harnessforce import` to send your past sessions\n",
+		);
+	});
+
+	it("records the plugin auto-update the flag turns off, not the preset default", async () => {
+		const home = makeHome();
+		const { result } = await loginIn(home, [
+			"--preset",
+			"team",
+			"--no-plugin-auto-update",
+		]);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).plugin_auto_update).toBe(false);
+		const dryRun = await loginIn(makeHome(), [
+			"--preset",
+			"team",
+			"--no-plugin-auto-update",
+			"--dry-run",
+		]);
+		expect(dryRun.result.out).toContain("plugin_auto_update = false");
+	});
+
+	// 同「既存の端末の更新」: 移行が付けた既定をすべて選び直しても、この仕様より前の端末は構成を選んだ端末のままである。
+	it("keeps a device from before this spec chosen after every default was chosen again", async () => {
+		const home = makeHome();
+		mergeDeviceConfig(home.home, {
+			agents: ["claude_code"],
+			send_content: false,
+			mcp: false,
+			include_projects: { ws1: "all" },
+			legacy_defaults: [],
+		});
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
 	});
 });

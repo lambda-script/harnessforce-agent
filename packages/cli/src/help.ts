@@ -12,8 +12,10 @@ const SENDS_NOTHING_LOCAL =
 const COMMANDS = {
 	login: {
 		summary: "Log in and connect this machine to a Workspace",
-		text: `Usage: harnessforce login [--send-content on|off] [--mcp on|off] [--dry-run]
+		text: `Usage: harnessforce login [--preset metadata|team] [--projects <key,...>]
+                          [--send-content on|off] [--mcp on|off] [--dry-run]
                           [--port <port>] [--no-plugin-auto-update]
+       harnessforce login --connect-only [--port <port>]
 
 When to use:
   Once per machine, before anything else, and again whenever the login expires.
@@ -22,15 +24,28 @@ What it does:
   Opens your browser to log in to a Workspace, then stores a user ingest key and
   an API token in the OS keychain. It configures Claude Code (user settings) and
   Codex (config.toml) to export telemetry to the Workspace, for the agents found
-  on this machine. Whether the prompts and responses are sent follows this
-  machine's choice: --send-content or "harnessforce config set send-content".
-  Logging in again keeps the choice unless you pass the option. In a terminal it
-  asks for a choice this machine has not made yet; elsewhere, pass it as an
-  option. It writes only Harnessforce's own values: a destination
+  on this machine. What is sent follows the preset this machine chose:
+  metadata (no prompts or responses, no MCP server, minimal session context)
+  or team (prompts and responses, the MCP server, full session context).
+  --send-content and --mcp change one value of the preset. Logging in again
+  keeps the choices unless you pass an option. In a terminal it shows the
+  presets and asks; elsewhere, pass --preset. When the Workspace has more than
+  one Project, it also asks which Projects to send (--projects elsewhere).
+  It writes only Harnessforce's own values: a destination
   or helper you set yourself, other plugins and hooks, permissions, and other MCP
   servers stay as they are. It prints what it changes before writing.
 
 Options:
+  --preset metadata|team
+                    Choose what this machine sends. The first choice also
+                    turns off require-link and omit-config-and-usage unless
+                    you set them.
+  --projects <key,...>
+                    The keys of the Projects to send, when the Workspace has
+                    more than one.
+  --connect-only    Log in and store the keys, then show the presets and stop
+                    without writing agent settings. A "harnessforce login"
+                    within an hour writes them without logging in again.
   --send-content on|off
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
@@ -53,15 +68,19 @@ Does not send:
   "harnessforce otel-headers --agent codex".
 
 Exit codes:
-  0  Connected and configured.
-  1  Failed (login timed out, keychain unavailable, or a write failed). The
-     reason is printed to stderr.
+  0  Connected and configured, or connected only (--connect-only, or no preset
+     was chosen in the terminal).
+  1  Failed (login timed out, keychain unavailable, or a write failed), no
+     preset was chosen where it cannot ask, or the Projects to send were not
+     chosen. The reason is printed.
   2  Bad arguments. The reason and the usage are printed to stderr.
   130  Cancelled with Ctrl+C. Nothing was changed.
 
 Examples:
   harnessforce login
-  harnessforce login --send-content off --mcp off
+  harnessforce login --preset metadata
+  harnessforce login --preset team --projects WEB,API
+  harnessforce login --connect-only
   harnessforce login --dry-run
   harnessforce login --port 8081
 `,
@@ -99,8 +118,11 @@ Examples:
 	},
 	config: {
 		summary: "Choose what this machine sends",
-		text: `Usage: harnessforce config get send-content
+		text: `Usage: harnessforce config preset [metadata|team]
+       harnessforce config get send-content
        harnessforce config set send-content on|off
+       harnessforce config get|set agents [claude_code,codex]
+       harnessforce config get|set mcp [on|off]
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
        harnessforce config get|set session-context [none|minimal|full]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
@@ -110,6 +132,12 @@ When to use:
   To choose what this machine sends. The choices stay when you log in again.
 
 Settings:
+  preset                 metadata or team: sets send-content, mcp and
+                         session-context together. Changing one of them
+                         afterwards keeps the preset name, and
+                         "harnessforce status" shows the difference.
+  agents                 The agents "harnessforce login" configures.
+  mcp                    The Harnessforce MCP server for Codex.
   send-content           Send the prompts you type, model responses and tool
                          input and output.
   require-link           Send only repositories linked on this machine.
@@ -123,8 +151,9 @@ Settings:
                          \`harnessforce run --issue\`, or through pull requests.
 
 What it does:
-  get prints "on" or "off" (for session-context, its value). set saves the
-  choice in ~/.harnessforce/config.json.
+  get prints "on" or "off" (for session-context and agents, its value). set
+  saves the choice in ~/.harnessforce/config.json. "preset", "agents" and "mcp"
+  take effect at the next "harnessforce login".
   "set send-content" also rewrites the content settings of Claude Code and
   Codex: "on" sends only the categories the Workspace stores; "off" stops
   Claude Code from sending them after a restart. Codex still sends tool
@@ -154,6 +183,7 @@ Exit codes:
   2  Bad arguments.
 
 Examples:
+  harnessforce config preset metadata
   harnessforce config set send-content off
   harnessforce config add include-project ENG
   harnessforce config add exclude-repository acme/private-notes

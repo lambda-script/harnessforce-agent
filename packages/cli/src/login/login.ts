@@ -1,17 +1,21 @@
+import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
-import { LEGACY_DEFAULTS_KEY } from "../allow/choices.js";
+import type { Agent } from "../allow/choices.js";
 import { acceptCopies, writeCopy } from "../allow/copy.js";
+import { readBaseOf } from "../allow/refresh.js";
 import { loggedInWorkspaceIds } from "../allow/state.js";
 import {
 	readDeviceSettings,
 	updateDeviceSettings,
 	withDeviceSettingsLock,
 } from "../config/device-settings.js";
+import { isPresetName, PRESETS, type PresetName } from "../config/presets.js";
 import {
 	parseStoredApiToken,
 	serializeApiToken,
 } from "../credentials/api-token.js";
+import { createApiTokenSession } from "../credentials/api-token-session.js";
 import {
 	apiTokenAccount,
 	apiTokenWorkspaceId,
@@ -27,6 +31,10 @@ import { ensureForwarderOnWindows } from "../forward/helper.js";
 import type { ForwardLaunch } from "../forward/launch.js";
 import { chooseForwardPort } from "../forward/port.js";
 import { prepareMaterial } from "../forward/store.js";
+import {
+	type AssignedRepository,
+	listAssignedRepositories,
+} from "../import/read-api.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
 import {
@@ -45,8 +53,9 @@ import {
 	LOGIN_MESSAGES,
 	type LoginMessage,
 	listenFailedMessage,
-	missingChoicesMessage,
 	nonDefaultConnectionMessage,
+	projectsMissingMessage,
+	unknownProjectsMessage,
 	userValueMessage,
 } from "../shared/messages.js";
 import { discoverAuthorizationEndpoint } from "../shared/metadata.js";
@@ -67,8 +76,12 @@ import {
 	type ChoiceFlags,
 	type LoginChoices,
 	resolveLoginChoices,
-	withAdditions,
 } from "./choices.js";
+import {
+	readConnection,
+	removeConnection,
+	writeConnection,
+} from "./connection.js";
 import {
 	type CredentialOutcome,
 	type Issued,
@@ -89,6 +102,15 @@ import {
 	type LoginPlan,
 	planLogin,
 } from "./plan.js";
+import {
+	PRESET_QUESTION,
+	type ProjectChoice,
+	presetOfAnswer,
+	presetScreen,
+	projectIdsOf,
+	projectsOf,
+	projectsQuestion,
+} from "./preset-screen.js";
 import { removeRetiredUsageLimitsFiles } from "./retired-statusline.js";
 
 export type LoginDeps = {
@@ -126,8 +148,12 @@ export type LoginArgs = {
 	noPluginAutoUpdate: boolean;
 	// `--dry-run`。書くfileと鍵と値の差分を示し、何も書かず、通信もしない。
 	isDryRun: boolean;
-	// `--send-content`と`--mcp`で渡された端末の選択。
+	// `--preset`、`--send-content`、`--mcp`で渡された端末の選択。
 	choices: ChoiceFlags;
+	// `--projects`で渡された、送るProjectのkey。
+	projects: string[] | undefined;
+	// `--connect-only`。認証、keyの保存、許可の写しの取得だけを行い、agentの設定を書かない。
+	isConnectOnly: boolean;
 };
 
 // apps/webがあらかじめ登録した固定のpublic client。
@@ -143,7 +169,11 @@ const stop = (message: LoginMessage): never =>
 export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 	return runUntilStop(async () => {
 		const outcome = await runLogin(args, deps);
-		if (outcome === "dry-run") return 0;
+		if (outcome.kind === "dry-run") return 0;
+		if (outcome.kind === "connected") {
+			deps.stdout(`${outcome.lines.join("\n")}\n`);
+			return outcome.code;
+		}
 		const {
 			accessToken,
 			workspaceId,
@@ -152,6 +182,9 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			isKernelKeyring,
 			isPluginAutoUpdateOn,
 			mcp,
+			repositories,
+			hasNoProject,
+			isImporting,
 		} = outcome;
 		// 新しいkeyを保存したので、前のkeyが401で拒否された印を外す。一覧を取得できないloginの後も、背景の取得が写しを書ける。
 		await acceptCopies(deps.homeDir, workspaceId).catch(() => undefined);
@@ -170,27 +203,28 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			...(isPluginAutoUpdateOn ? [LOGIN_MESSAGES.pluginAutoUpdateOn] : []),
 			...(codexPath === undefined ? [] : [codexNotes(codexPath, mcp)]),
 			...(oldCodex === undefined ? [] : [codexTooOldLine(oldCodex)]),
-			// 一覧は、loginしたWorkspaceの許可の写しにもする。書けなくても、次のhookとhelperが取得し直す。
-			await nextStepLine(
-				new URL(connection),
-				accessToken,
-				deps.fetch,
-				(repositories) =>
-					writeCopy(
-						deps.homeDir,
-						workspaceId,
+			...(hasNoProject ? [LOGIN_MESSAGES.noProject] : []),
+			accessToken === undefined
+				? LOGIN_MESSAGES.next
+				: await nextStepLine(
+						new URL(connection),
+						accessToken,
+						deps.fetch,
 						repositories,
-						deps.now().getTime(),
-					).catch(() => undefined),
-			),
-		];
+					),
+		].filter(
+			// 過去のsessionを取り込まない構成（metadata）と、Projectが無いWorkspaceには、importを勧めない。
+			(line) => line !== LOGIN_MESSAGES.next || (isImporting && !hasNoProject),
+		);
 		deps.stdout(`${lines.join("\n")}\n`);
 		return 0;
 	}, deps.stderr);
 }
 
 type LoggedIn = {
-	accessToken: string;
+	kind: "logged-in";
+	// Read APIを読むaccess token。認証をやり直さず、keychainのtokenも使えなかった場合はundefined。
+	accessToken: string | undefined;
 	workspaceId: string;
 	// Codexを選んでいない端末は`config.toml`を書かず、undefined。
 	codexPath: string | undefined;
@@ -198,33 +232,71 @@ type LoggedIn = {
 	isKernelKeyring: boolean;
 	isPluginAutoUpdateOn: boolean;
 	mcp: boolean;
+	// 接続の後に読んだ許可の一覧。読めなければundefined。
+	repositories: AssignedRepository[] | undefined;
+	// WorkspaceにProjectが無く、構成だけを選んだ。
+	hasNoProject: boolean;
+	// 選んだ構成が過去のsessionを取り込む。この仕様より前の端末は、従来どおり取り込む。
+	isImporting: boolean;
 };
 
-/**
- * 端末の選択を決める。選んだ項目は、`--dry-run`でなければ`config.json`へ書く。対話できない端末で選ばれていない項目が残れば、
- * flagで渡された項目だけを書いて、残りの項目のflagを示して終える。keyを発行する前に止めるためである。
- */
-async function chooseOrStop(
-	args: LoginArgs,
-	deps: LoginDeps,
-): Promise<{ choices: LoginChoices; additions: Record<string, unknown> }> {
+// agentの設定を書かずに終えた（`--connect-only`、構成を選ばなかった、送るProjectが決まらない）。示す行を持つ。
+type ConnectedOnly = { kind: "connected"; lines: string[]; code: number };
+
+type LoginOutcome = LoggedIn | ConnectedOnly | { kind: "dry-run" };
+
+type Chosen = { choices: LoginChoices; additions: Record<string, unknown> };
+
+// 接続だけを行う。agentの設定を書かず、`config.json`へは宛先とloginしたWorkspaceだけを書く。
+const CONNECT_ONLY: Chosen = {
+	choices: { agents: new Set(), sendContent: false, mcp: false },
+	additions: {},
+};
+
+// loginの前に決まった選択。構成を選んでいない対話できる端末は、接続の後に構成の画面で聞く。
+type Choice =
+	| { kind: "chosen"; chosen: Chosen }
+	| { kind: "ask"; additions: Record<string, unknown> };
+
+/** 端末の選択を決める。対話できない端末で構成が決まらなければ、何も書かずに必要なflagを示して終える。 */
+async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
+	if (args.isConnectOnly) return { kind: "chosen", chosen: CONNECT_ONLY };
 	const resolved = await resolveLoginChoices(
 		await readDeviceSettings(deps.homeDir),
 		args.choices,
-		{ env: deps.env, homeDir: deps.homeDir, ask: deps.ask },
+		{ env: deps.env, homeDir: deps.homeDir },
 	);
 	if (resolved.kind === "unreadable") return stop("deviceSettingsUnwritable");
 	if (resolved.kind === "ok")
-		return { choices: resolved.choices, additions: resolved.additions };
-	// 選ばれていない項目が残る端末だけ、渡された選択をここで書く。続けるloginは、選択も差分に含めて他のfileと一緒に書く。
-	if (!args.isDryRun && Object.keys(resolved.additions).length > 0) {
-		const written = await updateDeviceSettings(deps.homeDir, (current) =>
-			withAdditions(current, resolved.additions, LEGACY_DEFAULTS_KEY),
-		);
-		if (written === "busy") stop("deviceSettingsBusy");
-		if (written !== "ok") stop("deviceSettingsUnwritable");
-	}
-	return stopWith(missingChoicesMessage(resolved.missing));
+		return {
+			kind: "chosen",
+			chosen: { ...resolved, additions: withFlags(resolved.additions, args) },
+		};
+	if (deps.ask !== undefined && !args.isDryRun)
+		return { kind: "ask", additions: resolved.additions };
+	return stop("presetMissing");
+}
+
+// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
+function withFlags(
+	additions: Record<string, unknown>,
+	args: LoginArgs,
+): Record<string, unknown> {
+	return args.noPluginAutoUpdate
+		? { ...additions, plugin_auto_update: false }
+		: additions;
+}
+
+// 接続の後に聞く端末の、keyを発行する前の確かめに使う選択。本文もMCP serverも使わない構成で、書けないfileを先に見つける。
+function provisionalOf(choice: Choice): Chosen {
+	if (choice.kind === "chosen") return choice.chosen;
+	const agents = Array.isArray(choice.additions.agents)
+		? (choice.additions.agents as Agent[])
+		: [];
+	return {
+		choices: { agents: new Set(agents), sendContent: false, mcp: false },
+		additions: choice.additions,
+	};
 }
 
 // `--dry-run`の発行された値の代わり。前のloginの記録が無ければ、接続先とloginで決まるWorkspaceの目印で代える。
@@ -251,7 +323,7 @@ async function dryRunValues(
 async function plan(
 	issued: IssuedValues,
 	connection: string,
-	chosen: { choices: LoginChoices; additions: Record<string, unknown> },
+	chosen: Chosen,
 	args: LoginArgs,
 	deps: LoginDeps,
 	// 発行される値の代わりで求める確かめ。backupを書かない。止めるときの文は`--dry-run`かで選ぶ。
@@ -298,12 +370,19 @@ function diffLines(plan: LoginPlan): string[] {
 	return lines.length > 0 ? lines : [LOGIN_MESSAGES.noChanges];
 }
 
-// 発行したaccess token、書いたCodexの`config.toml`のpath、記録した接続先、keyをkernelのkeyringへ保存したかを返す。
-// loopbackの応答は返し終えている。
+// 接続の結果。認証をやり直さなかった場合（`--connect-only`の記録を使う）、keyは前の実行が保存済みである。
+type Connected = {
+	issued: IssuedValues;
+	accessToken: string | undefined;
+	isKernelKeyring: boolean;
+	// 発行したkeyとtokenを保存する。書くfileを先に求め、書けると分かってから呼ぶ。認証をやり直さなかった場合はundefined。
+	save: (() => Promise<void>) | undefined;
+};
+
 async function runLogin(
 	args: LoginArgs,
 	deps: LoginDeps,
-): Promise<LoggedIn | "dry-run"> {
+): Promise<LoginOutcome> {
 	const port = args.port ?? DEFAULT_PORT;
 	const base =
 		parseAllowedUrl(args.url ?? deps.defaultUrl) ?? stop("invalidUrl");
@@ -317,10 +396,10 @@ async function runLogin(
 		: await updateDeviceSettings(deps.homeDir, (current) => current);
 	if (versioned === "busy") stop("deviceSettingsBusy");
 	if (versioned !== "ok") stop("deviceSettingsUnwritable");
-	const chosen = await chooseOrStop(args, deps);
-	const { choices } = chosen;
+	const choice = await chooseOrStop(args, deps);
+	const provisional = provisionalOf(choice);
 	// 発行した後に保存で失敗し、再実行のたびにkeyを入れ替えることを避けるため、ログインの前に確かめる。
-	if (choices.agents.has("claude_code")) {
+	if (provisional.choices.agents.has("claude_code")) {
 		const settings = await readUserSettings(settingsPath);
 		if (
 			settings.kind === "invalid" ||
@@ -333,7 +412,7 @@ async function runLogin(
 	const rehearsal = await plan(
 		await dryRunValues(recordedUrl, deps),
 		recordedUrl,
-		chosen,
+		provisional,
 		args,
 		deps,
 		true,
@@ -342,15 +421,37 @@ async function runLogin(
 		deps.stdout(
 			`${[LOGIN_MESSAGES.dryRun, ...diffLines(rehearsal), ...userValueLines(rehearsal)].join("\n")}\n`,
 		);
-		return "dry-run";
+		return { kind: "dry-run" };
 	}
+	const reused = args.isConnectOnly
+		? undefined
+		: await readConnection(deps.homeDir, recordedUrl, deps.now().getTime());
+	const connected =
+		reused === undefined
+			? await connect(base, recordedUrl, port, settingsPath, deps)
+			: {
+					issued: reused,
+					accessToken: await keychainAccessToken(reused.workspaceId, deps),
+					isKernelKeyring: false,
+					save: undefined,
+				};
+	return apply(args, deps, recordedUrl, choice, connected);
+}
+
+// correlation.md「CLI」の手順2から5: ブラウザで認証し、keyとtokenを発行させて保存する。ブラウザへは保存の後に完了を返す。
+async function connect(
+	base: URL,
+	recordedUrl: string,
+	port: number,
+	settingsPath: string,
+	deps: LoginDeps,
+): Promise<Connected> {
 	// 前回のloginのWorkspaceは`config.json`が正で、この鍵を書かない前の版の端末だけuser settingsから読む。
 	const previousWorkspaceId =
 		(await readDeviceDestinations(deps.homeDir)).HARNESSFORCE_WORKSPACE_ID ??
 		(await readSettingsEnv(settingsPath)).HARNESSFORCE_WORKSPACE_ID;
 	const store = await openKeychain(deps, previousWorkspaceId);
 	const revoke = revokeHashes(store);
-	const sendContent = choices.sendContent;
 	const authorizationEndpoint =
 		(await discoverAuthorizationEndpoint(base, deps.fetch)) ?? stop("network");
 	const secrets = createLoginSecrets();
@@ -378,101 +479,360 @@ async function runLogin(
 		);
 		if (outcome.kind === "viewer") completion = "viewer";
 		const issued = issuedOrStop(outcome);
-		// 書くすべてのfileを先に求め、Harnessforceの値以外を変えないことを確かめてから、差分を示す。
-		let planned = await plan(issued, recordedUrl, chosen, args, deps);
-		deps.stderr(`${diffLines(planned).join("\n")}\n`);
-		await saveCredentials(issued, recordedUrl, store).catch(
-			(error: unknown) => {
-				if (isStop(error)) throw error;
-				return stop("saveFailed");
-			},
-		);
-		const forwarder =
-			planned.codex === undefined
-				? undefined
-				: await prepareMaterial(deps.homeDir, deps, deps.now().getTime()).catch(
-						() => stop("codexSaveFailed"),
-					);
-		// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
-		// 前のkeyは失効させ、新しいkeyは保存した後である。他のprocess（hook）がfileを書き換えていたら、今の内容から
-		// 求め直して1回だけ書き直す。もう一度変わっていれば止める。
-		// `config.json`を書く他のcommandと同じlockの中で、読んだ時からの変化を確かめて書く。
-		const writePlanned = (current: LoginPlan) =>
-			withDeviceSettingsLock(deps.homeDir, () =>
-				writeAllOrNothing(
-					current.files.filter((file) => file.changes.length > 0),
-				),
-			).then(
-				(locked) =>
-					locked === "busy" ? stop("deviceSettingsBusy") : ("written" as const),
-				(error: unknown) => {
-					if (error instanceof ChangedMeanwhile) return error;
-					return stop(
-						current.codex === undefined ? "saveFailed" : "codexSaveFailed",
-					);
-				},
-			);
-		let written = await writePlanned(planned);
-		if (written instanceof ChangedMeanwhile) {
-			planned = await plan(issued, recordedUrl, chosen, args, deps);
-			deps.stderr(
-				`${[LOGIN_MESSAGES.replanned, ...diffLines(planned)].join("\n")}\n`,
-			);
-			written = await writePlanned(planned);
-		}
-		if (written instanceof ChangedMeanwhile) {
-			const { path } = written;
-			stopWith(
-				changedMeanwhileMessage(
-					planned.files.find((file) => file.path === path)?.label ?? path,
-				),
-			);
-		}
-		// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
-		if (planned.statusLineNotice !== undefined)
-			deps.stdout(`${planned.statusLineNotice}\n`);
-		// backupを写せずにstatusLineを残した場合は、次のloginで戻せるよう記録を残す。
-		if (!planned.hasRetiredStatusLine)
-			await removeRetiredUsageLimitsFiles(deps.homeDir);
-		if (planned.codex !== undefined) {
-			await ensureForwarderOnWindows(
-				{
-					env: deps.env,
-					homeDir: deps.homeDir,
-					platform: deps.platform,
-					now: deps.now,
-					sleep: deps.sleep,
-					self: deps.forwardSelf,
-					isUnsupported: async () => false,
-				},
-				"login",
-			).catch(() => stop("codexSaveFailed"));
-			if (forwarder?.replacedAuthority)
-				deps.stdout(`${LOGIN_MESSAGES.forwarderAuthorityReplaced}\n`);
-		}
-		for (const line of userValueLines(planned)) deps.stdout(`${line}\n`);
+		// 接続は済んだ。続けて許可の一覧を読むため、ブラウザへの応答を保留したままにしない。
 		completion = "connected";
 		loopback.finish({ status: completion, workspaceId: issued.workspaceId });
-		// 発行と保存は済んでいるため、Workspaceが本文を保存しないことを失敗とせず、設定の場所を示す。
-		deps.stdout(`${contentNotice(issued.content, sendContent)}\n`);
-		// 止め方の文の通りに操作しても、managed settingsの値が優先されて止まらないことを続けて示す。
-		if (
-			isContentEnabled(issued.content, sendContent) &&
-			(await hasManagedContentEnv(deps.managedDir))
-		)
-			deps.stdout(`${CONFIG_MESSAGES.managed}\n`);
 		return {
+			issued,
 			accessToken: issued.apiToken.accessToken,
-			workspaceId: issued.workspaceId,
-			codexPath: planned.codex?.path,
-			connection: recordedUrl,
 			isKernelKeyring: store.isKernelKeyring,
-			isPluginAutoUpdateOn: planned.isPluginAutoUpdateOn,
-			mcp: choices.mcp,
+			save: () =>
+				saveCredentials(issued, recordedUrl, store).catch((error: unknown) => {
+					if (isStop(error)) throw error;
+					return stop("saveFailed");
+				}),
 		};
 	} finally {
 		loopback.finish({ status: completion });
 	}
+}
+
+// `--connect-only`の後のloginは、保存済みのApiTokenでRead APIを読む。読めなくても書き込みは続ける。
+async function keychainAccessToken(
+	workspaceId: string,
+	deps: LoginDeps,
+): Promise<string | undefined> {
+	const readBase = await readBaseOf(workspaceId, deps).catch(() => undefined);
+	if (readBase === undefined) return undefined;
+	const session = createApiTokenSession({
+		keychain: deps.keychain,
+		workspaceId,
+		readBase,
+		fetch: deps.fetch,
+		now: () => deps.now().getTime(),
+		sleep: deps.sleep,
+		homeDir: deps.homeDir,
+	});
+	const outcome = await session
+		.withToken(
+			async (accessToken) => accessToken,
+			() => false,
+		)
+		.catch(() => undefined);
+	return outcome?.kind === "ok" ? outcome.value : undefined;
+}
+
+// 接続の後: 許可の一覧を読み、構成とProjectを決め、agentの設定を書く。
+async function apply(
+	args: LoginArgs,
+	deps: LoginDeps,
+	recordedUrl: string,
+	choice: Choice,
+	connected: Connected,
+): Promise<LoginOutcome> {
+	const { issued, accessToken } = connected;
+	const listed =
+		accessToken === undefined
+			? undefined
+			: await listAssignedRepositories(
+					new URL(recordedUrl),
+					accessToken,
+					deps.fetch,
+				).catch(() => undefined);
+	const repositories = listed?.kind === "ok" ? listed.value : undefined;
+	// 一覧は、loginしたWorkspaceの許可の写しにもする。書けなくても、次のhookとhelperが取得し直す。
+	if (repositories !== undefined)
+		await writeCopy(
+			deps.homeDir,
+			issued.workspaceId,
+			repositories,
+			deps.now().getTime(),
+		).catch(() => undefined);
+	const projects = repositories === undefined ? [] : projectsOf(repositories);
+	const screen = () => presetScreen({ projects, content: issued.content });
+
+	// agentの設定を書かずに終える。続けて`harnessforce login`を実行すれば、認証をやり直さずに書く。
+	const connectOnly = async (
+		lines: string[],
+		code = 0,
+	): Promise<ConnectedOnly> => {
+		await writePlanned(
+			await plan(issued, recordedUrl, CONNECT_ONLY, args, deps),
+			args,
+			deps,
+			issued,
+			recordedUrl,
+			CONNECT_ONLY,
+			connected.save,
+		);
+		await writeConnection(deps.homeDir, {
+			...issued,
+			url: recordedUrl,
+			connectedAtMs: deps.now().getTime(),
+		}).catch(() => undefined);
+		return {
+			kind: "connected",
+			lines: connected.isKernelKeyring
+				? [...lines, LOGIN_MESSAGES.savedToKernelKeyring]
+				: lines,
+			code,
+		};
+	};
+	// 一覧を読めなければ、Projectが無いと示さず、構成も同意も書かない。keyは保存し、次のloginが認証をやり直さずに聞く。
+	const unreadable = () => connectOnly([LOGIN_MESSAGES.projectsUnreadable], 1);
+
+	if (args.isConnectOnly)
+		return repositories === undefined
+			? unreadable()
+			: connectOnly([LOGIN_MESSAGES.connected, "", screen()]);
+
+	let chosen: Chosen;
+	let presetChosenNow = args.choices.preset !== undefined;
+	if (choice.kind === "chosen") chosen = choice.chosen;
+	else {
+		if (repositories === undefined) return unreadable();
+		const preset = await askPreset(screen(), deps.ask);
+		// 発行したkeyは保存し、次の`harnessforce login --preset`が認証をやり直さずに書けるようにする。
+		if (preset === undefined)
+			return connectOnly([LOGIN_MESSAGES.presetMissing], 1);
+		if (preset === "not_now") return connectOnly([LOGIN_MESSAGES.notNow]);
+		const resolved = await resolveLoginChoices(
+			await readDeviceSettings(deps.homeDir),
+			{ ...args.choices, preset },
+			{ env: deps.env, homeDir: deps.homeDir },
+		);
+		if (resolved.kind !== "ok")
+			return connectOnly([LOGIN_MESSAGES.deviceSettingsUnwritable], 1);
+		chosen = { ...resolved, additions: withFlags(resolved.additions, args) };
+		presetChosenNow = true;
+	}
+
+	// 構成を選んだ時に、送るProjectへの同意まで済ませる（client-collection-control.md「setupが聞くこと」）。
+	// `harnessforce config preset`で構成だけを選んだ端末も、このWorkspaceへの同意が無ければここで決める。
+	let hasNoProject = false;
+	// 一覧を読めなければ、今選んだ構成とProjectは書かずに止め、前に選んだ構成だけの端末は従来どおり書き続ける。
+	const mustConsent = presetChosenNow || args.projects !== undefined;
+	if (mustConsent && repositories === undefined) return unreadable();
+	if (
+		repositories !== undefined &&
+		(mustConsent ||
+			(projects.length > 0 &&
+				(await lacksConsent(deps.homeDir, issued.workspaceId))))
+	) {
+		{
+			const consented = await consentedProjects(projects, args, deps);
+			if (consented.kind === "unknown")
+				return connectOnly(
+					[unknownProjectsMessage(consented.keys, projects)],
+					1,
+				);
+			if (consented.kind === "missing")
+				return connectOnly([projectsMissingMessage(projects)], 1);
+			hasNoProject = projects.length === 0;
+			chosen = {
+				...chosen,
+				additions: {
+					...chosen.additions,
+					include_projects: await withConsent(
+						deps.homeDir,
+						issued.workspaceId,
+						consented.ids,
+					),
+				},
+			};
+		}
+	}
+
+	const planned = await writePlanned(
+		await plan(issued, recordedUrl, chosen, args, deps),
+		args,
+		deps,
+		issued,
+		recordedUrl,
+		chosen,
+		connected.save,
+	);
+	await removeConnection(deps.homeDir);
+	// 発行と保存は済んでいるため、Workspaceが本文を保存しないことを失敗とせず、設定の場所を示す。
+	const sendContent = chosen.choices.sendContent;
+	deps.stdout(`${contentNotice(issued.content, sendContent)}\n`);
+	// 止め方の文の通りに操作しても、managed settingsの値が優先されて止まらないことを続けて示す。
+	if (
+		isContentEnabled(issued.content, sendContent) &&
+		(await hasManagedContentEnv(deps.managedDir))
+	)
+		deps.stdout(`${CONFIG_MESSAGES.managed}\n`);
+	return {
+		kind: "logged-in",
+		accessToken,
+		workspaceId: issued.workspaceId,
+		codexPath: planned.codex?.path,
+		connection: recordedUrl,
+		isKernelKeyring: connected.isKernelKeyring,
+		isPluginAutoUpdateOn: planned.isPluginAutoUpdateOn,
+		mcp: chosen.choices.mcp,
+		repositories,
+		hasNoProject,
+		isImporting: await isImportingPreset(deps.homeDir),
+	};
+}
+
+async function isImportingPreset(homeDir: string): Promise<boolean> {
+	const settings = await readDeviceSettings(homeDir);
+	if (settings.kind !== "ok") return true;
+	const { preset } = settings.value;
+	return isPresetName(preset) ? PRESETS[preset].isImporting : true;
+}
+
+const ASK_LIMIT = 3;
+
+// 構成の画面を示して聞く。答えになるまで聞き直し、入力が終わればundefined。
+async function askPreset(
+	screen: string,
+	ask: Ask | undefined,
+): Promise<PresetName | "not_now" | undefined> {
+	if (ask === undefined) return undefined;
+	for (let i = 0; i < ASK_LIMIT; i += 1) {
+		const answer = await ask(
+			`${i === 0 ? `${screen}\n\n` : ""}${PRESET_QUESTION}`,
+		);
+		if (answer === undefined) return undefined;
+		const preset = presetOfAnswer(answer);
+		if (preset !== undefined) return preset;
+	}
+	return undefined;
+}
+
+type Consented =
+	| { kind: "ok"; ids: string[] }
+	| { kind: "missing" }
+	| { kind: "unknown"; keys: string[] };
+
+// 構成を選んだ端末で、loginしたWorkspaceへの同意（`include_projects`の項目）が無い。
+async function lacksConsent(
+	homeDir: string,
+	workspaceId: string,
+): Promise<boolean> {
+	const settings = await readDeviceSettings(homeDir);
+	if (settings.kind !== "ok" || !isPresetName(settings.value.preset))
+		return false;
+	const consent = settings.value.include_projects;
+	return !isObject(consent) || consent[workspaceId] === undefined;
+}
+
+// 送るProject。1つならそれ、無ければ空。2つ以上なら`--projects`か、対話できる端末では一覧から聞く。
+async function consentedProjects(
+	projects: readonly ProjectChoice[],
+	args: LoginArgs,
+	deps: LoginDeps,
+): Promise<Consented> {
+	if (args.projects !== undefined) {
+		const found = projectIdsOf(projects, args.projects.join(","));
+		return found;
+	}
+	const [only] = projects;
+	if (projects.length === 0) return { kind: "ok", ids: [] };
+	if (projects.length === 1 && only) return { kind: "ok", ids: [only.id] };
+	if (deps.ask === undefined) return { kind: "missing" };
+	for (let i = 0; i < ASK_LIMIT; i += 1) {
+		const answer = await deps.ask(projectsQuestion(projects));
+		if (answer === undefined) return { kind: "missing" };
+		const found = projectIdsOf(projects, answer);
+		if (found.kind === "ok") return found;
+	}
+	return { kind: "missing" };
+}
+
+// loginしたWorkspaceの同意を、選んだProjectで置き換える。他のWorkspaceの同意は変えない。
+async function withConsent(
+	homeDir: string,
+	workspaceId: string,
+	ids: readonly string[],
+): Promise<Record<string, unknown>> {
+	const settings = await readDeviceSettings(homeDir);
+	const current =
+		settings.kind === "ok" && isObject(settings.value.include_projects)
+			? settings.value.include_projects
+			: {};
+	return { ...current, [workspaceId]: [...ids] };
+}
+
+// 求めた内容を書く。差分を示し、他のprocessが書き換えていれば今の内容から1回だけ求め直す。
+async function writePlanned(
+	first: LoginPlan,
+	args: LoginArgs,
+	deps: LoginDeps,
+	issued: IssuedValues,
+	recordedUrl: string,
+	chosen: Chosen,
+	save: Connected["save"],
+): Promise<LoginPlan> {
+	let planned = first;
+	deps.stderr(`${diffLines(planned).join("\n")}\n`);
+	await save?.();
+	const forwarder =
+		planned.codex === undefined
+			? undefined
+			: await prepareMaterial(deps.homeDir, deps, deps.now().getTime()).catch(
+					() => stop("codexSaveFailed"),
+				);
+	// 差分の無いfileは書き直さない。利用者の整形もそのまま残す。
+	// `config.json`を書く他のcommandと同じlockの中で、読んだ時からの変化を確かめて書く。
+	const write = (current: LoginPlan) =>
+		withDeviceSettingsLock(deps.homeDir, () =>
+			writeAllOrNothing(
+				current.files.filter((file) => file.changes.length > 0),
+			),
+		).then(
+			(locked) =>
+				locked === "busy" ? stop("deviceSettingsBusy") : ("written" as const),
+			(error: unknown) => {
+				if (error instanceof ChangedMeanwhile) return error;
+				return stop(
+					current.codex === undefined ? "saveFailed" : "codexSaveFailed",
+				);
+			},
+		);
+	let written = await write(planned);
+	if (written instanceof ChangedMeanwhile) {
+		planned = await plan(issued, recordedUrl, chosen, args, deps);
+		deps.stderr(
+			`${[LOGIN_MESSAGES.replanned, ...diffLines(planned)].join("\n")}\n`,
+		);
+		written = await write(planned);
+	}
+	if (written instanceof ChangedMeanwhile) {
+		const { path } = written;
+		stopWith(
+			changedMeanwhileMessage(
+				planned.files.find((file) => file.path === path)?.label ?? path,
+			),
+		);
+	}
+	// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
+	if (planned.statusLineNotice !== undefined)
+		deps.stdout(`${planned.statusLineNotice}\n`);
+	// backupを写せずにstatusLineを残した場合は、次のloginで戻せるよう記録を残す。
+	if (!planned.hasRetiredStatusLine)
+		await removeRetiredUsageLimitsFiles(deps.homeDir);
+	if (planned.codex !== undefined) {
+		await ensureForwarderOnWindows(
+			{
+				env: deps.env,
+				homeDir: deps.homeDir,
+				platform: deps.platform,
+				now: deps.now,
+				sleep: deps.sleep,
+				self: deps.forwardSelf,
+				isUnsupported: async () => false,
+			},
+			"login",
+		).catch(() => stop("codexSaveFailed"));
+		if (forwarder?.replacedAuthority)
+			deps.stdout(`${LOGIN_MESSAGES.forwarderAuthorityReplaced}\n`);
+	}
+	for (const line of userValueLines(planned)) deps.stdout(`${line}\n`);
+	return planned;
 }
 
 // 利用者が別の値にしたため書かなかった、送信に要る値。何を書けば送れるかを示す。
