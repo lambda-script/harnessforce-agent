@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Env } from "@harnessforce/agent-core/types";
 import {
 	readDeviceSettings,
 	readSendContent,
@@ -307,6 +308,36 @@ export async function readPluginVersion(
 	return typeof version === "string" && VERSION_SHAPE.test(version)
 		? version
 		: undefined;
+}
+
+export type RecordedPlugin =
+	| { kind: "version"; version: string }
+	// 版を渡さないplugin（0.9.0まで）のhookが、最後にCLIを起動した。
+	| { kind: "no-version" };
+
+export async function readRecordedPlugin(
+	homeDir: string,
+): Promise<RecordedPlugin | undefined> {
+	const value = await readJsonFile(pluginVersionPath(homeDir));
+	if ((value as { version?: unknown } | undefined)?.version === null)
+		return { kind: "no-version" };
+	const version = await readPluginVersion(homeDir);
+	return version === undefined ? undefined : { kind: "version", version };
+}
+
+/**
+ * client-collection-control.md「版の組み合わせ」の古いplugin × 新しいCLI: 版を渡さないpluginのhookは、keyを
+ * `HARNESSFORCE_NO_MIGRATE`付きの`harnessforce otel-headers`で得る。新しいhookは`otel-headers`を呼ばず、Claude Codeの
+ * `otelHeadersHelper`はこの変数を付けないため、この呼び出しを古いpluginが動いた記録にする。
+ */
+export async function recordPluginWithoutVersion(
+	env: Env,
+	homeDir: string,
+): Promise<void> {
+	if (!env.HARNESSFORCE_NO_MIGRATE || env[PLUGIN_VERSION_ENV]) return;
+	if ((await readRecordedPlugin(homeDir))?.kind === "no-version") return;
+	await ensureDir(allowDir(homeDir));
+	await writeJsonFile(pluginVersionPath(homeDir), { version: null });
 }
 
 async function recordPluginVersion(deps: AllowCommandDeps): Promise<void> {

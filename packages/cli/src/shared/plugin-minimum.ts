@@ -2,7 +2,7 @@ import { pinnedPluginUpdateCommand } from "@harnessforce/agent-core/client-updat
 import { PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isPluginPinned } from "@harnessforce/agent-core/plugin-auto-update";
 import type { Env } from "@harnessforce/agent-core/types";
-import { readPluginVersion } from "../allow/command.js";
+import { readRecordedPlugin } from "../allow/command.js";
 import { isOlder, parseVersion } from "../status/agent-versions.js";
 import { type AgentRun, claudePluginVersion } from "./agent-plugins.js";
 import { userSettingsPath } from "./settings.js";
@@ -14,8 +14,12 @@ export const MINIMUM_PLUGIN_VERSION = "0.10.0";
 const AUTO_UPDATE_COMMAND =
 	"claude plugin update harnessforce@harnessforce-agent";
 
-const pluginBelowMinimumLine = (version: string, isPinned: boolean) =>
-	`Harnessforce plugin ${version} is older than ${MINIMUM_PLUGIN_VERSION}, the oldest version this CLI supports. Update it: \`${isPinned ? pinnedPluginUpdateCommand(undefined) : AUTO_UPDATE_COMMAND}\``;
+// versionがundefinedなら、版を渡さないplugin（0.9.0まで）。
+const pluginBelowMinimumLine = (
+	version: string | undefined,
+	isPinned: boolean,
+) =>
+	`${version === undefined ? "The Harnessforce plugin" : `Harnessforce plugin ${version}`} is older than ${MINIMUM_PLUGIN_VERSION}, the oldest version this CLI supports. Update it: \`${isPinned ? pinnedPluginUpdateCommand(undefined) : AUTO_UPDATE_COMMAND}\``;
 
 /**
  * 最後にCLIを起動したhookが渡したpluginの版が、受け付ける最小の版より古いときの1行。agentRunを渡すと、版を渡さない古いpluginも
@@ -26,14 +30,22 @@ export async function stalePluginLine(options: {
 	homeDir: string;
 	agentRun?: AgentRun;
 }): Promise<string | undefined> {
-	const recorded = await readPluginVersion(options.homeDir);
+	const recorded = await readRecordedPlugin(options.homeDir);
 	const installed =
 		recorded === undefined && options.agentRun !== undefined
 			? await claudePluginVersion(options.agentRun, PLUGIN_ID)
 			: undefined;
-	const version = parseVersion(recorded ?? installed ?? undefined);
-	if (version === undefined || !isOlder(version, MINIMUM_PLUGIN_VERSION))
-		return undefined;
+	const version =
+		recorded?.kind === "no-version"
+			? undefined
+			: parseVersion(
+					(recorded?.kind === "version" ? recorded.version : installed) ??
+						undefined,
+				);
+	const isStale =
+		recorded?.kind === "no-version" ||
+		(version !== undefined && isOlder(version, MINIMUM_PLUGIN_VERSION));
+	if (!isStale) return undefined;
 	const isPinned = await isPluginPinned(
 		userSettingsPath(options.env, options.homeDir),
 	).catch(() => false);

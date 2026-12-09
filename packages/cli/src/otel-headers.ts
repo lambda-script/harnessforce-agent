@@ -6,6 +6,7 @@ import {
 	EXIT_KEY_MISSING,
 	EXIT_NOT_ALLOWED,
 	EXIT_WITHHELD,
+	recordPluginWithoutVersion,
 	WITHHELD_LINE,
 } from "./allow/command.js";
 import type { Decision } from "./allow/decide.js";
@@ -51,6 +52,7 @@ export type OtelHeadersDeps = AllowDeps & {
 // 利用者用のkeyを出す前に、現在のdirectoryのrepositoryを判定し、決めたWorkspaceのkeyだけを出す
 // （client-collection-control.md「Claude Code」）。
 export async function otelHeaders(deps: OtelHeadersDeps): Promise<number> {
+	await recordPluginWithoutVersion(deps.env, deps.homeDir).catch(() => {});
 	return respond(selectKey(deps), deps.env, deps);
 }
 

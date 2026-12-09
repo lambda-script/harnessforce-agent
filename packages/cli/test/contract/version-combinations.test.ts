@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	parseClientUpdateHeader,
@@ -6,11 +6,10 @@ import {
 } from "@harnessforce/agent-core/client-update";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
-import {
-	MINIMUM_PLUGIN_VERSION,
-	stalePluginLine,
-} from "../../src/shared/plugin-minimum.js";
+import { EXIT_KEY_MISSING } from "../../src/allow/command.js";
+import { MINIMUM_PLUGIN_VERSION } from "../../src/shared/plugin-minimum.js";
 import { isOlder } from "../../src/status/agent-versions.js";
+import { runCli } from "../support/cli.js";
 
 // client-collection-control.md「版の組み合わせ」の表のうち、pluginとCLIとserverの行を、このrepositoryの値で確かめる。
 
@@ -51,8 +50,6 @@ const NEXT_PLUGIN = nextVersion(
 	"@harnessforce/claude-code-plugin",
 	"plugins/harnessforce/package.json",
 );
-// hookが自身の版をCLIへ渡さない、最後に公開したpluginの版。
-const LAST_PLUGIN_WITHOUT_VERSION = "0.9.0";
 
 describe("new plugin × old CLI", () => {
 	// pluginが求めるCLIは、同じreleaseまでに公開される。求める版が存在しなければ、setupが全端末で止まる。
@@ -72,23 +69,48 @@ describe("old plugin × new CLI", () => {
 	it("accepts the plugin this release publishes", () =>
 		expect(isOlder(NEXT_PLUGIN, MINIMUM_PLUGIN_VERSION)).toBe(false));
 
-	it("names the plugin update for the last plugin that passes no version", async () => {
+	// 版を渡さないplugin（0.9.0まで）のhookは、keyを`HARNESSFORCE_NO_MIGRATE`付きの`harnessforce otel-headers`で得る。
+	// その後に利用者が打つCLIのcommandが、pluginの更新を名指しする。
+	it("names the plugin update after a hook that passes no version asked for the key", async () => {
 		const homeDir = tempDir("hf-combination-");
-		mkdirSync(join(homeDir, ".harnessforce", "allow"), { recursive: true });
-		writeFileSync(
-			join(homeDir, ".harnessforce", "allow", "plugin-version.json"),
-			JSON.stringify({ version: LAST_PLUGIN_WITHOUT_VERSION }),
-		);
-		expect(await stalePluginLine({ env: {}, homeDir })).toContain(
-			"Update it: `claude plugin update harnessforce@harnessforce-agent`",
+		await runCli(["otel-headers"], {
+			homeDir,
+			env: { HARNESSFORCE_NO_MIGRATE: "1" },
+		});
+		const result = await runCli(["config", "get", "plugin-auto-update"], {
+			homeDir,
+		});
+		expect(result.err).toContain(
+			`The Harnessforce plugin is older than ${MINIMUM_PLUGIN_VERSION}, the oldest version this CLI supports. Update it: \`claude plugin update harnessforce@harnessforce-agent\``,
 		);
 	});
 
+	// Claude Codeの`otelHeadersHelper`（`HARNESSFORCE_NO_MIGRATE`を付けない）と、版を渡す新しいhookは名指ししない。
+	it("does not name it for Claude Code's helper or a hook that passes its version", async () => {
+		const homeDir = tempDir("hf-combination-");
+		await runCli(["otel-headers"], { homeDir, env: {} });
+		await runCli(["otel-headers"], {
+			homeDir,
+			env: {
+				HARNESSFORCE_NO_MIGRATE: "1",
+				HARNESSFORCE_PLUGIN_VERSION: NEXT_PLUGIN,
+			},
+		});
+		const result = await runCli(["config", "get", "plugin-auto-update"], {
+			homeDir,
+		});
+		expect(result.err).not.toContain("Harnessforce plugin");
+	});
+
 	// 古いhookはkeyを`harnessforce otel-headers`から得る。新しいCLIもこのcommandを持ち続ける。
-	it("keeps otel-headers for the old hook", () =>
-		expect(read("packages/cli/src/main.ts")).toContain(
-			'command === "otel-headers"',
-		));
+	it("keeps otel-headers for the old hook, and gives no key without a login", async () => {
+		const result = await runCli(["otel-headers"], {
+			homeDir: tempDir("hf-combination-"),
+			env: { HARNESSFORCE_NO_MIGRATE: "1" },
+		});
+		expect(result.code).toBe(EXIT_KEY_MISSING);
+		expect(result.out).toBe("");
+	});
 });
 
 describe("new client × server before the deploy", () => {
