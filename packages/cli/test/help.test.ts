@@ -10,6 +10,7 @@ const COMMANDS = [
 	"insights",
 	"top",
 	"hook",
+	"link",
 ] as const;
 
 describe("harnessforce --help", () => {
@@ -49,8 +50,8 @@ describe("harnessforce --help", () => {
 
 	it("keeps the overview short enough to scan", async () => {
 		const r = await runCli(["--help"]);
-		// 1つのcommandが1行。agentが起動する`session`を足して30行になった。
-		expect(r.out.split("\n").length).toBeLessThan(31);
+		// 1つのcommandが1行。`link`を足して31行になった。
+		expect(r.out.split("\n").length).toBeLessThan(32);
 	});
 });
 

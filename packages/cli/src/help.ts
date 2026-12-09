@@ -234,6 +234,73 @@ Examples:
   harnessforce check --issue ENG-42
 `,
 	},
+	link: {
+		summary:
+			"Make this repository send to a Project, and record it on this machine",
+		text: `Usage: harnessforce link [--project <key>] [--create-project <name>]
+                         [--workspace <id>] [--repository <owner/name>] [--yes]
+       harnessforce link --remove [--repository <owner/name>]
+
+When to use:
+  When "harnessforce check" or "harnessforce status" names it: the repository
+  is not in a Workspace, not assigned to a Project, assigned in more than one
+  Workspace, or assigned to a Project this machine has not agreed to send.
+
+What it does:
+  Logs in first if this machine is not logged in. Reads the state of the
+  repository in Harnessforce, then:
+  - not imported by the GitHub App: opens the page to add it on GitHub and
+    waits up to 10 minutes for the import.
+  - not assigned: an Owner or Admin chooses a Project (or creates one) and
+    assigns the repository; a Member chooses a Project and sends a request to
+    the Owners and Admins. Nothing is sent until they answer, and nothing needs
+    to be run again after that.
+  - assigned: shows the Project.
+  Then records the link (Workspace and Project) in ~/.harnessforce/config.json,
+  agrees to send that Project, and prints the result of "harnessforce check".
+  A repository has one link: linking it in another Workspace replaces it.
+  Stopping it keeps what was already done in Harnessforce and sends nothing.
+
+Options:
+  --project <key>          Use this Project instead of asking.
+  --create-project <name>  Create a Project with this name and use it. The key
+                           is made from the name unless --project gives it.
+                           A Project is created only with this option, or
+                           when you choose "new" from the list.
+  --workspace <id>         Use this Workspace instead of asking.
+  --repository <owner/name>
+                           Link this repository instead of the one in this
+                           directory. Fork checks are skipped.
+  --yes                    For a fork whose upstream is assigned, assign the
+                           fork without asking.
+  --remove                 Remove the link of the repository. The Projects
+                           this machine agreed to send stay as they are.
+
+Sends:
+  With the API token of "harnessforce login": the repository name to read its
+  state, and, as you choose, the Project to create, the assignment, or the
+  request to assign it.
+
+Does not send:
+  Sessions, code, or anything from this machine's agents.
+
+Exit codes:
+  0  Linked (the printed check result may still be waiting for an answer), or
+     the link was removed.
+  6  Cannot be sent: not a GitHub repository, the Viewer role, or the import
+     did not finish within 10 minutes.
+  1  Not logged in, the login expired, communication failed, or the link could
+     not be recorded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce link
+  harnessforce link --project ENG
+  harnessforce link --create-project "Web app" --project WEB
+  harnessforce link --repository acme/web --workspace 0f6c2a4e-1b9d-4c3e-8a7f-2d5e6b9c1a30
+  harnessforce link --remove
+`,
+	},
 	session: {
 		summary:
 			"Link this agent session to an Issue (used by the record-session skill)",
@@ -694,6 +761,7 @@ const YOUR_COMMANDS: readonly OverviewRow[] = [
 	row("status"),
 	row("run"),
 	row("check"),
+	row("link"),
 	row("insights"),
 	row("top"),
 	row("config"),

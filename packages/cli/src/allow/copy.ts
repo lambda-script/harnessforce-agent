@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { AssignedRepository } from "../import/read-api.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
+import { forgetAssignedRequests } from "../link/records.js";
 
 // client-collection-control.md「許可の正本と同意」「写しの鮮度」: `GET /api/v1/repositories`の一覧の、端末の写し。
 // Workspaceごとに1つのfileを持つ。
@@ -126,6 +127,12 @@ export async function writeCopy(
 				: { project_key: item.projectKey }),
 		})),
 	});
+	// 「serverのAPI」: 写しに割り当てが現れたrepositoryの、送った依頼のidを消す。失敗しても写しは書けている。
+	await forgetAssignedRequests(
+		homeDir,
+		workspaceId,
+		new Set(repositories.map((item) => item.repository)),
+	).catch(() => undefined);
 }
 
 export const deleteCopy = (homeDir: string, workspaceId: string) =>
