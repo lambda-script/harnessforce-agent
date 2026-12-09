@@ -88,6 +88,8 @@ export function toSessionImport(
 		model: session.model,
 		input_tokens: session.inputTokens,
 		output_tokens: session.outputTokens,
+		cache_read_tokens: session.cacheReadTokens,
+		cache_write_tokens: session.cacheCreationTokens,
 		tool_calls: session.toolCalls,
 		parser_version: PARSER_VERSION,
 	};
@@ -257,6 +259,8 @@ export function toCodexSessionImport(
 		model: session.model,
 		input_tokens: session.inputTokens,
 		output_tokens: session.outputTokens,
+		// rolloutはcache writeを記録しないため、cache_write_tokensは省略する。
+		cache_read_tokens: session.cacheReadTokens,
 		// rolloutには呼び出しの成否がすべての種類について保存されないため、failuresは省略する。
 		tool_calls: session.toolCalls.map(({ tool, calls }) => ({ tool, calls })),
 		parser_version: CODEX_PARSER_VERSION,

@@ -202,7 +202,12 @@ export function transcript(
 			message: {
 				id: `msg-${sessionId}`,
 				model: "claude-opus-5-5",
-				usage: { input_tokens: 10, output_tokens: 2 },
+				usage: {
+					input_tokens: 10,
+					output_tokens: 2,
+					cache_read_input_tokens: 7,
+					cache_creation_input_tokens: 3,
+				},
 				content: [{ type: "text", text: "SECRET response" }],
 			},
 		})

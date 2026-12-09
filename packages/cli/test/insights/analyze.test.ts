@@ -24,6 +24,8 @@ const SESSION: TranscriptSession = {
 	model: "claude-a",
 	inputTokens: 1,
 	outputTokens: 1,
+	cacheReadTokens: 0,
+	cacheCreationTokens: 0,
 	toolCalls: [],
 };
 
