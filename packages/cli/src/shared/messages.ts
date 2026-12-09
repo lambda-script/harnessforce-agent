@@ -222,3 +222,7 @@ export const unrevokedKeyMessage = (workspaceId: string) =>
 // `config.json`を他のharnessforce（hookを含む）が書いていて、待ちきれなかった。fileは壊れていない。
 export const DEVICE_SETTINGS_BUSY =
 	"Another harnessforce command is writing the device settings (`~/.harnessforce/config.json`). Run the command again";
+
+// client-collection-control.md「session contextの量」: `none`を選ぶ前と選んだ後に示す1行。文言はspecの英文のとおりとする。
+export const SESSION_CONTEXT_NONE_LINE =
+	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.";

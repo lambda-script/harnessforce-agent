@@ -1,4 +1,8 @@
 import { isObject } from "@harnessforce/agent-core/object";
+import {
+	type SessionContextLevel,
+	sessionContextLevelOf,
+} from "@harnessforce/agent-core/session-context";
 import { normalizeRepository } from "@harnessforce/semconv";
 import type { DeviceSettings } from "../config/device-settings.js";
 
@@ -32,6 +36,8 @@ export type DeviceChoices = {
 	excludedRepositories(workspaceId: string): readonly string[];
 	// 型が合わない場合は`invalid`。紐付けたのと別のWorkspaceへ送りうるため、無いものとして読まない。
 	links: ReadonlyMap<string, Link> | "invalid";
+	// SessionStartが注入するcontextの量。
+	sessionContext: SessionContextLevel;
 };
 
 // 送るかを決める鍵のうち、端末の選択として真偽値で保存するもの。送らない側の値は`true`（`on`）である。
@@ -108,6 +114,7 @@ const NOTHING_CHOSEN: DeviceChoices = {
 	isExcluded: () => true,
 	excludedRepositories: () => [],
 	links: "invalid",
+	sessionContext: sessionContextLevelOf(undefined),
 };
 
 export function parseDeviceChoices(settings: DeviceSettings): DeviceChoices {
@@ -133,6 +140,7 @@ export function parseDeviceChoices(settings: DeviceSettings): DeviceChoices {
 			excludedOf(workspaceId)?.includes(repository) ?? true,
 		excludedRepositories: (workspaceId) => excludedOf(workspaceId) ?? [],
 		links: parseLinks(value.links),
+		sessionContext: sessionContextLevelOf(value.session_context),
 	};
 }
 

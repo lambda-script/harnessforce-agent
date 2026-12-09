@@ -126,6 +126,19 @@ describe("the plugin's CLI invocations", () => {
 			{ command: ["logout"], options: [] },
 			{ command: ["otel-headers"], options: [] },
 			{ command: ["run"], options: ["--issue"] },
+			{ command: ["session"], options: ["--help"] },
+			{
+				command: ["session", "candidates"],
+				options: ["--agent-session-id", "--json"],
+			},
+			{
+				command: ["session", "complete"],
+				options: ["--json", "--session-id"],
+			},
+			{
+				command: ["session", "start"],
+				options: ["--agent", "--agent-session-id", "--issue", "--json"],
+			},
 			{ command: ["status"], options: ["--json"] },
 			{ command: ["top"], options: ["--json", "--once"] },
 		]));

@@ -1,6 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { usingHarnessforceBody } from "../src/using-harnessforce.js";
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "../src/using-harnessforce.js";
+
+const linking = readFileSync(
+	new URL(
+		"../../../plugins/harnessforce/skills/using-harnessforce/linking.md",
+		import.meta.url,
+	),
+	"utf8",
+)
+	.replace(/\r\n/g, "\n")
+	.trimEnd();
 
 const skill = readFileSync(
 	new URL(
@@ -40,7 +53,7 @@ describe("using-harnessforce body", () => {
 		const redFlags = section?.match(/^\| (?!Thought \||---).+$/gm);
 		expect(redFlags).toHaveLength(9);
 		expect(usingHarnessforceBody).toContain(
-			"| `start_session` returned `conflict`, so I will call it again or try another session ID |",
+			"| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID |",
 		);
 	});
 
@@ -68,5 +81,52 @@ describe("using-harnessforce body", () => {
 			"## Red Flags",
 			"## Priority",
 		]);
+	});
+});
+
+// client-collection-control.md「session contextの量」: `minimal`が注入する道案内。全文と同じ入口とcommandを示す。
+describe("the linking guide", () => {
+	const rule =
+		/## The rule\n([\s\S]*?)\n## /.exec(usingHarnessforceBody)?.[1] ?? "";
+	const commandsOf = (text: string) =>
+		[...new Set(text.match(/harnessforce session [a-z]+/g))].sort();
+
+	it("is linking.md", () => expect(linkingGuide).toBe(linking));
+
+	it("stays within 1 KiB and 5 lines", () => {
+		expect(Buffer.byteLength(linking)).toBeLessThanOrEqual(1024);
+		expect(linking.split("\n").length).toBeLessThanOrEqual(5);
+	});
+
+	it("names the same commands as the rule of the full text", () => {
+		expect(commandsOf(linking)).toEqual([
+			"harnessforce session candidates",
+			"harnessforce session complete",
+			"harnessforce session start",
+		]);
+		expect(commandsOf(rule)).toEqual(commandsOf(linking));
+	});
+
+	it.each([
+		"`record-session`",
+		"`ENG-42`",
+		"`HARNESSFORCE_ISSUE`",
+		"even mid-session",
+		"The work commits changes and no Issue is named",
+		"the Issue in the branch name if it resolves",
+		"ask the user once per session ID whether to link an existing Issue",
+		"`harnessforce session --help`",
+	])("shares the entry %s with the rule of the full text", (entry) => {
+		expect(linking).toContain(entry);
+		expect(rule).toContain(entry);
+	});
+
+	it("keeps the subagent and the content rules of the full text", () => {
+		expect(linking).toContain(
+			"A delegated subagent does not record; its parent does.",
+		);
+		expect(linking).toContain(
+			"Never pass prompts, code, or secrets to these commands.",
+		);
 	});
 });

@@ -6,6 +6,10 @@ import {
 	findCommand,
 	type LookupFileSystem,
 } from "@harnessforce/agent-core/process/lookup";
+import {
+	type SessionContextLevel,
+	sessionContextLevelOf,
+} from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import type { SendConfiguration } from "@harnessforce/semconv";
 
@@ -16,6 +20,10 @@ import type { SendConfiguration } from "@harnessforce/semconv";
 // cliUnsupportedは終了コード5で、CLIの版が対応外のためkeyを出さなかった場合（client-updates.md「送信の停止」）。
 // notAllowedは終了コード6で、許可していないsession。設定の不備ではないため警告にしない。messageは送らない理由の1行。
 // notLoggedInは、login済みのWorkspaceが無い端末。
+// sessionの開始の判定でCLIが返す、注入するcontextの量と`minimal`の送信の状態の1行（client-collection-control.md「session contextの量」）。
+// 欄を持たない版のCLIはundefinedで、hookは全文を注入する。
+export type ContextChoice = { level: SessionContextLevel; statusLine?: string };
+
 export type AllowRead =
 	| {
 			kind: "found";
@@ -28,9 +36,10 @@ export type AllowRead =
 			sendConfiguration?: SendConfiguration;
 			// この仕様より前の端末へ1回だけ示す、選び直す手順の1行。
 			notice?: string;
+			context?: ContextChoice;
 	  }
-	| { kind: "notAllowed"; message?: string }
-	| { kind: "notLoggedIn" }
+	| { kind: "notAllowed"; message?: string; context?: ContextChoice }
+	| { kind: "notLoggedIn"; context?: ContextChoice }
 	| { kind: "missing" }
 	| { kind: "absent" }
 	| { kind: "withheld" }
@@ -78,6 +87,22 @@ function parseOutput(stdout: string): Record<string, unknown> | undefined {
 	}
 }
 
+function withContext(output: Record<string, unknown> | undefined): {
+	context?: ContextChoice;
+} {
+	if (output?.session_context === undefined) return {};
+	const level = sessionContextLevelOf(output.session_context);
+	const line = output.status_line;
+	return {
+		context: {
+			level,
+			...(level === "minimal" && typeof line === "string"
+				? { statusLine: line }
+				: {}),
+		},
+	};
+}
+
 function parseFound(stdout: string): AllowRead | undefined {
 	const output = parseOutput(stdout);
 	const authorization = output?.authorization;
@@ -97,6 +122,7 @@ function parseFound(stdout: string): AllowRead | undefined {
 			: [],
 		...withSendConfiguration(output.send_configuration),
 		...(typeof output.notice === "string" ? { notice: output.notice } : {}),
+		...withContext(output),
 	};
 }
 
@@ -123,13 +149,14 @@ function parseRefusal(exitCode: number, stdout: string): AllowRead | undefined {
 	const output = parseOutput(stdout);
 	if (exitCode === EXIT_KEY_MISSING)
 		return output?.result === "not_logged_in"
-			? { kind: "notLoggedIn" }
+			? { kind: "notLoggedIn", ...withContext(output) }
 			: undefined;
 	if (exitCode !== EXIT_NOT_ALLOWED) return undefined;
 	const message = output?.message;
 	return {
 		kind: "notAllowed",
 		...(typeof message === "string" ? { message } : {}),
+		...withContext(output),
 	};
 }
 

@@ -21,7 +21,10 @@ import {
 	managedDirFor,
 	readManagedEnv,
 } from "@harnessforce/agent-core/managed";
-import { usingHarnessforceBody } from "@harnessforce/agent-core/using-harnessforce";
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "@harnessforce/agent-core/using-harnessforce";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -506,6 +509,28 @@ const { HARNESSFORCE_INGEST_KEY: realManagedKey } = await readManagedEnv(
 describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 	"bundled hook",
 	() => {
+		// client-collection-control.md「session contextの量」: bundleが埋め込んだ道案内がlinking.mdと同じである。
+		it("injects the linking guide of linking.md for minimal", async () => {
+			const repo = makeRepo();
+			const ingest = await startIngest("accept");
+			const dir = tempDir("hf-bin-");
+			const hf = join(dir, "harnessforce");
+			writeFileSync(
+				hf,
+				`#!/bin/sh\n[ "$1" = allow ] && printf '{"authorization":"Bearer hf_ik_ws1_user","omit_config_and_usage":false,"repositories":[],"session_context":"minimal","status_line":"status"}'\n`,
+			);
+			chmodSync(hf, 0o755);
+			const started = await runBundle(
+				"session-start",
+				{ session_id: "s-1", cwd: repo.dir, source: "startup" },
+				{ ...env(ingest.endpoint), PATH: `${dir}:${process.env.PATH ?? ""}` },
+			);
+			expect(started.code).toBe(0);
+			expect(
+				JSON.parse(started.stdout).hookSpecificOutput.additionalContext,
+			).toBe(`harnessforce agent_session_id: s-1\nstatus\n\n${linkingGuide}`);
+		});
+
 		it("registers a real git repository and its first prompt through HTTP", async () => {
 			const repo = makeRepo();
 			const ingest = await startIngest("accept");

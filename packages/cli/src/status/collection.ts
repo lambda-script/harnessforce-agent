@@ -1,4 +1,5 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
@@ -11,6 +12,7 @@ import {
 	readSendContent,
 } from "../config/device-settings.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
+import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
 
 // client-collection-control.md「端末で何が出るかの表示」: 実行したdirectoryについて、この端末から何が出るかを示す。
@@ -39,6 +41,7 @@ export type CollectionStatus = {
 		send_content: { value: boolean; source: Source };
 		require_link: { value: boolean; source: Source };
 		omit_config_and_usage: { value: boolean; source: Source };
+		session_context: { value: SessionContextLevel; source: Source };
 	};
 	// Workspaceごとの、同意したProject。
 	consented_projects: Record<string, "all" | string[]>;
@@ -160,6 +163,10 @@ export async function readCollectionStatus(
 				value: choices.omitConfigAndUsage,
 				source: sourceOf("omit_config_and_usage"),
 			},
+			session_context: {
+				value: choices.sessionContext,
+				source: sourceOf("session_context"),
+			},
 		},
 		consented_projects: Object.fromEntries(
 			state.workspaces.map(({ workspaceId }) => {
@@ -237,6 +244,10 @@ export function collectionLines(
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,
 		`omit-config-and-usage: ${onOff(choices.omit_config_and_usage.value)} (${SOURCE_LABELS[choices.omit_config_and_usage.source]})`,
+		`session-context: ${choices.session_context.value} (${SOURCE_LABELS[choices.session_context.source]})`,
+		...(choices.session_context.value === "none"
+			? [SESSION_CONTEXT_NONE_LINE]
+			: []),
 		...consented,
 		...status.copies.map(
 			({ workspace, fetched_at }) =>

@@ -1,3 +1,7 @@
+import {
+	linkingGuide,
+	usingHarnessforceBody,
+} from "@harnessforce/agent-core/using-harnessforce";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
@@ -344,6 +348,57 @@ describe("hook key selection", () => {
 				expect(h.bodies()[0]?.[0]).toMatchObject({ source: "hook" });
 				expect(h.bodies()[0]?.[0]).not.toHaveProperty("issue_identifier");
 			},
+		);
+	});
+});
+
+// client-collection-control.md「session contextの量」: CLIが返す量に従って注入する。CLIが返さなければ全文とする。
+describe("the amount of session context", () => {
+	const STATUS =
+		"harnessforce: sending this session to Project ENG without content.";
+	const contextOf = (h: Harness) =>
+		JSON.parse(h.out()).hookSpecificOutput?.additionalContext as
+			| string
+			| undefined;
+
+	it("injects the session ID line, the status line and the linking guide for minimal", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: {
+				...userKey,
+				context: { level: "minimal", statusLine: STATUS },
+			},
+		});
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n${STATUS}\n\n${linkingGuide}`,
+		);
+	});
+
+	it("injects nothing for none, and still shows why a session is not sent", async () => {
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: {
+				kind: "notAllowed",
+				message: "Harnessforce is not sending this session: why",
+				context: { level: "none" },
+			},
+		});
+		await start(h);
+		const out = JSON.parse(h.out());
+		expect(out).not.toHaveProperty("hookSpecificOutput");
+		expect(out.systemMessage).toBe(
+			"Harnessforce is not sending this session: why",
+		);
+	});
+
+	it("injects the full text when the CLI does not say", async () => {
+		const h = harness({ ...noManaged, env: userEnv, userKey });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
 		);
 	});
 });

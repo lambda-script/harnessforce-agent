@@ -83,6 +83,7 @@ const COLLECTION_LINES = [
 	"send-content: on (not chosen)",
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
+	"session-context: full (not chosen)",
 	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
 	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
 	`CLI ${pkg.version}, plugin not seen yet`,
@@ -547,6 +548,29 @@ describe("harnessforce status and what this machine sends", () => {
 			telemetry: true,
 			content: true,
 		});
+	});
+
+	// client-collection-control.md「session contextの量」: `none`の端末では、Issueへの自動の紐付けが減ることを示す。
+	it("says that Sessions are no longer linked automatically with session context none", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				session_context: "none",
+			}),
+		);
+		const result = await run();
+		expect(linesOf(result.out)).toEqual(
+			expect.arrayContaining([
+				"session-context: none (this machine's choice)",
+				"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.",
+			]),
+		);
+		expect(
+			JSON.parse((await run(["--json"])).out).collection.choices
+				.session_context,
+		).toEqual({ value: "none", source: "device" });
 	});
 
 	it("shows what the restrictions stop and tells not to go back to an older CLI", async () => {

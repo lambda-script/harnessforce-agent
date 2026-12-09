@@ -131,7 +131,8 @@ describe("harnessforce config set require-link / omit-config-and-usage", () => {
 		[["set", "require-link", "maybe"]],
 		[["set", "require-link", "on", "extra"]],
 		[["get", "require-link", "extra"]],
-		[["set", "session-context", "none"]],
+		[["set", "session-context", "off"]],
+		[["get", "session-context", "none"]],
 	])("answers %j with the usage and changes nothing", async (args) => {
 		const dir = home();
 		const before = configOf(dir);
@@ -139,6 +140,49 @@ describe("harnessforce config set require-link / omit-config-and-usage", () => {
 		expect(result.code).not.toBe(0);
 		expect(result.err).toContain(USAGE_START);
 		expect(configOf(dir)).toEqual(before);
+	});
+});
+
+// client-collection-control.md「session contextの量」: `none`を選ぶ前と選んだ後に、Issueへの自動の紐付けが減ることを示す。
+const NONE_LINE =
+	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.\n";
+
+describe("harnessforce config get|set session-context", () => {
+	it("reads full on a machine that never chose", async () =>
+		expect(await config(home(), "get", "session-context")).toEqual({
+			code: 0,
+			out: "full\n",
+			err: "",
+		}));
+
+	it("saves none and says that Sessions are no longer linked automatically", async () => {
+		const dir = home();
+		expect(await config(dir, "set", "session-context", "none")).toEqual({
+			code: 0,
+			out: `session-context is none\n${NONE_LINE}`,
+			err: "",
+		});
+		expect(configOf(dir).session_context).toBe("none");
+		expect((await config(dir, "get", "session-context")).out).toBe(
+			`none\n${NONE_LINE}`,
+		);
+	});
+
+	it.each(["minimal", "full"])("saves %s", async (level) => {
+		const dir = home();
+		expect(await config(dir, "set", "session-context", level)).toEqual({
+			code: 0,
+			out: `session-context is ${level}\n`,
+			err: "",
+		});
+		expect(configOf(dir).session_context).toBe(level);
+	});
+
+	it("is no longer a default of the version before this specification once chosen", async () => {
+		const dir = home();
+		mergeDeviceConfig(dir, { legacy_defaults: ["session_context", "mcp"] });
+		await config(dir, "set", "session-context", "minimal");
+		expect(configOf(dir).legacy_defaults).toEqual(["mcp"]);
 	});
 });
 

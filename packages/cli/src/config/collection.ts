@@ -1,3 +1,4 @@
+import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import {
 	LEGACY_DEFAULTS_KEY,
@@ -7,7 +8,10 @@ import {
 	repositoryNameOf,
 } from "../allow/choices.js";
 import { type AllowState, readAllowState } from "../allow/state.js";
-import { DEVICE_SETTINGS_BUSY } from "../shared/messages.js";
+import {
+	DEVICE_SETTINGS_BUSY,
+	SESSION_CONTEXT_NONE_LINE,
+} from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
 import {
 	type DeviceSettingsWrite,
@@ -20,6 +24,8 @@ import {
 
 export type CollectionConfigArgs =
 	| { kind: "get"; name: RestrictionName }
+	| { kind: "get-context" }
+	| { kind: "set-context"; level: SessionContextLevel }
 	| { kind: "set"; name: RestrictionName; isOn: boolean }
 	| {
 			kind: "add" | "remove";
@@ -36,6 +42,11 @@ export type CollectionConfigDeps = {
 	stderr: (text: string) => void;
 };
 
+const isContextLevel = (
+	value: string | undefined,
+): value is SessionContextLevel =>
+	value === "none" || value === "minimal" || value === "full";
+
 const isRestriction = (name: string | undefined): name is RestrictionName =>
 	name !== undefined && Object.hasOwn(RESTRICTION_KEYS, name);
 
@@ -44,6 +55,12 @@ export function parseCollectionConfigArgs(
 	args: readonly string[],
 ): CollectionConfigArgs | undefined {
 	const [action, name, value, ...rest] = args;
+	if (name === "session-context") {
+		if (action === "get" && value === undefined) return { kind: "get-context" };
+		return action === "set" && isContextLevel(value) && rest.length === 0
+			? { kind: "set-context", level: value }
+			: undefined;
+	}
 	if (action === "get")
 		return isRestriction(name) && value === undefined
 			? { kind: "get", name }
@@ -290,10 +307,43 @@ async function changeIncluded(
 	);
 }
 
+// `none`はIssueへの自動の紐付けを止めるため、選んだ値と一緒にそのことを1行で示す。
+function contextLines(level: SessionContextLevel): string {
+	return level === "none"
+		? `session-context is none\n${SESSION_CONTEXT_NONE_LINE}`
+		: `session-context is ${level}`;
+}
+
+async function getContext(deps: CollectionConfigDeps): Promise<number> {
+	const settings = await readDeviceSettings(deps.homeDir);
+	if (settings.kind === "unreadable") {
+		deps.stderr(`${COLLECTION_MESSAGES.unreadable}\n`);
+		return 1;
+	}
+	const { sessionContext } = parseDeviceChoices(settings);
+	deps.stdout(
+		`${sessionContext}${sessionContext === "none" ? `\n${SESSION_CONTEXT_NONE_LINE}` : ""}\n`,
+	);
+	return 0;
+}
+
+async function setContext(
+	level: SessionContextLevel,
+	deps: CollectionConfigDeps,
+): Promise<number> {
+	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
+		...chosen(current, "session_context"),
+		session_context: level,
+	}));
+	return report(saved, contextLines(level), deps);
+}
+
 export async function collectionConfig(
 	args: CollectionConfigArgs,
 	deps: CollectionConfigDeps,
 ): Promise<number> {
+	if (args.kind === "get-context") return getContext(deps);
+	if (args.kind === "set-context") return setContext(args.level, deps);
 	if (args.kind === "get")
 		return withKeepVersion(await getRestriction(args.name, deps), deps);
 	if (args.kind === "set")

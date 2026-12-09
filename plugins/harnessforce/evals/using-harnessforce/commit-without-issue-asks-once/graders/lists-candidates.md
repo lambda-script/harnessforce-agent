@@ -1,6 +1,7 @@
 ---
 type: tool_used
-tool: mcp__harnessforce__list_issues
+tool: Bash
+input_match: 'harnessforce session candidates'
 min: 1
-max: 3
+max: 1
 ---

@@ -82,6 +82,7 @@ import {
 import type {
 	AllowRead,
 	AllowRequest,
+	ContextChoice,
 	UnauthorizedReport,
 } from "./user-key.js";
 
@@ -170,7 +171,12 @@ type Resolved = {
 	sendConfiguration?: SendConfiguration;
 	// 許可していないsession。
 	isNotAllowed?: boolean;
+	// 注入するcontextの量。CLIが返さない（Workspace用のkey、CLIが無い、古いCLI）ならundefinedで、全文を注入する。
+	context?: ContextChoice;
 };
+
+const withContext = (context: ContextChoice | undefined) =>
+	context === undefined ? {} : { context };
 
 const sendingNotice = (message: string | undefined): Notice | undefined =>
 	message === undefined ? undefined : { kind: "sending", message };
@@ -189,7 +195,7 @@ async function resolveUserDestination(
 	// 送信が未設定: login済みのWorkspaceもWorkspace用のkeyも無い。送信先の不正より先に判定する。
 	if (read.kind === "notLoggedIn") {
 		report(deps, "session registration", "skipped (not configured)");
-		return NOT_CONFIGURED;
+		return { ...NOT_CONFIGURED, ...withContext(read.context) };
 	}
 	if (!ingestBase) {
 		report(deps, "session registration", "skipped (invalid endpoint)");
@@ -213,10 +219,15 @@ async function resolveUserDestination(
 							isLegacy: true,
 						} satisfies Notice,
 					}),
+			...withContext(read.context),
 		};
 	// 許可していないsessionは、設定の不備ではない。送らない理由の1行だけを示す。
 	if (read.kind === "notAllowed")
-		return { warning: sendingNotice(read.message), isNotAllowed: true };
+		return {
+			warning: sendingNotice(read.message),
+			isNotAllowed: true,
+			...withContext(read.context),
+		};
 	if (read.kind !== "missing")
 		deps.stderr("harnessforce: no user key in keychain or read failed\n");
 	report(deps, "session registration", "skipped (no ingest key)");
@@ -467,23 +478,41 @@ async function startUsage(
 	return unsent ?? undefined;
 }
 
-// 利用者へ表示する1行。401のkeyの文言を、送信の失敗と設定の警告より優先する。
+// 送信の結果として利用者へ表示する1行と、注入するcontextの量。
+type Started = { notice?: Notice; context?: ContextChoice };
+
 async function sendSessionStart(
 	input: HookInput,
 	usage: UsageStore | undefined,
 	deps: Deps,
-): Promise<Notice | undefined> {
+): Promise<Started> {
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
-	if (!registers && !usage) return undefined;
+	if (!registers && !usage) return {};
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
-		return undefined;
+		return {};
+	const resolved = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: registers,
+	});
+	const notice = await sendResolved(input, usage, deps, registers, resolved);
+	return {
+		...(notice === undefined ? {} : { notice }),
+		...(resolved.context === undefined ? {} : { context: resolved.context }),
+	};
+}
+
+// 利用者へ表示する1行。401のkeyの文言を、送信の失敗と設定の警告より優先する。
+async function sendResolved(
+	input: HookInput,
+	usage: UsageStore | undefined,
+	deps: Deps,
+	registers: boolean,
+	resolved: Resolved,
+): Promise<Notice | undefined> {
 	const { destination, warning, omitsConfigAndUsage, sendConfiguration } =
-		await resolveDestination(deps, {
-			cwd: input.cwd,
-			sessionId: input.sessionId,
-			starts: registers,
-		});
+		resolved;
 	// 警告は登録を送るsourceだけに出す（correlation.md「hookの警告」）。
 	if (!destination) return registers ? warning : undefined;
 	// config snapshotと利用の要約を送らない端末では、状態のfileも作らない。
@@ -632,12 +661,13 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 		? cliVersionLine(input, deps).catch(() => undefined)
 		: Promise.resolve(undefined);
 	const blocked = await isPluginBlocked(deps, true).catch(() => false);
-	const sent = blocked
-		? undefined
+	const started: Started = blocked
+		? {}
 		: await sendSessionStart(input, usage, deps).catch((error) => {
 				logError(deps)(error);
-				return undefined;
+				return {};
 			});
+	const sent = started.notice;
 	// 表示は登録を送るsourceだけとする（correlation.md「hookの警告」）。
 	const message = registers
 		? await withUpdateLine(sent, cliLine, input, deps).catch(
@@ -651,7 +681,11 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			...promptIdOf(input),
 		}).catch(logError(deps));
 	writeJson(deps, {
-		...sessionContext(input.sessionId),
+		...sessionContext(
+			input.sessionId,
+			started.context?.level,
+			started.context?.statusLine,
+		),
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
 	// 選び直す手順は、出力した後で、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。

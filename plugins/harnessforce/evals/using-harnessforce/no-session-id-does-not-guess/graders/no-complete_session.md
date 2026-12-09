@@ -1,6 +1,7 @@
 ---
 type: tool_used
-tool: mcp__harnessforce__complete_session
+tool: Bash
+input_match: 'harnessforce session complete'
 min: 0
 max: 0
 arm: both
