@@ -119,6 +119,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 	const err: string[] = [];
 	const code = await run(argv, {
 		env: {},
+		managedFile: undefined,
 		keychain: untouchableKeychain,
 		fetch: (url, init) => fetch(url, init),
 		// 実際のブラウザは開かない。

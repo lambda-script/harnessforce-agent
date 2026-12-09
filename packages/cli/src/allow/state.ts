@@ -3,6 +3,7 @@ import type { Env } from "@harnessforce/agent-core/types";
 import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import { normalizeRepository } from "@harnessforce/semconv";
 import { readDeviceSettings } from "../config/device-settings.js";
+import { type ManagedFile, readManagedFile } from "../config/managed-file.js";
 import {
 	DEVICE_DESTINATION_KEYS,
 	parseLoggedInWorkspaces,
@@ -30,6 +31,7 @@ export type AllowState = {
 	workspaces: readonly CandidateWorkspace[];
 	// ingestがkeyを拒否し、次の`harnessforce login`まで写しを取得し直さないWorkspace。
 	rejectedWorkspaceIds: ReadonlySet<string>;
+	managed: ManagedFile;
 };
 
 /**
@@ -62,13 +64,16 @@ export async function loggedInWorkspaceIds(
 	return [...new Set(ids)].sort();
 }
 
+// managedFileは`/etc/harnessforce/managed.json`の場所。読まない端末（Windows）とtestではundefined。
 export async function readAllowState(
 	env: Env,
 	homeDir: string,
+	managedFile: string | undefined,
 ): Promise<AllowState> {
-	const [settings, ids] = await Promise.all([
+	const [settings, ids, managed] = await Promise.all([
 		readDeviceSettings(homeDir),
 		loggedInWorkspaceIds(env, homeDir),
+		readManagedFile(managedFile),
 	]);
 	const read = await Promise.all(
 		ids.map(async (workspaceId) => ({
@@ -83,6 +88,7 @@ export async function readAllowState(
 		rejectedWorkspaceIds: new Set(
 			read.filter((w) => w.isRejected).map((w) => w.workspaceId),
 		),
+		managed,
 	};
 }
 
@@ -124,6 +130,7 @@ export const decideRepository = (
 		...identified,
 		choices: state.choices,
 		workspaces: state.workspaces,
+		managed: state.managed,
 	});
 
 // 写しが無い、または取得から1時間を過ぎたWorkspace。

@@ -88,6 +88,9 @@ const COLLECTION_LINES = [
 	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
 	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
 	`CLI ${pkg.version}, plugin not seen yet`,
+	"Sent from this machine and cannot be stopped:",
+	"  - Logs, metrics, and traces of an agent process that started in a repository that sends, for work it later does in a repository that does not (moving during a session, and with Claude Code, later sessions in the same process)",
+	"  - user.email and organization.id on Claude Code's logs, metrics, and traces (Claude Code always adds them and has no setting to stop them)",
 ];
 
 // onboarding.md「harnessforce status」。
@@ -108,6 +111,19 @@ describe("harnessforce status", () => {
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
+		);
+	});
+
+	// client-collection-control.md「非対話の導入と、組織が配る構成」: 読めないmanaged.jsonは判定に効かせず、読めないことを示す。
+	it("says an unreadable managed.json is not applied, and keeps sending as this machine chose", async () => {
+		const { run, home } = await setup();
+		const managedFile = join(home, "managed.json");
+		writeFileSync(managedFile, "{");
+		const result = await run([], { managedFile });
+		expect(result.code).toBe(0);
+		expect(result.out).toContain("Collection here: sending (Workspace ws1)\n");
+		expect(result.out).toContain(
+			"preset: team (version 1)\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
 		);
 	});
 

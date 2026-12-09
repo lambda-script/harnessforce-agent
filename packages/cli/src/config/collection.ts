@@ -13,6 +13,7 @@ import { type AllowState, readAllowState } from "../allow/state.js";
 import { withAdditions } from "../login/choices.js";
 import {
 	DEVICE_SETTINGS_BUSY,
+	LOGIN_MESSAGES,
 	SESSION_CONTEXT_NONE_LINE,
 } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
@@ -21,6 +22,7 @@ import {
 	readDeviceSettings,
 	updateDeviceSettings,
 } from "./device-settings.js";
+import { managedLines, readManagedFile } from "./managed-file.js";
 import {
 	isPresetName,
 	PRESETS,
@@ -53,6 +55,8 @@ export type CollectionConfigArgs =
 	| { kind: "add" | "remove"; list: "exclude-repository"; repository: string };
 
 export type CollectionConfigDeps = {
+	// 組織が配る`/etc/harnessforce/managed.json`の場所（`managedFileFor`）。読まない端末（Windows）とtestでは無い。
+	managedFile: string | undefined;
 	env: Env;
 	homeDir: string;
 	stdout: (text: string) => void;
@@ -427,7 +431,10 @@ async function getPreset(deps: CollectionConfigDeps): Promise<number> {
 		deps.stderr(`${COLLECTION_MESSAGES.unreadable}\n`);
 		return 1;
 	}
-	deps.stdout(`${presetLines(presetStatus(settings.value)).join("\n")}\n`);
+	const managed = await readManagedFile(deps.managedFile);
+	deps.stdout(
+		`${[...presetLines(presetStatus(settings.value)), ...managedLines(managed)].join("\n")}\n`,
+	);
 	return 0;
 }
 
@@ -435,6 +442,19 @@ async function choosePreset(
 	name: PresetName,
 	deps: CollectionConfigDeps,
 ): Promise<number> {
+	const managed = await readManagedFile(deps.managedFile);
+	const refusal =
+		managed.kind === "invalid"
+			? LOGIN_MESSAGES.managedFileInvalid
+			: managed.kind === "ok" &&
+					managed.preset !== undefined &&
+					managed.preset !== name
+				? LOGIN_MESSAGES.presetNotManaged
+				: undefined;
+	if (refusal !== undefined) {
+		deps.stderr(`${refusal}\n`);
+		return 1;
+	}
 	const saved = await updateDeviceSettings(deps.homeDir, (current) =>
 		withAdditions(current, presetAdditions(current, name), LEGACY_DEFAULTS_KEY),
 	);
@@ -524,7 +544,7 @@ export async function collectionConfig(
 			await setRestriction(args.name, args.isOn, deps),
 			deps,
 		);
-	const state = await readAllowState(deps.env, deps.homeDir);
+	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const code =
 		args.list === "exclude-repository"
 			? await changeExcluded(args.kind, args.repository, state, deps)

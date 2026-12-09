@@ -31,6 +31,8 @@ export type RunDeps = {
 	stderr: (text: string) => void;
 	homeDir: string;
 	managedDir: string;
+	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
+	managedFile: string | undefined;
 	defaultUrl: string;
 	cwd: string;
 	git: RunGit;

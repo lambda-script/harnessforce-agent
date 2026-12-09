@@ -61,12 +61,9 @@ describe("the preset screen", () => {
 	});
 
 	it("reads the answers", () => {
-		expect(["1", " team ", "0", "3"].map(presetOfAnswer)).toEqual([
-			"metadata",
-			"team",
-			"not_now",
-			undefined,
-		]);
+		expect(
+			["1", " team ", "0", "3"].map((answer) => presetOfAnswer(answer)),
+		).toEqual(["metadata", "team", "not_now", undefined]);
 		expect(projectIdsOf(projects, "WEB, API,WEB")).toEqual({
 			kind: "ok",
 			ids: ["p1", "p2"],

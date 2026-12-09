@@ -1,3 +1,4 @@
+import { type ManagedFile, pinnedWorkspaceOf } from "../config/managed-file.js";
 import type { Agent, DeviceChoices, Link } from "./choices.js";
 import {
 	type AllowCopy,
@@ -55,6 +56,8 @@ export type DecisionInput = {
 	// `upstream`のremoteのrepository。forkの判定にだけ使う。
 	upstream: string | undefined;
 	workspaces: readonly CandidateWorkspace[];
+	// 組織が配った構成とWorkspace（`/etc/harnessforce/managed.json`）。
+	managed: ManagedFile;
 	nowMs: number;
 };
 
@@ -101,15 +104,28 @@ export function decide(input: DecisionInput): Decision {
 	// 読めない紐付けを無いものとして読むと、紐付けたのと別のWorkspaceへ送りうる。
 	if (choices.links === "invalid") return none("not_linked");
 
-	const link = choices.links.get(repository);
+	// 組織がownerにWorkspaceを配ったrepositoryは、そのWorkspaceだけで判定する。別のWorkspaceへの紐付けは使わない。
+	// 配ったWorkspaceの鍵が無ければ（loginしていなければ）、`not_logged_in`とする。
+	const pinned = pinnedWorkspaceOf(input.managed, repository);
+	const workspaces =
+		pinned === undefined
+			? input.workspaces
+			: input.workspaces.filter((w) => w.workspaceId === pinned);
+	if (workspaces.length === 0) return none("not_logged_in");
+	const recordedLink = choices.links.get(repository);
+	const link =
+		recordedLink &&
+		(pinned === undefined || recordedLink.workspaceId === pinned)
+			? recordedLink
+			: undefined;
 	const linked = link
-		? input.workspaces.find((w) => w.workspaceId === link.workspaceId)
+		? workspaces.find((w) => w.workspaceId === link.workspaceId)
 		: undefined;
 	// 紐付けたWorkspaceからlogoutした端末は、次のloginの後に同じ紐付けで送る。
 	if (link && !linked) return none("not_logged_in");
 	// 紐付けが無ければ、login済みのどのWorkspaceが割り当てているかを、すべての写しで確かめる。1つでも使えない写しがあれば、
 	// 割り当てているWorkspaceが1つだけかを決められない。
-	const considered = linked ? [linked] : input.workspaces;
+	const considered = linked ? [linked] : workspaces;
 	const copies = considered.map((workspace) => usable(workspace, nowMs));
 	if (copies.some((copy) => copy === undefined)) return none("copy_stale");
 	const assigned = (copies as AllowCopy[]).flatMap((copy) => {
