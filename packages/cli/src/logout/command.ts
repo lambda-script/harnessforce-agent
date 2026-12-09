@@ -21,6 +21,7 @@ import {
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
+import { removeConnection } from "../login/connection.js";
 import {
 	codexConfigPath,
 	isCodexConfigReadable,
@@ -147,6 +148,8 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	await deleteAllCopies(deps.homeDir).catch(() =>
 		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
 	);
+	// `--connect-only`の接続の記録は、失効させたkeyを指す。残すと次のloginが認証をやり直さずに使う。
+	await removeConnection(deps.homeDir);
 	// 読めない`config.json`は宛先として読まれないため、消せなくても止めない。
 	if (cleared === "writeFailed") stopWith(LOGOUT_MESSAGES.settingsRemoveFailed);
 	if (cleared === "busy") stopWith(DEVICE_SETTINGS_BUSY);

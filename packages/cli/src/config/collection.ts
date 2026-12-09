@@ -1,6 +1,8 @@
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import {
+	AGENTS,
+	type Agent,
 	LEGACY_DEFAULTS_KEY,
 	parseDeviceChoices,
 	RESTRICTION_KEYS,
@@ -8,6 +10,7 @@ import {
 	repositoryNameOf,
 } from "../allow/choices.js";
 import { type AllowState, readAllowState } from "../allow/state.js";
+import { withAdditions } from "../login/choices.js";
 import {
 	DEVICE_SETTINGS_BUSY,
 	SESSION_CONTEXT_NONE_LINE,
@@ -18,6 +21,14 @@ import {
 	readDeviceSettings,
 	updateDeviceSettings,
 } from "./device-settings.js";
+import {
+	isPresetName,
+	PRESETS,
+	type PresetName,
+	type PresetStatus,
+	presetAdditions,
+	presetStatus,
+} from "./presets.js";
 
 // client-collection-control.md「許可の正本と同意」「構成によらない選択」: 端末の同意と、構成によらない選択を変えるcommand。
 // どれも端末の`config.json`だけを書き、通信しない。
@@ -25,6 +36,12 @@ import {
 export type CollectionConfigArgs =
 	| { kind: "get"; name: RestrictionName }
 	| { kind: "get-context" }
+	| { kind: "get-preset" }
+	| { kind: "preset"; name: PresetName }
+	| { kind: "get-agents" }
+	| { kind: "set-agents"; agents: Agent[] }
+	| { kind: "get-mcp" }
+	| { kind: "set-mcp"; isOn: boolean }
 	| { kind: "set-context"; level: SessionContextLevel }
 	| { kind: "set"; name: RestrictionName; isOn: boolean }
 	| {
@@ -47,6 +64,15 @@ const isContextLevel = (
 ): value is SessionContextLevel =>
 	value === "none" || value === "minimal" || value === "full";
 
+// `claude_code,codex`のような、重ならない1つ以上のagentの一覧。
+function agentsOf(value: string | undefined): Agent[] | undefined {
+	const names = value?.split(",");
+	if (!names || new Set(names).size !== names.length) return undefined;
+	return names.every((name) => (AGENTS as readonly string[]).includes(name))
+		? (names as Agent[])
+		: undefined;
+}
+
 const isRestriction = (name: string | undefined): name is RestrictionName =>
 	name !== undefined && Object.hasOwn(RESTRICTION_KEYS, name);
 
@@ -55,6 +81,27 @@ export function parseCollectionConfigArgs(
 	args: readonly string[],
 ): CollectionConfigArgs | undefined {
 	const [action, name, value, ...rest] = args;
+	if (action === "preset") {
+		if (name === undefined) return { kind: "get-preset" };
+		return isPresetName(name) && value === undefined
+			? { kind: "preset", name }
+			: undefined;
+	}
+	if (name === "agents") {
+		if (action === "get" && value === undefined) return { kind: "get-agents" };
+		const agents = agentsOf(value);
+		return action === "set" && agents && rest.length === 0
+			? { kind: "set-agents", agents }
+			: undefined;
+	}
+	if (name === "mcp") {
+		if (action === "get" && value === undefined) return { kind: "get-mcp" };
+		return action === "set" &&
+			(value === "on" || value === "off") &&
+			rest.length === 0
+			? { kind: "set-mcp", isOn: value === "on" }
+			: undefined;
+	}
 	if (name === "session-context") {
 		if (action === "get" && value === undefined) return { kind: "get-context" };
 		return action === "set" && isContextLevel(value) && rest.length === 0
@@ -96,6 +143,9 @@ const COLLECTION_MESSAGES = {
 	unreadable:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
+	applyWithLogin: "Run `harnessforce login` to apply it to the agent settings",
+	noPreset:
+		"No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
 	notLoggedIn:
 		"You are not logged in to Harnessforce. Run `harnessforce login`",
 	// 2つの鍵を知らない版のCLIへ戻すと、選択は効かない。
@@ -338,10 +388,133 @@ async function setContext(
 	return report(saved, contextLines(level), deps);
 }
 
+const onOff = (value: boolean) => (value ? "on" : "off");
+
+// 構成の中身の1行。例: `send-content off, mcp off, session-context minimal`。
+const presetValuesLine = (name: PresetName) => {
+	const { values } = PRESETS[name];
+	return `send-content ${onOff(values.send_content)}, mcp ${onOff(values.mcp)}, session-context ${values.session_context}`;
+};
+
+const shown = (value: unknown) =>
+	typeof value === "boolean"
+		? onOff(value)
+		: typeof value === "string"
+			? printable(value)
+			: "not set";
+
+/** 選んだ構成と、今の版の構成との差の行。`harnessforce status`も同じ行を示す。 */
+export function presetLines(status: PresetStatus | null): string[] {
+	if (status === null) return [COLLECTION_MESSAGES.noPreset];
+	const { name, version, latest_version: latest } = status;
+	return [
+		`preset: ${name} (version ${version ?? "unknown"})`,
+		...(version === null || version < latest
+			? [
+					`Preset ${name} is now version ${latest} (${presetValuesLine(name)}). Run \`harnessforce config preset ${name}\` to choose it again`,
+				]
+			: []),
+		...status.differences.map(
+			(difference) =>
+				`${difference.option} is ${shown(difference.value)} on this machine (preset ${name}: ${shown(difference.preset)})`,
+		),
+	];
+}
+
+async function getPreset(deps: CollectionConfigDeps): Promise<number> {
+	const settings = await readDeviceSettings(deps.homeDir);
+	if (settings.kind === "unreadable") {
+		deps.stderr(`${COLLECTION_MESSAGES.unreadable}\n`);
+		return 1;
+	}
+	deps.stdout(`${presetLines(presetStatus(settings.value)).join("\n")}\n`);
+	return 0;
+}
+
+async function choosePreset(
+	name: PresetName,
+	deps: CollectionConfigDeps,
+): Promise<number> {
+	const saved = await updateDeviceSettings(deps.homeDir, (current) =>
+		withAdditions(current, presetAdditions(current, name), LEGACY_DEFAULTS_KEY),
+	);
+	const lines = [
+		`Preset ${name} is chosen: ${presetValuesLine(name)}`,
+		...(PRESETS[name].values.session_context === "none"
+			? [SESSION_CONTEXT_NONE_LINE]
+			: []),
+		COLLECTION_MESSAGES.applyWithLogin,
+	];
+	return report(saved, lines.join("\n"), deps);
+}
+
+async function getAgents(deps: CollectionConfigDeps): Promise<number> {
+	const settings = await readDeviceSettings(deps.homeDir);
+	if (settings.kind === "unreadable") {
+		deps.stderr(`${COLLECTION_MESSAGES.unreadable}\n`);
+		return 1;
+	}
+	const value = settings.value.agents;
+	// 鍵が無い端末は、loginが端末で見つかったagentをすべて対象にする。
+	if (value === undefined) {
+		deps.stdout("all agents found on this machine\n");
+		return 0;
+	}
+	const agents = [...parseDeviceChoices(settings).agents];
+	deps.stdout(`${agents.length > 0 ? agents.join(",") : "none"}\n`);
+	return 0;
+}
+
+async function setAgents(
+	agents: Agent[],
+	deps: CollectionConfigDeps,
+): Promise<number> {
+	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
+		...chosen(current, "agents"),
+		agents,
+	}));
+	return report(
+		saved,
+		`agents is ${agents.join(",")}\n${COLLECTION_MESSAGES.applyWithLogin}`,
+		deps,
+	);
+}
+
+async function getMcp(deps: CollectionConfigDeps): Promise<number> {
+	const settings = await readDeviceSettings(deps.homeDir);
+	if (settings.kind === "unreadable") {
+		deps.stderr(`${COLLECTION_MESSAGES.unreadable}\n`);
+		return 1;
+	}
+	deps.stdout(`${settings.value.mcp === true ? "on" : "off"}\n`);
+	return 0;
+}
+
+async function setMcp(
+	isOn: boolean,
+	deps: CollectionConfigDeps,
+): Promise<number> {
+	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
+		...chosen(current, "mcp"),
+		mcp: isOn,
+	}));
+	return report(
+		saved,
+		`mcp is ${onOff(isOn)}\n${COLLECTION_MESSAGES.applyWithLogin}`,
+		deps,
+	);
+}
+
 export async function collectionConfig(
 	args: CollectionConfigArgs,
 	deps: CollectionConfigDeps,
 ): Promise<number> {
+	if (args.kind === "get-preset") return getPreset(deps);
+	if (args.kind === "preset") return choosePreset(args.name, deps);
+	if (args.kind === "get-agents") return getAgents(deps);
+	if (args.kind === "set-agents") return setAgents(args.agents, deps);
+	if (args.kind === "get-mcp") return getMcp(deps);
+	if (args.kind === "set-mcp") return setMcp(args.isOn, deps);
 	if (args.kind === "get-context") return getContext(deps);
 	if (args.kind === "set-context") return setContext(args.level, deps);
 	if (args.kind === "get")

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { writeAllowCopy } from "../support/allow.js";
@@ -88,7 +88,7 @@ describe("harnessforce logout", () => {
 
 	// correlation.md「harnessforce logout」: 宛先の3つの鍵とすべてのWorkspaceの許可の写しを消し、紐付けと同意は残す。
 	// 次のloginの後に、同じ紐付けと同意で送るためである。
-	it("removes the destination keys and every allow copy, and keeps the links and the agreements", async () => {
+	it("removes the destination keys, every allow copy and the connection record, and keeps the links and the agreements", async () => {
 		const ws1 = await startRevokeServer("ws1");
 		const kept = {
 			format_version: 1,
@@ -113,6 +113,8 @@ describe("harnessforce logout", () => {
 		});
 		writeAllowCopy(files.home, "ws1", ["github.com/acme/web"]);
 		writeAllowCopy(files.home, "ws2", []);
+		const connected = join(files.home, ".harnessforce", "connected.json");
+		writeFileSync(connected, "{}");
 
 		const r = await runLogout({
 			homeDir: files.home,
@@ -125,6 +127,7 @@ describe("harnessforce logout", () => {
 		expect(
 			existsSync(join(files.home, ".harnessforce", "allow", "copies")),
 		).toBe(false);
+		expect(existsSync(connected)).toBe(false);
 		const check = await runCli(["check", "--json"], { homeDir: files.home });
 		expect(JSON.parse(check.out).result).toBe("not_logged_in");
 	});

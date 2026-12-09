@@ -1,0 +1,145 @@
+import {
+	type SessionContextLevel,
+	sessionContext,
+} from "@harnessforce/agent-core/session-context";
+import { PRESETS, type PresetName } from "../config/presets.js";
+import type { AssignedRepository } from "../import/read-api.js";
+import type { ContentSettings } from "../shared/login-settings.js";
+import { CONTENT_READERS } from "../shared/messages.js";
+import { printable } from "../shared/terminal.js";
+
+// client-collection-control.md「setupが聞くこと」: 構成ごとに有効になるもの、出るもの、出ないものを1つの画面に並べ、
+// 既定の選択肢を置かない。setupは`harnessforce login --connect-only`が出すこの画面をそのまま示し、対話できる端末の
+// `harnessforce login`は同じ画面で聞く。
+
+export type ProjectChoice = {
+	id: string;
+	key: string;
+	repositories: string[];
+};
+
+/** 許可の一覧から、送るProjectの候補。keyの順に並べる。keyかidを持たない割り当ては候補にしない。 */
+export function projectsOf(
+	repositories: readonly AssignedRepository[],
+): ProjectChoice[] {
+	const projects = new Map<string, ProjectChoice>();
+	for (const { repository, projectId, projectKey } of repositories) {
+		if (projectId === undefined || projectKey === undefined) continue;
+		const project = projects.get(projectId) ?? {
+			id: projectId,
+			key: projectKey,
+			repositories: [],
+		};
+		if (!project.repositories.includes(repository))
+			project.repositories.push(repository);
+		projects.set(projectId, project);
+	}
+	return [...projects.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+// 例のsession IDで組み立てた、SessionStartが注入する大きさ。送信の状態の1行は端末で変わるため含めない。
+const SAMPLE_SESSION_ID = "00000000-0000-0000-0000-000000000000";
+const contextKb = (level: SessionContextLevel) => {
+	const context =
+		sessionContext(SAMPLE_SESSION_ID, level).hookSpecificOutput
+			?.additionalContext ?? "";
+	return (Buffer.byteLength(context) / 1000).toFixed(1);
+};
+
+const repositoriesPhrase = (project: ProjectChoice) => {
+	const count = project.repositories.length;
+	return `${project.repositories.map(printable).join(", ")}: ${count} ${count === 1 ? "repository" : "repositories"}`;
+};
+
+function sourceLine(projects: readonly ProjectChoice[]): string {
+	const [only] = projects;
+	if (projects.length === 0) return "There is no Project to send from yet.";
+	if (projects.length === 1 && only)
+		return `From Project ${printable(only.key)} (${repositoriesPhrase(only)}),`;
+	return "From the Projects you choose next,";
+}
+
+export type ScreenInput = {
+	projects: readonly ProjectChoice[];
+	content: ContentSettings;
+};
+
+/** 構成の画面。最後の行は答え方。 */
+export function presetScreen({ projects, content }: ScreenInput): string {
+	const isContentStored =
+		content.isPromptsStored || content.isModelAndToolsStored;
+	const contentReaders = isContentStored
+		? `${CONTENT_READERS[content.visibility]} for ${content.retentionDays} days`
+		: "This Workspace does not store content yet, so none is kept until an admin turns it on";
+	const team = PRESETS.team.values.session_context;
+	const metadata = PRESETS.metadata.values.session_context;
+	return [
+		"Choose what this machine sends to Harnessforce.",
+		"",
+		`  1) metadata  ${sourceLine(projects)} send sessions, tokens, cost, tool names and counts,`,
+		"               the structure of the configuration, and skill usage counts.",
+		"               Content (prompts, responses, tool input and output) is not sent.",
+		"               Work on an Issue is linked to it as a Session",
+		`               (about ${contextKb(metadata)} KB of guidance is added at session start).`,
+		"               The plugin updates automatically unless you pin its version.",
+		"  2) team      All of metadata, plus content.",
+		`               ${contentReaders}.`,
+		"               Imports past sessions (without content), and turns on the MCP server",
+		`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
+		"               Issues are linked the same way as metadata.",
+		"               The plugin updates automatically unless you pin its version.",
+		"  0) Not now: nothing is sent",
+		"",
+		"Later, `harnessforce config` can pin the plugin version, send only the repositories",
+		"you link, and stop sending the configuration structure and usage summaries.",
+	].join("\n");
+}
+
+export const PRESET_QUESTION = "Choose 1, 2 or 0: ";
+
+// 「0」は構成を選ばない。答えになっていなければundefined。
+export function presetOfAnswer(
+	answer: string,
+): PresetName | "not_now" | undefined {
+	const trimmed = answer.trim().toLowerCase();
+	if (trimmed === "1" || trimmed === "metadata") return "metadata";
+	if (trimmed === "2" || trimmed === "team") return "team";
+	if (trimmed === "0") return "not_now";
+	return undefined;
+}
+
+export const projectsQuestion = (projects: readonly ProjectChoice[]) =>
+	[
+		"Send the repositories of which Projects? Answer with the Project keys, separated by commas.",
+		...projects.map(
+			(project) =>
+				`  ${printable(project.key)}  ${repositoriesPhrase(project)}`,
+		),
+		"Projects: ",
+	].join("\n");
+
+/** `WEB,API`のようなProjectのkeyの一覧を、候補のidへ引く。知らないkeyがあれば、そのkeyを返す。 */
+export function projectIdsOf(
+	projects: readonly ProjectChoice[],
+	answer: string,
+): { kind: "ok"; ids: string[] } | { kind: "unknown"; keys: string[] } {
+	const keys = [
+		...new Set(
+			answer
+				.split(",")
+				.map((key) => key.trim())
+				.filter((key) => key !== ""),
+		),
+	];
+	const unknown = keys.filter(
+		(key) => !projects.some((project) => project.key === key),
+	);
+	if (keys.length === 0 || unknown.length > 0)
+		return { kind: "unknown", keys: unknown };
+	return {
+		kind: "ok",
+		ids: projects
+			.filter((project) => keys.includes(project.key))
+			.map((project) => project.id),
+	};
+}

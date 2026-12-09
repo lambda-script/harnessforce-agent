@@ -223,9 +223,14 @@ export async function runLogin(
 ) {
 	// 対象のagentを選んでいない端末は、agentの設定を書かない。既定では両方を選んだ端末にする。
 	if (selectsAgents ?? true) selectAgents(deps.homeDir);
-	// loginが聞く項目は、既定では本文を送り、MCP serverを有効にした端末にする。testが書いた値は変えない。
+	// 構成は、既定では本文を送り、MCP serverを有効にした`team`を選んだ端末にする。testが書いた値は変えない。
 	if (selectsAgents ?? true)
-		mergeDeviceConfig(deps.homeDir, { send_content: true, mcp: true });
+		mergeDeviceConfig(deps.homeDir, {
+			preset: "team",
+			preset_version: 1,
+			send_content: true,
+			mcp: true,
+		});
 	const result = await runCli(["login", ...argv], {
 		keychain: fakeKeychain().keychain,
 		callbackTimeoutMs: 5000,

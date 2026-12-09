@@ -26,6 +26,7 @@ import {
 	parseCollectionConfigArgs,
 } from "./config/collection.js";
 import { configGet, configSet, parseConfigArgs } from "./config/command.js";
+import { isPresetName } from "./config/presets.js";
 import {
 	ensureForwarderOnWindows,
 	localOtelHeaders,
@@ -164,6 +165,8 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let port: number | undefined;
 	let noPluginAutoUpdate = false;
 	let isDryRun = false;
+	let isConnectOnly = false;
+	let projects: string[] | undefined;
 	const choices: LoginArgs["choices"] = {};
 	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
 	for (let i = 0; i < args.length; ) {
@@ -198,6 +201,31 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 1;
 			continue;
 		}
+		if (arg === "--connect-only") {
+			if (isConnectOnly) return twice(arg);
+			isConnectOnly = true;
+			i += 1;
+			continue;
+		}
+		if (arg === "--preset") {
+			if (choices.preset !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			if (!isPresetName(value))
+				return { error: '"--preset" must be metadata or team' };
+			choices.preset = value;
+			i += 2;
+			continue;
+		}
+		if (arg === "--projects") {
+			if (projects !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			const keys = value.split(",").map((key) => key.trim());
+			if (keys.some((key) => key === ""))
+				return { error: '"--projects" needs Project keys separated by commas' };
+			projects = keys;
+			i += 2;
+			continue;
+		}
 		if (arg === "--send-content" || arg === "--mcp") {
 			const choice = onOff[arg];
 			if (choices[choice] !== undefined) return twice(arg);
@@ -210,7 +238,27 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		}
 		return { error: unexpectedArgument(arg) };
 	}
-	return { url, port, noPluginAutoUpdate, isDryRun, choices };
+	// 接続だけを行うloginは、agentの設定を決める選択を受け付けない。
+	const choiceFlag = [
+		...(choices.preset === undefined ? [] : ["--preset"]),
+		...(projects === undefined ? [] : ["--projects"]),
+		...(choices.send_content === undefined ? [] : ["--send-content"]),
+		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(isDryRun ? ["--dry-run"] : []),
+	][0];
+	if (isConnectOnly && choiceFlag !== undefined)
+		return {
+			error: `"--connect-only" cannot be used with "${choiceFlag}"`,
+		};
+	return {
+		url,
+		port,
+		noPluginAutoUpdate,
+		isDryRun,
+		choices,
+		projects,
+		isConnectOnly,
+	};
 }
 
 // `harnessforce run`の引数。`--`より後ろはagentとその引数としてそのまま渡す。

@@ -1,4 +1,5 @@
 import type { ContentSettings } from "./login-settings.js";
+import { printable } from "./terminal.js";
 
 // correlation.md「CLI」の確かめる順の終端。ログインしていないことと接続先の違いを別の文言にし、何をすべきかを分ける。
 export const NOT_LOGGED_IN_MESSAGE =
@@ -12,6 +13,19 @@ export const LOGIN_MESSAGES = {
 		"Connected to Harnessforce. Restart Claude Code to apply the settings",
 	// 手順8の最後の行。成功の後に利用者が次に打つcommandを1つだけ示す。
 	next: "Next: run `harnessforce import` to send your past sessions",
+	// client-collection-control.md「loginが聞くこと、書くもの」: 対話できない端末で構成が決まらない。何も書かずに終える。
+	presetMissing:
+		"Choose what this machine sends before logging in: answer the question of `harnessforce login` in a terminal, or pass `--preset metadata|team` (with `--projects <key,...>` when the Workspace has more than one Project). Nothing was sent to Harnessforce",
+	projectsUnreadable:
+		"Could not read the Projects of the Workspace, so `--projects` was not applied and no agent settings were written. Run `harnessforce login` again",
+	// 同「setupが聞くこと」: Projectが無いWorkspaceでは構成だけを選び、何も送らない。
+	noProject:
+		"This Workspace has no Project with a repository yet, so this machine sends nothing. After a repository is assigned to a Project, run `harnessforce config add include-project <project key>`",
+	// `--connect-only`: 接続だけを済ませ、agentの設定はまだ書いていない。
+	connected:
+		"Connected to Harnessforce. No agent settings were written yet: choose a preset below, then run `harnessforce login --preset <name>`",
+	notNow:
+		"No preset was chosen, so this machine sends nothing. Run `harnessforce login` again to choose one",
 	// 手順2: ブラウザが開いたかによらず、何を待っているか、どこで操作するか、いつまで待つか、どう止めるかを示す。
 	opening:
 		"Opening the Harnessforce login page in your browser. If it does not open, visit this URL:",
@@ -81,17 +95,15 @@ export const LOGIN_MESSAGES = {
 } as const;
 
 // 対話できない端末で、選ばれていない項目のflagを示す。
-export const missingChoicesMessage = (missing: readonly string[]) => {
-	const flags: Record<string, string> = {
-		send_content: "--send-content on|off",
-		mcp: "--mcp on|off",
-	};
-	return `Choose what this machine sends before logging in: answer the questions of \`harnessforce login\` in a terminal, or pass ${missing
-		.map((name) => `\`${flags[name] ?? name}\``)
-		.join(
-			" and ",
-		)}. Nothing was sent to Harnessforce. Only the choices you passed or answered and the agents found on this machine were recorded`;
-};
+// 2つ以上のProjectを持つWorkspaceで、送るProjectを渡されなかった。接続は済んでいる。
+export const projectsMissingMessage = (projects: readonly { key: string }[]) =>
+	`This Workspace has more than one Project. Run \`harnessforce login --preset <name> --projects <key,...>\` with the keys of the Projects to send (${projects.map((project) => printable(project.key)).join(", ")}). Nothing is sent until you choose`;
+
+export const unknownProjectsMessage = (
+	keys: readonly string[],
+	projects: readonly { key: string }[],
+) =>
+	`${keys.length > 0 ? `No Project has the key ${keys.map(printable).join(", ")}` : "`--projects` names no Project"}. The Projects of this Workspace: ${projects.map((project) => printable(project.key)).join(", ") || "none"}. No agent settings were written`;
 
 // 利用者が別の値にしたため書かなかった、送信に要る値。
 export const userValueMessage = (file: string, key: string, expected: string) =>
@@ -158,7 +170,7 @@ export const keychainUnavailableMessage = (
 		? `${message}. ${keychain.unavailableHint}`
 		: message;
 
-const CONTENT_READERS = {
+export const CONTENT_READERS = {
 	all_members: "Everyone in the workspace can read it",
 	owners_admins_and_sender: "Owners, admins and you can read it",
 	sender_only: "Within the workspace, only you can read it",
@@ -178,7 +190,7 @@ export function contentEnabledMessage(content: ContentSettings): string {
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config get|set send-content|require-link|omit-config-and-usage [on|off], harnessforce config get|set session-context [none|minimal|full], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
+		"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",

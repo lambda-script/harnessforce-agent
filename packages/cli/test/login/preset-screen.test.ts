@@ -1,0 +1,117 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { describe, expect, it } from "vitest";
+import {
+	CONNECTION_REUSE_MS,
+	readConnection,
+	removeConnection,
+	writeConnection,
+} from "../../src/login/connection.js";
+import {
+	presetOfAnswer,
+	presetScreen,
+	projectIdsOf,
+	projectsOf,
+} from "../../src/login/preset-screen.js";
+
+const content = {
+	isPromptsStored: true,
+	isModelAndToolsStored: true,
+	visibility: "all_members",
+	retentionDays: 30,
+} as const;
+
+describe("the preset screen", () => {
+	const projects = projectsOf([
+		{ repository: "github.com/acme/web", projectId: "p2", projectKey: "WEB" },
+		{ repository: "github.com/acme/api", projectId: "p1", projectKey: "API" },
+		{ repository: "github.com/acme/site", projectId: "p2", projectKey: "WEB" },
+		{ repository: "github.com/acme/loose" },
+	]);
+
+	it("groups the repositories by Project and leaves out the unassigned ones", () => {
+		expect(projects).toEqual([
+			{ id: "p1", key: "API", repositories: ["github.com/acme/api"] },
+			{
+				id: "p2",
+				key: "WEB",
+				repositories: ["github.com/acme/web", "github.com/acme/site"],
+			},
+		]);
+	});
+
+	it("puts no default on the screen and says who reads the content", () => {
+		const screen = presetScreen({ projects, content });
+		expect(screen).toContain(
+			"  1) metadata  From the Projects you choose next,",
+		);
+		expect(screen).toContain("  0) Not now: nothing is sent");
+		expect(screen).not.toMatch(/default|recommended/i);
+		expect(
+			presetScreen({
+				projects: [],
+				content: {
+					...content,
+					isPromptsStored: false,
+					isModelAndToolsStored: false,
+				},
+			}),
+		).toContain("This Workspace does not store content yet");
+	});
+
+	it("reads the answers", () => {
+		expect(["1", " team ", "0", "3"].map(presetOfAnswer)).toEqual([
+			"metadata",
+			"team",
+			"not_now",
+			undefined,
+		]);
+		expect(projectIdsOf(projects, "WEB, API,WEB")).toEqual({
+			kind: "ok",
+			ids: ["p1", "p2"],
+		});
+		expect(projectIdsOf(projects, "WEB,OPS")).toEqual({
+			kind: "unknown",
+			keys: ["OPS"],
+		});
+		expect(projectIdsOf(projects, " , ")).toEqual({
+			kind: "unknown",
+			keys: [],
+		});
+	});
+});
+
+describe("the connection record of --connect-only", () => {
+	const url = "https://app.example.test";
+	const connectedAtMs = Date.parse("2026-12-09T00:00:00Z");
+	const record = {
+		workspaceId: "ws1",
+		url,
+		ingestEndpoint: "https://ingest.example.test",
+		content,
+		connectedAtMs,
+	};
+
+	it("is used only for the same URL and within the reuse time", async () => {
+		const home = tempDir("hf-connection-");
+		await writeConnection(home, record);
+		expect(await readConnection(home, url, connectedAtMs + 1)).toEqual(record);
+		expect(
+			await readConnection(home, "https://other.example.test", connectedAtMs),
+		).toBeUndefined();
+		expect(
+			await readConnection(home, url, connectedAtMs + CONNECTION_REUSE_MS),
+		).toBeUndefined();
+		expect(await readConnection(home, url, connectedAtMs - 1)).toBeUndefined();
+		await removeConnection(home);
+		expect(await readConnection(home, url, connectedAtMs)).toBeUndefined();
+	});
+
+	it("ignores a record it cannot read", async () => {
+		const home = tempDir("hf-connection-");
+		mkdirSync(join(home, ".harnessforce"));
+		writeFileSync(join(home, ".harnessforce", "connected.json"), "{");
+		expect(await readConnection(home, url, connectedAtMs)).toBeUndefined();
+	});
+});
