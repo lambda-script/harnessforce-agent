@@ -78,6 +78,8 @@ export type HarnessOptions = {
 	updateHeader?: string;
 	// Claude Codeがpluginを自動更新するとみなせるか。既定はみなせない。
 	pluginAutoUpdate?: boolean;
+	// pluginを版に固定した端末（client-collection-control.md「版の固定」）。
+	pluginPinned?: boolean;
 	// `harnessforce --version`の出力。既定は読めない（PATHに無い、失敗した）場合とする。
 	cliVersion?: string;
 	// 接続先を与えたbuildのpluginか（client-updates.md「版の申告」）。
@@ -152,6 +154,7 @@ export function harness(options: HarnessOptions = {}) {
 			return options.cliVersion;
 		},
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
+		isPluginPinned: async () => options.pluginPinned ?? false,
 		enableLegacyMcpPlugin: async () => {
 			mcpEnables += 1;
 		},

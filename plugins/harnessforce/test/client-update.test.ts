@@ -97,6 +97,34 @@ describe("plugin requests", () => {
 });
 
 describe("the order of the session start line", () => {
+	// client-updates.md「更新の手順」: 固定した端末は、`harnessforce login --plugin-version`で別の版へ移る。
+	it("names harnessforce login --plugin-version on a pinned machine", async () => {
+		const outdated = harness({
+			env: { CLAUDE_PLUGIN_DATA: pluginData() },
+			updateHeader: 'status=outdated, latest="9.9.9"',
+			pluginPinned: true,
+		});
+		await run("session-start", outdated);
+		expect(messageOf(outdated)).toBe(
+			"Harnessforce plugin 9.9.9 is available. Update it: `harnessforce login --plugin-version 9.9.9`",
+		);
+
+		const stopped = harness({
+			env: {
+				CLAUDE_PLUGIN_DATA: withState(pluginData(), {
+					status: "unsupported",
+					reason: "security",
+					receivedAt: NOW.toISOString(),
+				}),
+			},
+			pluginPinned: true,
+		});
+		await run("session-start", stopped);
+		expect(messageOf(stopped)).toBe(
+			"This Harnessforce plugin version is no longer supported, so nothing is being sent to Harnessforce. Update it: `harnessforce login --plugin-version <version>`",
+		);
+	});
+
 	it("shows a revoked key before the update line", async () => {
 		const h = harness({
 			env: { CLAUDE_PLUGIN_DATA: pluginData() },

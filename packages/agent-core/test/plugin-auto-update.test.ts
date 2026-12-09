@@ -2,7 +2,10 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isPluginAutoUpdateEffective } from "../src/plugin-auto-update.js";
+import {
+	isPluginAutoUpdateEffective,
+	isPluginPinned,
+} from "../src/plugin-auto-update.js";
 
 // client-updates.md「表示」: pluginのoutdatedを表示しない3つの条件。
 
@@ -106,4 +109,39 @@ describe("isPluginAutoUpdateEffective", () => {
 			).toBe(true);
 		}
 	});
+});
+
+describe("isPluginPinned", () => {
+	const pinned = async (settings: unknown) => {
+		const dir = await mkdtemp(join(tmpdir(), "hf-pin-"));
+		const path = join(dir, "settings.json");
+		if (settings !== undefined) await writeFile(path, JSON.stringify(settings));
+		return isPluginPinned(path);
+	};
+	const entry = (source: unknown) => ({
+		extraKnownMarketplaces: { "harnessforce-agent": { source } },
+	});
+
+	it("is true when the entry has a source.ref", async () =>
+		expect(
+			await pinned(
+				entry({
+					source: "github",
+					repo: "lambda-script/harnessforce-agent",
+					ref: "f1172af134c58f0daa1733ac0ab93a1957990658",
+				}),
+			),
+		).toBe(true));
+
+	it.each([
+		["no file", undefined],
+		["no entry", {}],
+		[
+			"no ref",
+			entry({ source: "github", repo: "lambda-script/harnessforce-agent" }),
+		],
+		["a ref that is not a string", entry({ ref: 1 })],
+	])("is false with %s", async (_, settings) =>
+		expect(await pinned(settings)).toBe(false),
+	);
 });

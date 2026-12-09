@@ -1,0 +1,194 @@
+import { PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
+import { isObject } from "@harnessforce/agent-core/object";
+import type { Fetch } from "@harnessforce/agent-core/types";
+import {
+	type AgentVersionReader,
+	isOlder,
+	parseVersion,
+} from "../status/agent-versions.js";
+import { type AgentRun, claudePluginVersion } from "./agent-plugins.js";
+
+// client-collection-control.md「版の固定」: pluginをreleaseのtagへ固定する値を決め、Codexのmarketplaceを付け直す。
+
+const PLUGIN_PACKAGE = "@harnessforce/claude-code-plugin";
+const REPOSITORY = "lambda-script/harnessforce-agent";
+// SHAの`source.ref`を読む最初のClaude Code（agent-collection-control.md「plugin marketplaceのsourceと版の固定」）。
+export const SHA_REF_MINIMUM = "2.1.324";
+// 問い合わせはlogin、`config set plugin-auto-update`、更新の操作のときだけ行う。端末の操作を待たせすぎない上限。
+const LOOKUP_TIMEOUT_MS = 10_000;
+const CODEX_TIMEOUT_MS = 120_000;
+
+// releaseが版ごとに作るtag。Claude CodeとCodexで共通である。
+export const pluginTag = (version: string) => `${PLUGIN_PACKAGE}@${version}`;
+
+export type PinDeps = {
+	agentRun: AgentRun;
+	agentVersion: AgentVersionReader;
+	// GitHubとnpmのregistryへの問い合わせ。Harnessforceへは送らない。
+	lookupFetch: Fetch;
+};
+
+// 固定できない理由。どれも何も書かずに0以外で終える。
+export class PinFailed extends Error {
+	constructor(readonly line: string) {
+		super(line);
+	}
+}
+
+export type ClaudeRef = {
+	ref: string;
+	version: string;
+	// 2.1.324より前のClaude Codeは、動かせるtagの名前で固定する。
+	isTagName: boolean;
+	claudeVersion: string | undefined;
+};
+
+/** npmの`latest`の版。読めなければundefined。 */
+export async function latestPluginVersion(
+	fetch: Fetch,
+): Promise<string | undefined> {
+	try {
+		const response = await fetch(
+			new URL(
+				`https://registry.npmjs.org/${PLUGIN_PACKAGE.replace("/", "%2F")}/latest`,
+			),
+			{ redirect: "error", signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
+		);
+		if (!response.ok) return undefined;
+		const body: unknown = await response.json();
+		return isObject(body) && typeof body.version === "string"
+			? body.version
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+// tagが指すcommitのSHA。annotated tagも、GitHubがcommitへ解決する。
+async function tagSha(fetch: Fetch, tag: string): Promise<string | undefined> {
+	try {
+		const response = await fetch(
+			new URL(
+				`https://api.github.com/repos/${REPOSITORY}/commits/${encodeURIComponent(tag)}`,
+			),
+			{
+				headers: { accept: "application/vnd.github.sha" },
+				redirect: "error",
+				signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+			},
+		);
+		if (!response.ok) return undefined;
+		const sha = (await response.text()).trim();
+		return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const LINES = {
+	noVersion:
+		"Could not find the Harnessforce plugin version to pin to, so nothing was changed. Check the network and try again",
+	noSha: (tag: string) =>
+		`Could not look up the commit of ${tag} on GitHub, so nothing was changed. Check the network and try again`,
+} as const;
+
+/**
+ * Claude Codeの`source.ref`に書く値。版を与えなければ、`claude plugin list`が示す導入済みの版、入っていなければnpmの最新版とする。
+ */
+export async function claudeRef(
+	deps: PinDeps,
+	version?: string,
+): Promise<ClaudeRef> {
+	const pinned =
+		version ??
+		(await claudePluginVersion(deps.agentRun, PLUGIN_ID).then(
+			(installed) => installed ?? undefined,
+		)) ??
+		(await latestPluginVersion(deps.lookupFetch));
+	if (pinned === undefined) throw new PinFailed(LINES.noVersion);
+	const tag = pluginTag(pinned);
+	const claudeVersion = parseVersion(
+		await deps.agentVersion("claude").catch(() => undefined),
+	);
+	// 版を読めないClaude Codeは、動かせないSHAで固定する。
+	if (claudeVersion !== undefined && isOlder(claudeVersion, SHA_REF_MINIMUM))
+		return { ref: tag, version: pinned, isTagName: true, claudeVersion };
+	const sha = await tagSha(deps.lookupFetch, tag);
+	if (sha === undefined) throw new PinFailed(LINES.noSha(tag));
+	return { ref: sha, version: pinned, isTagName: false, claudeVersion };
+}
+
+export const movableTagLine = (ref: ClaudeRef) =>
+	`Claude Code ${ref.claudeVersion} pins the Harnessforce plugin by the tag ${ref.ref}, which can be moved to another commit. Update Claude Code to ${SHA_REF_MINIMUM} or later to pin it to a commit`;
+
+export type CodexPlugin =
+	| { kind: "installed"; version: string }
+	| { kind: "absent" }
+	// `codex`のcommandが無い。
+	| { kind: "no-agent" }
+	// commandが失敗した、または出力を読めない。
+	| { kind: "unreadable" };
+
+/** `codex plugin list --json`が示す`harnessforce`の版。 */
+export async function codexPlugin(run: AgentRun): Promise<CodexPlugin> {
+	const listed = await run(
+		"codex",
+		["plugin", "list", "--json"],
+		LOOKUP_TIMEOUT_MS,
+	).catch(() => undefined);
+	if (listed === undefined) return { kind: "no-agent" };
+	if (!listed.ok) return { kind: "unreadable" };
+	let body: unknown;
+	try {
+		body = JSON.parse(listed.stdout);
+	} catch {
+		return { kind: "unreadable" };
+	}
+	if (!isObject(body) || !Array.isArray(body.installed))
+		return { kind: "unreadable" };
+	const plugin = body.installed.find(
+		(item: unknown) => isObject(item) && item.pluginId === PLUGIN_ID,
+	) as Record<string, unknown> | undefined;
+	if (plugin === undefined) return { kind: "absent" };
+	return typeof plugin.version === "string"
+		? { kind: "installed", version: plugin.version }
+		: { kind: "unreadable" };
+}
+
+export const codexAddCommand = (version: string | undefined) =>
+	`codex plugin marketplace add ${REPOSITORY}${version === undefined ? "" : ` --ref ${pluginTag(version)}`}`;
+
+export type CodexPin =
+	| { kind: "ok" }
+	| { kind: "remove-failed" }
+	| { kind: "add-failed"; retry: string };
+
+/**
+ * Codexのmarketplaceを付け直す。`--ref`なしで足したmarketplaceへは`--ref`を足せないため、先に外す。
+ * 外しても導入済みのpluginは消えない（client-updates.md「Codexのplugin」）。versionがundefinedなら固定を外す。
+ */
+export async function pinCodex(
+	run: AgentRun,
+	version: string | undefined,
+): Promise<CodexPin> {
+	const removed = await run(
+		"codex",
+		["plugin", "marketplace", "remove", "harnessforce-agent"],
+		CODEX_TIMEOUT_MS,
+	).catch(() => undefined);
+	if (!removed?.ok) return { kind: "remove-failed" };
+	const added = await run(
+		"codex",
+		[
+			"plugin",
+			"marketplace",
+			"add",
+			REPOSITORY,
+			...(version === undefined ? [] : ["--ref", pluginTag(version)]),
+		],
+		CODEX_TIMEOUT_MS,
+	).catch(() => undefined);
+	return added?.ok
+		? { kind: "ok" }
+		: { kind: "add-failed", retry: codexAddCommand(version) };
+}

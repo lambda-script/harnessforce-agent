@@ -33,6 +33,7 @@ import {
 import {
 	hasWritableMarketplaces,
 	mergeUserSettings,
+	type PluginPin,
 	readUserSettings,
 	type UserSettingsMerge,
 	userSettingsPath,
@@ -72,9 +73,17 @@ export type LoginPlan = {
 	// Codexの設定を書く場合の、`config.toml`のpathと受け口の番号。
 	codex: { path: string; port: number } | undefined;
 	isPluginAutoUpdateOn: boolean;
+	// pluginを固定した値に伴う1行（2.1.324より前のClaude Codeでtagの名前で固定した場合）。
+	pinNotice: string | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
 };
+
+// user settingsと、書いた後の`config.json`の`plugin_auto_update`から、書く自動更新と固定を決める。固定できなければPinFailedを投げる。
+export type DecidePluginPin = (
+	settings: Readonly<Record<string, unknown>>,
+	pluginAutoUpdate: unknown,
+) => Promise<{ pin: PluginPin | undefined; notice: string | undefined }>;
 
 // Harnessforceの値以外を変える差分。何も書かずに終える。
 export class ForeignChange extends Error {
@@ -103,7 +112,7 @@ export type PlanArgs = {
 	choices: LoginChoices;
 	// loginで決めた選択のうち、`config.json`へ足すもの。差分に含め、他のfileと一緒に書く。
 	additions: Record<string, unknown>;
-	noPluginAutoUpdate: boolean;
+	decidePluginPin: DecidePluginPin;
 	// `--dry-run`は、statusLineの修復のbackupも書かない。
 	isDryRun: boolean;
 };
@@ -208,13 +217,21 @@ export async function planLogin(
 	});
 
 	const claude = choices.agents.has("claude_code")
-		? await planClaudeCode(args, device.value, deps, files, userValues)
+		? await planClaudeCode(
+				args,
+				device.value,
+				nextDevice.plugin_auto_update,
+				deps,
+				files,
+				userValues,
+			)
 		: undefined;
 	return {
 		files,
 		userValues,
 		codex,
 		isPluginAutoUpdateOn: claude?.isPluginAutoUpdateOn ?? false,
+		pinNotice: claude?.pinNotice,
 		statusLineNotice: claude?.statusLineNotice,
 		hasRetiredStatusLine: claude?.hasRetiredStatusLine ?? true,
 	};
@@ -223,11 +240,13 @@ export async function planLogin(
 async function planClaudeCode(
 	args: PlanArgs,
 	device: Readonly<Table>,
+	pluginAutoUpdate: unknown,
 	deps: PlanDeps,
 	files: PlannedFile[],
 	userValues: KeptUserValue[],
 ): Promise<{
 	isPluginAutoUpdateOn: boolean;
+	pinNotice: string | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
 }> {
@@ -274,10 +293,8 @@ async function planClaudeCode(
 		merge,
 		choices.mcp,
 	);
-	const { settings, isOn } = withPluginAutoUpdate(
-		merged.settings,
-		args.noPluginAutoUpdate,
-	);
+	const decided = await args.decidePluginPin(before, pluginAutoUpdate);
+	const { settings, isOn } = withPluginAutoUpdate(merged.settings, decided.pin);
 	const includesStatusLine = repair.settings !== before;
 	guard(
 		label,
@@ -296,6 +313,7 @@ async function planClaudeCode(
 	});
 	return {
 		isPluginAutoUpdateOn: isOn,
+		pinNotice: decided.notice,
 		statusLineNotice: repair.notice,
 		hasRetiredStatusLine: hasRetiredStatusLine(settings),
 	};

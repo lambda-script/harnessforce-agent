@@ -106,6 +106,7 @@ export async function main(
 			endStdout: () =>
 				new Promise<void>((resolve) => process.stdout.end(() => resolve())),
 			fetch: (url, init) => fetch(url, init),
+			lookupFetch: (url, init) => fetch(url, init),
 			openBrowser: (url) =>
 				openBrowser(url, {
 					platform: process.platform,

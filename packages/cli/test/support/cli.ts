@@ -1,3 +1,4 @@
+import type { Fetch } from "@harnessforce/agent-core/types";
 import {
 	type Keychain,
 	type KeychainItem,
@@ -114,6 +115,26 @@ export const untouchableKeychain: Keychain = {
 	},
 };
 
+// pluginの版の固定の問い合わせ。npmの最新版とGitHubのtagのcommitを、決まった値で答える。
+export const PINNED_VERSION = "0.9.0";
+export const PINNED_SHA = "f1172af134c58f0daa1733ac0ab93a1957990658";
+export function fakeLookup(
+	options: { latest?: string; shas?: Record<string, string> } = {},
+): Fetch {
+	const shas = options.shas ?? {
+		[`@harnessforce/claude-code-plugin@${PINNED_VERSION}`]: PINNED_SHA,
+	};
+	return async (url) => {
+		if (url.host === "registry.npmjs.org")
+			return Response.json({ version: options.latest ?? PINNED_VERSION });
+		const tag = decodeURIComponent(url.pathname.split("/commits/")[1] ?? "");
+		const sha = shas[tag];
+		return sha === undefined
+			? new Response("", { status: 422 })
+			: new Response(sha);
+	};
+}
+
 export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 	const out: string[] = [];
 	const err: string[] = [];
@@ -149,6 +170,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		top: fakeTty({ isTty: false }).io,
 		agentVersion: async () => undefined,
 		agentRun: async () => undefined,
+		lookupFetch: fakeLookup(),
 		isPortFree: async () => true,
 		ask: undefined,
 		forwardSelf: { execPath: "/nonexistent/node", args: [] },

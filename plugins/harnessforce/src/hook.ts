@@ -116,6 +116,8 @@ export type HookDeps = {
 	client: ClientIdentity;
 	// Claude Codeがpluginを自動更新するとみなせるか。sessionのcwdのrepositoryの設定も見る。
 	isPluginAutoUpdateEffective: (cwd: string) => Promise<boolean>;
+	// pluginを版に固定した端末か。更新の1行を`harnessforce login --plugin-version`にする。
+	isPluginPinned: () => Promise<boolean>;
 	// この仕様より前の端末で`harnessforce-mcp`も有効にする（client-collection-control.md「既存の端末の更新」）。
 	enableLegacyMcpPlugin: () => Promise<unknown>;
 	// pluginが起動するCLIのcommandとoptionをすべて持つ最も古いCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
@@ -643,8 +645,9 @@ async function withUpdateLine(
 	const state = statePath
 		? await readUpdateState(statePath, deps.client.version)
 		: undefined;
+	const isPinned = () => deps.isPluginPinned().catch(() => false);
 	if (state?.status === "unsupported")
-		return updateLine("claude-code-plugin", state);
+		return updateLine("claude-code-plugin", state, await isPinned());
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld || !state || !statePath) return cliTooOld;
@@ -653,6 +656,7 @@ async function withUpdateLine(
 		now: deps.now(),
 		env: deps.env,
 		isSuppressed: () => deps.isPluginAutoUpdateEffective(input.cwd),
+		isPinned: state.status === "current" ? false : await isPinned(),
 	});
 }
 

@@ -26,6 +26,10 @@ import {
 	parseCollectionConfigArgs,
 } from "./config/collection.js";
 import { configGet, configSet, parseConfigArgs } from "./config/command.js";
+import {
+	parsePluginAutoUpdateArgs,
+	pluginAutoUpdateCommand,
+} from "./config/plugin-auto-update.js";
 import { isPresetName } from "./config/presets.js";
 import {
 	ensureForwarderOnWindows,
@@ -167,6 +171,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let url: string | undefined;
 	let port: number | undefined;
 	let noPluginAutoUpdate = false;
+	let pluginVersion: string | undefined;
 	let isDryRun = false;
 	let isConnectOnly = false;
 	let projects: string[] | undefined;
@@ -196,6 +201,16 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			if (noPluginAutoUpdate) return twice(arg);
 			noPluginAutoUpdate = true;
 			i += 1;
+			continue;
+		}
+		if (arg === "--plugin-version") {
+			if (pluginVersion !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			// releaseのtagの版。tagの名前とGitHubのURLへそのまま入るため、npmの版の形だけを受け付ける。
+			if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(value))
+				return { error: '"--plugin-version" must be a version such as 1.2.3' };
+			pluginVersion = value;
+			i += 2;
 			continue;
 		}
 		if (arg === "--dry-run") {
@@ -247,6 +262,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(pluginVersion === undefined ? [] : ["--plugin-version"]),
 		...(isDryRun ? ["--dry-run"] : []),
 	][0];
 	if (isConnectOnly && choiceFlag !== undefined)
@@ -257,6 +273,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		url,
 		port,
 		noPluginAutoUpdate,
+		pluginVersion,
 		isDryRun,
 		choices,
 		projects,
@@ -490,6 +507,9 @@ export async function run(
 	if (command === "config") {
 		// correlation.md「端末の本文の送信の設定」: 引数の誤りは、何も変えずにこの1行で答える。
 		const configArgs = parseConfigArgs(rest);
+		const pluginArgs = parsePluginAutoUpdateArgs(rest);
+		if (pluginArgs)
+			return noticed(() => pluginAutoUpdateCommand(pluginArgs, cli));
 		const collectionArgs = configArgs
 			? undefined
 			: parseCollectionConfigArgs(rest);

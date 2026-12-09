@@ -43,7 +43,9 @@ export const LOGIN_MESSAGES = {
 	mcpPluginInstallFailed:
 		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next, or run `claude plugin install harnessforce-mcp@harnessforce-agent`",
 	pluginAutoUpdateOn:
-		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce login --no-plugin-auto-update` or use /plugin",
+		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce config set plugin-auto-update off` or use /plugin",
+	codexPinFailed:
+		"Could not pin the Harnessforce plugin for Codex because `codex plugin marketplace remove harnessforce-agent` failed",
 	invalidUrl: "The connection URL is invalid",
 	keychainUnavailable:
 		"The OS keychain is unavailable, so the ingest key cannot be saved",
@@ -129,12 +131,17 @@ export const changedMeanwhileMessage = (file: string) =>
 export const kwalletUnlockHint = (walletLabel = "kdewallet") =>
 	`KWallet asks for the password of the wallet "${walletLabel}" in a "KDE Wallet Service" window. If no window appears, an earlier request may be waiting behind other windows: answer that window, or log out and back in, then run \`harnessforce login\` again`;
 
-export const codexNotes = (configPath: string, mcp: boolean) =>
+// pinVersionは、pluginを固定する端末でpluginを入れる案内に付ける`--ref`の版（nullは最新版を読めなかった）。
+export const codexNotes = (
+	configPath: string,
+	mcp: boolean,
+	pinVersion?: string | null,
+) =>
 	[
 		`Wrote the Codex configuration (${configPath}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
 		// correlation.md「Codexのplugin」: skillはClaude Codeと同じpluginで届く。Claude Codeの`/plugin install`と同じく利用者が入れる。
-		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
+		`To let Codex record sessions on Issues, install the Harnessforce plugin: run \`codex plugin marketplace add lambda-script/harnessforce-agent${pinVersion === undefined ? "" : ` --ref @harnessforce/claude-code-plugin@${pinVersion ?? "<version>"}`}\` and \`codex plugin add harnessforce@harnessforce-agent\``,
 		// client-updates.md「Codexのplugin」: Codexのmarketplaceの更新を切り替える設定は効かず、止める手段はrefの固定だけ。
 		// 起動時の入れ直しは0.172.0で確かめた事実として示し、他の版の動きを約束しない。
 		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
@@ -146,6 +153,10 @@ export const codexNotes = (configPath: string, mcp: boolean) =>
 	].join("\n");
 
 export type LoginMessage = keyof typeof LOGIN_MESSAGES;
+
+// client-collection-control.md「端末の選択」: `remove`の後の`add`が失敗した場合は、実行し直すcommandを示す。
+export const codexAddFailedLine = (retry: string) =>
+	`Could not add the Harnessforce marketplace back to Codex. Run \`${retry}\``;
 
 // correlation.md「CLI」の手順6「退役した利用枠のstatusLineの修復」の1行。
 export const retiredStatusLineRestoredMessage = (backupPath: string) =>
@@ -197,7 +208,7 @@ export function contentEnabledMessage(content: ContentSettings): string {
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
+		"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], harnessforce config get|set plugin-auto-update [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
