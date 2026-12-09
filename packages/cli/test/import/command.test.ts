@@ -982,3 +982,127 @@ describe("harnessforce import and the decision of this machine", () => {
 		expect(existsSync(copy)).toBe(false);
 	});
 });
+
+// correlation.md「sessionの作業位置」: mainで始め、途中でbranchを切ったsessionの作業位置を送る。
+describe("harnessforce import work locations", () => {
+	const row = (value: Record<string, unknown>) =>
+		`${JSON.stringify({ sessionId: "s1", ...value })}\n`;
+	// mainで始め、途中でissue-7を切って作業したsession。
+	const branchedMidway = (cwd: string) =>
+		row({
+			type: "user",
+			cwd,
+			gitBranch: "main",
+			timestamp: "2026-09-20T00:00:00Z",
+			message: { role: "user", content: "SECRET prompt" },
+		}) +
+		row({
+			type: "assistant",
+			cwd,
+			gitBranch: "main",
+			timestamp: "2026-09-20T00:01:00Z",
+			message: {
+				id: "m1",
+				model: "claude-opus-5-5",
+				usage: { input_tokens: 10, output_tokens: 2 },
+				content: [{ type: "text", text: "SECRET response" }],
+			},
+		}) +
+		row({
+			type: "assistant",
+			cwd,
+			gitBranch: "issue-7",
+			timestamp: "2026-09-20T00:30:00Z",
+			message: {
+				id: "m2",
+				model: "claude-opus-5-5",
+				usage: { input_tokens: 10, output_tokens: 2 },
+				content: [{ type: "text", text: "SECRET response" }],
+			},
+		});
+
+	async function setupBranched(
+		options: Parameters<typeof startImportServer>[0] = {},
+	) {
+		const hf = await startImportServer(options);
+		const cwd = gitRepository();
+		const home = initializedHome(
+			{
+				HARNESSFORCE_URL: hf.appUrl,
+				HARNESSFORCE_ENDPOINT: `${hf.ingestUrl}/`,
+				HARNESSFORCE_WORKSPACE_ID: "ws1",
+			},
+			{ s1: branchedMidway(cwd) },
+		);
+		const keychain = initializedKeychain(hf.origin);
+		const run = () =>
+			runImport({
+				homeDir: home.home,
+				keychain: keychain.keychain,
+				importGit: createImportGit(
+					process.platform,
+					process.env,
+					process.cwd(),
+				),
+			});
+		const locationRequests = () =>
+			hf.requests.filter(
+				(r) => r.path === "POST /ingest/v1/sessions/locations",
+			);
+		return { hf, run, locationRequests };
+	}
+
+	it("sends the branches the session worked on with the user key after the session", async () => {
+		const { hf, run, locationRequests } = await setupBranched();
+		expect(await run()).toEqual({
+			code: 0,
+			out: "Sessions imported: 1\n",
+			err: "",
+		});
+		expect(hf.requests.map((r) => r.path).slice(-2)).toEqual([
+			"POST /ingest/v1/imports/sessions",
+			"POST /ingest/v1/sessions/locations",
+		]);
+		// 登録はsessionの開始時点のbranchを持つ。
+		expect(hf.requests.at(-2)?.body).toEqual([
+			expect.objectContaining({ agent_session_id: "s1", branch: "main" }),
+		]);
+		const [request] = locationRequests();
+		expect(request?.headers.authorization).toBe("Bearer hf_ik_ws1_user");
+		expect(request?.body).toEqual([
+			{
+				agent: "claude_code",
+				agent_session_id: "s1",
+				locations: [
+					{ repository: "github.com/acme/web", branch: "main" },
+					{ repository: "github.com/acme/web", branch: "issue-7" },
+				],
+			},
+		]);
+		expect(JSON.stringify(request?.body)).not.toContain(hf.origin);
+		expect(JSON.stringify(hf.requests)).not.toContain("SECRET");
+	});
+
+	it("sends the work locations again for sessions already imported", async () => {
+		const { run, locationRequests } = await setupBranched();
+		await run();
+		expect(await run()).toEqual({
+			code: 0,
+			out: "Sessions imported: 0\nSessions not imported: already sent 1\n",
+			err: "",
+		});
+		expect(locationRequests().map((r) => r.body)).toEqual([
+			locationRequests()[0]?.body,
+			locationRequests()[0]?.body,
+		]);
+	});
+
+	it("fails so that the next import sends them again when the work locations are not accepted", async () => {
+		const { run } = await setupBranched({ locations: [{ status: 500 }] });
+		expect(await run()).toEqual({
+			code: 1,
+			out: "Sessions imported: 1\n",
+			err: SEND_FAILED,
+		});
+	});
+});

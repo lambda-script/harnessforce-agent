@@ -1,6 +1,6 @@
 import type { Fetch } from "@harnessforce/agent-core/types";
 import { underBase } from "@harnessforce/agent-core/url";
-import type { SessionImport } from "@harnessforce/semconv";
+import type { SessionImport, SessionWorkLocation } from "@harnessforce/semconv";
 import { REQUEST_TIMEOUT_MS, readJsonObjectBody } from "../shared/http.js";
 import { sessionStateKey } from "./state.js";
 
@@ -22,13 +22,16 @@ export type SendResult =
 	| { kind: "unauthorized" }
 	| { kind: "failed" };
 
-type SendOptions = {
+type Transport = {
 	// ingestの送信先（CLIの宛先の決め方で決めた値）。
 	endpoint: URL;
 	ingestKey: string;
-	sessions: readonly SessionImport[];
 	fetch: Fetch;
 	sleep: (ms: number) => Promise<void>;
+};
+
+type SendOptions = Transport & {
+	sessions: readonly SessionImport[];
 	// 200を受けた要求のうち、送り終えたsessionを状態fileに記録する。
 	record: (sessionIds: readonly string[]) => Promise<void>;
 };
@@ -77,8 +80,8 @@ function parseResult(
 
 async function post(
 	url: URL,
-	options: SendOptions,
-	batch: readonly SessionImport[],
+	options: Transport,
+	batch: readonly unknown[],
 ): Promise<Reply> {
 	try {
 		const response = await options.fetch(url, {
@@ -114,8 +117,8 @@ async function post(
 
 async function postWithResends(
 	url: URL,
-	options: SendOptions,
-	batch: readonly SessionImport[],
+	options: Transport,
+	batch: readonly unknown[],
 ): Promise<Exclude<Reply, { kind: "busy" }>> {
 	for (let resends = 0; ; resends += 1) {
 		const reply = await post(url, options, batch);
@@ -155,4 +158,29 @@ export async function sendSessions(options: SendOptions): Promise<SendResult> {
 		imported += reply.accepted;
 	}
 	return { kind: "done", imported, invalid };
+}
+
+export type LocationsResult =
+	| { kind: "done" }
+	| { kind: "unauthorized" }
+	| { kind: "failed" };
+
+/**
+ * correlation.md「sessionの作業位置」: 取り込むsessionの作業位置を`/v1/sessions/locations`へ100件ずつ送る。受け取る側は組で冪等に
+ * 保存するため、状態fileに記録せず、実行のたびに送り直す。schemaの違反で受け付けられなかった要素は、再送しても受け付けられない
+ * ため数えない。
+ */
+export async function sendWorkLocations(
+	options: Transport & { locations: readonly SessionWorkLocation[] },
+): Promise<LocationsResult> {
+	const url = underBase(options.endpoint, "v1/sessions/locations");
+	for (let start = 0; start < options.locations.length; start += BATCH_SIZE) {
+		const reply = await postWithResends(
+			url,
+			options,
+			options.locations.slice(start, start + BATCH_SIZE),
+		);
+		if (reply.kind !== "accepted") return reply;
+	}
+	return { kind: "done" };
 }

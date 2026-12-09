@@ -32,6 +32,42 @@ function transcript(content: string): string {
 	return file;
 }
 
+describe("parseTranscript branches", () => {
+	const onBranch = (gitBranch: string, minute: number) =>
+		line({
+			type: "user",
+			sessionId: SESSION,
+			cwd: "/work/acme-web",
+			gitBranch,
+			timestamp: `2026-09-20T01:${String(minute).padStart(2, "0")}:00Z`,
+			message: { role: "user", content: "x" },
+		});
+	const branchesOf = async (content: string) => {
+		const result = await parseTranscript(
+			transcript(content + response("m1", "claude-a", "2026-09-20T02:00:00Z")),
+		);
+		return result.kind === "session" ? result.session.branches : undefined;
+	};
+
+	it("keeps each branch a row worked on, without detached HEAD, the newest last", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					onBranch("HEAD", 1) +
+					onBranch("eng-42-login", 2) +
+					onBranch("main", 3),
+			),
+		).toEqual(["eng-42-login", "main"]);
+	});
+
+	it("keeps the ten newest branches", async () => {
+		const rows = Array.from({ length: 12 }, (_, i) => onBranch(`b${i}`, i));
+		expect(await branchesOf(rows.join(""))).toEqual(
+			Array.from({ length: 10 }, (_, i) => `b${i + 2}`),
+		);
+	});
+});
+
 describe("parseTranscript", () => {
 	it("extracts only the allowed metadata from a Claude Code transcript", async () => {
 		expect(await parseTranscript(FIXTURE)).toEqual({
@@ -42,6 +78,8 @@ describe("parseTranscript", () => {
 				firstPromptId: "prompt-1",
 				cwd: "/work/acme-web",
 				branch: "eng-42-login",
+				// 最後に現れたbranchが最後に並ぶ。
+				branches: ["other-branch", "eng-42-login"],
 				startedAt: "2026-09-20T01:00:00.000Z",
 				endedAt: "2026-09-20T01:12:00.000Z",
 				model: "claude-opus-5-5",

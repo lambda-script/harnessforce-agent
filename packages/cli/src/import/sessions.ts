@@ -3,7 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { resolveRepository } from "@harnessforce/agent-core/vcs";
-import type { SessionImport } from "@harnessforce/semconv";
+import type { SessionImport, SessionWorkLocation } from "@harnessforce/semconv";
 import {
 	CODEX_PARSER_VERSION,
 	COMPRESSED_ROLLOUT,
@@ -26,6 +26,8 @@ export type NotImported = {
 
 export type SessionScan = {
 	sessions: SessionImport[];
+	// 取り込むsessionのうち、開始時点と異なるbranchで作業したsessionの作業位置。順はsessionsと同じ。
+	locations: SessionWorkLocation[];
 	skippedLines: number;
 	skippedFiles: number;
 	notImported: NotImported;
@@ -93,6 +95,24 @@ export function toSessionImport(
 	};
 }
 
+/**
+ * correlation.md「sessionの作業位置」: transcriptの各行の`gitBranch`を、sessionのrepositoryとの組にする。行の`cwd`からは
+ * repositoryを求めない。取り込む時点ではworktreeを消していることがあり、求めた値が記録した時点の値と異なりうるためである。
+ * 開始時点のbranch（登録が持つ値）だけで作業したsessionは、登録で結び付くため作業位置を作らない。
+ */
+function toWorkLocation(
+	session: TranscriptSession,
+	repository: string,
+): SessionWorkLocation | undefined {
+	if (session.branches.every((branch) => branch === session.branch))
+		return undefined;
+	return {
+		agent: "claude_code",
+		agent_session_id: session.sessionId,
+		locations: session.branches.map((branch) => ({ repository, branch })),
+	};
+}
+
 // 同じ入力からは同じ順で送り、途中で止まった後も同じsessionから続ける。
 const sortedSessions = (sessions: ReadonlyMap<string, SessionImport>) =>
 	[...sessions.values()].sort(
@@ -134,6 +154,7 @@ async function judge(
 export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 	const repositoryOf = cachedRepositoryOf(options.git);
 	const sessions = new Map<string, SessionImport>();
+	const locations = new Map<string, SessionWorkLocation>();
 	const notImported = noneNotImported();
 	let skippedLines = 0;
 	let skippedFiles = 0;
@@ -151,14 +172,19 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 		const { session } = result;
 		const verdict = await judge(session, options, repositoryOf);
 		if (verdict.kind !== "import") notImported[verdict.kind] += 1;
-		else if (!sessions.has(session.sessionId))
+		else if (!sessions.has(session.sessionId)) {
 			sessions.set(
 				session.sessionId,
 				toSessionImport(session, verdict.repository),
 			);
+			const location = toWorkLocation(session, verdict.repository);
+			if (location) locations.set(session.sessionId, location);
+		}
 	}
+	const sorted = sortedSessions(sessions);
 	return {
-		sessions: sortedSessions(sessions),
+		sessions: sorted,
+		locations: sorted.flatMap((s) => locations.get(s.agent_session_id) ?? []),
 		skippedLines,
 		skippedFiles,
 		notImported,
@@ -304,8 +330,10 @@ export async function scanCodexSessions(
 				toCodexSessionImport(session, verdict.repository),
 			);
 	}
+	// correlation.md「sessionの作業位置」: rolloutはbranchをsessionの開始時点の1つだけ持つため、作業位置を作らない。
 	return {
 		sessions: sortedSessions(sessions),
+		locations: [],
 		skippedLines,
 		skippedFiles,
 		notImported,

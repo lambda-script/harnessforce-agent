@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { isObject } from "@harnessforce/agent-core/object";
+import { MAX_WORK_LOCATIONS } from "@harnessforce/semconv";
 
 // Claude Codeのtranscript（~/.claude/projects/<project>/<session>.jsonl）の形式は公式に文書化されていない
 // （claude-code.md）。解釈を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
@@ -14,6 +15,8 @@ export type TranscriptSession = {
 	firstPromptId?: string;
 	cwd?: string;
 	branch?: string;
+	// 各行の`gitBranch`の異なる値。最も新しく現れた順の最後が最も新しい。最も新しい10件まで。
+	branches: string[];
 	startedAt: string;
 	endedAt: string;
 	model: string;
@@ -165,6 +168,8 @@ class Accumulator {
 	firstPromptId: string | undefined;
 	cwd: string | undefined;
 	branch: string | undefined;
+	// 挿入の順を、最後に現れた順として使う。
+	readonly branches = new Set<string>();
 	firstMs = Number.POSITIVE_INFINITY;
 	lastMs = Number.NEGATIVE_INFINITY;
 	inputTokens = 0;
@@ -197,11 +202,22 @@ class Accumulator {
 			this.cwd = row.cwd;
 		if (this.branch === undefined && isToken(row.gitBranch))
 			this.branch = row.gitBranch;
+		if (isToken(row.gitBranch) && row.gitBranch !== DETACHED)
+			this.addBranch(row.gitBranch);
 		const message = isObject(row.message) ? row.message : {};
 		if (row.type === "user") this.addUser(row, message);
 		else this.addResponse(message);
 		if (ms !== undefined && row.isSidechain !== true)
 			this.addEvents(row, message, ms);
+	}
+
+	// 再び現れたbranchは最も新しいものとし、10件を超えたら最も前に現れたものを除く（correlation.md「sessionの作業位置」）。
+	private addBranch(branch: string): void {
+		this.branches.delete(branch);
+		this.branches.add(branch);
+		if (this.branches.size <= MAX_WORK_LOCATIONS) return;
+		const [oldest] = this.branches;
+		if (oldest !== undefined) this.branches.delete(oldest);
 	}
 
 	private addEvents(row: Row, message: Row, ms: number): void {
@@ -364,6 +380,7 @@ class Accumulator {
 			...(this.branch && this.branch !== DETACHED
 				? { branch: this.branch }
 				: {}),
+			branches: [...this.branches],
 			startedAt: new Date(this.firstMs).toISOString(),
 			endedAt: new Date(this.lastMs).toISOString(),
 			model,

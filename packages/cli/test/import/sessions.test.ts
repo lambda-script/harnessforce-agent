@@ -1,7 +1,10 @@
 import { chmodSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import { SessionImportSchema } from "@harnessforce/semconv";
+import {
+	SessionImportSchema,
+	SessionWorkLocationSchema,
+} from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
@@ -12,6 +15,7 @@ const NOW = Date.parse("2026-09-27T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 // 公開するschemaで、送る要素を検証する。
 const isSessionImport = compileSchema(SessionImportSchema);
+const isWorkLocation = compileSchema(SessionWorkLocationSchema);
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 function transcript(sessionId: string, cwd: string, endedAt: string): string {
@@ -85,6 +89,8 @@ describe("scanSessions", () => {
 			skippedLines: 0,
 			skippedFiles: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			// 開始時点のbranchだけで作業したsessionは作業位置を持たない。
+			locations: [],
 			sessions: [
 				{
 					agent: "claude_code",
@@ -103,6 +109,43 @@ describe("scanSessions", () => {
 				},
 			],
 		});
+	});
+
+	it("pairs the branches a session moved to with the session's repository", async () => {
+		const moved =
+			transcript("s2", "/work/web", "2026-09-20T00:00:00Z") +
+			line({
+				type: "user",
+				sessionId: "s2",
+				cwd: "/work/web/.worktrees/eng-42",
+				gitBranch: "eng-42-login",
+				timestamp: "2026-09-21T00:00:00Z",
+				message: { role: "user", content: "SECRET" },
+			});
+		const dir = projects({
+			"-work-web/s1.jsonl": {
+				content: transcript("s1", "/work/web", "2026-09-20T00:00:00Z"),
+			},
+			"-work-web/s2.jsonl": { content: moved },
+		});
+		// 行のcwd（消したworktree）からはrepositoryを求めない。
+		const { git, calls } = fakeGit({
+			"/work/web": "git@github.com:Acme/Web.git",
+		});
+		const { locations } = await scan(dir, git);
+		expect(locations).toEqual([
+			{
+				agent: "claude_code",
+				agent_session_id: "s2",
+				locations: [
+					{ repository: "github.com/acme/web", branch: "main" },
+					{ repository: "github.com/acme/web", branch: "eng-42-login" },
+				],
+			},
+		]);
+		for (const location of locations)
+			expect(isWorkLocation(location)).toBe(true);
+		expect(calls.some((call) => call.includes(".worktrees"))).toBe(false);
 	});
 
 	it("produces elements that satisfy the published session import schema", async () => {
@@ -246,5 +289,6 @@ describe("scanSessions", () => {
 			skippedLines: 0,
 			skippedFiles: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			locations: [],
 		}));
 });
