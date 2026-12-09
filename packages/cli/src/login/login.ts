@@ -1,3 +1,4 @@
+import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
@@ -36,6 +37,7 @@ import {
 	type AssignedRepository,
 	listAssignedRepositories,
 } from "../import/read-api.js";
+import { type AgentRun, installClaudePlugin } from "../shared/agent-plugins.js";
 import { collectionLimits } from "../shared/collection-limits.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
@@ -137,6 +139,8 @@ export type LoginDeps = {
 	now: () => Date;
 	// `harnessforce status`と同じ規則で`codex --version`を読む。
 	agentVersion: AgentVersionReader;
+	// `claude plugin`を起動する。MCP serverのpluginを入れる。
+	agentRun: AgentRun;
 	sleep: (ms: number) => Promise<void>;
 	// 転送口を起動し直すための、自身の起動のcommand。
 	forwardSelf: ForwardLaunch["self"];
@@ -700,6 +704,7 @@ async function apply(
 		connected.save,
 	);
 	await removeConnection(deps.homeDir);
+	await installMcpPlugin(chosen, deps);
 	// 発行と保存は済んでいるため、Workspaceが本文を保存しないことを失敗とせず、設定の場所を示す。
 	const sendContent = chosen.choices.sendContent;
 	deps.stdout(`${contentNotice(issued.content, sendContent)}\n`);
@@ -722,6 +727,15 @@ async function apply(
 		hasNoProject,
 		isImporting: await isImportingPreset(deps.homeDir),
 	};
+}
+
+// client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした端末で、利用者が打つcommandを増やさない。
+// 入れられなくても、Claude Codeは次の起動で`enabledPlugins`の有効なpluginを入れるため、loginを失敗にしない。
+async function installMcpPlugin(chosen: Chosen, deps: LoginDeps) {
+	if (!chosen.choices.mcp || !chosen.choices.agents.has("claude_code")) return;
+	const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID);
+	if (installed === "failed")
+		deps.stdout(`${LOGIN_MESSAGES.mcpPluginInstallFailed}\n`);
 }
 
 async function isImportingPreset(homeDir: string): Promise<boolean> {

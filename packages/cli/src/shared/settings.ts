@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
+import { MCP_PLUGIN_ID, PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import { MARKETPLACE_NAME } from "@harnessforce/agent-core/plugin-auto-update";
 import type { Env } from "@harnessforce/agent-core/types";
@@ -20,7 +21,6 @@ export type UserSettingsRead =
 	| { kind: "ok"; settings: Settings }
 	| { kind: "invalid" };
 
-const PLUGIN_ID = "harnessforce@harnessforce-agent";
 // user settingsは他のsecret（apiKeyHelperなど）を持ちうるため、新しいfileは所有者だけが読めるようにする。
 const NEW_FILE_MODE = 0o600;
 
@@ -145,12 +145,15 @@ const isUserHelper = (value: unknown, merge: UserSettingsMerge) =>
  * 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
  * otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
  * 利用者が別の送信先や別のhelperにした値は変えず、userValuesに返す。pluginのentryを利用者が`false`にしていれば`true`に戻さない。
+ * MCP serverのpluginは端末の選択`mcp`に合わせる（client-collection-control.md「MCP serverの切り替え」）。`off`では、
+ * 有効なentryだけを`false`にし、無いentryを作らない。
  */
 export function mergeUserSettings(
 	settings: Settings,
 	env: Readonly<Record<string, string>>,
 	otelHeadersHelper: string,
 	merge: UserSettingsMerge,
+	mcp: boolean,
 ): { settings: Settings; userValues: UserValue[] } {
 	const currentEnv = (settings.env as Settings | undefined) ?? {};
 	const userValues: UserValue[] = [];
@@ -179,6 +182,9 @@ export function mergeUserSettings(
 			enabledPlugins: {
 				...plugins,
 				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
+				...((mcp || plugins[MCP_PLUGIN_ID] !== undefined) && {
+					[MCP_PLUGIN_ID]: mcp,
+				}),
 			},
 		},
 		userValues,
@@ -208,7 +214,8 @@ export function withoutHarnessforceSettings(
 	// `false`は利用者の選択として残し、`true`へ戻す差分を検出する。
 	const plugins = Object.fromEntries(
 		Object.entries((enabledPlugins as Settings | undefined) ?? {}).filter(
-			([id, value]) => id !== PLUGIN_ID || value === false,
+			([id, value]) =>
+				id !== MCP_PLUGIN_ID && (id !== PLUGIN_ID || value === false),
 		),
 	);
 	if (Object.keys(plugins).length > 0) kept.enabledPlugins = plugins;

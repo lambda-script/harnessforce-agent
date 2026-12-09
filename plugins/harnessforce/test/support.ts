@@ -110,6 +110,7 @@ export function harness(options: HarnessOptions = {}) {
 	// stdoutへの出力と、示した1行の記録の順。
 	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
+	let mcpEnables = 0;
 	const deps: HookDeps = {
 		// processの環境変数。repositoryのsettingsが書けるため、Workspace用のkeyには使われない。
 		env: { ...options.env },
@@ -151,6 +152,9 @@ export function harness(options: HarnessOptions = {}) {
 			return options.cliVersion;
 		},
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
+		enableLegacyMcpPlugin: async () => {
+			mcpEnables += 1;
+		},
 		stdout: (text) => {
 			order.push("stdout");
 			out.push(text);
@@ -191,6 +195,7 @@ export function harness(options: HarnessOptions = {}) {
 		noticeShownReports,
 		order,
 		cliVersionReads: () => cliVersionReads,
+		mcpEnables: () => mcpEnables,
 		bodies: () =>
 			requests.map((r) => JSON.parse(String(r.init.body)) as unknown[]),
 		bodiesTo: (path: string) =>

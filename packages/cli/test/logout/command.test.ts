@@ -29,6 +29,8 @@ const LOGGED_OUT_SETTINGS = {
 	env: { MY_OWN: "kept" },
 	enabledPlugins: {
 		"harnessforce@harnessforce-agent": false,
+		// logoutはMCP serverのpluginを変えない。MCPのOAuthのApiTokenはlogoutの対象でないためである。
+		"harnessforce-mcp@harnessforce-agent": true,
 		"other@market": true,
 	},
 	extraKnownMarketplaces: loggedInSettings().extraKnownMarketplaces,

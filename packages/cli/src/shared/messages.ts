@@ -40,6 +40,8 @@ export const LOGIN_MESSAGES = {
 	deviceSettingsUnreadable:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so content is not sent",
 	// client-updates.md「Claude Codeのplugin」: 自動更新を有効にしたことと、止める手段を示す。
+	mcpPluginInstallFailed:
+		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next, or run `claude plugin install harnessforce-mcp@harnessforce-agent`",
 	pluginAutoUpdateOn:
 		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce login --no-plugin-auto-update` or use /plugin",
 	invalidUrl: "The connection URL is invalid",

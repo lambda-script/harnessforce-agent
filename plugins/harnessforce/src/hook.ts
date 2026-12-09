@@ -116,6 +116,8 @@ export type HookDeps = {
 	client: ClientIdentity;
 	// Claude Codeがpluginを自動更新するとみなせるか。sessionのcwdのrepositoryの設定も見る。
 	isPluginAutoUpdateEffective: (cwd: string) => Promise<boolean>;
+	// この仕様より前の端末で`harnessforce-mcp`も有効にする（client-collection-control.md「既存の端末の更新」）。
+	enableLegacyMcpPlugin: () => Promise<unknown>;
 	// pluginが起動するCLIのcommandとoptionをすべて持つ最も古いCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
 	requiredCliVersion: string;
 	// `harnessforce --version`の出力。起動できない、上限時間を超えた、0以外で終わった場合はundefined。
@@ -692,6 +694,8 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	const cliLine = registers
 		? cliVersionLine(input, deps).catch(() => undefined)
 		: Promise.resolve(undefined);
+	// 登録を送るsourceで行う。loginの再実行を待たずに、分かれたMCP serverを次のsessionから使えるようにする。
+	if (registers) await deps.enableLegacyMcpPlugin().catch(logError(deps));
 	const blocked = await isPluginBlocked(deps, true).catch(() => false);
 	const started: Started = blocked
 		? {}

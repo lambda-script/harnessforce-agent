@@ -61,6 +61,7 @@ import {
 	runWithoutHarnessforce,
 } from "./run/run.js";
 import { parseSessionArgs, sessionCommand } from "./session/command.js";
+import type { AgentRun } from "./shared/agent-plugins.js";
 import { fixedCliContext } from "./shared/fixed-cli.js";
 import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
@@ -92,6 +93,8 @@ export type CliDeps = LoginDeps &
 		devBuild: boolean;
 		// `harnessforce status`が端末のclaudeとcodexの版を読む。
 		agentVersion: AgentVersionReader;
+		// `claude plugin`と`codex plugin`を起動する（loginのMCP serverのplugin、pluginの版の固定）。
+		agentRun: AgentRun;
 		// `harnessforce status`が、pluginのhookと同じ規則でCLIを探して版を読む。
 		hookCli: HookCliReader;
 		// 自身を、端末から切り離した背景のprocessとして起動する（許可の写しの取得）。

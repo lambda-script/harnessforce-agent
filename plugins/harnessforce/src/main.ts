@@ -7,6 +7,7 @@ import {
 	warningOnlyOutput,
 } from "@harnessforce/agent-core/hook-warning";
 import { managedDirFor } from "@harnessforce/agent-core/managed";
+import { enableLegacyMcpPlugin } from "@harnessforce/agent-core/mcp-plugin";
 import { isPluginAutoUpdateEffective } from "@harnessforce/agent-core/plugin-auto-update";
 import { createGitRunner } from "@harnessforce/agent-core/process/git";
 import {
@@ -124,6 +125,8 @@ async function main(): Promise<void> {
 				projectDir: absoluteEnv(process.env.CLAUDE_PROJECT_DIR) ?? cwd,
 				env: process.env,
 			}),
+		enableLegacyMcpPlugin: () =>
+			enableLegacyMcpPlugin({ userSettingsPath, homeDir: homedir() }),
 	});
 }
 

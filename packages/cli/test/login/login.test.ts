@@ -259,6 +259,8 @@ describe("harnessforce login", () => {
 			enabledPlugins: {
 				"other@market": true,
 				"harnessforce@harnessforce-agent": true,
+				// client-collection-control.md「MCP serverの切り替え」: `team`の構成はMCP serverを有効にする。
+				"harnessforce-mcp@harnessforce-agent": true,
 			},
 			extraKnownMarketplaces: {
 				"harnessforce-agent": {

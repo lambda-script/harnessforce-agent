@@ -272,6 +272,7 @@ async function planClaudeCode(
 		env,
 		otelHeadersHelper,
 		merge,
+		choices.mcp,
 	);
 	const { settings, isOn } = withPluginAutoUpdate(
 		merged.settings,

@@ -36,7 +36,8 @@ and tool input and output are sent only if you choose to send them, and file con
 | --- | --- | --- |
 | [`@harnessforce/cli`](packages/cli) | `harnessforce`: connects a machine to a Workspace, launches an agent for an Issue, imports past sessions | npm |
 | [`@harnessforce/semconv`](packages/semconv) | `hf.*` attribute names and the JSON Schemas of the ingest API | npm |
-| [`harnessforce` plugin](plugins/harnessforce) | Claude Code hooks, MCP server declaration, `record-session` and `propose-improvements` skills, `/harnessforce:setup` and `/harnessforce:insights` | npm (`@harnessforce/claude-code-plugin`), installed through the Claude Code marketplace in this repository |
+| [`harnessforce` plugin](plugins/harnessforce) | Claude Code hooks, `record-session` and `propose-improvements` skills, `/harnessforce:setup` and `/harnessforce:insights` | npm (`@harnessforce/claude-code-plugin`), installed through the Claude Code marketplace in this repository |
+| [`harnessforce-mcp` plugin](plugins/harnessforce-mcp) | The MCP server declaration, apart so that it can be turned off on its own | npm (`@harnessforce/claude-code-mcp-plugin`), installed by `harnessforce login` through the same marketplace |
 | `@harnessforce/agent-core` | Logic shared by `harnessforce` and the plugin hook, bundled into both | private |
 | `@harnessforce/test-support` | Test helpers | private |
 
@@ -194,7 +195,7 @@ flowchart LR
   Issues through the Read API, imports past sessions, and sends the counts of `harnessforce insights` as
   analysis reports.
 - **Harnessforce** receives all of this through its ingest API, and serves the browser login, the Read API
-  and the MCP server at `<connection URL>/mcp`. The plugin only declares the MCP server.
+  and the MCP server at `<connection URL>/mcp`. The `harnessforce-mcp` plugin only declares the MCP server.
 - **`@harnessforce/semconv`** defines what both sides send and accept. `@harnessforce/agent-core` holds the
   logic shared by the CLI and the plugin hook and is bundled into both.
 

@@ -148,6 +148,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		endStdout: async () => {},
 		top: fakeTty({ isTty: false }).io,
 		agentVersion: async () => undefined,
+		agentRun: async () => undefined,
 		isPortFree: async () => true,
 		ask: undefined,
 		forwardSelf: { execPath: "/nonexistent/node", args: [] },
