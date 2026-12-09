@@ -175,6 +175,19 @@ describe("harnessforce login and the plugin version", () => {
 		expect(home.read()).toBeUndefined();
 	});
 
+	it("refuses in --dry-run a --plugin-version that the run would refuse", async () => {
+		const { result, home } = await login({
+			args: ["--dry-run", "--plugin-version", "0.9.0"],
+			lookup: { shas: {} },
+		});
+		expect(result.code).not.toBe(0);
+		expect(result.err + result.out).toContain(
+			"Harnessforce plugin 0.9.0 cannot be pinned",
+		);
+		expect(result.err + result.out).not.toContain("<commit of");
+		expect(home.read()).toBeUndefined();
+	});
+
 	it("says so when Claude Code does not take the marketplace again", async () => {
 		const { result, entry } = await login({
 			device: { plugin_auto_update: false },

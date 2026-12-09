@@ -66,6 +66,7 @@ import {
 } from "../shared/messages.js";
 import { discoverAuthorizationEndpoint } from "../shared/metadata.js";
 import {
+	assertPinnable,
 	checkCodexPin,
 	claudeRef,
 	codexPlugin,
@@ -775,8 +776,11 @@ async function apply(
 // `--plugin-version`の版が固定に使えるかを、何かを書く前に1回だけ確かめる。Codexのmarketplaceを外した後に失敗させない。
 const pluginVersionChecks = new WeakMap<LoginArgs, Promise<void>>();
 function checkPluginVersion(args: LoginArgs, deps: LoginDeps): Promise<void> {
-	if (args.pluginVersion === undefined || args.isDryRun)
-		return Promise.resolve();
+	if (args.pluginVersion === undefined) return Promise.resolve();
+	if (args.isDryRun) {
+		const version = args.pluginVersion;
+		return Promise.resolve().then(() => assertPinnable(version));
+	}
 	let pending = pluginVersionChecks.get(args);
 	if (pending === undefined) {
 		pending = checkCodexPin(deps.lookupFetch, args.pluginVersion);

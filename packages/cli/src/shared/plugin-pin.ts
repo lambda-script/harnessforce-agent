@@ -129,7 +129,8 @@ export async function claudeRef(
 	return { ref: sha, version: pinned, isTagName: false, claudeVersion };
 }
 
-function assertPinnable(version: string): void {
+/** 版が固定に使えるか。通信しないため`--dry-run`でも確かめる。使えなければPinFailedを投げる。 */
+export function assertPinnable(version: string): void {
 	const parsed = parseVersion(version);
 	if (parsed === undefined || isOlder(parsed, FIRST_PINNABLE_VERSION))
 		throw new PinFailed(LINES.notPinnable(version));
