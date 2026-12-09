@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ISSUE_SESSION_REQUESTS, openResult } from "../src/index.js";
 
 const SESSION_ID = "01990000-0000-7000-8000-000000000005";
+const ISSUE_ID = "01990000-0000-7000-8000-000000000009";
 const ISSUE = {
 	identifier: "ENG-42",
 	title: "Fix the login",
@@ -46,7 +47,7 @@ describe("the GET /api/v1/issues search contract", () => {
 	it("accepts the list items the CLI reads", () => {
 		const check = compileSchema(response);
 		const item = {
-			id: SESSION_ID,
+			id: ISSUE_ID,
 			identifier: "ENG-42",
 			title: "Fix the login",
 			updated_at: "2026-12-08T01:00:00.000Z",
