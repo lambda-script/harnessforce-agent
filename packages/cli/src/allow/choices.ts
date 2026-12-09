@@ -26,8 +26,6 @@ type IncludedProjects = "all" | ReadonlySet<string>;
 export type DeviceChoices = {
 	// 構成を選んだか。この仕様より前の端末は、従来の送信を構成として扱う。
 	hasPreset: boolean;
-	// 選んだ構成の名前。この仕様より前の端末と、選んでいない端末はundefined。
-	preset: string | undefined;
 	// 「この仕様より前の既定」として記録した鍵の名前。
 	legacyDefaults: ReadonlySet<string>;
 	agents: ReadonlySet<Agent>;
@@ -109,7 +107,6 @@ function includedOf(value: unknown, workspaceId: string): IncludedProjects {
 // 読めない`config.json`は、どの鍵も無い端末と同じく何も送らない。
 const NOTHING_CHOSEN: DeviceChoices = {
 	hasPreset: false,
-	preset: undefined,
 	legacyDefaults: new Set(),
 	agents: new Set(),
 	requireLink: true,
@@ -136,7 +133,6 @@ export function parseDeviceChoices(settings: DeviceSettings): DeviceChoices {
 		// loginと同じ判定: 知っている構成の名前か、移行が付けた「この仕様より前の既定」の鍵（空になっても）。
 		hasPreset:
 			isPresetName(value.preset) || Array.isArray(value[LEGACY_DEFAULTS_KEY]),
-		preset: typeof value.preset === "string" ? value.preset : undefined,
 		legacyDefaults,
 		agents: parseAgents(value.agents),
 		requireLink: restriction(value.require_link),

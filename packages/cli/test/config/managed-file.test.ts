@@ -120,10 +120,39 @@ describe("decide with managed.json", () => {
 		).toMatchObject({ result: "send", workspaceId: "ws2" });
 	});
 
-	it("does not send when the given Workspace is not logged in", () => {
+	it("asks for a login when the given Workspace is not logged in", () => {
 		expect(decide(input(ok(undefined, { acme: "ws3" }))).result).toBe(
-			"not_assigned",
+			"not_logged_in",
 		);
+	});
+
+	it("does not count a link to another Workspace when only linked repositories send", () => {
+		const links = { [WEB]: { workspace_id: "ws1", project_id: "p1" } };
+		const pinned = ok(undefined, { acme: "ws2" });
+		expect(decide(input(pinned, { links, require_link: true })).result).toBe(
+			"not_linked",
+		);
+		expect(
+			decide(
+				input(pinned, {
+					links: { [WEB]: { workspace_id: "ws2", project_id: "p2" } },
+					require_link: true,
+				}),
+			),
+		).toMatchObject({ result: "send", workspaceId: "ws2" });
+	});
+
+	it("does not send while the list of the given Workspace is stale", () => {
+		const stale = input(ok(undefined, { acme: "ws2" }));
+		expect(
+			decide({
+				...stale,
+				workspaces: [
+					assigned("ws1", "p1"),
+					{ workspaceId: "ws2", copy: undefined },
+				],
+			}).result,
+		).toBe("copy_stale");
 	});
 
 	it("leaves repositories of other owners to the usual rule", () => {
@@ -132,15 +161,17 @@ describe("decide with managed.json", () => {
 		);
 	});
 
-	it("does not send with a preset other than the one given, or with a file it cannot read", () => {
-		const one = (managed: ManagedFile, preset: string) =>
+	it("leaves the decision to the device choices when the file names a preset, or cannot be read", () => {
+		const one = (managed: ManagedFile) =>
 			decide({
-				...input(managed, { preset }),
+				...input(managed),
 				workspaces: [assigned("ws1", "p1")],
 			}).result;
-		expect(one(ok("team"), "team")).toBe("send");
-		expect(one(ok("metadata"), "team")).toBe("no_preset");
-		expect(one({ kind: "invalid" }, "team")).toBe("no_preset");
+		expect(one(ok("metadata"))).toBe("send");
+		expect(one({ kind: "invalid" })).toBe("send");
+		expect(decide(input({ kind: "invalid" })).result).toBe(
+			"workspace_ambiguous",
+		);
 	});
 });
 

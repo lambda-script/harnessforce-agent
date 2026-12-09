@@ -96,7 +96,9 @@ export function presetScreen({
 			"               The plugin updates automatically unless you pin its version.",
 		],
 		team: [
-			"  2) team      All of metadata, plus content.",
+			managedPreset === "team"
+				? "  2) team      Sessions, tokens, cost, tool names and counts, the configuration structure, skill usage counts, plus content."
+				: "  2) team      All of metadata, plus content.",
 			`               ${contentReaders}.`,
 			"               Imports past sessions (without content), and turns on the MCP server",
 			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,

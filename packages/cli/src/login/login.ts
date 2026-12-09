@@ -10,7 +10,7 @@ import {
 	updateDeviceSettings,
 	withDeviceSettingsLock,
 } from "../config/device-settings.js";
-import { readManagedFile } from "../config/managed-file.js";
+import { managedLines, readManagedFile } from "../config/managed-file.js";
 import { isPresetName, PRESETS, type PresetName } from "../config/presets.js";
 import {
 	parseStoredApiToken,
@@ -281,7 +281,10 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 		};
 	if (deps.ask !== undefined && !args.isDryRun)
 		return { kind: "ask", additions: resolved.additions };
-	return stop("presetMissing");
+	// 配られた構成がある端末では、渡すべき構成がそれだけであることを示す。
+	return stop(
+		managedPreset === undefined ? "presetMissing" : "presetNotManaged",
+	);
 }
 
 // `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。`--dry-run`の表示も同じ値にする。
@@ -620,7 +623,12 @@ async function apply(
 	if (args.isConnectOnly)
 		return repositories === undefined
 			? unreadable()
-			: connectOnly([LOGIN_MESSAGES.connected, "", screen()]);
+			: connectOnly([
+					...managedLines(managed),
+					LOGIN_MESSAGES.connected,
+					"",
+					screen(),
+				]);
 
 	let chosen: Chosen;
 	let presetChosenNow = args.choices.preset !== undefined;

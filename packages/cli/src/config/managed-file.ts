@@ -16,7 +16,8 @@ export type ManagedFile =
 			// 小文字のGitHubのownerから、送るWorkspaceのid。
 			workspaces: ReadonlyMap<string, string>;
 	  }
-	// 読めない、形が違う。送るWorkspaceを決められないため、どのrepositoryも送らない側で読む。
+	// 読めない、形が違う。判定はfileが無い端末と同じに読み、構成を選ぶ操作（login、`config preset`）は止め、
+	// `harnessforce status`が読めないことを示す。
 	| { kind: "invalid" };
 
 const MANAGED_FILE_ABSENT: ManagedFile = { kind: "absent" };
@@ -27,13 +28,18 @@ export const managedFileFor = (
 ): string | undefined =>
 	platform === "win32" ? undefined : "/etc/harnessforce/managed.json";
 
+// GitHubのownerの名前（英数字とhyphen）。空白や`/`を含む誤記を、どのrepositoryにも当たらない値として通さない。
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
 function parseWorkspaces(value: unknown): Map<string, string> | undefined {
 	if (value === undefined) return new Map();
 	if (!isObject(value)) return undefined;
 	const workspaces = new Map<string, string>();
 	for (const [owner, workspaceId] of Object.entries(value)) {
-		if (owner === "" || owner.includes("/")) return undefined;
+		if (!OWNER.test(owner)) return undefined;
 		if (typeof workspaceId !== "string" || workspaceId === "") return undefined;
+		// 大文字と小文字だけが違うownerは、どちらの値を使うかを決められない。
+		if (workspaces.has(owner.toLowerCase())) return undefined;
 		workspaces.set(owner.toLowerCase(), workspaceId);
 	}
 	return workspaces;
@@ -69,33 +75,22 @@ export async function readManagedFile(
 	return parseManagedFile(text);
 }
 
-// `github.com/<owner>/<name>`のownerに配られたWorkspace。配られていなければundefined、fileが読めなければ`invalid`。
+// `github.com/<owner>/<name>`のownerに配られたWorkspace。配られていない、またはfileが無いか読めなければundefined。
 export function pinnedWorkspaceOf(
 	managed: ManagedFile,
 	repository: string,
-): string | undefined | "invalid" {
-	if (managed.kind === "absent") return undefined;
-	if (managed.kind === "invalid") return "invalid";
+): string | undefined {
+	if (managed.kind !== "ok") return undefined;
 	const owner = repository.split("/")[1];
 	return owner === undefined ? undefined : managed.workspaces.get(owner);
 }
-
-// 配られた構成と違う構成。選んだ構成が配られた構成と違う端末は、構成を選んでいない端末と同じく送らない。
-export const isPresetManagedOtherwise = (
-	managed: ManagedFile,
-	preset: unknown,
-): boolean =>
-	managed.kind === "invalid" ||
-	(managed.kind === "ok" &&
-		managed.preset !== undefined &&
-		preset !== managed.preset);
 
 /** `harnessforce status`と`harnessforce config preset`が示す、配られた値の行。fileが無ければ空。 */
 export function managedLines(managed: ManagedFile): string[] {
 	if (managed.kind === "absent") return [];
 	if (managed.kind === "invalid")
 		return [
-			"/etc/harnessforce/managed.json cannot be read, so this machine sends nothing until it is fixed",
+			"/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed",
 		];
 	return [
 		...(managed.preset === undefined

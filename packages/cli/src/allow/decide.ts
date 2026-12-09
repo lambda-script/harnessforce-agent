@@ -1,8 +1,4 @@
-import {
-	isPresetManagedOtherwise,
-	type ManagedFile,
-	pinnedWorkspaceOf,
-} from "../config/managed-file.js";
+import { type ManagedFile, pinnedWorkspaceOf } from "../config/managed-file.js";
 import type { Agent, DeviceChoices, Link } from "./choices.js";
 import {
 	type AllowCopy,
@@ -100,11 +96,7 @@ export function decide(input: DecisionInput): Decision {
 	});
 	if (input.workspaces.length === 0) return none("not_logged_in");
 	if (input.isClientUnsupported) return none("client_unsupported");
-	if (
-		!choices.hasPreset ||
-		isPresetManagedOtherwise(input.managed, choices.preset)
-	)
-		return none("no_preset");
+	if (!choices.hasPreset) return none("no_preset");
 	if (!isAgentSelected(choices.agents, input.agent))
 		return none("agent_not_selected");
 	if (repository === undefined || !repository.startsWith(GITHUB_PREFIX))
@@ -113,13 +105,13 @@ export function decide(input: DecisionInput): Decision {
 	if (choices.links === "invalid") return none("not_linked");
 
 	// 組織がownerにWorkspaceを配ったrepositoryは、そのWorkspaceだけで判定する。別のWorkspaceへの紐付けは使わない。
-	// 配ったWorkspaceへloginしていなければ、どのWorkspaceにも無いrepositoryと同じに読む。
+	// 配ったWorkspaceの鍵が無ければ（loginしていなければ）、`not_logged_in`とする。
 	const pinned = pinnedWorkspaceOf(input.managed, repository);
-	if (pinned === "invalid") return none("no_preset");
 	const workspaces =
 		pinned === undefined
 			? input.workspaces
 			: input.workspaces.filter((w) => w.workspaceId === pinned);
+	if (workspaces.length === 0) return none("not_logged_in");
 	const recordedLink = choices.links.get(repository);
 	const link =
 		recordedLink &&
