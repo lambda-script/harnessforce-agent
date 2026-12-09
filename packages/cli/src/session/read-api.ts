@@ -1,6 +1,5 @@
 import type { Fetch } from "@harnessforce/agent-core/types";
 import { underBase } from "@harnessforce/agent-core/url";
-import type { IssueCandidate } from "../run/issues.js";
 import { REQUEST_TIMEOUT_MS, readJsonObjectBody } from "../shared/http.js";
 
 // client-collection-control.md「CLIで記録する」: `harnessforce session`がApiTokenで呼ぶ要求。形の正本は
@@ -58,6 +57,23 @@ function refusal(answer: Answer | undefined): WriteOutcome<never> {
 const stringOf = (body: Record<string, unknown> | undefined, key: string) =>
 	typeof body?.[key] === "string" ? (body[key] as string) : undefined;
 
+// 応答の値は端末へ出し、agentが実行するcommandの文にも入る。契約（UUIDと日時）に合わない値は受け取らない。
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const INSTANT =
+	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const uuidOf = (body: Record<string, unknown> | undefined, key: string) => {
+	const value = stringOf(body, key);
+	return value !== undefined && UUID.test(value) ? value : undefined;
+};
+const instantOf = (body: Record<string, unknown> | undefined, key: string) => {
+	const value = stringOf(body, key);
+	return value !== undefined &&
+		INSTANT.test(value) &&
+		!Number.isNaN(Date.parse(value))
+		? value
+		: undefined;
+};
+
 export async function registerSession(
 	base: URL,
 	body: { issue_identifier: string; agent: string; agent_session_id: string },
@@ -70,7 +86,7 @@ export async function registerSession(
 		accessToken,
 		fetchImpl,
 	);
-	const sessionId = stringOf(answer?.body, "session_id");
+	const sessionId = uuidOf(answer?.body, "session_id");
 	if ((answer?.status === 200 || answer?.status === 201) && sessionId)
 		return { kind: "ok", value: { sessionId } };
 	return refusal(answer);
@@ -91,15 +107,22 @@ export async function completeSession(
 		accessToken,
 		fetchImpl,
 	);
-	const completed = stringOf(answer?.body, "session_id");
-	const completedAt = stringOf(answer?.body, "completed_at");
+	const completed = uuidOf(answer?.body, "session_id");
+	const completedAt = instantOf(answer?.body, "completed_at");
 	if (answer?.status === 200 && completed && completedAt)
 		return { kind: "ok", value: { sessionId: completed, completedAt } };
 	return refusal(answer);
 }
 
+// 語をまたいで更新の新しい順に並べるため、`updated_at`も持つ。
+export type FoundIssue = {
+	identifier: string;
+	title: string;
+	updatedAt: string;
+};
+
 export type SearchOutcome =
-	| { kind: "ok"; candidates: IssueCandidate[] }
+	| { kind: "ok"; issues: FoundIssue[] }
 	| { kind: "unauthorized" }
 	| { kind: "failed" };
 
@@ -119,13 +142,18 @@ export async function searchIssues(
 	if (answer?.status === 401) return { kind: "unauthorized" };
 	const items = answer?.status === 200 ? answer.body?.items : undefined;
 	if (!Array.isArray(items)) return { kind: "failed" };
-	const candidates: IssueCandidate[] = [];
+	const issues: FoundIssue[] = [];
 	for (const item of items) {
-		const identifier = (item as Record<string, unknown> | null)?.identifier;
-		const title = (item as Record<string, unknown> | null)?.title;
-		if (typeof identifier !== "string" || typeof title !== "string")
+		const fields =
+			typeof item === "object" && item !== null
+				? (item as Record<string, unknown>)
+				: undefined;
+		const identifier = stringOf(fields, "identifier");
+		const title = stringOf(fields, "title");
+		const updatedAt = instantOf(fields, "updated_at");
+		if (!identifier || title === undefined || !updatedAt)
 			return { kind: "failed" };
-		candidates.push({ identifier, title });
+		issues.push({ identifier, title, updatedAt });
 	}
-	return { kind: "ok", candidates };
+	return { kind: "ok", issues };
 }

@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -54,7 +54,7 @@ async function setup(options: ApiOptions = {}, deps: Partial<CliDeps> = {}) {
 		api.requests
 			.filter((r) => r.method === "POST" && r.url.includes("/api/v1/"))
 			.map((r) => ({ url: r.url, body: r.body }));
-	return { api, run, posts };
+	return { api, run, posts, home };
 }
 
 const startArgs = (issue = "ENG-42", agentSessionId = AGENT_SESSION_ID) => [
@@ -167,6 +167,19 @@ describe("harnessforce session start", () => {
 		},
 	);
 
+	// 応答の値は端末へ出し、agentが実行するcommandの文にも入るため、契約の形でなければ受け取らない。
+	it("does not print a session_id that is not a UUID", async () => {
+		const { run } = await setup({
+			post: () => ({
+				status: 201,
+				body: { session_id: "x`; rm -rf ~`" },
+			}),
+		});
+		const result = await run(startArgs());
+		expect(result.code).toBe(1);
+		expect(result.out).toBe("");
+	});
+
 	it("says how to log in when this machine has no API token", async () => {
 		const { run } = await setup(registered, {
 			keychain: fakeKeychain({ items: {} }).keychain,
@@ -198,9 +211,11 @@ describe("harnessforce session start", () => {
 });
 
 describe("harnessforce session candidates", () => {
+	// 既定の更新日時は語の順と同じ並びになる古い値。`updated`で個別に新しくする。
 	const listed = (
 		byWord: Record<string, string[]>,
 		seen: URLSearchParams[] = [],
+		updated: Record<string, string> = {},
 	): ApiOptions => ({
 		list: (_query, params) => {
 			seen.push(params);
@@ -211,7 +226,7 @@ describe("harnessforce session candidates", () => {
 					items: (byWord[word] ?? []).map((identifier) => ({
 						id: SESSION_ID,
 						...issueBody(identifier),
-						updated_at: "2026-12-09T00:00:00.000Z",
+						updated_at: updated[identifier] ?? "2026-12-01T00:00:00.000Z",
 					})),
 					next_cursor: null,
 				},
@@ -219,7 +234,7 @@ describe("harnessforce session candidates", () => {
 		},
 	});
 
-	it("searches the open Issues of the repository's Project per word and returns up to 5 without duplicates", async () => {
+	it("searches the open Issues of the repository's Project per word and returns up to 5 without duplicates, most recently updated first", async () => {
 		const seen: URLSearchParams[] = [];
 		const { run } = await setup(
 			listed(
@@ -228,6 +243,12 @@ describe("harnessforce session candidates", () => {
 					timeout: ["ENG-2", "ENG-4", "ENG-5", "ENG-6"],
 				},
 				seen,
+				{
+					"ENG-6": "2026-12-08T00:00:00.000Z",
+					"ENG-5": "2026-12-07T00:00:00.000Z",
+					"ENG-2": "2026-12-06T00:00:00.000Z",
+					"ENG-4": "2026-12-05T00:00:00.000Z",
+				},
 			),
 		);
 		const result = await run([
@@ -243,7 +264,7 @@ describe("harnessforce session candidates", () => {
 			JSON.parse(result.out).candidates.map(
 				(c: { identifier: string }) => c.identifier,
 			),
-		).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"]);
+		).toEqual(["ENG-6", "ENG-5", "ENG-2", "ENG-4", "ENG-1"]);
 		expect(seen.map((params) => Object.fromEntries(params))).toEqual([
 			{
 				project: "ENG",
@@ -293,9 +314,30 @@ describe("harnessforce session candidates", () => {
 		expect(api.requests).toHaveLength(searches);
 	});
 
+	// 0件では利用者に聞く対象が無い。示していないので、別の語で探し直せる。
+	it("does not ask, and lets the agent search again, when no Issue matched", async () => {
+		const { run, api } = await setup(listed({}));
+		const args = [
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"login",
+		];
+		const first = await run(args);
+		expect(first.code).toBe(0);
+		expect(first.out).toBe(
+			"No open Issue matched these words. Continue the work without linking it, or search again with other words.\n",
+		);
+		const searches = api.requests.length;
+		expect((await run(args)).code).toBe(0);
+		expect(api.requests.length).toBeGreaterThan(searches);
+	});
+
 	it.each([
 		[["login", "status:open"]],
 		[["-login"]],
+		[["login", "OR"]],
+		[['"login']],
 		[["a", "b", "c", "d"]],
 		[[]],
 	])("refuses the words %j", async (words) => {
@@ -344,8 +386,46 @@ describe("harnessforce session complete", () => {
 		expect(JSON.parse(result.out).result).toBe("conflict");
 	});
 
+	// 作業の途中でcwdが送らないrepositoryへ移っても、登録を送ったWorkspaceへ完了を送る。
+	it("completes in the Workspace that start recorded the Session in, wherever it runs", async () => {
+		const { run, posts } = await setup(registered);
+		await run(startArgs());
+		const result = await run(
+			["complete", "--session-id", SESSION_ID, "--json"],
+			"/work/other",
+		);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out).result).toBe("completed");
+		expect(posts()).toHaveLength(2);
+	});
+
+	it("decides by the directory for a Session this machine did not register", async () => {
+		const { run, posts } = await setup(registered);
+		const result = await run(
+			["complete", "--session-id", SESSION_ID, "--json"],
+			"/work/other",
+		);
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out).result).toBe("not_assigned");
+		expect(posts()).toEqual([]);
+	});
+
 	it("refuses a session ID that is not a Session's", async () =>
 		expect(
 			(await runCli(["session", "complete", "--session-id", "s-1"])).code,
 		).toBe(2));
+});
+
+describe("harnessforce session records", () => {
+	it("removes the records older than 30 days", async () => {
+		const { run, home } = await setup(registered);
+		const dir = join(home, ".harnessforce", "sessions");
+		mkdirSync(dir, { recursive: true });
+		const old = join(dir, "old.json");
+		writeFileSync(old, "{}");
+		const longAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+		utimesSync(old, longAgo, longAgo);
+		await run(startArgs());
+		expect(existsSync(old)).toBe(false);
+	});
 });

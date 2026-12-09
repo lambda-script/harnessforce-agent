@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
@@ -55,4 +56,51 @@ export async function updateSessionRecord(
 		...(next.refusedStart === undefined ? {} : { start: next.refusedStart }),
 		...(next.isAsked ? { asked: true } : {}),
 	});
+}
+
+// 登録したSessionの`session_id`から、登録を送ったWorkspaceを引く。`complete`が同じWorkspaceへ送るためである。
+const startedPath = (homeDir: string, sessionId: string) =>
+	join(
+		recordsDir(homeDir),
+		`started-${createHash("sha256").update(sessionId).digest("hex")}.json`,
+	);
+
+export async function recordStartedWorkspace(
+	homeDir: string,
+	sessionId: string,
+	workspaceId: string,
+): Promise<void> {
+	await ensureDir(recordsDir(homeDir));
+	await writeJsonFile(startedPath(homeDir, sessionId), {
+		workspace_id: workspaceId,
+	});
+}
+
+export async function readStartedWorkspace(
+	homeDir: string,
+	sessionId: string,
+): Promise<string | undefined> {
+	const value = await readJsonFile(startedPath(homeDir, sessionId));
+	return isObject(value) && typeof value.workspace_id === "string"
+		? value.workspace_id
+		: undefined;
+}
+
+// `harnessforce allow`の記録と同じく30日で消す。agentのsessionが30日続くことは想定しない。
+const RECORD_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+export async function pruneSessionRecords(
+	homeDir: string,
+	nowMs: number,
+): Promise<void> {
+	const dir = recordsDir(homeDir);
+	const names = await readdir(dir).catch(() => []);
+	await Promise.all(
+		names.map(async (name) => {
+			const path = join(dir, name);
+			const info = await stat(path).catch(() => undefined);
+			if (info && nowMs - info.mtimeMs > RECORD_KEEP_MS)
+				await rm(path, { force: true }).catch(() => undefined);
+		}),
+	);
 }

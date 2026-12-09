@@ -15,12 +15,19 @@ import type { IssueCandidate } from "../run/issues.js";
 import { printable } from "../shared/terminal.js";
 import {
 	completeSession,
+	type FoundIssue,
 	registerSession,
 	type SearchOutcome,
 	searchIssues,
 	type WriteOutcome,
 } from "./read-api.js";
-import { readSessionRecord, updateSessionRecord } from "./records.js";
+import {
+	pruneSessionRecords,
+	readSessionRecord,
+	readStartedWorkspace,
+	recordStartedWorkspace,
+	updateSessionRecord,
+} from "./records.js";
 
 // client-collection-control.md「Issueへの紐付け」「CLIで記録する」: record-sessionのskillと、session contextの道案内が
 // 起動するcommand。MCP serverの無い端末でも、MCP serverのある端末と同じ登録と完了を記録する。
@@ -49,8 +56,9 @@ const MAX_CANDIDATES = 5;
 // session registrationの`agent_session_id`と`issue_identifier`の形（空白を含まない、それぞれ256字と300字まで）。
 const AGENT_SESSION_ID = /^\S{1,256}$/;
 const ISSUE_IDENTIFIER = /^\S{1,300}$/;
-// 語は`q`の自由な語として渡す。`key:value`や除外の`-`として読まれる形は受け付けない。
-const WORD = /^[^\s:-][^\s:]{0,99}$/;
+// 語は`q`の自由な語として渡す。`key:value`、除外の`-`、引用、`OR`として読まれる形は受け付けない。
+const WORD = /^[^\s:"-][^\s:"]{0,99}$/;
+const isWord = (word: string) => WORD.test(word) && word !== "OR";
 const SESSION_ID =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -121,10 +129,10 @@ export function parseSessionArgs(
 			return { error: 'missing or invalid "--agent-session-id"' };
 		if (words.length === 0 || words.length > MAX_WORDS)
 			return { error: `give 1 to ${MAX_WORDS} words to search for` };
-		const invalid = words.find((word) => !WORD.test(word));
+		const invalid = words.find((word) => !isWord(word));
 		if (invalid !== undefined)
 			return {
-				error: `"${invalid}" is not a word to search for (no spaces, ":" or leading "-")`,
+				error: `"${invalid}" is not a word to search for (no spaces, ":", quotes, leading "-", or OR)`,
 			};
 		return { kind: "candidates", agentSessionId, words, json };
 	}
@@ -166,7 +174,7 @@ type Outcome =
 const REFUSALS = {
 	forbidden: {
 		reason:
-			"your role in this Workspace cannot record Sessions; ask an owner or admin for a role that can",
+			"this Workspace does not let you record Sessions: your role cannot, or the Workspace is view-only until its billing is resolved; ask an owner or admin",
 		next: undefined,
 	},
 	conflict: {
@@ -278,12 +286,18 @@ async function start(
 		isUnauthorizedWrite,
 	);
 	if (isFailed(written)) return { kind: "failed", message: written.failed };
-	if (written.kind === "ok")
+	if (written.kind === "ok") {
+		await recordStartedWorkspace(
+			deps.homeDir,
+			written.value.sessionId,
+			decision.workspaceId,
+		).catch(() => undefined);
 		return {
 			kind: "started",
 			sessionId: written.value.sessionId,
 			issue: args.issue,
 		};
+	}
 	if (written.kind === "forbidden" || written.kind === "conflict") {
 		await updateSessionRecord(deps.homeDir, args.agentSessionId, {
 			refusedStart: written.kind,
@@ -298,14 +312,16 @@ async function start(
 	return { kind: "failed", message: FAILURES.recordFailed };
 }
 
-// 語ごとに探し、見つかった順に重複を除いて上限まで合わせる。
-function mergeCandidates(lists: IssueCandidate[][]): IssueCandidate[] {
-	const merged = new Map<string, IssueCandidate>();
+// 語ごとの結果を合わせて重複を除き、更新の新しい順に上限まで示す。
+function mergeCandidates(lists: FoundIssue[][]): IssueCandidate[] {
+	const merged = new Map<string, FoundIssue>();
 	for (const list of lists)
-		for (const candidate of list)
-			if (!merged.has(candidate.identifier))
-				merged.set(candidate.identifier, candidate);
-	return [...merged.values()].slice(0, MAX_CANDIDATES);
+		for (const issue of list)
+			if (!merged.has(issue.identifier)) merged.set(issue.identifier, issue);
+	return [...merged.values()]
+		.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+		.slice(0, MAX_CANDIDATES)
+		.map(({ identifier, title }) => ({ identifier, title }));
 }
 
 async function candidates(
@@ -324,7 +340,7 @@ async function candidates(
 		return { kind: "failed", message: FAILURES.unknownProject };
 	const session = await apiTokenSession(decision.workspaceId, deps);
 	if (isFailed(session)) return { kind: "failed", message: session.failed };
-	const lists: IssueCandidate[][] = [];
+	const lists: FoundIssue[][] = [];
 	for (const word of args.words) {
 		const found = await session.withToken<SearchOutcome>(
 			(base, accessToken) =>
@@ -334,12 +350,29 @@ async function candidates(
 		if (isFailed(found)) return { kind: "failed", message: found.failed };
 		if (found.kind !== "ok")
 			return { kind: "failed", message: FAILURES.searchFailed };
-		lists.push(found.candidates);
+		lists.push(found.issues);
 	}
-	await updateSessionRecord(deps.homeDir, args.agentSessionId, {
-		isAsked: true,
-	}).catch(() => undefined);
-	return { kind: "candidates", candidates: mergeCandidates(lists) };
+	const merged = mergeCandidates(lists);
+	// 記録するのは候補を示したことだけである。0件なら利用者に聞く対象が無く、別の語で探し直せる。
+	if (merged.length > 0)
+		await updateSessionRecord(deps.homeDir, args.agentSessionId, {
+			isAsked: true,
+		}).catch(() => undefined);
+	return { kind: "candidates", candidates: merged };
+}
+
+// 完了は登録を送ったWorkspaceへ送る。作業の途中でcwdが変わっても、別のWorkspaceのtokenで送らないためである。
+// この端末で登録を記録していない（記録が消えた、別の端末で登録した）ときだけ、cwdの判定で決める。
+async function workspaceToComplete(
+	sessionId: string,
+	deps: SessionDeps,
+): Promise<string | Decision> {
+	const started = await readStartedWorkspace(deps.homeDir, sessionId);
+	if (started !== undefined) return started;
+	const decision = await decideHere(deps, deps.cwd);
+	if (decision.result !== "send" || decision.workspaceId === undefined)
+		return decision;
+	return decision.workspaceId;
 }
 
 async function complete(
@@ -348,10 +381,10 @@ async function complete(
 ): Promise<Outcome> {
 	if (await isOrganizationManaged(deps.managedDir))
 		return { kind: "organization_managed" };
-	const decision = await decideHere(deps, deps.cwd);
-	if (decision.result !== "send" || decision.workspaceId === undefined)
-		return { kind: "decision", decision };
-	const session = await apiTokenSession(decision.workspaceId, deps);
+	const workspaceId = await workspaceToComplete(args.sessionId, deps);
+	if (typeof workspaceId !== "string")
+		return { kind: "decision", decision: workspaceId };
+	const session = await apiTokenSession(workspaceId, deps);
 	if (isFailed(session)) return { kind: "failed", message: session.failed };
 	const written = await session.withToken(
 		(base, accessToken) =>
@@ -428,10 +461,10 @@ function toText(
 			const lines = outcome.candidates.map(
 				(c) => `  ${printable(c.identifier)}  ${printable(c.title)}`,
 			);
+			if (lines.length === 0)
+				return "No open Issue matched these words. Continue the work without linking it, or search again with other words.";
 			return [
-				lines.length > 0
-					? "Open Issues that may match this work:"
-					: "No open Issue matched these words.",
+				"Open Issues that may match this work:",
 				...lines,
 				`Ask the user once in this session whether to link the work to an existing Issue. If they choose one, run \`${command}\``,
 			].join("\n");
@@ -457,6 +490,7 @@ export async function sessionCommand(
 	args: SessionArgs,
 	deps: SessionDeps,
 ): Promise<number> {
+	await pruneSessionRecords(deps.homeDir, deps.now()).catch(() => undefined);
 	const outcome =
 		args.kind === "start"
 			? await start(args, deps)

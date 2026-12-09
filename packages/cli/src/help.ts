@@ -213,9 +213,11 @@ What it does:
   start       Decides as "harnessforce check --issue" does, then records the
               session as a Session of the Issue and prints its session_id.
   candidates  Searches the open Issues of this repository's Project for 1 to 3
-              words and prints up to 5. Run it once per session: later calls
-              answer already_asked.
-  complete    Records that the Session is complete.
+              words and prints up to 5, most recently updated first. Once it
+              has printed candidates, later calls in the session answer
+              already_asked.
+  complete    Records that the Session is complete, in the Workspace start
+              recorded it in.
   After forbidden or conflict, start answers the same for that session without
   asking Harnessforce again. On a machine that sends with a Workspace key your
   organization distributed, every action answers organization_managed: record
@@ -237,7 +239,8 @@ Does not send:
 Exit codes:
   0  Recorded, or candidates printed.
   6  Not recorded. The reason is printed.
-  1  Not logged in, the login expired, or communication failed.
+  1  Not logged in, the login expired, communication failed, or complete
+     found no registration of the Session.
   2  Bad arguments.
 
 Examples:
@@ -308,7 +311,8 @@ Does not send:
 
 Exit codes:
   0  The status was read, whether or not steps remain.
-  1  Not logged in, the login expired, or communication failed.
+  1  Not logged in, the login expired, communication failed, or complete
+     found no registration of the Session.
   2  Bad arguments.
 
 Examples:
