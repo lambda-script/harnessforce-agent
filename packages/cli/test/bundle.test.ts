@@ -16,6 +16,7 @@ import {
 } from "@harnessforce/agent-core/using-harnessforce";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { FORWARD_ATTRIBUTES } from "../src/forward/attributes.js";
 
 // turboはtestの前にこのpackageのbuildを実行する。直接vitestを実行する場合は先に`pnpm build`する。
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
@@ -38,11 +39,18 @@ const isolatedEnv = (home: string, path: string) => ({
 });
 
 describe("built harnessforce", () => {
-	it("ships only the bin bundle and the build input, without declarations", () =>
+	it("ships only the bin bundle, the build input and the forward attributes, without declarations", () =>
 		expect(readdirSync(dist, { recursive: true }).sort()).toEqual([
 			"bin.js",
 			"build-config.json",
+			"forward-attributes.json",
 		]));
+
+	// client-collection-control.md「転送口が送る属性」: 本体の契約testはnpm packageのこのfileを読み、serverが読む属性と照らす。
+	it("ships the forward attributes the forwarder uses", () =>
+		expect(
+			JSON.parse(readFileSync(join(dist, "forward-attributes.json"), "utf8")),
+		).toEqual(FORWARD_ATTRIBUTES));
 
 	it("runs as an executable with node", () =>
 		expect(binSource().startsWith("#!/usr/bin/env node\n")).toBe(true));

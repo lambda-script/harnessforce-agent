@@ -359,10 +359,7 @@ describe.each([
 			),
 		);
 
-		expect(messages).toEqual([
-			{ key: "error.message", value: REPLACED_VALUE },
-			{ key: "error.message", value: REPLACED_VALUE },
-		]);
+		expect(messages).toEqual([{ key: "error.message", value: REPLACED_VALUE }]);
 	});
 
 	it("keeps what the server reads from a log", () => {
@@ -389,6 +386,22 @@ describe.each([
 			{ key: "tool_name", value: "exec_command" },
 			{ key: "decision", value: "approved" },
 			{ key: "source", value: "User" },
+		]);
+		// serverはSessionの開始の時刻を、属性を読まない`codex.conversation_starts`の行からも取る。
+		expect(byEvent.get("codex.conversation_starts")).toEqual([
+			{ key: "event.name", value: "codex.conversation_starts" },
+			{ key: "conversation.id", value: SESSION },
+		]);
+		expect(byEvent.get("codex.skill_invocation")).toContainEqual({
+			key: "model",
+			value: "gpt-6-luna",
+		});
+		// serverのAPIエラーの判定はwebsocketでは`success`だけを読む。
+		expect(keys(byEvent.get("codex.websocket_request") ?? [])).toEqual([
+			"event.name",
+			"conversation.id",
+			"model",
+			"success",
 		]);
 		expect(byEvent.get("codex.turn_cost")).toContainEqual({
 			key: "usage.estimated_usd",
@@ -536,7 +549,6 @@ describe("FORWARD_ATTRIBUTES", () => {
 
 		expect(handlings.map(([owner, , handling]) => [owner, handling])).toEqual([
 			["codex.api_request", "replace"],
-			["codex.websocket_request", "replace"],
 		]);
 	});
 
