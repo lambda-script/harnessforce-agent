@@ -14,7 +14,7 @@ export const MINIMUM_PLUGIN_VERSION = "0.10.0";
 const AUTO_UPDATE_COMMAND =
 	"claude plugin update harnessforce@harnessforce-agent";
 
-export const pluginBelowMinimumLine = (version: string, isPinned: boolean) =>
+const pluginBelowMinimumLine = (version: string, isPinned: boolean) =>
 	`Harnessforce plugin ${version} is older than ${MINIMUM_PLUGIN_VERSION}, the oldest version this CLI supports. Update it: \`${isPinned ? pinnedPluginUpdateCommand(undefined) : AUTO_UPDATE_COMMAND}\``;
 
 /**

@@ -13,13 +13,13 @@ import { type AgentRun, claudePluginVersion } from "./agent-plugins.js";
 const PLUGIN_PACKAGE = "@harnessforce/claude-code-plugin";
 const REPOSITORY = "lambda-script/harnessforce-agent";
 // SHAの`source.ref`を読む最初のClaude Code（agent-collection-control.md「plugin marketplaceのsourceと版の固定」）。
-export const SHA_REF_MINIMUM = "2.1.324";
+const SHA_REF_MINIMUM = "2.1.324";
 // 問い合わせはlogin、`config set plugin-auto-update`、更新の操作のときだけ行う。端末の操作を待たせすぎない上限。
 const LOOKUP_TIMEOUT_MS = 10_000;
 const CODEX_TIMEOUT_MS = 120_000;
 
 // releaseが版ごとに作るtag。Claude CodeとCodexで共通である。
-export const pluginTag = (version: string) => `${PLUGIN_PACKAGE}@${version}`;
+const pluginTag = (version: string) => `${PLUGIN_PACKAGE}@${version}`;
 
 export type PinDeps = {
 	agentRun: AgentRun;
@@ -155,7 +155,7 @@ export async function codexPlugin(run: AgentRun): Promise<CodexPlugin> {
 		: { kind: "unreadable" };
 }
 
-export const codexAddCommand = (version: string | undefined) =>
+const codexAddCommand = (version: string | undefined) =>
 	`codex plugin marketplace add ${REPOSITORY}${version === undefined ? "" : ` --ref ${pluginTag(version)}`}`;
 
 export type CodexPin =
