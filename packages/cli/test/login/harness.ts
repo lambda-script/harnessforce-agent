@@ -42,8 +42,23 @@ export const TOKEN_EXPIRY: TokenExpiry = {
 	refreshToken: "2026-12-27T00:00:00Z",
 };
 
+// 既定の許可の一覧: 1つのProjectに1つのrepository。構成を選ぶloginは、一覧を読めないと書かずに止まる。
+const ONE_PROJECT: Reply = {
+	status: 200,
+	body: {
+		items: [
+			{
+				repository: "github.com/acme/web",
+				project_id: "p-web",
+				project_key: "WEB",
+			},
+		],
+		next_cursor: null,
+	},
+};
+
 // Harnessforce（apps/web）の代わり。authorization server metadata、発行のendpoint、
-// 成功の後に最後の行を決めるRead APIの2つ（repositoriesとonboarding。既定は404）を持つ。
+// 成功の後に最後の行を決めるRead APIの2つ（repositoriesの既定は1つのProject、onboardingの既定は404）を持つ。
 export async function startCredentialsServer(
 	options: {
 		metadata?: (base: string) => Reply;
@@ -110,7 +125,7 @@ export async function startCredentialsServer(
 				"cursor",
 			);
 			const page = cursor === null ? 0 : Number(cursor);
-			return reply(options.repositories?.[page] ?? { status: 404 });
+			return reply(options.repositories?.[page] ?? ONE_PROJECT);
 		}
 		reply({ status: 404 });
 	});

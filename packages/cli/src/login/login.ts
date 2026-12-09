@@ -10,7 +10,7 @@ import {
 	updateDeviceSettings,
 	withDeviceSettingsLock,
 } from "../config/device-settings.js";
-import type { PresetName } from "../config/presets.js";
+import { isPresetName, PRESETS, type PresetName } from "../config/presets.js";
 import {
 	parseStoredApiToken,
 	serializeApiToken,
@@ -184,6 +184,7 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 			mcp,
 			repositories,
 			hasNoProject,
+			isImporting,
 		} = outcome;
 		// 新しいkeyを保存したので、前のkeyが401で拒否された印を外す。一覧を取得できないloginの後も、背景の取得が写しを書ける。
 		await acceptCopies(deps.homeDir, workspaceId).catch(() => undefined);
@@ -211,7 +212,10 @@ export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
 						deps.fetch,
 						repositories,
 					),
-		];
+		].filter(
+			// 過去のsessionを取り込まない構成（metadata）と、Projectが無いWorkspaceには、importを勧めない。
+			(line) => line !== LOGIN_MESSAGES.next || (isImporting && !hasNoProject),
+		);
 		deps.stdout(`${lines.join("\n")}\n`);
 		return 0;
 	}, deps.stderr);
@@ -232,6 +236,8 @@ type LoggedIn = {
 	repositories: AssignedRepository[] | undefined;
 	// WorkspaceにProjectが無く、構成だけを選んだ。
 	hasNoProject: boolean;
+	// 選んだ構成が過去のsessionを取り込む。この仕様より前の端末は、従来どおり取り込む。
+	isImporting: boolean;
 };
 
 // agentの設定を書かずに終えた（`--connect-only`、構成を選ばなかった、送るProjectが決まらない）。示す行を持つ。
@@ -550,16 +556,27 @@ async function apply(
 			url: recordedUrl,
 			connectedAtMs: deps.now().getTime(),
 		}).catch(() => undefined);
-		return { kind: "connected", lines, code };
+		return {
+			kind: "connected",
+			lines: connected.isKernelKeyring
+				? [...lines, LOGIN_MESSAGES.savedToKernelKeyring]
+				: lines,
+			code,
+		};
 	};
+	// 一覧を読めなければ、Projectが無いと示さず、構成も同意も書かない。keyは保存し、次のloginが認証をやり直さずに聞く。
+	const unreadable = () => connectOnly([LOGIN_MESSAGES.projectsUnreadable], 1);
 
 	if (args.isConnectOnly)
-		return connectOnly([LOGIN_MESSAGES.connected, "", screen()]);
+		return repositories === undefined
+			? unreadable()
+			: connectOnly([LOGIN_MESSAGES.connected, "", screen()]);
 
 	let chosen: Chosen;
 	let presetChosenNow = args.choices.preset !== undefined;
 	if (choice.kind === "chosen") chosen = choice.chosen;
 	else {
+		if (repositories === undefined) return unreadable();
 		const preset = await askPreset(screen(), deps.ask);
 		// 発行したkeyは保存し、次の`harnessforce login --preset`が認証をやり直さずに書けるようにする。
 		if (preset === undefined)
@@ -570,18 +587,37 @@ async function apply(
 			{ ...args.choices, preset },
 			{ env: deps.env, homeDir: deps.homeDir },
 		);
-		if (resolved.kind !== "ok") return stop("deviceSettingsUnwritable");
+		if (resolved.kind !== "ok")
+			return connectOnly([LOGIN_MESSAGES.deviceSettingsUnwritable], 1);
 		chosen = resolved;
 		presetChosenNow = true;
 	}
+	// `--no-plugin-auto-update`を、構成が展開する既定より優先し、user settingsと`config.json`を揃える。
+	if (args.noPluginAutoUpdate)
+		chosen = {
+			...chosen,
+			additions: { ...chosen.additions, plugin_auto_update: false },
+		};
 
 	// 構成を選んだ時に、送るProjectへの同意まで済ませる（client-collection-control.md「setupが聞くこと」）。
+	// `harnessforce config preset`で構成だけを選んだ端末も、このWorkspaceへの同意が無ければここで決める。
 	let hasNoProject = false;
-	if (presetChosenNow || args.projects !== undefined) {
-		if (repositories === undefined) {
-			if (args.projects !== undefined) return stop("projectsUnreadable");
-		} else {
+	// 一覧を読めなければ、今選んだ構成とProjectは書かずに止め、前に選んだ構成だけの端末は従来どおり書き続ける。
+	const mustConsent = presetChosenNow || args.projects !== undefined;
+	if (mustConsent && repositories === undefined) return unreadable();
+	if (
+		repositories !== undefined &&
+		(mustConsent ||
+			(projects.length > 0 &&
+				(await lacksConsent(deps.homeDir, issued.workspaceId))))
+	) {
+		{
 			const consented = await consentedProjects(projects, args, deps);
+			if (consented.kind === "unknown")
+				return connectOnly(
+					[unknownProjectsMessage(consented.keys, projects)],
+					1,
+				);
 			if (consented.kind === "missing")
 				return connectOnly([projectsMissingMessage(projects)], 1);
 			hasNoProject = projects.length === 0;
@@ -629,7 +665,15 @@ async function apply(
 		mcp: chosen.choices.mcp,
 		repositories,
 		hasNoProject,
+		isImporting: await isImportingPreset(deps.homeDir),
 	};
+}
+
+async function isImportingPreset(homeDir: string): Promise<boolean> {
+	const settings = await readDeviceSettings(homeDir);
+	if (settings.kind !== "ok") return true;
+	const { preset } = settings.value;
+	return isPresetName(preset) ? PRESETS[preset].isImporting : true;
 }
 
 const ASK_LIMIT = 3;
@@ -651,7 +695,22 @@ async function askPreset(
 	return undefined;
 }
 
-type Consented = { kind: "ok"; ids: string[] } | { kind: "missing" };
+type Consented =
+	| { kind: "ok"; ids: string[] }
+	| { kind: "missing" }
+	| { kind: "unknown"; keys: string[] };
+
+// 構成を選んだ端末で、loginしたWorkspaceへの同意（`include_projects`の項目）が無い。
+async function lacksConsent(
+	homeDir: string,
+	workspaceId: string,
+): Promise<boolean> {
+	const settings = await readDeviceSettings(homeDir);
+	if (settings.kind !== "ok" || !isPresetName(settings.value.preset))
+		return false;
+	const consent = settings.value.include_projects;
+	return !isObject(consent) || consent[workspaceId] === undefined;
+}
 
 // 送るProject。1つならそれ、無ければ空。2つ以上なら`--projects`か、対話できる端末では一覧から聞く。
 async function consentedProjects(
@@ -661,8 +720,6 @@ async function consentedProjects(
 ): Promise<Consented> {
 	if (args.projects !== undefined) {
 		const found = projectIdsOf(projects, args.projects.join(","));
-		if (found.kind === "unknown")
-			return stopWith(unknownProjectsMessage(found.keys, projects));
 		return found;
 	}
 	const [only] = projects;

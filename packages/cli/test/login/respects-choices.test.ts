@@ -366,6 +366,7 @@ describe("harnessforce login and the choices of this machine", () => {
 		const home = metadataHome();
 		mergeDeviceConfig(home.home, {
 			send_content: true,
+			include_projects: { ws1: "all" },
 			legacy_defaults: ["send_content", "include_projects"],
 		});
 		const { result } = await loginIn(home, ["--send-content", "on"], {
@@ -374,6 +375,34 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(result.code).toBe(0);
 		expect(readDevice(home.home).legacy_defaults).toEqual(["include_projects"]);
 		expect(readDevice(home.home).send_content).toBe(true);
+	});
+
+	// 接続した後に止まっても、発行したkeyと接続の記録は残し、次のloginは認証をやり直さない。
+	it("keeps the new key when --projects names an unknown key, and the next login does not log in again", async () => {
+		const home = makeHome("{}");
+		const { keychain } = fakeKeychain();
+		const server = await startCredentialsServer(
+			listed(
+				["WEB", ["github.com/acme/web"]],
+				["API", ["github.com/acme/api"]],
+			),
+		);
+		const run = (argv: string[]) =>
+			runLogin(argv, {
+				homeDir: home.home,
+				defaultUrl: server.base,
+				keychain,
+				openBrowser: fakeBrowser().open,
+				selectsAgents: false,
+				now,
+			});
+		const unknown = await run(["--preset", "metadata", "--projects", "OPS"]);
+		expect(unknown.code).toBe(1);
+		expect(unknown.out).toContain("No Project has the key OPS.");
+		expect(readDevice(home.home)).not.toHaveProperty("preset");
+		const second = await run(["--preset", "metadata", "--projects", "WEB"]);
+		expect(second.code).toBe(0);
+		expect(server.credentialRequests).toHaveLength(1);
 	});
 
 	// client-collection-control.md「非対話の導入と、組織が配る構成」: 対話できる端末では、setupと同じ画面で聞く。
@@ -501,7 +530,7 @@ describe("harnessforce login and the choices of this machine", () => {
 			"WEB,OPS",
 		]);
 		expect(unknown.code).toBe(1);
-		expect(unknown.err).toContain(
+		expect(unknown.out).toContain(
 			"No Project has the key OPS. The Projects of this Workspace: API, WEB. No agent settings were written",
 		);
 
@@ -649,5 +678,51 @@ describe("harnessforce login --dry-run", () => {
 			server,
 		});
 		expect(result.out).toContain("No settings change\n");
+	});
+	// 同「setupが聞くこと」: `harnessforce config preset`で構成だけを選んだ端末も、loginがProjectへの同意を済ませる。
+	it("agrees to the only Project on a machine that chose its preset without a login", async () => {
+		const home = metadataHome();
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).include_projects).toEqual({
+			ws1: ["p-web"],
+		});
+	});
+
+	// 同「構成」: 過去のsessionを取り込むのはteamだけである。
+	it("suggests importing past sessions with the team preset only", async () => {
+		const metadata = await loginIn(makeHome(), ["--preset", "metadata"]);
+		expect(metadata.result.code).toBe(0);
+		expect(metadata.result.out).not.toContain("harnessforce import");
+		const team = await loginIn(makeHome(), ["--preset", "team"]);
+		expect(team.result.code).toBe(0);
+		expect(team.result.out).toContain(
+			"Next: run `harnessforce import` to send your past sessions\n",
+		);
+	});
+
+	it("records the plugin auto-update the flag turns off, not the preset default", async () => {
+		const home = makeHome();
+		const { result } = await loginIn(home, [
+			"--preset",
+			"team",
+			"--no-plugin-auto-update",
+		]);
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).plugin_auto_update).toBe(false);
+	});
+
+	// 同「既存の端末の更新」: 移行が付けた既定をすべて選び直しても、この仕様より前の端末は構成を選んだ端末のままである。
+	it("keeps a device from before this spec chosen after every default was chosen again", async () => {
+		const home = makeHome();
+		mergeDeviceConfig(home.home, {
+			agents: ["claude_code"],
+			send_content: false,
+			mcp: false,
+			include_projects: { ws1: "all" },
+			legacy_defaults: [],
+		});
+		const { result } = await loginIn(home);
+		expect(result.code).toBe(0);
 	});
 });

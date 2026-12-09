@@ -17,13 +17,13 @@ export const LOGIN_MESSAGES = {
 	presetMissing:
 		"Choose what this machine sends before logging in: answer the question of `harnessforce login` in a terminal, or pass `--preset metadata|team` (with `--projects <key,...>` when the Workspace has more than one Project). Nothing was sent to Harnessforce",
 	projectsUnreadable:
-		"Could not read the Projects of the Workspace, so `--projects` was not applied and no agent settings were written. Run `harnessforce login` again",
+		"Could not read the Projects of the Workspace, so no preset or Projects were chosen and no agent settings were written. Run `harnessforce login` again",
 	// 同「setupが聞くこと」: Projectが無いWorkspaceでは構成だけを選び、何も送らない。
 	noProject:
 		"This Workspace has no Project with a repository yet, so this machine sends nothing. After a repository is assigned to a Project, run `harnessforce config add include-project <project key>`",
 	// `--connect-only`: 接続だけを済ませ、agentの設定はまだ書いていない。
 	connected:
-		"Connected to Harnessforce. No agent settings were written yet: choose a preset below, then run `harnessforce login --preset <name>`",
+		"Connected to Harnessforce. No agent settings were written yet: choose a preset below, then run `harnessforce login --preset <name>` (with `--projects <key,...>` when the Workspace has more than one Project)",
 	notNow:
 		"No preset was chosen, so this machine sends nothing. Run `harnessforce login` again to choose one",
 	// 手順2: ブラウザが開いたかによらず、何を待っているか、どこで操作するか、いつまで待つか、どう止めるかを示す。

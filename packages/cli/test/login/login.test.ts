@@ -2160,9 +2160,18 @@ describe("harnessforce login and the device settings", () => {
 		);
 	});
 
-	it("writes no copy when the list cannot be read", async () => {
-		const { home, result } = await login(["claude_code"]);
-		expect(result.code).toBe(0);
+	// 一覧を読めなければ、Projectが無いと示さず、構成もagentの設定も書かない。keyは保存し、次のloginが認証をやり直さない。
+	it("writes no copy, no preset and no agent settings when the list cannot be read, and keeps the key", async () => {
+		const { home, items, result } = await login(["claude_code"], {
+			repositories: [{ status: 503 }],
+		});
+		expect(result).toMatchObject({
+			code: 1,
+			out: "Could not read the Projects of the Workspace, so no preset or Projects were chosen and no agent settings were written. Run `harnessforce login` again\n",
+		});
 		expect(existsSync(copyPath(home.home))).toBe(false);
+		expect(deviceOf(home.home)).not.toHaveProperty("include_projects");
+		expect(existsSync(join(home.home, ".claude", "settings.json"))).toBe(false);
+		expect(items.size).toBeGreaterThan(0);
 	});
 });

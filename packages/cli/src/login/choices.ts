@@ -87,9 +87,8 @@ const isLegacyDefault = (
 // この仕様より前の端末は、従来の送信を構成として扱う（allowの判定と同じ）。
 const hasPreset = (value: Readonly<Record<string, unknown>>): boolean => {
 	const legacy = value[LEGACY_DEFAULTS_KEY];
-	return (
-		isPresetName(value.preset) || (Array.isArray(legacy) && legacy.length > 0)
-	);
+	// 移行が付けた「この仕様より前の既定」の鍵があれば、項目をすべて選び直して空になっても構成を選んだ端末である。
+	return isPresetName(value.preset) || Array.isArray(legacy);
 };
 
 const isAgentList = (value: unknown): boolean =>
