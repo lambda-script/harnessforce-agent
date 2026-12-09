@@ -86,6 +86,8 @@ async function tagSha(fetch: Fetch, tag: string): Promise<string | undefined> {
 }
 
 const LINES = {
+	unreadable:
+		"Could not read the Harnessforce plugin version from `claude plugin list`, so nothing was changed. Try again",
 	noVersion:
 		"Could not find the Harnessforce plugin version to pin to, so nothing was changed. Check the network and try again",
 	noSha: (tag: string) =>
@@ -93,23 +95,25 @@ const LINES = {
 } as const;
 
 /**
- * Claude Codeの`source.ref`に書く値。版を与えなければ、`claude plugin list`が示す導入済みの版、入っていなければnpmの最新版とする。
+ * Claude Codeの`source.ref`に書く値。版を与えなければ、`claude plugin list`が示す導入済みの版、Claude Codeにpluginが入っていなければ
+ * npmの最新版とする。`claude`があって一覧を読めない場合は、利用者がreviewしていない版へ固定しないよう、失敗にする。
  */
 export async function claudeRef(
 	deps: PinDeps,
 	version?: string,
 ): Promise<ClaudeRef> {
-	const pinned =
-		version ??
-		(await claudePluginVersion(deps.agentRun, PLUGIN_ID).then(
-			(installed) => installed ?? undefined,
-		)) ??
-		(await latestPluginVersion(deps.lookupFetch));
-	if (pinned === undefined) throw new PinFailed(LINES.noVersion);
-	const tag = pluginTag(pinned);
 	const claudeVersion = parseVersion(
 		await deps.agentVersion("claude").catch(() => undefined),
 	);
+	const installed =
+		version === undefined
+			? await claudePluginVersion(deps.agentRun, PLUGIN_ID)
+			: version;
+	if (installed === undefined && claudeVersion !== undefined)
+		throw new PinFailed(LINES.unreadable);
+	const pinned = installed ?? (await latestPluginVersion(deps.lookupFetch));
+	if (pinned === undefined) throw new PinFailed(LINES.noVersion);
+	const tag = pluginTag(pinned);
 	// 版を読めないClaude Codeは、動かせないSHAで固定する。
 	if (claudeVersion !== undefined && isOlder(claudeVersion, SHA_REF_MINIMUM))
 		return { ref: tag, version: pinned, isTagName: true, claudeVersion };

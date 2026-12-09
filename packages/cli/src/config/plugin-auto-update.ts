@@ -5,6 +5,7 @@ import {
 } from "@harnessforce/agent-core/plugin-auto-update";
 import type { Env } from "@harnessforce/agent-core/types";
 import { parseDeviceChoices } from "../allow/choices.js";
+import { writeJsonFile } from "../insights/store.js";
 import { tilde } from "../login/plan.js";
 import { applyClaudeMarketplace } from "../shared/claude-marketplace.js";
 import { changesOf, formatChanges } from "../shared/config-diff.js";
@@ -28,7 +29,12 @@ import {
 	withPluginAutoUpdate,
 	writeUserSettings,
 } from "../shared/settings.js";
-import { readDeviceSettings, updateDeviceSettings } from "./device-settings.js";
+import {
+	deviceSettingsPath,
+	readDeviceSettings,
+	withDeviceSettingsLock,
+	withFormatVersion,
+} from "./device-settings.js";
 
 // client-collection-control.md「端末の選択」: `harnessforce config set plugin-auto-update on|off`は、`plugin_auto_update`を書き、
 // その場でagentの設定へ当てる。値が前と同じでも当てる。
@@ -69,6 +75,12 @@ const LINES = {
 		"Not applied to Claude Code yet: `harnessforce login` has not registered the Harnessforce marketplace. The next `harnessforce login` applies it",
 	claudeNotSynced:
 		"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` again",
+	settingsChanged:
+		"The Claude Code settings changed while harnessforce config was running, so nothing was changed. Run it again",
+	settingsWriteFailed:
+		"Could not write the Claude Code settings, so nothing was changed",
+	codexRemoveFailed:
+		"`codex plugin marketplace remove harnessforce-agent` failed, so the setting was not changed",
 	codexNotChosen:
 		"Not applied to Codex, which is not a chosen agent on this machine",
 	codexMissing:
@@ -115,11 +127,15 @@ async function planClaude(
 	if (!isObject(entry)) return { kind: "skip", line: LINES.claudeNoEntry };
 	let pin: PluginPin = { autoUpdate: true };
 	let notice: string | undefined;
-	if (!isOn) {
+	// 利用者が別のsourceへ向けたentryは`autoUpdate`だけを変えるため、固定する版を問い合わせない。
+	const isHarnessforce = withPluginAutoUpdate(current.settings, pin).isPinned;
+	if (!isOn && isHarnessforce) {
 		const ref = await claudeRef(deps);
 		pin = { autoUpdate: false, ref: ref.ref };
 		notice = ref.isTagName ? movableTagLine(ref) : undefined;
 	}
+	// 別のsourceのentryでは`ref`を書かないため、`off`の値の`ref`は使われない。
+	if (!isOn && !isHarnessforce) pin = { autoUpdate: false, ref: "" };
 	const { settings, isPinned } = withPluginAutoUpdate(current.settings, pin);
 	return {
 		kind: "apply",
@@ -136,6 +152,58 @@ const codexSkipLine = (plugin: CodexPlugin): string | undefined => {
 	if (plugin.kind === "absent") return LINES.codexAbsent;
 	return undefined;
 };
+
+// 成功なら"ok"、失敗ならstderrへ出す1行を返す。呼び出し側が`config.json`のlockを持つ。
+async function applyAll(
+	isOn: boolean,
+	claude: ClaudeTarget,
+	codex: CodexPlugin | undefined,
+	deps: PluginAutoUpdateDeps,
+): Promise<"ok" | string> {
+	const device = await readDeviceSettings(deps.homeDir);
+	if (device.kind === "unreadable") return LINES.deviceUnreadable;
+	if (claude.kind === "apply") {
+		// 読んでから今までの間に、Claude Codeか利用者がsettingsを変えていれば、その変更を上書きしない。
+		const now = await readUserSettings(claude.path);
+		if (
+			now.kind === "invalid" ||
+			JSON.stringify(now.settings) !== JSON.stringify(claude.before)
+		)
+			return LINES.settingsChanged;
+		try {
+			await writeUserSettings(claude.path, claude.after);
+		} catch {
+			return LINES.settingsWriteFailed;
+		}
+	}
+	const restoreClaude = async () => {
+		if (claude.kind === "apply")
+			await writeUserSettings(claude.path, claude.before).catch(() => {});
+	};
+	try {
+		await writeJsonFile(
+			deviceSettingsPath(deps.homeDir),
+			withFormatVersion({ ...device.value, plugin_auto_update: isOn }),
+		);
+	} catch {
+		await restoreClaude();
+		return LINES.saveFailed;
+	}
+	if (codex?.kind !== "installed") return "ok";
+	const pinned = await pinCodex(
+		deps.agentRun,
+		isOn ? undefined : codex.version,
+	);
+	if (pinned.kind === "ok") return "ok";
+	await restoreClaude();
+	await writeJsonFile(
+		deviceSettingsPath(deps.homeDir),
+		withFormatVersion(device.value),
+	).catch(() => {});
+	return pinned.kind === "remove-failed"
+		? LINES.codexRemoveFailed
+		: codexAddFailedLine(pinned.retry);
+}
 
 async function set(isOn: boolean, deps: PluginAutoUpdateDeps): Promise<number> {
 	const device = await readDeviceSettings(deps.homeDir);
@@ -168,42 +236,21 @@ async function set(isOn: boolean, deps: PluginAutoUpdateDeps): Promise<number> {
 		if (diff.length > 0) deps.stderr(`${diff.join("\n")}\n`);
 	}
 
-	if (codex?.kind === "installed") {
-		const pinned = await pinCodex(
-			deps.agentRun,
-			isOn ? undefined : codex.version,
-		);
-		if (pinned.kind === "remove-failed") {
-			deps.stderr(
-				"`codex plugin marketplace remove harnessforce-agent` failed, so the setting was not changed\n",
-			);
-			return 1;
-		}
-		if (pinned.kind === "add-failed") {
-			deps.stderr(`${codexAddFailedLine(pinned.retry)}\n`);
-			return 1;
-		}
-	}
-	let isSynced = true;
-	if (claude.kind === "apply") {
-		await writeUserSettings(claude.path, claude.after);
-		if (claude.pin !== undefined)
-			isSynced = await applyClaudeMarketplace(
-				deps.agentRun,
-				claude.path,
-				claude.pin,
-			);
-	}
-	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
-		...current,
-		plugin_auto_update: isOn,
-	}));
-	if (saved !== "ok") {
-		deps.stderr(
-			`${saved === "busy" ? DEVICE_SETTINGS_BUSY : LINES.saveFailed}\n`,
-		);
+	// 手元の2つのfileを書いてから、外のcommandで戻しにくいCodexを最後に付け直す。Codexが失敗したら、2つのfileを前の内容へ戻す。
+	const applied = await withDeviceSettingsLock(deps.homeDir, () =>
+		applyAll(isOn, claude, codex, deps),
+	);
+	if (applied !== "ok") {
+		deps.stderr(`${applied === "busy" ? DEVICE_SETTINGS_BUSY : applied}\n`);
 		return 1;
 	}
+	let isSynced = true;
+	if (claude.kind === "apply" && claude.pin !== undefined)
+		isSynced = await applyClaudeMarketplace(
+			deps.agentRun,
+			claude.path,
+			claude.pin,
+		);
 	const skipped = [
 		...(claude.kind === "skip" ? [claude.line] : []),
 		...(claude.kind === "apply" && claude.notice ? [claude.notice] : []),

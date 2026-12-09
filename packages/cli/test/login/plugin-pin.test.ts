@@ -138,6 +138,28 @@ describe("harnessforce login and the plugin version", () => {
 		expect(entry.autoUpdate).toBe(false);
 	});
 
+	// 構成を対話で選ぶ端末では、keyを発行する前の確かめの時点で`plugin_auto_update`がまだ無い。選んだ構成の値で書く。
+	it("turns updates on for a preset chosen on the screen", async () => {
+		const server = await startCredentialsServer();
+		const home = makeHome("{}");
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async () => "2",
+			lookupFetch: fakeLookup(),
+		});
+		expect(result.code).toBe(0);
+		expect(
+			JSON.parse(home.read() ?? "{}").extraKnownMarketplaces?.[
+				"harnessforce-agent"
+			],
+		).toEqual({ source: SOURCE, autoUpdate: true });
+		expect(result.out).toContain(AUTO_UPDATE_ON);
+	});
+
 	it("pins to the version that claude plugin list shows", async () => {
 		const run: AgentRun = async (command, args) =>
 			command === "claude" && args[1] === "list"
@@ -163,6 +185,18 @@ describe("harnessforce login and the plugin version", () => {
 		const { result, entry } = await login({
 			device: { plugin_auto_update: false },
 			claudeVersion: "2.1.300 (Claude Code)",
+			run: async (command, args) =>
+				command === "claude" && args[1] === "list"
+					? {
+							ok: true,
+							stdout: JSON.stringify([
+								{
+									id: "harnessforce@harnessforce-agent",
+									version: PINNED_VERSION,
+								},
+							]),
+						}
+					: undefined,
 		});
 		expect(entry.source.ref).toBe(
 			`@harnessforce/claude-code-plugin@${PINNED_VERSION}`,
@@ -170,6 +204,20 @@ describe("harnessforce login and the plugin version", () => {
 		expect(result.out).toContain(
 			`Claude Code 2.1.300 pins the Harnessforce plugin by the tag @harnessforce/claude-code-plugin@${PINNED_VERSION}, which can be moved to another commit. Update Claude Code to 2.1.324 or later to pin it to a commit\n`,
 		);
+	});
+
+	// 導入済みの版を読めないまま最新版へ固定すると、reviewしていない版になる。
+	it("changes nothing and fails when claude plugin list cannot be read", async () => {
+		const { result, home } = await login({
+			device: { plugin_auto_update: false },
+			claudeVersion: "2.1.340 (Claude Code)",
+			run: async () => ({ ok: false, stdout: "" }),
+		});
+		expect(result.code).not.toBe(0);
+		expect(result.out + result.err).toContain(
+			"Could not read the Harnessforce plugin version from `claude plugin list`, so nothing was changed",
+		);
+		expect(home.read()).toBeUndefined();
 	});
 
 	it("changes nothing and fails when the commit of the tag cannot be looked up", async () => {

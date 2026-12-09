@@ -766,40 +766,33 @@ async function apply(
 	};
 }
 
-// 固定の値は、keyを発行する前の確かめと書く前の計画で同じにする。問い合わせは1回のloginで1回だけ行う。
-const pinDecisions = new WeakMap<LoginArgs, ReturnType<DecidePluginPin>>();
+// 固定する版の問い合わせ（`claude plugin list`、npm、GitHub）は、1回のloginで1回だけ行う。判定は、keyを発行する前の確かめと
+// 書く前の計画のそれぞれで、その時点の`plugin_auto_update`（対話で選んだ構成を含む）からやり直す。
+const pinRefs = new WeakMap<LoginArgs, ReturnType<typeof claudeRef>>();
 
 /**
  * client-updates.md「Claude Codeのplugin」: entryが無いか`autoUpdate`が真偽値でない場合だけ、`plugin_auto_update`の値で書く。
  * `--plugin-version`と`--no-plugin-auto-update`は、利用者が固定を求めた操作であり、真偽値があっても書く。
  */
 function pluginPinDecider(args: LoginArgs, deps: LoginDeps): DecidePluginPin {
-	return (settings, pluginAutoUpdate) => {
-		const known = pinDecisions.get(args);
-		if (known !== undefined) return known;
-		const decision = decidePin(args, deps, settings, pluginAutoUpdate);
-		pinDecisions.set(args, decision);
-		return decision;
-	};
-}
-
-async function decidePin(
-	args: LoginArgs,
-	deps: LoginDeps,
-	settings: Readonly<Record<string, unknown>>,
-	pluginAutoUpdate: unknown,
-): ReturnType<DecidePluginPin> {
-	const none = { pin: undefined, notice: undefined };
-	const isRequested =
-		args.pluginVersion !== undefined || args.noPluginAutoUpdate;
-	if (!isRequested && hasPluginAutoUpdate(settings)) return none;
-	if (!isRequested && typeof pluginAutoUpdate !== "boolean") return none;
-	if (!isRequested && pluginAutoUpdate === true)
-		return { pin: { autoUpdate: true }, notice: undefined };
-	const ref = await claudeRef(pinDepsOf(deps), args.pluginVersion);
-	return {
-		pin: { autoUpdate: false, ref: ref.ref },
-		notice: ref.isTagName ? movableTagLine(ref) : undefined,
+	return async (settings, pluginAutoUpdate) => {
+		const none = { pin: undefined, notice: undefined };
+		const isRequested =
+			args.pluginVersion !== undefined || args.noPluginAutoUpdate;
+		if (!isRequested && hasPluginAutoUpdate(settings)) return none;
+		if (!isRequested && typeof pluginAutoUpdate !== "boolean") return none;
+		if (!isRequested && pluginAutoUpdate === true)
+			return { pin: { autoUpdate: true }, notice: undefined };
+		let pending = pinRefs.get(args);
+		if (pending === undefined) {
+			pending = claudeRef(pinDepsOf(deps), args.pluginVersion);
+			pinRefs.set(args, pending);
+		}
+		const ref = await pending;
+		return {
+			pin: { autoUpdate: false, ref: ref.ref },
+			notice: ref.isTagName ? movableTagLine(ref) : undefined,
+		};
 	};
 }
 

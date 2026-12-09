@@ -134,6 +134,18 @@ describe("harnessforce config set plugin-auto-update", () => {
 		const home = machine();
 		const result = await pluginAutoUpdate(home, "off", {
 			agentVersion: async () => "2.1.200 (Claude Code)",
+			agentRun: async (command, args) =>
+				command === "claude" && args[1] === "list"
+					? {
+							ok: true,
+							stdout: JSON.stringify([
+								{
+									id: "harnessforce@harnessforce-agent",
+									version: PINNED_VERSION,
+								},
+							]),
+						}
+					: undefined,
 		});
 		expect(entryOf(home).source.ref).toBe(TAG);
 		expect(result.out).toContain(
@@ -203,6 +215,57 @@ describe("harnessforce config set plugin-auto-update", () => {
 		expect(result.err).toContain(
 			"Could not add the Harnessforce marketplace back to Codex. Run `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@0.9.0`",
 		);
+		expect(configOf(home).plugin_auto_update).toBe(true);
+	});
+
+	it("puts the Claude Code settings and config.json back when Codex fails", async () => {
+		const home = machine({ agents: ["claude_code", "codex"] });
+		const settingsBefore = readFileSync(settingsPath(home), "utf8");
+		const codex = fakeCodex({ installed: "0.9.0", addFails: true });
+		const result = await pluginAutoUpdate(home, "off", {
+			agentRun: async (command, args, timeoutMs) =>
+				command === "claude" && args[1] === "list"
+					? {
+							ok: true,
+							stdout: JSON.stringify([
+								{
+									id: "harnessforce@harnessforce-agent",
+									version: PINNED_VERSION,
+								},
+							]),
+						}
+					: codex.run(command, args, timeoutMs),
+		});
+		expect(result.code).toBe(1);
+		expect(JSON.parse(readFileSync(settingsPath(home), "utf8"))).toEqual(
+			JSON.parse(settingsBefore),
+		);
+		expect(configOf(home).plugin_auto_update).toBe(true);
+	});
+
+	// 固定する版を問い合わせる間にClaude Code（`/plugin`）が書いた値を、読んだ時の内容で上書きしない。
+	it("changes nothing when the Claude Code settings change meanwhile", async () => {
+		const home = machine({ agents: ["claude_code", "codex"] });
+		const codex = fakeCodex({ installed: "0.9.0" });
+		const lookup = fakeLookup();
+		const result = await pluginAutoUpdate(home, "off", {
+			agentRun: async (command, args, timeoutMs) =>
+				command === "claude" && args[1] === "list"
+					? { ok: true, stdout: "[]" }
+					: codex.run(command, args, timeoutMs),
+			lookupFetch: async (url, init) => {
+				writeFileSync(settingsPath(home), JSON.stringify({ model: "sonnet" }));
+				return lookup(url, init);
+			},
+		});
+		expect(result.code).toBe(1);
+		expect(result.err).toContain(
+			"The Claude Code settings changed while harnessforce config was running, so nothing was changed",
+		);
+		expect(readFileSync(settingsPath(home), "utf8")).toBe(
+			JSON.stringify({ model: "sonnet" }),
+		);
+		expect(codex.calls).toEqual(["plugin list --json"]);
 		expect(configOf(home).plugin_auto_update).toBe(true);
 	});
 
