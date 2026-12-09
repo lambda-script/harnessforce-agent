@@ -31,5 +31,6 @@ describe("collection limits", () => {
 			kind: "skipped",
 			reason: "too many components",
 		});
-	}, 20_000);
+		// Windowsのrunnerは2,001個のfixtureを書くだけで14〜20秒かかる。
+	}, 60_000);
 });
