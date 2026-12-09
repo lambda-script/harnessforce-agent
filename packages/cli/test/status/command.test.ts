@@ -526,6 +526,8 @@ describe("harnessforce status and what this machine sends", () => {
 		const { run, home } = await setup();
 		mergeDeviceConfig(home, {
 			exclude_repositories: { ws1: ["github.com/acme/web"] },
+			// loginか移行が、Codexの`[otel]`を転送口へ向けた端末。
+			forward_port: 14318,
 		});
 		const result = await run();
 		expect(result.code).toBe(0);
@@ -545,6 +547,25 @@ describe("harnessforce status and what this machine sends", () => {
 			hooks: false,
 			telemetry: false,
 			content: false,
+		});
+	});
+
+	// Codexの`[otel]`が転送口を向いていない端末（移行が済んでいない）は、userの`config.toml`がHarnessforceへ直接送る。
+	// 止めていないものを止めたと示さない。
+	it("says that Codex telemetry is sent from an excluded repository while Codex does not send through the forwarder", async () => {
+		const { run, home } = await setup();
+		mergeDeviceConfig(home, {
+			exclude_repositories: { ws1: ["github.com/acme/web"] },
+		});
+		const lines = linesOf((await run()).out);
+		expect(lines).toContain(
+			"Codex: session registration and work locations not sent, config snapshot not sent, usage summary not sent, logs, metrics, and traces sent, content sent",
+		);
+		const json = JSON.parse((await run(["--json"])).out);
+		expect(json.collection.sends.codex).toMatchObject({
+			hooks: false,
+			telemetry: true,
+			content: true,
 		});
 	});
 

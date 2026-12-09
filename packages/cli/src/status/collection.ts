@@ -12,6 +12,7 @@ import {
 	readSendContent,
 } from "../config/device-settings.js";
 import { type PresetStatus, presetStatus } from "../config/presets.js";
+import { forwardPortOf } from "../forward/config.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
 import { printable } from "../shared/terminal.js";
@@ -85,6 +86,29 @@ function sendsOf(
 	};
 }
 
+// Codexの`[otel]`が転送口を向いていない端末（転送口の前のloginの後、移行が済んでいない）では、userの`config.toml`の`[otel]`が
+// Harnessforceへ直接送り、repositoryで止まらない（client-collection-control.md「Codex」）。転送口の番号を記録した端末だけ、
+// 転送口がsessionごとに止めるため、Claude Codeと同じ判定で示す。止めていないものを止めたと示さない。
+const REPOSITORY_INDEPENDENT: ReadonlySet<Decision["result"]> = new Set([
+	"not_logged_in",
+	"client_unsupported",
+	"no_preset",
+	"agent_not_selected",
+]);
+
+function withCodexTelemetry(
+	agent: Agent,
+	decision: Decision,
+	sends: Sends,
+	sendsContent: boolean,
+	isForwarded: boolean,
+): Sends {
+	if (agent !== "codex" || isForwarded) return sends;
+	const telemetry = !REPOSITORY_INDEPENDENT.has(decision.result);
+	// 本文も同じOTLPに載るため、repositoryで止まらない。
+	return { ...sends, telemetry, content: telemetry && sendsContent };
+}
+
 export async function readCollectionStatus(
 	deps: CollectionStatusDeps,
 ): Promise<{ status: CollectionStatus; decision: Decision }> {
@@ -110,10 +134,16 @@ export async function readCollectionStatus(
 				// Workspace用のkeyの端末は、配った組織が送信を決める。
 				hasManagedKey && agent === "claude_code"
 					? { ...SENDS_ALL, content: isContentManaged || sendsContent }
-					: sendsOf(
+					: withCodexTelemetry(
+							agent,
 							await decisionOf(agent),
-							choices.omitConfigAndUsage,
+							sendsOf(
+								await decisionOf(agent),
+								choices.omitConfigAndUsage,
+								sendsContent,
+							),
 							sendsContent,
+							forwardPortOf(settings) !== undefined,
 						),
 			]),
 		),

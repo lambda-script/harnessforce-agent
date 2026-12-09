@@ -15,8 +15,8 @@ export type EgressScenario = {
 	config(context: ScenarioContext): Record<string, unknown>;
 	// sessionを起動するrepository。`disallowed`はProjectに割り当てていないrepository。
 	location: "allowed" | "disallowed";
-	// `harnessforce login`は構成を選ばない端末へ何も書かない。trueの組み合わせは`preset: "team"`でloginしてagentの設定まで書かせ、
-	// その後に`config.json`を`config`の内容（構成の無いもの）へ戻す。
+	// `harnessforce login`は構成を選ばない端末へ何も書かない。trueの組み合わせは`preset: "team"`を足してloginし、agentの設定と鍵まで
+	// 書かせた後、loginが書いた`config.json`から`preset`と`preset_version`だけを消す。ほかの値（`mcp`を含む）は`config`のままである。
 	dropsPresetAfterLogin?: true;
 	expects: {
 		// hookのHTTP（session registration、作業位置）とテレメトリのkeyが出るか。
