@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { isObject } from "@harnessforce/agent-core/object";
+import { MAX_WORK_LOCATIONS } from "@harnessforce/semconv";
 
 // Claude Codeのtranscript（~/.claude/projects/<project>/<session>.jsonl）の形式は公式に文書化されていない
 // （claude-code.md）。解釈を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
@@ -14,6 +15,8 @@ export type TranscriptSession = {
 	firstPromptId?: string;
 	cwd?: string;
 	branch?: string;
+	// `cwd`が開始時点の`cwd`の外へ出る前の`user`と`assistant`の行の`gitBranch`の異なる値。現れた順に並べ、再び現れたbranchは後ろへ移す。最後が最も新しい。最も新しい10件まで。
+	branches: string[];
 	startedAt: string;
 	endedAt: string;
 	model: string;
@@ -112,6 +115,20 @@ const INSTANT =
 const DETACHED = "HEAD";
 
 type Row = Record<string, unknown>;
+
+// directoryの有無を調べず、pathの文字列として比べる。`/work/acme-web-2`は`/work/acme-web`の下ではない。
+function isSameOrUnder(path: string, base: string): boolean {
+	if (!path.startsWith(base)) return false;
+	// baseが区切りで終わる（`/`など）場合は、続く文字によらず下にある。
+	const next = path[base.length];
+	return (
+		next === undefined ||
+		/[\\/]/.test(base.at(-1) ?? "") ||
+		next === "/" ||
+		next === "\\"
+	);
+}
+
 const tokens = (value: unknown) =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 		? value
@@ -167,6 +184,9 @@ class Accumulator {
 	firstPromptId: string | undefined;
 	cwd: string | undefined;
 	branch: string | undefined;
+	// 挿入の順を、最後に現れた順として使う。
+	readonly branches = new Set<string>();
+	hasLeftStartCwd = false;
 	firstMs = Number.POSITIVE_INFINITY;
 	lastMs = Number.NEGATIVE_INFINITY;
 	inputTokens = 0;
@@ -201,11 +221,37 @@ class Accumulator {
 			this.cwd = row.cwd;
 		if (this.branch === undefined && isToken(row.gitBranch))
 			this.branch = row.gitBranch;
+		this.addWorkBranch(row);
 		const message = isObject(row.message) ? row.message : {};
 		if (row.type === "user") this.addUser(row, message);
 		else this.addResponse(message);
 		if (ms !== undefined && row.isSidechain !== true)
 			this.addEvents(row, message, ms);
+	}
+
+	// correlation.md「session importの作業位置」: 行のcwdが開始時点のcwdの外へ一度でも出たら、以後の行のbranchを使わない。
+	// gitBranchはcwdの移動より遅れて変わるため、開始時点のcwdの下へ戻った行にも外のbranchが残りうる。
+	private addWorkBranch(row: Row): void {
+		if (this.hasLeftStartCwd) return;
+		if (
+			this.cwd === undefined ||
+			typeof row.cwd !== "string" ||
+			!isSameOrUnder(row.cwd, this.cwd)
+		) {
+			this.hasLeftStartCwd = true;
+			return;
+		}
+		if (isToken(row.gitBranch) && row.gitBranch !== DETACHED)
+			this.addBranch(row.gitBranch);
+	}
+
+	// 再び現れたbranchは最も新しいものとし、10件を超えたら最も前に現れたものを除く（correlation.md「sessionの作業位置」）。
+	private addBranch(branch: string): void {
+		this.branches.delete(branch);
+		this.branches.add(branch);
+		if (this.branches.size <= MAX_WORK_LOCATIONS) return;
+		const [oldest] = this.branches;
+		if (oldest !== undefined) this.branches.delete(oldest);
 	}
 
 	private addEvents(row: Row, message: Row, ms: number): void {
@@ -370,6 +416,7 @@ class Accumulator {
 			...(this.branch && this.branch !== DETACHED
 				? { branch: this.branch }
 				: {}),
+			branches: [...this.branches],
 			startedAt: new Date(this.firstMs).toISOString(),
 			endedAt: new Date(this.lastMs).toISOString(),
 			model,

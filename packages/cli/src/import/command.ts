@@ -32,7 +32,7 @@ import {
 	type ReadOutcome,
 } from "./read-api.js";
 import { recordBase } from "./record-base.js";
-import { type SendResult, sendSessions } from "./send.js";
+import { type SendResult, sendSessions, sendWorkLocations } from "./send.js";
 import {
 	type NotImported,
 	scanCodexSessions,
@@ -320,13 +320,25 @@ async function importInto(
 				stopWith(MESSAGES.stateFailed),
 			),
 	});
+	// correlation.md「sessionの作業位置」: 送り終えたsessionを含め、取り込む対象のsessionの作業位置を送る。前の版のimportで
+	// 送り終えたsessionも、作業位置はこの実行で送られる。sessionの送信を途中で止めた場合は送らない。
+	const locations =
+		result.kind === "done"
+			? await sendWorkLocations({
+					endpoint: access.ingest,
+					ingestKey: access.ingestKey,
+					locations: [...claude.locations, ...codex.locations],
+					fetch: deps.fetch,
+					sleep: deps.sleep,
+				})
+			: undefined;
 	// ingestの401: 本人による失効とMembershipの削除を区別できないため、写しを消して送らない。
-	if (result.kind === "unauthorized")
+	if (result.kind === "unauthorized" || locations?.kind === "unauthorized")
 		await deleteCopy(deps.homeDir, access.workspaceId).catch(() => undefined);
 	const assignedCount =
 		state.workspaces.find((w) => w.workspaceId === access.workspaceId)?.copy
 			?.repositories.size ?? 0;
-	return report(
+	const code = report(
 		result,
 		{
 			breakdown: {
@@ -342,6 +354,15 @@ async function importInto(
 		},
 		deps,
 	);
+	if (locations?.kind === "unauthorized") {
+		deps.stderr(`${MESSAGES.revoked}\n`);
+		return 1;
+	}
+	if (locations?.kind === "failed") {
+		deps.stderr(`${MESSAGES.sendFailed}\n`);
+		return 1;
+	}
+	return code;
 }
 
 /**

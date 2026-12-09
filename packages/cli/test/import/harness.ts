@@ -40,6 +40,8 @@ type HarnessforceOptions = {
 	onboarding?: Reply;
 	// ingestの要求ごとの応答。尽きたらすべて受け付ける。
 	ingest?: Reply[];
+	// `/v1/sessions/locations`の要求ごとの応答。尽きたらすべて受け付ける。
+	locations?: Reply[];
 	// `/v1/analysis-reports`の要求ごとの応答。尽きたらすべて受け付ける。
 	analysis?: Reply[];
 	// Read APIが401を返すaccess token。
@@ -58,6 +60,7 @@ export async function startImportServer(options: HarnessforceOptions = {}) {
 	const requests: Request[] = [];
 	const ingestReplies = [...(options.ingest ?? [])];
 	const analysisReplies = [...(options.analysis ?? [])];
+	const locationReplies = [...(options.locations ?? [])];
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -123,6 +126,19 @@ export async function startImportServer(options: HarnessforceOptions = {}) {
 		if (req.method === "POST" && url.pathname === "/ingest/v1/imports/sessions")
 			return reply(
 				ingestReplies.shift() ?? {
+					status: 200,
+					body: {
+						accepted: (JSON.parse(text) as unknown[]).length,
+						rejected: [],
+					},
+				},
+			);
+		if (
+			req.method === "POST" &&
+			url.pathname === "/ingest/v1/sessions/locations"
+		)
+			return reply(
+				locationReplies.shift() ?? {
 					status: 200,
 					body: {
 						accepted: (JSON.parse(text) as unknown[]).length,
