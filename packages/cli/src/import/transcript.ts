@@ -196,14 +196,15 @@ class Accumulator {
 		}
 		if (row.type === "system" && row.subtype === "compact_boundary")
 			this.addCompaction(row);
+		// 作業位置は、typeによらず`gitBranch`を持つすべての行から読む（correlation.md「session importの作業位置」）。
+		if (isToken(row.gitBranch) && row.gitBranch !== DETACHED)
+			this.addBranch(row.gitBranch);
 		if (row.type !== "user" && row.type !== "assistant") return;
 		// branchとcwdはsessionの開始時点の値とする（correlation.md「Session→Pull Request」）。
 		if (this.cwd === undefined && typeof row.cwd === "string")
 			this.cwd = row.cwd;
 		if (this.branch === undefined && isToken(row.gitBranch))
 			this.branch = row.gitBranch;
-		if (isToken(row.gitBranch) && row.gitBranch !== DETACHED)
-			this.addBranch(row.gitBranch);
 		const message = isObject(row.message) ? row.message : {};
 		if (row.type === "user") this.addUser(row, message);
 		else this.addResponse(message);

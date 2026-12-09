@@ -60,6 +60,20 @@ describe("parseTranscript branches", () => {
 		).toEqual(["eng-42-login", "main"]);
 	});
 
+	it("reads the branch of lines of any type", async () => {
+		expect(
+			await branchesOf(
+				onBranch("main", 0) +
+					line({
+						type: "attachment",
+						sessionId: SESSION,
+						gitBranch: "eng-42-login",
+						timestamp: "2026-09-20T01:05:00Z",
+					}),
+			),
+		).toEqual(["main", "eng-42-login"]);
+	});
+
 	it("keeps the ten newest branches", async () => {
 		const rows = Array.from({ length: 12 }, (_, i) => onBranch(`b${i}`, i));
 		expect(await branchesOf(rows.join(""))).toEqual(
