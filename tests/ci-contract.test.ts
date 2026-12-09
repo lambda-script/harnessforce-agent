@@ -107,6 +107,19 @@ describe("ci workflow", () => {
 		});
 	});
 
+	// release PRはcodeが通ったmainと同じで、毎回作り直される。forkの同名branchでは全jobを走らせる。
+	it("runs only the release pull request shape check on changeset-release/main from this repository", () => {
+		const jobs = ci.jobs as Record<string, Job & { if?: string }>;
+		const isReleasePr =
+			"github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository";
+		expect(jobs["release-pr"]?.if).toBe(`\${{ ${isReleasePr} }}`);
+		expect(runs(jobs["release-pr"] as Job)).toContain(
+			"node scripts/check-release-pr.mjs",
+		);
+		for (const name of ["check", "version-packages", "test", "node18-runtime"])
+			expect(jobs[name]?.if).toBe(`\${{ !(${isReleasePr}) }}`);
+	});
+
 	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
 	it("runs the release version script on a pending changeset", () => {
 		const release = workflow("release.yml").jobs.release as Job;
