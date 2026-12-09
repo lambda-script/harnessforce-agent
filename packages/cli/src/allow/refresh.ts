@@ -98,6 +98,13 @@ const ATTEMPT_INTERVAL_MS = 5 * 60 * 1000;
 const attemptPath = (homeDir: string) =>
 	join(allowDir(homeDir), "refresh-attempt");
 
+// 最後に背景の取得を起動した時刻。起動していなければundefined。
+export async function readRefreshAttemptMs(
+	homeDir: string,
+): Promise<number | undefined> {
+	return (await stat(attemptPath(homeDir)).catch(() => undefined))?.mtimeMs;
+}
+
 // 前の起動から間隔が空いていれば、起動の時刻を記録して真を返す。
 export async function claimRefreshAttempt(
 	homeDir: string,
