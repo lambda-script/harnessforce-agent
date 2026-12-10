@@ -382,31 +382,32 @@ async function importInto(
 		},
 		deps,
 	);
+	const summary: WorkspaceSummary | undefined =
+		result.kind === "done"
+			? {
+					workspaceId: access.workspaceId,
+					imported: result.imported,
+					invalid: result.invalid,
+					skippedLines,
+					skippedFiles,
+					notImported: {
+						...notImported,
+						unextractable: codex.unextractable,
+						compressed: codex.compressed,
+					},
+					repositories,
+				}
+			: undefined;
+	// セッションは送り終えて状態fileに記録済みのため、作業位置の送信が失敗しても内訳は残す。
 	if (locations?.kind === "unauthorized") {
 		deps.stderr(`${MESSAGES.revoked}\n`);
-		return { code: 1 };
+		return { code: 1, summary };
 	}
 	if (locations?.kind === "failed") {
 		deps.stderr(`${MESSAGES.sendFailed}\n`);
-		return { code: 1 };
+		return { code: 1, summary };
 	}
-	if (result.kind !== "done") return { code };
-	return {
-		code,
-		summary: {
-			workspaceId: access.workspaceId,
-			imported: result.imported,
-			invalid: result.invalid,
-			skippedLines,
-			skippedFiles,
-			notImported: {
-				...notImported,
-				unextractable: codex.unextractable,
-				compressed: codex.compressed,
-			},
-			repositories,
-		},
-	};
+	return { code, summary };
 }
 
 /**

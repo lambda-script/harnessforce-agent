@@ -1041,17 +1041,23 @@ describe("harnessforce import work locations", () => {
 			{ s1: transcript(cwd) },
 		);
 		const keychain = initializedKeychain(hf.origin);
-		const run = (deps: Parameters<typeof runImport>[0] = {}) =>
-			runImport({
-				homeDir: home.home,
-				keychain: keychain.keychain,
-				importGit: createImportGit(
-					process.platform,
-					process.env,
-					process.cwd(),
-				),
-				...deps,
-			});
+		const run = (
+			deps: Parameters<typeof runImport>[0] = {},
+			args: string[] = [],
+		) =>
+			runImport(
+				{
+					homeDir: home.home,
+					keychain: keychain.keychain,
+					importGit: createImportGit(
+						process.platform,
+						process.env,
+						process.cwd(),
+					),
+					...deps,
+				},
+				args,
+			);
 		const locationRequests = () =>
 			hf.requests.filter(
 				(r) => r.path === "POST /ingest/v1/sessions/locations",
@@ -1190,6 +1196,15 @@ describe("harnessforce import work locations", () => {
 			err: "Your ingest key has been revoked. Run `harnessforce login`\n",
 		});
 		expect(existsSync(copy)).toBe(false);
+	});
+
+	it("keeps the breakdown of the sent sessions in --json when the work locations are not accepted", async () => {
+		const { run } = await setupBranched({ locations: [{ status: 500 }] });
+		const result = await run({}, ["--json"]);
+		expect(result.code).toBe(1);
+		expect(JSON.parse(result.out).workspaces).toMatchObject([
+			{ workspace_id: "ws1", imported: 1 },
+		]);
 	});
 
 	it("fails so that the next import sends them again when the work locations are not accepted", async () => {

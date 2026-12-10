@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { createImportGit } from "../../src/import/repository.js";
+import { fakeKeychain } from "../support/cli.js";
 import {
 	gitRepository,
 	initializedHome,
@@ -45,8 +46,10 @@ const DOCS = "git@github.com:Acme/Docs.git";
 
 async function setup(
 	items: { repository: string; project_id?: string; project_key?: string }[],
+	server: Parameters<typeof startImportServer>[0] = {},
 ) {
 	const hf = await startImportServer({
+		...server,
 		repositories: () => ({
 			status: 200,
 			body: { items, next_cursor: null },
@@ -253,5 +256,44 @@ describe("harnessforce import record locations given on the command line", () =>
 			expect(result.err).toContain(reason);
 		}
 		expect(hf.requests).toEqual([]);
+	});
+});
+
+describe("harnessforce import --json when the run does not finish cleanly", () => {
+	it("leaves out a Workspace whose sending stopped and still prints one object", async () => {
+		const { run } = await setup(ASSIGNED, {
+			ingest: [
+				{
+					status: 200,
+					body: {
+						accepted: 0,
+						rejected: [{ index: 0, reason: "monthly_event_limit" }],
+					},
+				},
+			],
+		});
+		const result = await run(["--json"]);
+		expect(result.code).toBe(1);
+		expect(JSON.parse(result.out)).toEqual({ workspaces: [] });
+		expect(result.err).toContain("monthly event limit");
+	});
+
+	it("prints nothing on stdout when it stops before reading", async () => {
+		const { run } = await setup(ASSIGNED);
+		const result = await run(["--json"], {
+			keychain: fakeKeychain({ items: {} }).keychain,
+		});
+		expect(result.code).toBe(1);
+		expect(result.out).toBe("");
+	});
+
+	it("adds up the repository rows to the imported total", async () => {
+		const { docs, addClaude, run } = await setup(ASSIGNED);
+		addClaude("d1", docs);
+		const [workspace] = JSON.parse((await run(["--json"])).out).workspaces;
+		const rows = workspace.repositories as { imported: number }[];
+		expect(rows.reduce((sum, r) => sum + r.imported, 0)).toBe(
+			workspace.imported,
+		);
 	});
 });

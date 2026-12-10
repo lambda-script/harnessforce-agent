@@ -399,7 +399,11 @@ so that work done before the plugin was installed can be linked to issues too. R
   the Workspace and project its sessions go to (`not sent` when this machine does not send it) and the
   counts of imported, already sent, invalid-format, unreadable and not-assigned sessions. `--json` prints
   `{"workspaces": [{workspace_id, imported, invalid, skipped_lines, skipped_files, not_imported, repositories}]}`
-  instead of the text, one entry per logged-in Workspace.
+  instead of the text, one entry per logged-in Workspace whose sending finished (a Workspace stopped by a
+  limit or a failure is left out and the exit code is 1; when it stops before reading, stdout stays empty).
+  A repository's destination is where its sessions go, so a repository with only unreadable Codex sessions
+  still shows it. The per-repository `imported` counts what was sent and not rejected, which equals the total
+  unless Harnessforce accepts fewer elements than it was sent.
 - Sent sessions are recorded in `~/.harnessforce/import-state.json` per Workspace and ingest endpoint,
   so running it again continues where it stopped and never sends a session twice to the same place.
   Sessions dropped because of the monthly event limit or a read-only Workspace are not recorded and
