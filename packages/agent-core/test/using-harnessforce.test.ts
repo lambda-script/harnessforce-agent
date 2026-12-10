@@ -57,12 +57,11 @@ describe("using-harnessforce body", () => {
 		);
 	});
 
-	// openai/codex rust-v0.174.0のcodex-rs/otel/src/tool_result.rsとcodex-rs/protocol/src/config_types.rs（max_bytesの既定2048）: Codexは引数を全量、出力を既定2 KiBまで送り、send-contentでは止まらない。
-	it("says what Codex sends whatever the user chose, and that Harnessforce does not store it after off", () => {
+	// Codexはsend-contentでは引数と出力を止められず、転送口がforward/attributes.tsの規則で送信前に落とす（cli/test/forward/server.test.ts）。
+	it("says what Codex emits whatever the user chose, and that the forwarder removes it before sending after off", () => {
 		expect(usingHarnessforceBody).toContain(
-			"Codex telemetry carries tool arguments in full and tool output up to 2 KiB (Codex's default limit) whatever the user chose; after `harnessforce config set send-content off`, Harnessforce does not store them.",
+			"Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.",
 		);
-		expect(usingHarnessforceBody).not.toContain("results up to 2 KiB");
 	});
 
 	// correlation.md「using-harnessforce」: 第三者のpluginの文として、強調で利用者の指示より強く読ませない。
