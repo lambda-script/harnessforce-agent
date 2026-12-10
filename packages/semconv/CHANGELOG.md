@@ -1,5 +1,29 @@
 # @harnessforce/semconv
 
+## 0.7.0
+
+### Minor Changes
+
+- 2255334: `harnessforce import` now sends the cache read and cache write tokens of Claude Code transcripts, and the cached input tokens of Codex rollouts, as `cache_read_tokens` and `cache_write_tokens` of the session import. Both are optional in `@harnessforce/semconv`, so a session imported before this change is still valid.
+- 9c9e330: Export `ISSUE_SESSION_REQUESTS`, the contract of the four requests `harnessforce session` makes with the `harnessforce login`
+  API token (`GET /api/v1/issues/{identifier}`, `GET /api/v1/issues` with `project`, `q` and `sort`, `POST /api/v1/sessions`
+  and `POST /api/v1/sessions/{id}/complete`): their query and body, the statuses, the response fields the CLI reads and
+  the error codes. They call the same processing as the MCP tools `get_issue`, `list_issues`, `start_session` and
+  `complete_session`. Harnessforce checks its handlers against `openResult` of each response.
+- 7b0a42b: Export `REPOSITORY_LINK_REQUESTS`, the contract of the four requests `harnessforce link` and `harnessforce status` make
+  (`GET /api/v1/cli/repository-status`, `POST /api/v1/projects`, `PUT /api/v1/repositories/{id}/project` and
+  `POST /api/v1/repositories/{id}/assignment-requests`): their query and body, the statuses, the response fields the CLI
+  reads and the error codes. `RepositoryStatusResponseSchema` is the status response on its own. Harnessforce checks its
+  handlers against `openResult` of each response.
+- 0ad918f: The session registration and session import schemas accept an optional `send_configuration`: which OTLP signals the machine sends for
+  the session (`otlp.logs`, `otlp.traces`, `otlp.metrics`), which content categories it sends (`content.prompts`,
+  `content.model_and_tools`), and whether it sends config snapshots and usage summaries (`config_and_usage`).
+  Harnessforce uses it to show "not collected with this machine's configuration" apart from zero. No client sends
+  it yet. `SendConfigurationSchema` and the `SendConfiguration` type are exported.
+- e763773: Export `WorkspaceResponseSchema` and the `WorkspaceResponse` type: the fields the agent reads from the `GET /api/v1/workspace`
+  response (`session_import_days` and `content`), with `CONTENT_VISIBILITIES` and `CONTENT_RETENTION_DAYS` for the values of
+  `content`. Harnessforce checks its handler against `openResult(WorkspaceResponseSchema)`, which allows unknown fields.
+
 ## 0.6.1
 
 ### Patch Changes
