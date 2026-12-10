@@ -1,5 +1,79 @@
 # @harnessforce/cli
 
+## 0.11.0
+
+### Minor Changes
+
+- 1675486: Send only from repositories this machine is allowed to send. The CLI keeps a copy of the repositories assigned to Projects, decides per repository which Workspace a session goes to, and the hooks, `harnessforce otel-headers`, `harnessforce run`, `harnessforce import`, and `harnessforce insights` follow the same decision. Adds `harnessforce check`, `harnessforce allow` (called by the hooks), and `harnessforce config` for `require-link`, `omit-config-and-usage`, `include-project`, and `exclude-repository`. `harnessforce status` shows what this machine sends from the current directory.
+- 3827492: Add `harnessforce session start`, `candidates` and `complete`. They link an agent session to an Issue with the API token
+  of `harnessforce login`, so the record-session skill can record without the Harnessforce MCP server. `start` decides as
+  `harnessforce check --issue` does before it registers the session (Issue, agent and session ID only). `candidates`
+  searches the open Issues of the repository's Project and answers `already_asked` to the second call in a session, and
+  `start` answers `forbidden` and `conflict` again without asking Harnessforce. On a machine that sends with a Workspace
+  key from managed settings, every action answers `organization_managed`. `harnessforce version` now suggests
+  `--version`.
+- e0b24e9: Codex telemetry goes through a local forwarder (`harnessforce forward`) on `127.0.0.1`. The forwarder decides the session of each record and sends only the sessions the hooks allowed, with only the listed attributes, using the key of the Workspace the session goes to. `harnessforce login` points the Codex `[otel]` exporters at the forwarder, and the Codex hooks and `harnessforce login` start it without registering anything with the OS. `harnessforce status` shows whether the forwarder is running. `harnessforce otel-headers --agent codex` is retired: it exits with code 3 and asks you to run `harnessforce login` again.
+- 5a31311: On a machine that logged in to Codex before the local forwarder, the first run of the new CLI (any command except `login` and `logout`, hooks included) points the Codex `[otel]` exporters at the forwarder, removes a plaintext key and the retired `otel-headers --agent codex` helper, records the Harnessforce destination in `~/.harnessforce/config.json` for the forwarder, and says so once at the next Codex session start. It changes only `[otel]`, keeps the content settings and every value that is not Harnessforce's, and registers nothing with the OS: the hooks and the helper start the forwarder. It changes nothing when Codex is not a selected agent, when `[otel]` holds only the content settings, when the destination cannot be read, or when a value that is not Harnessforce's would change.
+- f188953: The npm package carries the list of attributes the Codex forwarder sends as `dist/forward-attributes.json`, so Harnessforce can check it against what the server reads. The forwarder now also sends `codex.conversation_starts` with only `event.name` and `conversation.id`, and the `model` of `codex.skill_invocation`. It no longer sends `error.message` of `codex.websocket_request`, which nothing reads.
+- 7296152: `harnessforce import` now sends the work locations of a Claude Code session that moved to other branches, so that a
+  session started on `main` that cut a branch midway links to that branch's pull request. It reads the `gitBranch` of
+  the user and assistant lines while their `cwd` stays at or under the session's starting directory (from the first
+  line outside it on, it reads none, so a branch of a repository outside that directory is never sent), leaves out a
+  detached `HEAD`, keeps the 10 newest branches, pairs each with the session's repository and sends them to `POST /v1/sessions/locations` with the user ingest key after the sessions. It sends them
+  on every run, so sessions imported by an earlier version get them too. Paths, commits and file names are not sent.
+  Codex sessions send none, because a rollout records the branch only once.
+- 0e0ad2f: `harnessforce login` asks in a terminal for what it does not yet know (`--send-content on|off`, `--mcp on|off`), and outside a terminal writes only the choices passed as flags, says what is missing and ends. Login rewrites only Harnessforce's values: a plugin turned off, `autoUpdate`, another OTLP endpoint or headers helper, and every other setting stay as they are, and login says which of its values it left to you. It shows the change of each file before writing, writes every file or none, writes nothing when a file would change outside Harnessforce's values, and leaves a file without changes untouched, so a second login changes nothing. `--dry-run` shows the change without asking for credentials or writing. Login writes settings only for the agents found on the machine, and the Codex `[mcp_servers.harnessforce]` only when the MCP server is on. On a machine that sends no content, it writes the four Claude Code `OTEL_LOG_*` as `0` and the Codex `log_user_prompt` and `log_agent_responses` as `false`.
+  
+  The Codex hooks and the Claude Code plugin send the session registration with `send_configuration`, written from the machine's choices. A machine that logged in before you could choose keeps sending as it did (`session_context: full` and the MCP server are recorded as its defaults), and `harnessforce status` and the next session start each show once how to choose again.
+- b36f108: On macOS and Linux, the CLI reads `/etc/harnessforce/managed.json`. Its `preset` narrows the preset screen, `harnessforce login --preset` and `harnessforce config preset` to that one preset, and `harnessforce login` asks again on a machine that chose another one. Its `workspaces` (GitHub owner to Workspace id) makes repositories of that owner send to that Workspace only. A file that cannot be read is not applied, and no preset can be chosen until it is fixed. The preset screen and `harnessforce status` list what this machine sends that cannot be stopped and what never reaches Harnessforce, for the agents found on it and its OS.
+- 414d52e: Move the MCP server into its own plugin, `harnessforce-mcp` (`@harnessforce/claude-code-mcp-plugin`), so that it can be turned off without the hooks and skills. `harnessforce login` enables and installs it when the MCP server is on, and the first run of the new CLI and the plugin's `SessionStart` hook enable it on a machine that had the `harnessforce` plugin on before. The marketplace now installs both plugins at the version of the release, and the release tags that marketplace.
+- 414d52e: `harnessforce config set plugin-auto-update off` pins the Harnessforce plugin at once to the release of the installed version: the Claude Code marketplace gets `autoUpdate: false` and the commit of the release tag as `source.ref` (the tag name before Claude Code 2.1.324), and the Codex marketplace is added again with that tag as `--ref`. `on` removes the pin. Releases before 0.10.0 cannot be pinned, because their marketplace names no version. `harnessforce login` now writes `autoUpdate` and `source.ref` only when the entry has no `autoUpdate` boolean, so a value you set in `/plugin` stays, and `harnessforce login --plugin-version <version>` pins the machine to that release. On a pinned machine the plugin's update lines name `harnessforce login --plugin-version`, and the CLI names the plugin update when the plugin is older than the oldest version it supports, including plugins that pass no version.
+- eb397cf: Add `harnessforce link`. It makes the repository of this directory (or `--repository <owner/name>`) send to a Project in one command: it opens the GitHub App page and waits for the import when the repository is not in the Workspace, lets an Owner or Admin choose, create (`--create-project`) and assign a Project, lets a Member send an assignment request to the Owners and Admins, records the link and the consent to that Project in `~/.harnessforce/config.json`, fetches the list of assigned repositories again, and prints the result of `harnessforce check`. `harnessforce link --remove` removes the link. `harnessforce status` now tells a repository the GitHub App has not imported (`not_in_workspace`) from one not assigned to a Project, shows a waiting or declined assignment request, forgets a request that is no longer waiting, names the upstream of a fork, and lists the linked repositories. A request whose assignment appears in the list is forgotten by the next command that fetches the list.
+- a173c34: The record-session skill now links work to Issues with `harnessforce session start`, `candidates` and `complete`
+  instead of the Harnessforce MCP tools, so it works the same whether or not the MCP server is on. It uses the MCP
+  tools only on a machine that answers `organization_managed`. Add `harnessforce config get|set session-context
+  none|minimal|full`. `full` (the default, and what earlier versions did) adds the whole Harnessforce introduction at
+  session start, `minimal` adds the session ID, one line on whether the session is sent, and a short guide to linking
+  it to an Issue, and `none` adds nothing. `harnessforce status` shows the choice, and with `none` says that Sessions
+  are no longer linked to Issues automatically.
+- 0c8766e: `harnessforce login` asks for a preset (metadata or team) and, when the Workspace has more than one Project, for the Projects to send. Elsewhere it needs `--preset` and `--projects`, and writes nothing without them. `--connect-only` logs in and shows the presets without writing agent settings, and the next `harnessforce login` within an hour does not log in again. `harnessforce config preset`, `config get|set agents` and `config get|set mcp` choose the same values, and `harnessforce status` shows the preset and how this machine differs from it.
+
+### Patch Changes
+
+- 14324e3: `harnessforce config set send-content off` no longer says that content is no longer sent from this machine. It now
+  says that Claude Code stops sending content, that Codex still sends tool arguments in full and tool output up to
+  2 KiB (Codex's default limit), and that Harnessforce does not store them. The introduction the hook adds to every session says
+  the same about Codex telemetry. `/harnessforce:setup` and `$harnessforce:setup` no longer hide errors that other
+  plugins' hooks show: setup still goes on, and tells the user that the error comes from another plugin's hook and
+  not from Harnessforce.
+- 95b724f: The first session after updating a machine that logged in before collection presets is sent again. While this machine
+  has never fetched the list of repositories assigned to Projects, the session start and `harnessforce otel-headers` start
+  fetching it in the background and wait for it up to 5 seconds after the fetch starts, instead of skipping the session
+  and asking to run `harnessforce login`. A machine that cannot fetch the list (offline) waits only when a fetch starts, at
+  most once every 5 minutes. A Claude Code process that started before the first list arrived starts sending once
+  `harnessforce otel-headers` runs again after the list arrives. The Claude Code plugin waits up to 7 seconds for this
+  decision; every other `harnessforce` call from the plugin keeps its 1-second limit.
+- 95b724f: `harnessforce login --help` and `harnessforce config --help` now say that `mcp` turns the Harnessforce MCP server on
+  and off for Claude Code as well as Codex. Since the MCP server became the `harnessforce-mcp` plugin, `mcp` also
+  switches that plugin in Claude Code's `enabledPlugins`.
+- 2255334: `harnessforce import` now sends the cache read and cache write tokens of Claude Code transcripts, and the cached input tokens of Codex rollouts, as `cache_read_tokens` and `cache_write_tokens` of the session import. Both are optional in `@harnessforce/semconv`, so a session imported before this change is still valid.
+- 6eea0b9: `/harnessforce:setup` and Codex's `$harnessforce:setup` connect first with `harnessforce login --connect-only`, then show one screen with the presets, what each sends, what cannot be stopped and what never reaches Harnessforce, and ask once for a preset (and a second time for the Projects when the Workspace has more than one). They write the settings with `harnessforce login --preset`, import past sessions only with the team preset, and no longer ask whether to send content on its own. `harnessforce login --connect-only` lists the Projects to choose from when there are two or more.
+- b6ca811: The setup screen, `harnessforce login` and `harnessforce status` now list the row for a Claude Code process that resumed a session in another directory among what cannot be stopped. Choosing team now also says that the MCP server connects when the agent starts, in any repository.
+- 95b724f: `harnessforce status` no longer says that Codex logs, metrics, and traces are sent from a repository that is not sent
+  on a machine whose Codex sends through the local forwarder. The forwarder sends only the Codex sessions the hooks
+  allowed, so status shows the same answer for Codex as for Claude Code there. On a machine whose Codex `[otel]` still
+  sends to Harnessforce directly, status keeps saying that Codex telemetry is sent from every repository.
+- 95b724f: `harnessforce status` now shows how the Codex forwarder was started (`helper`, `login`, or the hook event) and, on Linux and macOS, how many Codex processes it serves. When the forwarder is not running it shows the last reason in `forward.log` (for example, that another process uses the port), and it shows the helper interval when `headers_helper_refresh_interval_ms` is not the one login writes.
+- 95b724f: `harnessforce status` and `harnessforce config preset` no longer say that a machine updated from before collection
+  presets sends nothing. Such a machine has no preset name and still sends as it did before, so both now say that it
+  sends as it did before presets, with the command to choose a preset.
+- Updated dependencies [2255334]
+- Updated dependencies [9c9e330]
+- Updated dependencies [7b0a42b]
+- Updated dependencies [0ad918f]
+- Updated dependencies [e763773]
+  - @harnessforce/semconv@0.7.0
+
 ## 0.10.0
 
 ### Minor Changes

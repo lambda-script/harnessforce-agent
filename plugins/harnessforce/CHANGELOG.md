@@ -1,5 +1,40 @@
 # @harnessforce/claude-code-plugin
 
+## 0.10.0
+
+### Minor Changes
+
+- 1675486: Send only from repositories this machine is allowed to send. The CLI keeps a copy of the repositories assigned to Projects, decides per repository which Workspace a session goes to, and the hooks, `harnessforce otel-headers`, `harnessforce run`, `harnessforce import`, and `harnessforce insights` follow the same decision. Adds `harnessforce check`, `harnessforce allow` (called by the hooks), and `harnessforce config` for `require-link`, `omit-config-and-usage`, `include-project`, and `exclude-repository`. `harnessforce status` shows what this machine sends from the current directory.
+- 0e0ad2f: `harnessforce login` asks in a terminal for what it does not yet know (`--send-content on|off`, `--mcp on|off`), and outside a terminal writes only the choices passed as flags, says what is missing and ends. Login rewrites only Harnessforce's values: a plugin turned off, `autoUpdate`, another OTLP endpoint or headers helper, and every other setting stay as they are, and login says which of its values it left to you. It shows the change of each file before writing, writes every file or none, writes nothing when a file would change outside Harnessforce's values, and leaves a file without changes untouched, so a second login changes nothing. `--dry-run` shows the change without asking for credentials or writing. Login writes settings only for the agents found on the machine, and the Codex `[mcp_servers.harnessforce]` only when the MCP server is on. On a machine that sends no content, it writes the four Claude Code `OTEL_LOG_*` as `0` and the Codex `log_user_prompt` and `log_agent_responses` as `false`.
+  
+  The Codex hooks and the Claude Code plugin send the session registration with `send_configuration`, written from the machine's choices. A machine that logged in before you could choose keeps sending as it did (`session_context: full` and the MCP server are recorded as its defaults), and `harnessforce status` and the next session start each show once how to choose again.
+- 414d52e: Move the MCP server into its own plugin, `harnessforce-mcp` (`@harnessforce/claude-code-mcp-plugin`), so that it can be turned off without the hooks and skills. `harnessforce login` enables and installs it when the MCP server is on, and the first run of the new CLI and the plugin's `SessionStart` hook enable it on a machine that had the `harnessforce` plugin on before. The marketplace now installs both plugins at the version of the release, and the release tags that marketplace.
+- 414d52e: `harnessforce config set plugin-auto-update off` pins the Harnessforce plugin at once to the release of the installed version: the Claude Code marketplace gets `autoUpdate: false` and the commit of the release tag as `source.ref` (the tag name before Claude Code 2.1.324), and the Codex marketplace is added again with that tag as `--ref`. `on` removes the pin. Releases before 0.10.0 cannot be pinned, because their marketplace names no version. `harnessforce login` now writes `autoUpdate` and `source.ref` only when the entry has no `autoUpdate` boolean, so a value you set in `/plugin` stays, and `harnessforce login --plugin-version <version>` pins the machine to that release. On a pinned machine the plugin's update lines name `harnessforce login --plugin-version`, and the CLI names the plugin update when the plugin is older than the oldest version it supports, including plugins that pass no version.
+- a173c34: The record-session skill now links work to Issues with `harnessforce session start`, `candidates` and `complete`
+  instead of the Harnessforce MCP tools, so it works the same whether or not the MCP server is on. It uses the MCP
+  tools only on a machine that answers `organization_managed`. Add `harnessforce config get|set session-context
+  none|minimal|full`. `full` (the default, and what earlier versions did) adds the whole Harnessforce introduction at
+  session start, `minimal` adds the session ID, one line on whether the session is sent, and a short guide to linking
+  it to an Issue, and `none` adds nothing. `harnessforce status` shows the choice, and with `none` says that Sessions
+  are no longer linked to Issues automatically.
+- 6eea0b9: `/harnessforce:setup` and Codex's `$harnessforce:setup` connect first with `harnessforce login --connect-only`, then show one screen with the presets, what each sends, what cannot be stopped and what never reaches Harnessforce, and ask once for a preset (and a second time for the Projects when the Workspace has more than one). They write the settings with `harnessforce login --preset`, import past sessions only with the team preset, and no longer ask whether to send content on its own. `harnessforce login --connect-only` lists the Projects to choose from when there are two or more.
+
+### Patch Changes
+
+- 14324e3: `harnessforce config set send-content off` no longer says that content is no longer sent from this machine. It now
+  says that Claude Code stops sending content, that Codex still sends tool arguments in full and tool output up to
+  2 KiB (Codex's default limit), and that Harnessforce does not store them. The introduction the hook adds to every session says
+  the same about Codex telemetry. `/harnessforce:setup` and `$harnessforce:setup` no longer hide errors that other
+  plugins' hooks show: setup still goes on, and tells the user that the error comes from another plugin's hook and
+  not from Harnessforce.
+- 95b724f: The first session after updating a machine that logged in before collection presets is sent again. While this machine
+  has never fetched the list of repositories assigned to Projects, the session start and `harnessforce otel-headers` start
+  fetching it in the background and wait for it up to 5 seconds after the fetch starts, instead of skipping the session
+  and asking to run `harnessforce login`. A machine that cannot fetch the list (offline) waits only when a fetch starts, at
+  most once every 5 minutes. A Claude Code process that started before the first list arrived starts sending once
+  `harnessforce otel-headers` runs again after the list arrives. The Claude Code plugin waits up to 7 seconds for this
+  decision; every other `harnessforce` call from the plugin keeps its 1-second limit.
+
 ## 0.9.0
 
 ### Minor Changes

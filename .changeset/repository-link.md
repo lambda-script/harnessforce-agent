@@ -1,5 +1,0 @@
----
-"@harnessforce/cli": minor
----
-
-Add `harnessforce link`. It makes the repository of this directory (or `--repository <owner/name>`) send to a Project in one command: it opens the GitHub App page and waits for the import when the repository is not in the Workspace, lets an Owner or Admin choose, create (`--create-project`) and assign a Project, lets a Member send an assignment request to the Owners and Admins, records the link and the consent to that Project in `~/.harnessforce/config.json`, fetches the list of assigned repositories again, and prints the result of `harnessforce check`. `harnessforce link --remove` removes the link. `harnessforce status` now tells a repository the GitHub App has not imported (`not_in_workspace`) from one not assigned to a Project, shows a waiting or declined assignment request, forgets a request that is no longer waiting, names the upstream of a fork, and lists the linked repositories. A request whose assignment appears in the list is forgotten by the next command that fetches the list.
