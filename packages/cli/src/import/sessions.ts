@@ -24,6 +24,13 @@ export type NotImported = {
 	notConnected: number;
 };
 
+// repositoryを求められたsessionのうち、取り込まなかったものの件数。repositoryを求める前に外したsession（範囲の外、gitの外）は含めない。
+export type RepositoryNotImported = {
+	notConnected: number;
+	// modelまたはtoken数を読めないsession（Codexだけ）。
+	unextractable: number;
+};
+
 export type SessionScan = {
 	sessions: SessionImport[];
 	// 取り込むsessionのうち、開始時点と異なるbranchで作業したsessionの作業位置。順はsessionsと同じ。
@@ -31,11 +38,33 @@ export type SessionScan = {
 	skippedLines: number;
 	skippedFiles: number;
 	notImported: NotImported;
+	byRepository: ReadonlyMap<string, RepositoryNotImported>;
 };
 
 type Verdict =
 	| { kind: "import"; repository: string }
-	| { kind: keyof NotImported };
+	| { kind: "notConnected"; repository: string }
+	| { kind: "outOfRange" | "outsideGit" };
+
+function countFor(
+	tally: Map<string, RepositoryNotImported>,
+	repository: string,
+	key: keyof RepositoryNotImported,
+): void {
+	const row = tally.get(repository) ?? { notConnected: 0, unextractable: 0 };
+	tally.set(repository, { ...row, [key]: row[key] + 1 });
+}
+
+// 取り込まなかった理由を、全体の件数と、repositoryを求められたものはrepositoryごとの件数へ数える。
+function countNotImported(
+	verdict: Exclude<Verdict, { kind: "import" }>,
+	notImported: NotImported,
+	byRepository: Map<string, RepositoryNotImported>,
+): void {
+	notImported[verdict.kind] += 1;
+	if (verdict.kind === "notConnected")
+		countFor(byRepository, verdict.repository, "notConnected");
+}
 
 const noneNotImported = (): NotImported => ({
 	outOfRange: 0,
@@ -149,7 +178,7 @@ async function judge(
 	if (repository === undefined) return { kind: "outsideGit" };
 	return options.connected.has(repository)
 		? { kind: "import", repository }
-		: { kind: "notConnected" };
+		: { kind: "notConnected", repository };
 }
 
 // correlation.md「session import」: 範囲内に終わり、cwdのrepositoryが接続済みのsessionだけを返す。
@@ -159,6 +188,7 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 	const sessions = new Map<string, SessionImport>();
 	const locations = new Map<string, SessionWorkLocation>();
 	const notImported = noneNotImported();
+	const byRepository = new Map<string, RepositoryNotImported>();
 	let skippedLines = 0;
 	let skippedFiles = 0;
 	for (const file of await listTranscripts(options.projectsDir)) {
@@ -174,7 +204,8 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 		if (result.kind !== "session") continue;
 		const { session } = result;
 		const verdict = await judge(session, options, repositoryOf);
-		if (verdict.kind !== "import") notImported[verdict.kind] += 1;
+		if (verdict.kind !== "import")
+			countNotImported(verdict, notImported, byRepository);
 		else if (!sessions.has(session.sessionId)) {
 			sessions.set(
 				session.sessionId,
@@ -191,6 +222,7 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 		skippedLines,
 		skippedFiles,
 		notImported,
+		byRepository,
 	};
 }
 
@@ -307,6 +339,7 @@ export async function scanCodexSessions(
 	);
 	const sessions = new Map<string, SessionImport>();
 	const notImported = noneNotImported();
+	const byRepository = new Map<string, RepositoryNotImported>();
 	let skippedLines = 0;
 	let skippedFiles = 0;
 	let unextractable = 0;
@@ -321,14 +354,17 @@ export async function scanCodexSessions(
 		if (result.kind === "unreadable") skippedFiles += 1;
 		if (result.kind === "unextractable") {
 			const verdict = await judge(result, options, repositoryOf);
-			if (verdict.kind === "import") unextractable += 1;
-			else notImported[verdict.kind] += 1;
+			if (verdict.kind === "import") {
+				unextractable += 1;
+				countFor(byRepository, verdict.repository, "unextractable");
+			} else countNotImported(verdict, notImported, byRepository);
 			continue;
 		}
 		if (result.kind !== "session") continue;
 		const { session } = result;
 		const verdict = await judge(session, options, repositoryOf);
-		if (verdict.kind !== "import") notImported[verdict.kind] += 1;
+		if (verdict.kind !== "import")
+			countNotImported(verdict, notImported, byRepository);
 		else if (!sessions.has(session.sessionId))
 			sessions.set(
 				session.sessionId,
@@ -342,6 +378,7 @@ export async function scanCodexSessions(
 		skippedLines,
 		skippedFiles,
 		notImported,
+		byRepository,
 		unextractable,
 		compressed,
 	};

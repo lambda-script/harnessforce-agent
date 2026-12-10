@@ -357,9 +357,11 @@ so that work done before the plugin was installed can be linked to issues too. R
 - For Claude Code it reads the transcripts in `~/.claude/projects/<project>/<session>.jsonl`, or under
   the `CLAUDE_CONFIG_DIR` set in the `env` of the managed settings file or of `~/.claude/settings.json`.
   The `CLAUDE_CONFIG_DIR` of the process environment is not read, because a repository's
-  `.claude/settings.json` can change it.
+  `.claude/settings.json` can change it. `--claude-config-dir <dir>` reads the transcripts under
+  an absolute path you give on the command line instead, and wins over the settings.
 - For Codex it reads the rollouts in `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. `CODEX_HOME` is not
-  read, for the same reason. `archived_sessions` is not read. Compressed rollouts (`.jsonl.zst`) are read
+  read, for the same reason; `--codex-home <dir>` reads `<dir>/sessions` (an absolute path you give on
+  the command line) instead. `archived_sessions` is not read. Compressed rollouts (`.jsonl.zst`) are read
   when the Node.js running `harnessforce` can decompress zstd (22.15 or later, 23.8 or later on 23.x);
   a `.jsonl.zst` next to a `.jsonl` of the same name is skipped. On an older Node.js the compressed ones
   in the import window are counted and reported instead.
@@ -393,6 +395,11 @@ so that work done before the plugin was installed can be linked to issues too. R
   import window, outside a git repository, repository not assigned to a project) and printed on one line.
   When nothing was imported because the repository is not assigned to a project, it says to connect it
   to the GitHub App and assign it to a project in Harnessforce.
+- After the totals it prints a `Repositories:` list, one line per repository (sorted by name):
+  the Workspace and project its sessions go to (`not sent` when this machine does not send it) and the
+  counts of imported, already sent, invalid-format, unreadable and not-assigned sessions. `--json` prints
+  `{"workspaces": [{workspace_id, imported, invalid, skipped_lines, skipped_files, not_imported, repositories}]}`
+  instead of the text, one entry per logged-in Workspace.
 - Sent sessions are recorded in `~/.harnessforce/import-state.json` per Workspace and ingest endpoint,
   so running it again continues where it stopped and never sends a session twice to the same place.
   Sessions dropped because of the monthly event limit or a read-only Workspace are not recorded and

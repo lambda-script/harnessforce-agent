@@ -73,7 +73,11 @@ describe("sendSessions", () => {
 	it("posts 100 sessions per request with the user ingest key and records each batch", async () => {
 		const { fetch, bodies, requests } = server();
 		const { result, recorded } = run(fetch, sessions(250));
-		expect(await result).toEqual({ kind: "done", imported: 250, invalid: 0 });
+		expect(await result).toMatchObject({
+			kind: "done",
+			imported: 250,
+			invalid: 0,
+		});
 		expect(bodies.map((b) => b.length)).toEqual([100, 100, 50]);
 		expect(recorded.map((r) => r.length)).toEqual([100, 100, 50]);
 		expect(requests[0]?.url).toBe(
@@ -92,7 +96,7 @@ describe("sendSessions", () => {
 
 	it("sends nothing when there is nothing to send", async () => {
 		const { fetch, requests } = server();
-		expect(await run(fetch, []).result).toEqual({
+		expect(await run(fetch, []).result).toMatchObject({
 			kind: "done",
 			imported: 0,
 			invalid: 0,
@@ -103,7 +107,11 @@ describe("sendSessions", () => {
 	it("records schema rejections as sent and counts them", async () => {
 		const { fetch } = server(ok([{ index: 1, reason: "schema: model" }], 2));
 		const { result, recorded } = run(fetch, sessions(3));
-		expect(await result).toEqual({ kind: "done", imported: 2, invalid: 1 });
+		expect(await result).toMatchObject({
+			kind: "done",
+			imported: 2,
+			invalid: 1,
+		});
 		expect(recorded).toEqual([["s0", "s1", "s2"]]);
 	});
 
@@ -111,7 +119,11 @@ describe("sendSessions", () => {
 	it("counts imported sessions from accepted", async () => {
 		const { fetch } = server(ok([], 60), ok([], 1));
 		const { result } = run(fetch, sessions(101));
-		expect(await result).toEqual({ kind: "done", imported: 61, invalid: 0 });
+		expect(await result).toMatchObject({
+			kind: "done",
+			imported: 61,
+			invalid: 0,
+		});
 	});
 
 	it.each([["monthly_event_limit"], ["workspace_read_only"]])(
@@ -151,7 +163,11 @@ describe("sendSessions", () => {
 			ok([], 2),
 		);
 		const { result, sleeps } = run(fetch, sessions(2));
-		expect(await result).toEqual({ kind: "done", imported: 2, invalid: 0 });
+		expect(await result).toMatchObject({
+			kind: "done",
+			imported: 2,
+			invalid: 0,
+		});
 		expect(sleeps).toEqual([7000, 60_000, 60_000]);
 		expect(new Set(bodies.map((b) => b.join()))).toEqual(new Set(["s0,s1"]));
 	});

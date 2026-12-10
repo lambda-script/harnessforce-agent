@@ -26,6 +26,7 @@ import {
 } from "../shared/messages.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
+import type { ImportArgs } from "./args.js";
 import {
 	fetchSessionImportDays,
 	listAssignedRepositories,
@@ -45,6 +46,12 @@ import {
 	recordSentSessions,
 	sessionStateKey,
 } from "./state.js";
+import {
+	buildRepositoryRows,
+	repositoryLines,
+	summaryJson,
+	type WorkspaceSummary,
+} from "./summary.js";
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 export type ImportDeps = {
@@ -131,6 +138,7 @@ function breakdownLine(breakdown: Breakdown): string | undefined {
 
 type Notes = {
 	breakdown: Breakdown;
+	repositoryLines: string[];
 	// 内訳とは別の専用の表示が出たか。
 	otherNoticeShown: boolean;
 	connectedCount: number;
@@ -152,6 +160,10 @@ function reportNotImported(
 		deps.stdout(`${MESSAGES.nothingFound}\n`);
 }
 
+const printRepositories = (lines: string[], deps: ImportDeps) => {
+	if (lines.length > 0) deps.stdout(`${lines.join("\n")}\n`);
+};
+
 function report(result: SendResult, notes: Notes, deps: ImportDeps): number {
 	switch (result.kind) {
 		case "done":
@@ -168,6 +180,7 @@ function report(result: SendResult, notes: Notes, deps: ImportDeps): number {
 				},
 				deps,
 			);
+			printRepositories(notes.repositoryLines, deps);
 			return 0;
 		case "limited":
 			deps.stderr(`${limitMessage[result.reason](result.notImported)}\n`);
@@ -257,11 +270,14 @@ function deviceBlock(state: AllowState, nowMs: number): Decision | undefined {
 	return decision.result === "unidentified" ? undefined : decision;
 }
 
+type WorkspaceOutcome = { code: number; summary?: WorkspaceSummary };
+
 async function importInto(
 	state: AllowState,
 	{ access, readFetch }: WorkspaceAccess,
+	args: ImportArgs,
 	deps: ImportDeps,
-): Promise<number> {
+): Promise<WorkspaceOutcome> {
 	// 状態fileの記録は、Workspaceとingestの送信先の組ごとに分ける。
 	const destination: Destination = {
 		workspaceId: access.workspaceId,
@@ -278,14 +294,14 @@ async function importInto(
 	const sentBy = (agent: Agent) =>
 		sentRepositories(state, access.workspaceId, agent, deps.now());
 	const claude = await scanSessions({
-		projectsDir: join(await recordBase(deps), "projects"),
+		projectsDir: join(await recordBase(deps, args.claudeConfigDir), "projects"),
 		sinceMs,
 		connected: sentBy("claude_code"),
 		git: deps.git,
 	});
-	// Codexの記録の基点は`~/.codex`に固定する。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
+	// Codexの記録の基点は、利用者が`--codex-home`で明示した場所か`~/.codex`とする。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
 	const codex = await scanCodexSessions({
-		codexDir: join(deps.homeDir, ".codex"),
+		codexDir: args.codexHome ?? join(deps.homeDir, ".codex"),
 		sinceMs,
 		connected: sentBy("codex"),
 		git: deps.git,
@@ -335,16 +351,28 @@ async function importInto(
 	// ingestの401: 本人による失効とMembershipの削除を区別できないため、写しを消して送らない。
 	if (result.kind === "unauthorized" || locations?.kind === "unauthorized")
 		await deleteCopy(deps.homeDir, access.workspaceId).catch(() => undefined);
-	const assignedCount =
-		state.workspaces.find((w) => w.workspaceId === access.workspaceId)?.copy
-			?.repositories.size ?? 0;
+	const copy = state.workspaces.find(
+		(w) => w.workspaceId === access.workspaceId,
+	)?.copy;
+	const assignedCount = copy?.repositories.size ?? 0;
+	const notImported = {
+		alreadySent: scanned.length - unsent.length,
+		...sumNotImported(claude.notImported, codex.notImported),
+	};
+	const repositories = buildRepositoryRows({
+		workspaceId: access.workspaceId,
+		scanned,
+		alreadySent: sent,
+		invalid: result.kind === "done" ? result.invalidSessions : [],
+		byRepository: [claude.byRepository, codex.byRepository],
+		projectKeyOf: (repository) =>
+			copy?.repositories.get(repository)?.projectKey,
+	});
 	const code = report(
 		result,
 		{
-			breakdown: {
-				alreadySent: scanned.length - unsent.length,
-				...sumNotImported(claude.notImported, codex.notImported),
-			},
+			breakdown: notImported,
+			repositoryLines: repositoryLines(repositories),
 			otherNoticeShown:
 				skippedLines > 0 ||
 				skippedFiles > 0 ||
@@ -356,20 +384,36 @@ async function importInto(
 	);
 	if (locations?.kind === "unauthorized") {
 		deps.stderr(`${MESSAGES.revoked}\n`);
-		return 1;
+		return { code: 1 };
 	}
 	if (locations?.kind === "failed") {
 		deps.stderr(`${MESSAGES.sendFailed}\n`);
-		return 1;
+		return { code: 1 };
 	}
-	return code;
+	if (result.kind !== "done") return { code };
+	return {
+		code,
+		summary: {
+			workspaceId: access.workspaceId,
+			imported: result.imported,
+			invalid: result.invalid,
+			skippedLines,
+			skippedFiles,
+			notImported: {
+				...notImported,
+				unextractable: codex.unextractable,
+				compressed: codex.compressed,
+			},
+			repositories,
+		},
+	};
 }
 
 /**
  * 送るWorkspaceは、取り込むsessionのrepositoryごとに、hookと同じ規則で決める（correlation.md「CLI」）。login済みのWorkspaceごとに、
  * この端末がそのWorkspaceへ送ると判定したrepositoryのsessionだけを取り込む。
  */
-async function runImport(deps: ImportDeps): Promise<number> {
+async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
 	const workspaceIds = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	// login済みのWorkspaceが無い端末も、keychainを使えない文言と宛先の違いの文言を従来の順で示す。
 	if (workspaceIds.length === 0) await verifyCliAccess(deps, ACCESS_MESSAGES);
@@ -380,15 +424,24 @@ async function runImport(deps: ImportDeps): Promise<number> {
 	const blocked = deviceBlock(state, deps.now());
 	if (blocked) stopWith(notImportedLine(blocked));
 	let code = 0;
+	const summaries: WorkspaceSummary[] = [];
+	// --jsonのstdoutは最後の1つのobjectだけにするため、人向けの行は出さない。
+	const printed = args.json ? { ...deps, stdout: () => {} } : deps;
 	for (const workspace of opened) {
 		if (opened.length > 1)
-			deps.stdout(`Workspace ${printable(workspace.access.workspaceId)}:\n`);
-		code = Math.max(code, await importInto(state, workspace, deps));
+			printed.stdout(`Workspace ${printable(workspace.access.workspaceId)}:\n`);
+		const outcome = await importInto(state, workspace, args, printed);
+		code = Math.max(code, outcome.code);
+		if (outcome.summary) summaries.push(outcome.summary);
 	}
+	if (args.json) deps.stdout(`${summaryJson(summaries)}\n`);
 	return code;
 }
 
 // correlation.md「session import」の`harnessforce import`。
-export function importCommand(deps: ImportDeps): Promise<number> {
-	return runUntilStop(() => runImport(deps), deps.stderr);
+export function importCommand(
+	args: ImportArgs,
+	deps: ImportDeps,
+): Promise<number> {
+	return runUntilStop(() => runImport(args, deps), deps.stderr);
 }

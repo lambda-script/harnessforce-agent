@@ -132,7 +132,7 @@ describe("harnessforce import", () => {
 		const { hf, home, run } = await setup();
 		expect(await run()).toEqual({
 			code: 0,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: "",
 		});
 		expect(hf.requests.map((r) => r.path)).toEqual([
@@ -219,7 +219,7 @@ describe("harnessforce import", () => {
 			});
 			expect(await run()).toEqual({
 				code: 0,
-				out: "Sessions imported: 2\n",
+				out: "Sessions imported: 2\nRepositories:\n  github.com/acme/web: workspace ws1: imported 2\n",
 				err: "",
 			});
 			const lastBody = hf.requests.at(-1)?.body as { agent: string }[];
@@ -241,7 +241,7 @@ describe("harnessforce import", () => {
 			expect(JSON.stringify(hf.requests)).not.toContain("SECRET");
 			expect(home.readState()).toContain("codex:c1");
 			expect(await run()).toMatchObject({
-				out: "Sessions imported: 0\nSessions not imported: already sent 2\n",
+				out: "Sessions imported: 0\nSessions not imported: already sent 2\nRepositories:\n  github.com/acme/web: workspace ws1: already sent 2\n",
 			});
 		});
 
@@ -254,7 +254,7 @@ describe("harnessforce import", () => {
 			});
 			expect(await run()).toEqual({
 				code: 0,
-				out: "Sessions imported: 2\n",
+				out: "Sessions imported: 2\nRepositories:\n  github.com/acme/web: workspace ws1: imported 2\n",
 				err: "",
 			});
 			const lastBody = hf.requests.at(-1)?.body as { agent: string }[];
@@ -275,7 +275,7 @@ describe("harnessforce import", () => {
 			);
 			writeCodex(home.home, {});
 			expect(await run({ env: { CODEX_HOME: other } })).toMatchObject({
-				out: "Sessions imported: 1\n",
+				out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			});
 		});
 
@@ -292,7 +292,7 @@ describe("harnessforce import", () => {
 				out:
 					"Did not import 1 Codex session(s) whose model or token count could not be read\n" +
 					"Did not import 1 compressed Codex session record(s) because Node.js v18.20.8 cannot read them. Node.js 22.15 or later (23.8 or later on 23.x) can\n" +
-					"Sessions imported: 1\n",
+					"Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1, model or token count unreadable 1\n",
 				err: "",
 			});
 		});
@@ -312,7 +312,7 @@ describe("harnessforce import", () => {
 				out:
 					"Sessions imported: 0\n" +
 					"Sessions not imported: in a repository not assigned to a project 2\n" +
-					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\n",
+					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 2\n",
 				err: "",
 			});
 		});
@@ -327,7 +327,7 @@ describe("harnessforce import", () => {
 				code: 0,
 				out:
 					"Did not import 1 Codex session(s) whose model or token count could not be read\n" +
-					"Sessions imported: 0\n",
+					"Sessions imported: 0\nRepositories:\n  github.com/acme/web: workspace ws1: model or token count unreadable 1\n",
 				err: "",
 			});
 		});
@@ -338,7 +338,7 @@ describe("harnessforce import", () => {
 		await run();
 		expect(await run()).toMatchObject({
 			code: 0,
-			out: "Sessions imported: 0\nSessions not imported: already sent 1\n",
+			out: "Sessions imported: 0\nSessions not imported: already sent 1\nRepositories:\n  github.com/acme/web: workspace ws1: already sent 1\n",
 		});
 		expect(hf.sessionBodies()).toEqual([["s000"]]);
 	});
@@ -361,7 +361,7 @@ describe("harnessforce import", () => {
 		);
 		expect(await run({ keychain: other.keychain })).toMatchObject({
 			code: 0,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws2: imported 1\n",
 		});
 		expect(hf.requests.at(-1)?.headers.authorization).toBe(
 			"Bearer hf_ik_ws2_user",
@@ -462,7 +462,7 @@ describe("harnessforce import", () => {
 				out:
 					"Sessions imported: 0\n" +
 					"Sessions not imported: in a repository not assigned to a project 1\n" +
-					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\n",
+					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n",
 				err: "",
 			});
 			expect(hf.sessionBodies()).toEqual([]);
@@ -483,7 +483,7 @@ describe("harnessforce import", () => {
 				out:
 					"Sessions imported: 0\n" +
 					"Sessions not imported: in a repository not assigned to a project 1\n" +
-					"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\n",
+					"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n",
 				err: "",
 			});
 		});
@@ -504,7 +504,7 @@ describe("harnessforce import", () => {
 			await run();
 			expect(await run()).toEqual({
 				code: 0,
-				out: "Sessions imported: 0\nSessions not imported: already sent 1\n",
+				out: "Sessions imported: 0\nSessions not imported: already sent 1\nRepositories:\n  github.com/acme/web: workspace ws1: already sent 1\n",
 				err: "",
 			});
 		});
@@ -519,7 +519,7 @@ describe("harnessforce import", () => {
 			);
 			expect(await run()).toEqual({
 				code: 0,
-				out: "Sessions imported: 0\nSessions not imported: already sent 1, outside a git repository 1\n",
+				out: "Sessions imported: 0\nSessions not imported: already sent 1, outside a git repository 1\nRepositories:\n  github.com/acme/web: workspace ws1: already sent 1\n",
 				err: "",
 			});
 		});
@@ -804,7 +804,7 @@ describe("harnessforce import", () => {
 		expect(sleeps).toEqual([2000, 2000, 2000]);
 		expect(await run()).toMatchObject({
 			code: 0,
-			out: "Sessions imported: 50\nSessions not imported: already sent 100\n",
+			out: "Sessions imported: 50\nSessions not imported: already sent 100\nRepositories:\n  github.com/acme/web: workspace ws1: imported 50, already sent 100\n",
 		});
 		expect(hf.sessionBodies().map((b) => b.length)).toEqual([
 			100, 50, 50, 50, 50, 50,
@@ -851,7 +851,7 @@ describe("harnessforce import", () => {
 		});
 		expect(await run()).toMatchObject({
 			code: 0,
-			out: "Sessions imported: 52\nSessions not imported: already sent 98\n",
+			out: "Sessions imported: 52\nSessions not imported: already sent 98\nRepositories:\n  github.com/acme/web: workspace ws1: imported 52, already sent 98\n",
 		});
 		expect(hf.sessionBodies()[1]?.slice(0, 2)).toEqual(["s003", "s004"]);
 	});
@@ -893,7 +893,7 @@ describe("harnessforce import", () => {
 		);
 		expect(await run()).toEqual({
 			code: 0,
-			out: "Skipped 1 unreadable line(s) and 0 unreadable file(s)\nSessions imported: 0\nCould not import 1 session(s) because their format is invalid\n",
+			out: "Skipped 1 unreadable line(s) and 0 unreadable file(s)\nSessions imported: 0\nCould not import 1 session(s) because their format is invalid\nRepositories:\n  github.com/acme/web: workspace ws1: invalid format 1\n",
 			err: "",
 		});
 		await run();
@@ -917,7 +917,7 @@ describe("harnessforce import and the decision of this machine", () => {
 	const NOT_ASSIGNED =
 		"Sessions imported: 0\n" +
 		"Sessions not imported: in a repository not assigned to a project 1\n" +
-		"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\n";
+		"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n";
 
 	it("does not import the sessions of a repository this machine excluded", async () => {
 		const { hf, home, run } = await setup();
@@ -1063,7 +1063,7 @@ describe("harnessforce import work locations", () => {
 		const { hf, run, locationRequests } = await setupBranched();
 		expect(await run()).toEqual({
 			code: 0,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: "",
 		});
 		expect(hf.requests.map((r) => r.path).slice(-2)).toEqual([
@@ -1127,7 +1127,7 @@ describe("harnessforce import work locations", () => {
 		const { hf, run, locationRequests } = await setupBranched({}, movedOut);
 		expect(await run()).toEqual({
 			code: 0,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: "",
 		});
 		expect(locationRequests()).toEqual([]);
@@ -1139,7 +1139,7 @@ describe("harnessforce import work locations", () => {
 		await run();
 		expect(await run()).toEqual({
 			code: 0,
-			out: "Sessions imported: 0\nSessions not imported: already sent 1\n",
+			out: "Sessions imported: 0\nSessions not imported: already sent 1\nRepositories:\n  github.com/acme/web: workspace ws1: already sent 1\n",
 			err: "",
 		});
 		expect(locationRequests().map((r) => r.body)).toEqual([
@@ -1186,7 +1186,7 @@ describe("harnessforce import work locations", () => {
 		expect(existsSync(copy)).toBe(true);
 		expect(await run()).toEqual({
 			code: 1,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: "Your ingest key has been revoked. Run `harnessforce login`\n",
 		});
 		expect(existsSync(copy)).toBe(false);
@@ -1196,7 +1196,7 @@ describe("harnessforce import work locations", () => {
 		const { run } = await setupBranched({ locations: [{ status: 500 }] });
 		expect(await run()).toEqual({
 			code: 1,
-			out: "Sessions imported: 1\n",
+			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: SEND_FAILED,
 		});
 	});

@@ -204,7 +204,7 @@ describe("server responses", () => {
 					recorded.push(...ids);
 				},
 			}),
-		).toEqual({ kind: "done", imported: 1, invalid: 0 });
+		).toMatchObject({ kind: "done", imported: 1, invalid: 0 });
 		expect(recorded).toEqual(["s0"]);
 	});
 

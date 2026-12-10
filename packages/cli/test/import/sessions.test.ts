@@ -94,6 +94,7 @@ describe("scanSessions", () => {
 			skippedLines: 0,
 			skippedFiles: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			byRepository: new Map(),
 			// 開始時点のbranchだけで作業したsessionは作業位置を持たない。
 			locations: [],
 			sessions: [
@@ -230,6 +231,12 @@ describe("scanSessions", () => {
 			outsideGit: 1,
 			notConnected: 1,
 		});
+		// repositoryを求めたsessionだけを、repositoryごとにも数える。範囲外とgitの外は数えない。
+		expect(result.byRepository).toEqual(
+			new Map([
+				["github.com/acme/other", { notConnected: 1, unextractable: 0 }],
+			]),
+		);
 	});
 
 	it("counts skipped lines and ignores other files", async () => {
@@ -296,6 +303,7 @@ describe("scanSessions", () => {
 			skippedLines: 0,
 			skippedFiles: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			byRepository: new Map(),
 			locations: [],
 		}));
 });
