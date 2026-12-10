@@ -415,19 +415,19 @@ async function importInto(
  * この端末がそのWorkspaceへ送ると判定したrepositoryのsessionだけを取り込む。
  */
 async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
+	// --jsonのstdoutは最後の1つのobjectだけにするため、人向けの行は出さない。
+	const printed = args.json ? { ...deps, stdout: () => {} } : deps;
 	const workspaceIds = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	// login済みのWorkspaceが無い端末も、keychainを使えない文言と宛先の違いの文言を従来の順で示す。
-	if (workspaceIds.length === 0) await verifyCliAccess(deps, ACCESS_MESSAGES);
+	if (workspaceIds.length === 0) await verifyCliAccess(printed, ACCESS_MESSAGES);
 	const opened: WorkspaceAccess[] = [];
 	for (const workspaceId of workspaceIds)
-		opened.push(await openWorkspace(workspaceId, deps));
+		opened.push(await openWorkspace(workspaceId, printed));
 	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const blocked = deviceBlock(state, deps.now());
 	if (blocked) stopWith(notImportedLine(blocked));
 	let code = 0;
 	const summaries: WorkspaceSummary[] = [];
-	// --jsonのstdoutは最後の1つのobjectだけにするため、人向けの行は出さない。
-	const printed = args.json ? { ...deps, stdout: () => {} } : deps;
 	for (const workspace of opened) {
 		if (opened.length > 1)
 			printed.stdout(`Workspace ${printable(workspace.access.workspaceId)}:\n`);
