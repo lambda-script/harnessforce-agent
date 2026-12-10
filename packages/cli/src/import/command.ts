@@ -419,7 +419,8 @@ async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
 	const printed = args.json ? { ...deps, stdout: () => {} } : deps;
 	const workspaceIds = await loggedInWorkspaceIds(deps.env, deps.homeDir);
 	// login済みのWorkspaceが無い端末も、keychainを使えない文言と宛先の違いの文言を従来の順で示す。
-	if (workspaceIds.length === 0) await verifyCliAccess(printed, ACCESS_MESSAGES);
+	if (workspaceIds.length === 0)
+		await verifyCliAccess(printed, ACCESS_MESSAGES);
 	const opened: WorkspaceAccess[] = [];
 	for (const workspaceId of workspaceIds)
 		opened.push(await openWorkspace(workspaceId, printed));
