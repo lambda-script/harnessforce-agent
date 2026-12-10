@@ -40,7 +40,7 @@ export const LOGIN_MESSAGES = {
 	deviceSettingsUnreadable:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so content is not sent",
 	mcpPluginInstallFailed:
-		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next, or run `claude plugin install harnessforce-mcp@harnessforce-agent`",
+		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next. If it is still missing after that, run `harnessforce login` again, or as a last resort `claude plugin install harnessforce-mcp@harnessforce-agent`",
 	// 書いたsettingsの固定を、Claude Codeが取得済みのmarketplaceの写しへ当てられなかった。写しは古いrefのまま使われる。
 	claudeMarketplaceNotSynced:
 		"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` with on or off to apply them",

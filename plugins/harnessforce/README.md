@@ -48,7 +48,8 @@ plugin in this repository has no hooks. See
 
 The MCP server `harnessforce` (`<connection URL>/mcp`, HTTP), with the tools to start a session, read an
 Issue and complete a session, is in the [`harnessforce-mcp` plugin](../harnessforce-mcp) of the same
-marketplace, so that it can be turned off on its own. `harnessforce login` enables and installs it when
+marketplace, so that it can be turned off on its own. Turn it on or off with `harnessforce config set mcp on|off`
+(or `harnessforce login --mcp on|off`); `harnessforce login` enables and installs it when
 the device's `mcp` choice is on, and the first run of a new CLI and the `SessionStart` hook enable it on a
 machine that had the `harnessforce` plugin on before the split.
 

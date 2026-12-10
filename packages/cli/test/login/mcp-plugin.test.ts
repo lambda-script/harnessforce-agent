@@ -18,7 +18,7 @@ vi.mock("../../src/forward/store.js", async (importOriginal) =>
 
 const MCP = "harnessforce-mcp@harnessforce-agent";
 const FAILED =
-	"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next, or run `claude plugin install harnessforce-mcp@harnessforce-agent`";
+	"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next. If it is still missing after that, run `harnessforce login` again, or as a last resort `claude plugin install harnessforce-mcp@harnessforce-agent`";
 
 function fakeClaude(options: { listed?: object[]; installs?: boolean }) {
 	const calls: string[] = [];
