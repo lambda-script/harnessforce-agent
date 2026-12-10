@@ -19,7 +19,7 @@ The MCP server is a plugin of its own because Claude Code cannot load a plugin's
 a user can only turn off a whole plugin, or one MCP server per project. With the MCP server apart, the
 `mcp` choice of the device (`harnessforce config set mcp on|off`) turns the plugin on or off in
 `enabledPlugins` at the next `harnessforce login`, which installs it when it is on. A switch made in `/plugin`
-is not the choice: the next login sets the plugin from the `mcp` choice again.
+is not the choice: the next login sets the plugin from the `mcp` choice again. `harnessforce status` shows the `mcp` choice and says when the plugin is disabled in Claude Code.
 
 Both plugins carry the same version as their npm packages, and a release tags the marketplace with the
 version (`@harnessforce/claude-code-plugin@<version>`), so a device that pins the plugins pins both.

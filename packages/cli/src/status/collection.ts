@@ -1,4 +1,6 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
+import { isObject } from "@harnessforce/agent-core/object";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
@@ -30,6 +32,7 @@ import {
 } from "../shared/collection-limits.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
+import { readUserSettings, userSettingsPath } from "../shared/settings.js";
 import { printable } from "../shared/terminal.js";
 
 // client-collection-control.md「端末で何が出るかの表示」: 実行したdirectoryについて、この端末から何が出るかを示す。
@@ -58,6 +61,12 @@ export type CollectionStatus = {
 		send_content: { value: boolean; source: Source };
 		require_link: { value: boolean; source: Source };
 		omit_config_and_usage: { value: boolean; source: Source };
+		// `claude_code_plugin`は、user settingsの`enabledPlugins`にある`harnessforce-mcp`の実際の状態。
+		mcp: {
+			value: boolean;
+			source: Source;
+			claude_code_plugin: "enabled" | "disabled" | "absent";
+		};
 		session_context: { value: SessionContextLevel; source: Source };
 	};
 	// 選んだ構成と、今の版の構成との差（client-collection-control.md「構成」）。選んでいなければnull。
@@ -148,6 +157,16 @@ function withCodexTelemetry(
 	return { ...sends, telemetry, content: telemetry && sendsContent };
 }
 
+async function mcpPluginState(
+	deps: CollectionStatusDeps,
+): Promise<"enabled" | "disabled" | "absent"> {
+	const read = await readUserSettings(userSettingsPath(deps.env, deps.homeDir));
+	if (read.kind !== "ok") return "absent";
+	const plugins = read.settings.enabledPlugins;
+	const entry = isObject(plugins) ? plugins[MCP_PLUGIN_ID] : undefined;
+	return entry === true ? "enabled" : entry === false ? "disabled" : "absent";
+}
+
 export async function readCollectionStatus(
 	deps: CollectionStatusDeps,
 ): Promise<{
@@ -212,6 +231,11 @@ export async function readCollectionStatus(
 			omit_config_and_usage: {
 				value: choices.omitConfigAndUsage,
 				source: sourceOf("omit_config_and_usage"),
+			},
+			mcp: {
+				value: value.mcp === true,
+				source: sourceOf("mcp"),
+				claude_code_plugin: await mcpPluginState(deps),
 			},
 			// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。
 			session_context: hasManagedKey
@@ -334,6 +358,12 @@ export function collectionLines(
 		`session-context: ${choices.session_context.value} (${SOURCE_LABELS[choices.session_context.source]})`,
 		...(choices.session_context.value === "none"
 			? [SESSION_CONTEXT_NONE_LINE]
+			: []),
+		`mcp: ${onOff(choices.mcp.value)} (${SOURCE_LABELS[choices.mcp.source]})`,
+		...(choices.mcp.value && choices.mcp.claude_code_plugin === "disabled"
+			? [
+					"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` turns it on again; run `harnessforce config set mcp off` to keep it off",
+				]
 			: []),
 		...forkLines(status.fork_upstream),
 		...linkLines(status.links, choices.require_link.value),

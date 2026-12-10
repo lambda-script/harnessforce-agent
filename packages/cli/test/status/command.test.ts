@@ -85,6 +85,7 @@ const COLLECTION_LINES = [
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
 	"session-context: full (not chosen)",
+	"mcp: off (not chosen)",
 	"Linked repositories: none",
 	"Projects this machine agreed to send to Workspace ws1: all (this machine's choice)",
 	`List of assigned repositories for Workspace ws1: fetched ${new Date(NOW).toISOString()}`,
@@ -609,6 +610,40 @@ describe("harnessforce status and what this machine sends", () => {
 			JSON.parse((await run(["--json"])).out).collection.choices
 				.session_context,
 		).toEqual({ value: "none", source: "device" });
+	});
+
+	// `/plugin`で外した`harnessforce-mcp`は、`mcp`が`on`のままなら次のloginで戻る。選択と実際の状態の食い違いを示す。
+	it("shows the mcp choice and says when the harnessforce-mcp plugin was disabled in Claude Code", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				mcp: true,
+			}),
+		);
+		const settingsFile = join(home, ".claude", "settings.json");
+		writeFileSync(
+			settingsFile,
+			JSON.stringify({
+				...JSON.parse(readFileSync(settingsFile, "utf8")),
+				enabledPlugins: { "harnessforce-mcp@harnessforce-agent": false },
+			}),
+		);
+		const result = await run();
+		expect(linesOf(result.out)).toEqual(
+			expect.arrayContaining([
+				"mcp: on (this machine's choice)",
+				"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` turns it on again; run `harnessforce config set mcp off` to keep it off",
+			]),
+		);
+		expect(
+			JSON.parse((await run(["--json"])).out).collection.choices.mcp,
+		).toEqual({
+			value: true,
+			source: "device",
+			claude_code_plugin: "disabled",
+		});
 	});
 
 	// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。実際に注入する量を示す。
