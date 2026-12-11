@@ -276,9 +276,20 @@ export async function reapplyHeld(
 	);
 }
 
-/** hookの中の当て直し。失敗してもsessionの判定と送信を変えない。 */
+// 保留を送らずに残す口。判定の理由だけを書き換える。
+const keepHeld: ReleaseHeld = async () => false;
+
+/**
+ * 判定を返すhookの中の当て直し。送信の時間でhookの判定（pluginは1秒から7秒で読むのをやめる）を遅らせないため、送らずに
+ * 保留の理由だけを書き換える。送るのは`Stop`の当て直し（`releaseHeldSilently`）、`status`、`link`、写しの更新である。
+ * 失敗してもsessionの判定と送信を変えない。
+ */
 export const reapplyHeldSilently = (deps: AllowDeps, state?: AllowState) =>
-	reapplyHeld(deps, state).catch(() => undefined);
+	reapplyHeld(deps, state, keepHeld).catch(() => undefined);
+
+/** `Stop`の当て直し。`send`になった保留を送る。失敗しても作業位置の送信を変えない。 */
+export const releaseHeldSilently = (deps: AllowDeps) =>
+	reapplyHeld(deps).catch(() => undefined);
 
 /**
  * sessionの帰属先（session-scope.md「帰属先」）。開始の判定が`send`ならその判定、そうでなければ保留か名指しで決めた帰属先。agentを

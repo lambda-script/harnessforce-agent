@@ -60,9 +60,10 @@ export async function resolveWorkTree(
 }
 
 // session-scope.md「commit」のliveのhook: commitを作る操作。reflogの記述の先頭だけを見て、続くcommit messageは使わない。
-// `git commit`で衝突を解いたmergeは`commit (merge)`、`git rebase`の終わりは`rebase (finish)`（`-i`では`rebase -i (finish)`）と書かれる。
+// 最初のcommitは`commit (initial)`、`git commit`で衝突を解いたmergeとcherry-pickは`commit (merge)`と`commit (cherry-pick)`、
+// `git rebase`の終わりは`rebase (finish)`（`-i`では`rebase -i (finish)`、`git pull --rebase`では`pull --rebase (finish)`）と書かれる。
 const COMMIT_OPERATION =
-	/^(?:commit(?: \((?:amend|merge)\))?|cherry-pick|rebase(?: -i)? \(finish\)): /;
+	/^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
 // `--date=unix`の`%gd`は`HEAD@{<秒>}`の形になる。
 const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
 // 1回に読むreflogの行の上限。hookを待たせない。

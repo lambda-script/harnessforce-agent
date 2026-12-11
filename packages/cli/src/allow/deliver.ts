@@ -368,10 +368,10 @@ export async function deliverWork(
 		}
 		failed.push(outcome.kind === "failed" ? outcome.reason : "HTTP 401");
 	}
-	await updateLocationState(statePath, (current) => ({
-		...withHandled(current, handledPairs, handledCommits),
-		unauthorized: current.unauthorized || isUnauthorized,
-	}));
+	// 401はWorkspaceごとに扱う。写しを消したWorkspaceのrepositoryは次の`Stop`から保留になり、他のWorkspaceへは送り続ける。
+	await updateLocationState(statePath, (current) =>
+		withHandled(current, handledPairs, handledCommits),
+	);
 	return { kind: "delivered", failed, isUnauthorized };
 }
 

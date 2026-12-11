@@ -10,7 +10,7 @@ import {
 } from "@harnessforce/agent-core/work-location";
 import { isToken } from "@harnessforce/semconv";
 import { deliverWork } from "../allow/deliver.js";
-import { reapplyHeldSilently } from "../allow/engine.js";
+import { releaseHeldSilently } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
 import {
 	allowDepsOf,
@@ -72,7 +72,7 @@ async function observe(
 	if (await isSendingBlocked(deps)) return;
 	// turnの終わりごとに、保留に判定を当て直し、`send`になったものを送る。送らないと決めたsessionの`Stop`も、作業位置を記録できない
 	// 端末の`Stop`もここを通る。
-	await reapplyHeldSilently(allowDepsOf(deps));
+	await releaseHeldSilently(allowDepsOf(deps));
 	if (!statePath || !state || !hasPendingWork(state)) return;
 	const item = { agent: "codex", sessionId: input.sessionId } as const;
 	// Workspace用のkeyの端末には判定を当てず、記録したすべての作業をそのWorkspaceへ送る（session-scope.md M21）。

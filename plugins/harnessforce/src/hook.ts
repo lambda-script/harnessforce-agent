@@ -852,14 +852,19 @@ const onLocationEvent =
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;
-		if (await isMarkedUnauthorized(input.scratchpad)) return;
 		if (await isPluginBlocked(deps, false)) return;
-		const workspace = await resolveDestination(
-			deps,
-			{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
-			false,
-		);
-		if (workspace.destination) {
+		const managed = await readManagedEnv(deps.managedDir, [
+			"HARNESSFORCE_INGEST_KEY",
+		]);
+		if (managed.HARNESSFORCE_INGEST_KEY) {
+			const workspace = await resolveDestination(
+				deps,
+				{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
+				false,
+			);
+			// Workspace用のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、組織が意図しないWorkspaceへ送らないためである。
+			if (!workspace.destination) return;
+			if (await isMarkedUnauthorized(input.scratchpad)) return;
 			const sent = await sendAllWork(
 				statePath,
 				state,
@@ -884,13 +889,21 @@ const onLocationEvent =
 			statePath,
 		});
 		if (delivered === "unauthorized") {
-			// CLIがそのWorkspaceの許可の写しを消している。帰属先のWorkspaceの401なので、以後このsessionでは送らない。
+			// 帰属先のWorkspaceの401。CLIがそのWorkspaceの許可の写しを消し、以後そのrepositoryは保留になる。利用の要約もその
+			// Workspaceへ送れないため、sessionに印を付ける。他のWorkspaceへの作業位置の送信は続ける。
 			await markUnauthorized(input.scratchpad).catch(logError(deps));
 			deps.stderr("harnessforce: session location failed (unauthorized)\n");
 			return;
 		}
-		if (delivered !== "sent" && delivered !== "unchanged")
-			deps.stderr(`harnessforce: session location failed (${delivered})\n`);
+		if (delivered === "sent" || delivered === "unchanged") return;
+		// `--work-state`を持たない古いCLIは、引数を拒んで読める答えを返さない。記録はfileに残り、CLIを上げた後の`Stop`が送る。
+		const cliLine =
+			delivered === "unreadable"
+				? await cliVersionLine(input, deps)
+				: undefined;
+		deps.stderr(
+			`harnessforce: session location failed (${delivered})${cliLine ? `. ${cliLine}` : ""}\n`,
+		);
 	};
 
 // CwdChangedのstderrは利用者に示される（claude-code.md「作業位置に使うhook」）ため、失敗も書かない。

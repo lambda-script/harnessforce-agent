@@ -7,7 +7,10 @@ import {
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
-import { readSessionAttribution } from "../../src/allow/attribution.js";
+import {
+	holdSessionStart,
+	readSessionAttribution,
+} from "../../src/allow/attribution.js";
 import { REFRESH_ARGS } from "../../src/allow/engine.js";
 import type { CliDeps } from "../../src/main.js";
 import {
@@ -1033,5 +1036,47 @@ describe("harnessforce allow --work-state", () => {
 		});
 		expect(result.code).not.toBe(0);
 		expect(result.out).toBe("");
+	});
+});
+
+// session-scope.md「端末での保留」: 判定を返すhookは、送信の時間で判定を遅らせないため、`send`になった保留を送らない。
+describe("holds while a hook waits for the decision", () => {
+	it("does not send a hold that became sendable at session start, and sends it at the end of a turn", async () => {
+		const home = allowedHome();
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-0" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: OTHER,
+			},
+			Date.now(),
+		);
+		writeAllowCopy(home, "ws1", [WEB, OTHER]);
+		const urls: string[] = [];
+		const fetch = async (url: URL | string) => {
+			urls.push(String(url));
+			return new Response(null, { status: 202 });
+		};
+		await start(home, "/work/web", { fetch });
+		expect(urls.filter((url) => url.includes("/v1/sessions"))).toEqual([]);
+
+		const path = join(home, "locations-s-1.json");
+		await writeLocationState(path, await readLocationState(path));
+		await run(
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--work-state",
+				path,
+			],
+			{ homeDir: home, fetch },
+		);
+		expect(urls).toContain("https://ingest.example.test/base/v1/sessions");
 	});
 });

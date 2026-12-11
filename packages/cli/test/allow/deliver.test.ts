@@ -594,26 +594,33 @@ describe("delivering the work of a session to the workspace each repository is d
 		expect(d.requests.filter((r) => r.workspace !== "W1")).toEqual([]);
 	});
 
-	it("stops the session only for a 401 from where it is counted, and holds the other workspace's repository after its 401", async () => {
+	it("handles a 401 per workspace: holds the repositories of that workspace and keeps sending to the others", async () => {
 		const d = device();
-		d.setStatus((request) => (request.workspace === "W2" ? 401 : 202));
+		d.setStatus((request) => (request.workspace === "W1" ? 401 : 202));
 		const s = d.session();
 		await s.startsIn("A");
 		await s.worksIn(d.paths.A, d.paths.D);
 		expect(await s.stop()).toEqual({
 			kind: "delivered",
 			failed: ["HTTP 401"],
-			isUnauthorized: false,
-		});
-		expect(d.locationsTo("W1")).toEqual([pair(REPO.A)]);
-
-		d.setStatus((request) => (request.workspace === "W1" ? 401 : 202));
-		d.commit(d.paths.A, "b", 70);
-		expect(await s.stop()).toEqual({
-			kind: "delivered",
-			failed: ["HTTP 401"],
 			isUnauthorized: true,
 		});
-		expect((await readLocationState(s.statePath)).unauthorized).toBe(true);
+		expect(d.locationsTo("W2")).toEqual([pair(REPO.D)]);
+
+		d.commit(d.paths.A, "b", 70);
+		d.commit(d.paths.D, "c", 70);
+		await s.stop();
+		expect(d.commitsTo("W2")).toEqual([commitOf(REPO.D, "c")]);
+		// W1の写しを消したため、Aの作業はW1へ送り直さずに保留する。
+		expect(d.requests.filter((r) => r.workspace === "W1")).toHaveLength(1);
+		expect((await readSessionAttribution(d.home, s.key))?.held).toEqual([
+			expect.objectContaining({
+				repository: REPO.A,
+				evidence: expect.arrayContaining([
+					expect.objectContaining({ kind: "commit", sha: sha("b") }),
+				]),
+			}),
+		]);
+		expect((await readLocationState(s.statePath)).unauthorized).toBe(false);
 	});
 });

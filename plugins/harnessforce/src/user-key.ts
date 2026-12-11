@@ -315,7 +315,14 @@ export type WorkDelivered =
 	| "missing"
 	| "unreadable";
 
-const WORK_RESULTS = new Set(["sent", "unchanged", "failed", "unauthorized"]);
+const WORK_RESULTS: readonly WorkDelivered[] = [
+	"sent",
+	"unchanged",
+	"failed",
+	"unauthorized",
+];
+const isWorkResult = (value: unknown): value is WorkDelivered =>
+	WORK_RESULTS.some((result) => result === value);
 
 // session-scope.md「作業の証拠」: 作業位置とcommitの記録のfileをCLIへ渡し、repositoryごとの判定のWorkspaceへ、そのWorkspaceの
 // keyで送らせる。keyはCLIの外へ出さない。
@@ -342,9 +349,7 @@ export function createWorkDeliverer(
 		try {
 			const value: unknown = JSON.parse(result.stdout);
 			const answer = isObject(value) ? value.result : undefined;
-			return typeof answer === "string" && WORK_RESULTS.has(answer)
-				? (answer as WorkDelivered)
-				: "unreadable";
+			return isWorkResult(answer) ? answer : "unreadable";
 		} catch {
 			return "unreadable";
 		}
