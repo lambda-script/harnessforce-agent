@@ -467,6 +467,16 @@ describe("harnessforce allow", () => {
 		});
 	});
 
+	// session-scope.md「端末での保留」: 保留の1行は、日本語の環境では日本語で示す。
+	it("shows the held line in Japanese where the locale is Japanese", async () => {
+		const result = await start(allowedHome(), "/work/other", {
+			env: { ...ENV, LANG: "ja_JP.UTF-8" },
+		});
+		expect(JSON.parse(result.out).message).toBe(
+			"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionを7日間保留し、このrepositoryを送れるようになったら送ります。`harnessforce link`を実行してください",
+		);
+	});
+
 	it("shows nothing for an agent this machine did not select", async () => {
 		const home = tempDir("hf-allow-home-");
 		mergeDeviceConfig(home, { agents: ["codex"] });

@@ -20,6 +20,7 @@ import {
 } from "../import/read-api.js";
 import type { AgentRun } from "../shared/agent-plugins.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
+import { localeOf } from "../shared/locale.js";
 import {
 	DESTINATION_MISMATCH_MESSAGE,
 	LOGIN_MESSAGES,
@@ -236,7 +237,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				collection.decision,
 				collection.hasPreset,
 			),
-			...heldLines(held),
+			...heldLines(held, localeOf(deps.env)),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),

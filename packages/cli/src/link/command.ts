@@ -16,6 +16,7 @@ import {
 import { pinnedWorkspaceOf, readManagedFile } from "../config/managed-file.js";
 import { fetchOnboarding, type Onboarding } from "../import/read-api.js";
 import type { Ask } from "../login/choices.js";
+import { localeOf } from "../shared/locale.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import { workspaceCall } from "./api-session.js";
@@ -683,12 +684,22 @@ async function heldLines(target: Target, deps: LinkDeps): Promise<string[]> {
 		() => 0,
 	);
 	const name = shortName(target.repository);
+	const hasHeld = sent + stillHeld > 0;
+	if (localeOf(deps.env) === "ja")
+		return [
+			...(hasHeld
+				? [
+						`この端末で保留していた${name}の作業を${sent}件送りました${stillHeld > 0 ? `。${stillHeld}件はまだ保留しています` : ""}`,
+					]
+				: []),
+			`\`harnessforce import\`を実行すると、${name}のそれより前の作業を取り込めます`,
+		];
 	return [
-		...(sent + stillHeld === 0
-			? []
-			: [
+		...(hasHeld
+			? [
 					`Sent ${items(sent)} of work held on this machine for ${name}${stillHeld > 0 ? `; ${items(stillHeld)} still held` : ""}`,
-				]),
+				]
+			: []),
 		`Run \`harnessforce import\` to bring in earlier work of ${name}`,
 	];
 }

@@ -1,5 +1,6 @@
 import type { HoldSummary } from "../allow/attribution.js";
 import { explain } from "../allow/messages.js";
+import type { Locale } from "../shared/locale.js";
 
 // session-scope.md「端末での保留」: `harnessforce status`は、保留している件数を理由ごとに、次に打つcommandと期限とともに示す。
 
@@ -20,9 +21,11 @@ const plural = (count: number, word: string) =>
 const WHAT: Partial<Record<HoldReasonOf, string>> = {
 	unidentified: " started outside a repository with a GitHub remote",
 };
+const JA_WHAT: Partial<Record<HoldReasonOf, string>> = {
+	unidentified: "（GitHubのremoteを持つrepositoryの外で始めたもの）",
+};
 
-export function heldLines(summaries: readonly HoldSummary[]): string[] {
-	if (summaries.length === 0) return [];
+function enLines(summaries: readonly HoldSummary[]): string[] {
 	return [
 		"Held on this machine and not sent yet (sent once the repository can be sent, discarded after 7 days):",
 		...summaries.map((summary) => {
@@ -31,6 +34,26 @@ export function heldLines(summaries: readonly HoldSummary[]): string[] {
 		}),
 		"After assigning or linking a repository, run `harnessforce import` to bring in its work that is no longer held",
 	];
+}
+
+function jaLines(summaries: readonly HoldSummary[]): string[] {
+	return [
+		"この端末で保留していて、まだ送っていない作業（repositoryを送れるようになったら送り、7日で捨てます）:",
+		...summaries.map((summary) => {
+			const next = nextCommandOf(summary.reason);
+			const where = next === "harnessforce link" ? "repositoryの中で" : "";
+			return `  ${summary.reason}: ${summary.sessions}件のsessionの${summary.items}件${JA_WHAT[summary.reason] ?? ""}。最も古いものを${summary.expiresAt}に捨てます${next ? `。${where}\`${next}\`を実行してください` : ""}`;
+		}),
+		"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
+	];
+}
+
+export function heldLines(
+	summaries: readonly HoldSummary[],
+	locale: Locale,
+): string[] {
+	if (summaries.length === 0) return [];
+	return locale === "ja" ? jaLines(summaries) : enLines(summaries);
 }
 
 export const heldJson = (summaries: readonly HoldSummary[]) =>

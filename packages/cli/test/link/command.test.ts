@@ -253,6 +253,36 @@ describe("harnessforce link: an assigned repository", () => {
 		]);
 	});
 
+	it("says how much held work was sent in Japanese where the locale is Japanese", async () => {
+		const { server, run, home } = await oneWorkspace({
+			repositories: [repo(WEB, { projectId: ENG.id })],
+		});
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-1" },
+			{
+				result: "not_consented",
+				workspaceId: "ws1",
+				project: { id: ENG.id },
+				repository: WEB,
+			},
+			Date.parse("2026-12-09T00:00:00.000Z"),
+		);
+		const result = await run(["link"], {
+			env: {
+				HARNESSFORCE_URL: server.base,
+				HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+				LANG: "ja_JP.UTF-8",
+			},
+		});
+		expect(result.code).toBe(0);
+		expect(result.out.split("\n").slice(-3)).toEqual([
+			"この端末で保留していたacme/webの作業を0件送りました。1件はまだ保留しています",
+			"`harnessforce import`を実行すると、acme/webのそれより前の作業を取り込めます",
+			"",
+		]);
+	});
+
 	it("records the link and the consent, then sends", async () => {
 		const { server, run, check, config } = await oneWorkspace({
 			repositories: [repo(WEB, { projectId: ENG.id })],

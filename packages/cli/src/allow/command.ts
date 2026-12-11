@@ -7,6 +7,7 @@ import {
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
+import { localeOf } from "../shared/locale.js";
 import { printable } from "../shared/terminal.js";
 import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
 import { allowDir, rejectCopy } from "./copy.js";
@@ -371,14 +372,16 @@ async function contextFields(
 // 許可しない結果。SessionStartのhookは`message`を1行で示し、警告にはしない。選ばれていないagentには何も示さない。
 function refuse(
 	decision: Decision | undefined,
-	deps: Output,
+	deps: Output & { env: Env },
 	context: Awaited<ReturnType<typeof contextFields>> | undefined = undefined,
 ): number {
 	const isSilent =
 		decision === undefined ||
 		decision.result === "agent_not_selected" ||
 		decision.result === "not_logged_in";
-	const message = isSilent ? undefined : sessionStartLine(decision);
+	const message = isSilent
+		? undefined
+		: sessionStartLine(decision, localeOf(deps.env));
 	deps.stdout(
 		`${JSON.stringify({
 			result: decision?.result ?? null,

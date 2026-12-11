@@ -474,6 +474,21 @@ describe("harnessforce hook session-start", () => {
 		);
 	});
 
+	it("shows why it is not sending in Japanese where the locale is Japanese", async () => {
+		const { run } = setup({
+			env: { LANG: "ja_JP.UTF-8" },
+			git: (async (cwd: string, args: readonly string[]) =>
+				args[0] === "remote" && args.length > 1
+					? "git@github.com:acme/other.git"
+					: gitRepo(cwd, args)) as typeof gitRepo,
+		});
+		expect(JSON.parse((await run()).out)).toEqual(
+			warned(
+				"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionを7日間保留し、このrepositoryを送れるようになったら送ります。`harnessforce link`を実行してください",
+			),
+		);
+	});
+
 	it("sends from the workspace that assigned the repository, whatever HARNESSFORCE_WORKSPACE_ID says", async () => {
 		const { run, sent } = setup({
 			env: { HARNESSFORCE_WORKSPACE_ID: "ws-other" },
