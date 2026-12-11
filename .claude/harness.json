@@ -4,6 +4,13 @@
     "workflows": ["CI", "Release"]
   },
   "boundaries": {
-    "F": [".github/*", ".gitignore"]
+    "F": [
+      ".github/*",
+      ".gitignore",
+      "scripts/check-*.mjs",
+      "scripts/verify-published.mjs",
+      "tests/ci-contract.test.ts",
+      "tests/release-contract.test.ts"
+    ]
   }
 }
