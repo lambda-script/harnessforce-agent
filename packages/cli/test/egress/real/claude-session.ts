@@ -20,11 +20,12 @@ const PLUGIN_DIR = fileURLToPath(
  */
 export async function claudeSession(
 	device: RealDevice,
-	options: { cwd?: string; via?: readonly string[] } = {},
+	// `moveTo`は、sessionのBash commandが移る先。既定はもう一方のrepositoryである。
+	options: { cwd?: string; via?: readonly string[]; moveTo?: string } = {},
 ) {
 	const model = await startModelStub({
 		// もう一方のrepositoryへ移る。許可していないrepositoryの作業位置は送らない。
-		command: `cd ${device.otherCwd} && printf '%s\\n' ${CONTENT_MARKERS.toolOutput} # ${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
+		command: `cd ${options.moveTo ?? device.otherCwd} && printf '%s\\n' ${CONTENT_MARKERS.toolOutput} # ${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
 		reply: `${CONTENT_MARKERS.response} ${SECRET_SHAPED.password}`,
 	});
 	onTestFinished(() => model.close());
