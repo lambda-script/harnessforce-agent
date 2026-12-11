@@ -17,10 +17,16 @@ import {
 	destinationsOf,
 	readUserKey,
 } from "./allow/user-key.js";
+import { readSendContent } from "./config/device-settings.js";
 import type { Keychain } from "./credentials/keychain.js";
+import { CONTENT_ENV_NAMES } from "./shared/login-settings.js";
 
 // correlation.md「CLI」の終了コード。hookはこれで表示する文言を選ぶ（correlation.md「送信の健全性」）。
 const EXIT_FAILED = 1;
+
+// 変数の名前だけを示す。値はrepositoryが書いたものでありうる。
+const CONTENT_WITHHELD_LINE =
+	"harnessforce: user key withheld (OTEL_LOG_* turns on content that send-content off does not send)\n";
 
 type KeySelection =
 	// 利用者用のkeyは、読んだkeychainとWorkspaceを持つ。移す処理が保存先の判定を繰り返さないためである。
@@ -31,6 +37,8 @@ type KeySelection =
 	  }
 	| { kind: "missing" }
 	| { kind: "withheld" }
+	// 本文を送らないと選んだ端末で、Claude Codeの本文の変数が有効。
+	| { kind: "contentWithheld" }
 	| { kind: "failed" }
 	// 許可していないrepository。理由を1行でstderrへ書く。
 	| { kind: "refused"; decision: Decision };
@@ -72,6 +80,10 @@ async function respond(
 	);
 	if (selection.kind === "withheld") {
 		stderr(WITHHELD_LINE);
+		return EXIT_WITHHELD;
+	}
+	if (selection.kind === "contentWithheld") {
+		stderr(CONTENT_WITHHELD_LINE);
 		return EXIT_WITHHELD;
 	}
 	if (selection.kind === "refused") {
@@ -120,6 +132,7 @@ async function selectKey(deps: OtelHeadersDeps): Promise<KeySelection> {
 	const { workspaceId } = decision;
 	if (decision.result !== "send" || workspaceId === undefined)
 		return { kind: "refused", decision };
+	if (await turnsOnUnsentContent(deps)) return { kind: "contentWithheld" };
 	const key = await readUserKey(env, deps.keychain, workspaceId);
 	return key.kind === "key" ? { kind: "key", key: key.key, user: key } : key;
 }
@@ -130,4 +143,32 @@ function isShippedDestination(env: Env, shippedOrigins: string[]): boolean {
 		const origin = parseAllowedUrl(value)?.origin;
 		return origin !== undefined && shippedOrigins.includes(origin);
 	});
+}
+
+// Claude Codeの本文の変数を無効と読む値。ほかの値は、Claude Codeが有効と読む書き方が版で変わっても本文を出さないよう、有効とする。
+const CONTENT_OFF_VALUES: ReadonlySet<string> = new Set([
+	"",
+	"0",
+	"false",
+	"no",
+	"off",
+]);
+
+// loginが書かない`OTEL_LOG_RAW_API_BODIES`も、APIの要求と応答の本文を運ぶため確かめる。
+const CHECKED_CONTENT_ENV = [
+	...CONTENT_ENV_NAMES,
+	"OTEL_LOG_RAW_API_BODIES",
+] as const;
+
+// privacy-and-retention.md「本文の送信の設定」: Claude Codeは本文をingestへ直接送り、本文を止めるのは`harnessforce login`が
+// user settingsへ書く`0`だけである。repositoryのsettingsとshellの環境変数はそれを上書きしうるため、helperのprocessに渡った値で
+// 確かめ、本文を送らないと選んだ端末ではkeyを出さない。managed settingsが配る変数は、端末の選択より優先される組織の決定として除く。
+async function turnsOnUnsentContent(deps: OtelHeadersDeps): Promise<boolean> {
+	if ((await readSendContent(deps.homeDir)) === true) return false;
+	const managed = await readManagedEnv(deps.managedDir, CHECKED_CONTENT_ENV);
+	return CHECKED_CONTENT_ENV.some(
+		(name) =>
+			managed[name] === undefined &&
+			!CONTENT_OFF_VALUES.has((deps.env[name] ?? "").trim().toLowerCase()),
+	);
 }

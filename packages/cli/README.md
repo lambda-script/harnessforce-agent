@@ -122,6 +122,10 @@ output). A machine that never chose sends them, and `harnessforce login` then sa
 `harnessforce config set send-content off`, or when it cannot read `~/.harnessforce/config.json`,
 `harnessforce login` writes all four as `0` (and Codex's `log_user_prompt` and `log_agent_responses` as
 `false`), so a value left from an earlier run cannot keep sending. `OTEL_LOG_RAW_API_BODIES` is never written.
+With send-content off, if a repository's `.claude/settings.json` or the shell turns any of these five variables
+on anyway (some Claude Code versions let repository settings override the user settings), `harnessforce
+otel-headers` gives Claude Code no key, so that session sends no telemetry. A variable that managed settings set
+is the organization's choice and is not checked.
 For a Workspace that stores no content, `harnessforce login` writes `0` even then, prints the reason, and
 still exits 0. `harnessforce import` never sends content. `harnessforce run`
 never puts the user key or the API token in the agent's environment, arguments or settings. Keys and
