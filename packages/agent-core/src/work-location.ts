@@ -539,31 +539,33 @@ export async function recordObservedWork(
 		}),
 	);
 	const observedAt = new Date(nowMs).toISOString();
-	const after = read.reduce<LocationState>((state, { observation, shas }) => {
-		const withPair = observation.pair
-			? withObservedPair(state, observation.pair)
-			: state;
-		const withFirst = observation.isRevisit
-			? withPair
-			: withFirstObservation(withPair, observation);
-		return withTree(
-			withObservedCommits(
-				withFirst,
-				shas.map((sha) => ({
+	const apply = (current: LocationState) =>
+		read.reduce<LocationState>((state, { observation, shas }) => {
+			const withPair = observation.pair
+				? withObservedPair(state, observation.pair)
+				: state;
+			const withFirst = observation.isRevisit
+				? withPair
+				: withFirstObservation(withPair, observation);
+			return withTree(
+				withObservedCommits(
+					withFirst,
+					shas.map((sha) => ({
+						repository: observation.repository,
+						sha,
+						observed_at: observedAt,
+					})),
+				),
+				{
+					path: observation.tree,
 					repository: observation.repository,
-					sha,
-					observed_at: observedAt,
-				})),
-			),
-			{
-				path: observation.tree,
-				repository: observation.repository,
-				readSinceSec: toSec(nowMs),
-			},
-		);
-	}, before);
-	if (read.length > 0) await writeLocationState(statePath, after);
-	return after;
+					readSinceSec: toSec(nowMs),
+				},
+			);
+		}, current);
+	if (read.length === 0) return before;
+	// gitを読む間に、並ぶhook（次のturnの観測、CLIの送信の記録）が書いた内容を消さないよう、書く直前に読み直して当てる。
+	return updateLocationState(statePath, apply);
 }
 
 export type LocationSent =

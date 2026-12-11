@@ -278,6 +278,17 @@ describe("session work locations from Claude Code", () => {
 		expect(sent(h)).toHaveLength(2);
 	});
 
+	// session-scope.md M21: Workspace用のkeyの送信先が壊れた端末は、利用者用のkeyでrepositoryごとに送らない。
+	it("sends nothing when the managed settings give a workspace key without a valid endpoint", async () => {
+		const s = session({
+			managed: { HARNESSFORCE_ENDPOINT: undefined },
+			workDelivered: "sent",
+		});
+		await s.run("stop");
+		expect(s.h.workDeliveries).toEqual([]);
+		expect(sent(s.h)).toEqual([]);
+	});
+
 	// session-scope.md「作業の証拠」: 利用者用のkeyの端末は、記録のfileをCLIへ渡し、repositoryごとのWorkspaceへ送らせる。
 	describe("with a user key", () => {
 		const USER = {
@@ -302,14 +313,27 @@ describe("session work locations from Claude Code", () => {
 			expect(s.h.requests).toEqual([]);
 		});
 
-		it("marks the session after the CLI received a 401 from where the session is counted", async () => {
+		// 401はWorkspaceごとに扱う。CLIが帰属先のWorkspaceの写しを消し、他のWorkspaceのrepositoryの作業は次の`Stop`でも送る。
+		it("says so after the CLI received a 401 from where the session is counted, and still hands the file at the next turn", async () => {
 			const s = session({ ...USER, workDelivered: "unauthorized" });
 			await s.run("stop");
 			await s.run("cwd-changed", { old_cwd: s.root, new_cwd: s.worktree });
 			await s.run("stop", { cwd: s.worktree });
-			expect(s.h.workDeliveries).toHaveLength(1);
+			expect(s.h.workDeliveries).toHaveLength(2);
 			expect(s.h.err()).toContain(
 				"harnessforce: session location failed (unauthorized)",
+			);
+		});
+
+		it("names the required CLI version when an older CLI cannot read the file", async () => {
+			const s = session({
+				...USER,
+				workDelivered: "unreadable",
+				cliVersion: "0.6.0",
+			});
+			await s.run("stop");
+			expect(s.h.err()).toContain(
+				"harnessforce: session location failed (unreadable). Harnessforce plugin needs CLI 0.7.0 or later, but CLI 0.6.0 is installed.",
 			);
 		});
 

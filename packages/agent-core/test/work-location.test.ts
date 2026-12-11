@@ -51,7 +51,21 @@ function checkoutWithWorktree() {
 	const root = tempDir("hf-root-");
 	execFileSync("git", ["init", "-q", "-b", "main", root]);
 	git(root, "remote", "add", "origin", "git@github.com:Acme/Web.git");
-	git(root, "commit", "-q", "--allow-empty", "-m", "init");
+	// sessionの開始より前に作ったcommit（`commit (initial)`）にする。reflogの時刻はcommitterの時刻である。
+	execFileSync(
+		"git",
+		["-C", root, "commit", "-q", "--allow-empty", "-m", "init"],
+		{
+			env: {
+				...process.env,
+				GIT_AUTHOR_NAME: "t",
+				GIT_AUTHOR_EMAIL: "t@example.com",
+				GIT_COMMITTER_NAME: "t",
+				GIT_COMMITTER_EMAIL: "t@example.com",
+				GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) - 3600} +0000`,
+			},
+		},
+	);
 	const worktree = join(root, ".worktrees", "eng-42-login");
 	git(root, "worktree", "add", "-q", "-b", "eng-42-login", worktree);
 	mkdirSync(join(worktree, "src"));
@@ -434,7 +448,7 @@ describe("recordObservedWork", () => {
 		]);
 	});
 
-	it("reads the cherry-pick, the end of a rebase and a merge made by commit, but not a checkout or a reset", async () => {
+	it("reads the cherry-pick and the end of a rebase, but not a checkout or a reset", async () => {
 		const { root } = checkoutWithWorktree();
 		const path = statePath();
 		await recordSessionStart(path, at(-1));
@@ -459,6 +473,20 @@ describe("recordObservedWork", () => {
 		expect(shas).toContain(rebased);
 		// rebaseの途中の`pick`と、checkoutとresetは、commitの操作として数えない。
 		expect(shas).toHaveLength(4);
+	});
+
+	it("reads the first commit of a repository the session made", async () => {
+		const root = tempDir("hf-root-");
+		execFileSync("git", ["init", "-q", "-b", "main", root]);
+		git(root, "remote", "add", "origin", "git@github.com:Acme/Web.git");
+		const path = statePath();
+		await recordSessionStart(path, at(-1));
+		git(root, "commit", "-q", "--allow-empty", "-m", "first");
+		const state = await recordObservedWork(path, [root], {
+			git: runGit,
+			now: () => new Date(),
+		});
+		expect(state.commits.map((c) => c.sha)).toEqual([head(root)]);
 	});
 
 	it("reads at the end of a turn every working tree the session observed, from where it read last", async () => {

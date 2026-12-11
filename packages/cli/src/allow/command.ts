@@ -21,6 +21,7 @@ import {
 	readSessionStartDecision,
 	reapplyHeld,
 	reapplyHeldSilently,
+	releaseHeldSilently,
 } from "./engine.js";
 import { dueLegacyNotice, markLegacyNoticeShown } from "./legacy-notice.js";
 import {
@@ -514,9 +515,13 @@ export async function allowCommand(
 			true,
 		);
 	}
-	// 開始の後のhookでも、保留に判定を当て直す。送らないと決めたsessionのhookも、ここを通る。
+	// 開始の後のhookでも、保留に判定を当て直す。送らないと決めたsessionのhookも、ここを通る。`Stop`の送信（`--work-state`）
+	// だけが、`send`になった保留も送る。
+	if (args.kind === "work") {
+		await releaseHeldSilently(deps);
+		return deliverCommand(args, deps);
+	}
 	await reapplyHeldSilently(deps);
-	if (args.kind === "work") return deliverCommand(args, deps);
 	const decision = await readSessionStartDecision(deps, args);
 	const workspaceId = decision?.workspaceId;
 	if (args.kind === "unauthorized") {
