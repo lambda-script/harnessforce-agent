@@ -33,8 +33,8 @@ type Request = {
 };
 
 type HarnessforceOptions = {
-	// cursorごとのrepositoryの一覧。無ければ1ページで`github.com/acme/web`だけ。
-	repositories?: (cursor: string | null) => Reply;
+	// cursorとaccess tokenごとのrepositoryの一覧。無ければ1ページで`github.com/acme/web`だけ。
+	repositories?: (cursor: string | null, accessToken: string) => Reply;
 	workspace?: Reply;
 	// `GET /api/v1/onboarding`の応答。無ければ404。
 	onboarding?: Reply;
@@ -109,7 +109,7 @@ export async function startImportServer(options: HarnessforceOptions = {}) {
 			return reply({ status: 401 });
 		if (req.method === "GET" && url.pathname === "/app/api/v1/repositories")
 			return reply(
-				options.repositories?.(url.searchParams.get("cursor")) ?? {
+				options.repositories?.(url.searchParams.get("cursor"), bearer) ?? {
 					status: 200,
 					body: {
 						items: [{ repository: "github.com/acme/web" }],
@@ -133,6 +133,14 @@ export async function startImportServer(options: HarnessforceOptions = {}) {
 					},
 				},
 			);
+		if (req.method === "POST" && url.pathname === "/ingest/v1/sessions")
+			return reply({
+				status: 200,
+				body: {
+					accepted: (JSON.parse(text) as unknown[]).length,
+					rejected: [],
+				},
+			});
 		if (
 			req.method === "POST" &&
 			url.pathname === "/ingest/v1/sessions/locations"

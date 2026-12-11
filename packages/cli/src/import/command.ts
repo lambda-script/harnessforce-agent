@@ -2,6 +2,11 @@ import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
+import type {
+	SessionImport,
+	SessionRegistration,
+	SessionWorkLocation,
+} from "@harnessforce/semconv";
 import type { Agent } from "../allow/choices.js";
 import { deleteCopy, writeCopy } from "../allow/copy.js";
 import type { Decision } from "../allow/decide.js";
@@ -9,6 +14,7 @@ import { notImportedLine } from "../allow/messages.js";
 import {
 	type AllowState,
 	decideRepository,
+	type Identified,
 	loggedInWorkspaceIds,
 	readAllowState,
 } from "../allow/state.js";
@@ -19,6 +25,7 @@ import {
 } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import type { Keychain } from "../credentials/keychain.js";
+import { type Locale, localeOf } from "../shared/locale.js";
 import {
 	DESTINATION_MISMATCH_MESSAGE,
 	LOGIN_MESSAGES,
@@ -27,15 +34,24 @@ import {
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import type { ImportArgs } from "./args.js";
+import { createLocator, workLocationElements } from "./attribution.js";
 import {
 	fetchSessionImportDays,
 	listAssignedRepositories,
 	type ReadOutcome,
 } from "./read-api.js";
 import { recordBase } from "./record-base.js";
-import { type SendResult, sendSessions, sendWorkLocations } from "./send.js";
 import {
-	type NotImported,
+	type ElementsResult,
+	type SendResult,
+	sendRegistrations,
+	sendSessions,
+	sendWorkLocations,
+} from "./send.js";
+import {
+	type CodexScan,
+	type PlannedSession,
+	type SessionScan,
 	scanCodexSessions,
 	scanSessions,
 } from "./sessions.js";
@@ -118,22 +134,44 @@ function unwrap<T>(outcome: ReadOutcome<T>): T {
 }
 
 // correlation.md「session import」の取り込まなかったsessionの内訳。1件以上の理由だけを、決まった順で示す。
-const NOT_IMPORTED_LABELS = [
-	["alreadySent", "already sent"],
-	["outOfRange", "outside the period"],
-	["outsideGit", "outside a git repository"],
-	["notConnected", "in a repository not assigned to a project"],
+const NOT_IMPORTED_KEYS = [
+	"alreadySent",
+	"outOfRange",
+	"outsideGit",
+	"notSent",
 ] as const;
 
-type Breakdown = Record<(typeof NOT_IMPORTED_LABELS)[number][0], number>;
+const NOT_IMPORTED_LABELS: Record<
+	Locale,
+	Record<(typeof NOT_IMPORTED_KEYS)[number], string>
+> = {
+	en: {
+		alreadySent: "already sent",
+		outOfRange: "outside the period",
+		outsideGit: "outside a git repository",
+		notSent: "only in repositories that are not sent",
+	},
+	ja: {
+		alreadySent: "送信済み",
+		outOfRange: "期間外",
+		outsideGit: "Git repositoryの外",
+		notSent: "送らないrepositoryだけで作業",
+	},
+};
 
-function breakdownLine(breakdown: Breakdown): string | undefined {
-	const parts = NOT_IMPORTED_LABELS.filter(([key]) => breakdown[key] > 0).map(
-		([key, label]) => `${label} ${breakdown[key]}`,
+type Breakdown = Record<(typeof NOT_IMPORTED_KEYS)[number], number>;
+
+function breakdownLine(
+	breakdown: Breakdown,
+	locale: Locale,
+): string | undefined {
+	const parts = NOT_IMPORTED_KEYS.filter((key) => breakdown[key] > 0).map(
+		(key) => `${NOT_IMPORTED_LABELS[locale][key]} ${breakdown[key]}`,
 	);
-	return parts.length > 0
-		? `Sessions not imported: ${parts.join(", ")}`
-		: undefined;
+	if (parts.length === 0) return undefined;
+	return locale === "ja"
+		? `取り込まなかったsession: ${parts.join("、")}`
+		: `Sessions not imported: ${parts.join(", ")}`;
 }
 
 type Notes = {
@@ -142,6 +180,9 @@ type Notes = {
 	// 内訳とは別の専用の表示が出たか。
 	otherNoticeShown: boolean;
 	connectedCount: number;
+	// 送らない理由がProjectに割り当てていないrepositoryを含むか。割り当てを促す案内はこのときだけ示す。
+	hasUnassigned: boolean;
+	locale: Locale;
 };
 
 function reportNotImported(
@@ -149,14 +190,18 @@ function reportNotImported(
 	notes: Notes,
 	deps: ImportDeps,
 ): void {
-	const line = breakdownLine(notes.breakdown);
+	const line = breakdownLine(notes.breakdown, notes.locale);
 	if (line) deps.stdout(`${line}\n`);
 	if (imported > 0) return;
-	if (notes.breakdown.notConnected > 0)
+	if (notes.hasUnassigned)
 		deps.stdout(
 			`${notes.connectedCount === 0 ? MESSAGES.connectNone : MESSAGES.connectOther}\n`,
 		);
-	else if (!line && !notes.otherNoticeShown)
+	else if (
+		!line &&
+		!notes.otherNoticeShown &&
+		notes.repositoryLines.length === 0
+	)
 		deps.stdout(`${MESSAGES.nothingFound}\n`);
 }
 
@@ -167,7 +212,11 @@ const printRepositories = (lines: string[], deps: ImportDeps) => {
 function report(result: SendResult, notes: Notes, deps: ImportDeps): number {
 	switch (result.kind) {
 		case "done":
-			deps.stdout(`Sessions imported: ${result.imported}\n`);
+			deps.stdout(
+				notes.locale === "ja"
+					? `取り込んだsession: ${result.imported}\n`
+					: `Sessions imported: ${result.imported}\n`,
+			);
 			if (result.invalid > 0)
 				deps.stdout(
 					`Could not import ${result.invalid} session(s) because their format is invalid\n`,
@@ -193,12 +242,6 @@ function report(result: SendResult, notes: Notes, deps: ImportDeps): number {
 			return 1;
 	}
 }
-
-const sumNotImported = (a: NotImported, b: NotImported): NotImported => ({
-	outOfRange: a.outOfRange + b.outOfRange,
-	outsideGit: a.outsideGit + b.outsideGit,
-	notConnected: a.notConnected + b.notConnected,
-});
 
 type WorkspaceAccess = {
 	access: CliAccess;
@@ -237,29 +280,6 @@ async function openWorkspace(
 	return { access, readFetch };
 }
 
-// このWorkspaceへ送ると判定したrepository。hookと同じ判定関数で、agentごとに決める。
-function sentRepositories(
-	state: AllowState,
-	workspaceId: string,
-	agent: Agent,
-	nowMs: number,
-): Set<string> {
-	const copy = state.workspaces.find(
-		(w) => w.workspaceId === workspaceId,
-	)?.copy;
-	const repositories = [...(copy?.repositories.keys() ?? [])];
-	return new Set(
-		repositories.filter((repository) => {
-			const decision = decideRepository(
-				state,
-				{ repository, upstream: undefined },
-				{ agent, isClientUnsupported: false, nowMs },
-			);
-			return decision.result === "send" && decision.workspaceId === workspaceId;
-		}),
-	);
-}
-
 // repositoryに依らず、この端末から何も送らない理由（構成を選んでいない、対象のagentが無い）。
 function deviceBlock(state: AllowState, nowMs: number): Decision | undefined {
 	const decision = decideRepository(
@@ -272,99 +292,161 @@ function deviceBlock(state: AllowState, nowMs: number): Decision | undefined {
 
 type WorkspaceOutcome = { code: number; summary?: WorkspaceSummary };
 
+type Scanned = {
+	claude: SessionScan;
+	codex: CodexScan;
+};
+
+type OpenedWorkspace = WorkspaceAccess & { sinceMs: number };
+
+// session-scope.md「別のWorkspace」: 帰属先と別のWorkspaceへは、そのWorkspaceで最初に観測したrepositoryとbranchで登録する。
+function registrationFor(
+	session: PlannedSession,
+	workspaceId: string,
+): SessionRegistration | undefined {
+	const evidence = session.evidence.get(workspaceId);
+	if (!evidence || session.attribution?.workspaceId === workspaceId)
+		return undefined;
+	return {
+		agent: session.agent,
+		agent_session_id: session.sessionId,
+		source: "import",
+		repository: evidence.first.repository,
+		...(evidence.first.branch ? { branch: evidence.first.branch } : {}),
+		started_at: session.startedAt,
+	};
+}
+
+function locationsFor(
+	session: PlannedSession,
+	workspaceId: string,
+): SessionWorkLocation[] {
+	const evidence = session.evidence.get(workspaceId);
+	if (!evidence) return [];
+	const { attribution, item } = session;
+	const registered =
+		attribution?.workspaceId === workspaceId
+			? item?.branch === undefined
+				? undefined
+				: { repository: attribution.repository, branch: item.branch }
+			: evidence.first.branch === undefined
+				? undefined
+				: {
+						repository: evidence.first.repository,
+						branch: evidence.first.branch,
+					};
+	return workLocationElements(
+		session.agent,
+		session.sessionId,
+		evidence,
+		registered,
+	);
+}
+
+// 帰属先の無いsessionは、どこへも送らない（session-scope.md「import」）。
+const sendable = (sessions: readonly PlannedSession[], sinceMs: number) =>
+	sessions.filter(
+		(s) => s.attribution !== undefined && Date.parse(s.endedAt) >= sinceMs,
+	);
+
 async function importInto(
 	state: AllowState,
-	{ access, readFetch }: WorkspaceAccess,
-	args: ImportArgs,
+	workspace: OpenedWorkspace,
+	scanned: Scanned,
 	deps: ImportDeps,
+	locale: Locale,
 ): Promise<WorkspaceOutcome> {
+	const { access, sinceMs } = workspace;
+	const { claude, codex } = scanned;
+	const workspaceId = access.workspaceId;
 	// 状態fileの記録は、Workspaceとingestの送信先の組ごとに分ける。
 	const destination: Destination = {
-		workspaceId: access.workspaceId,
+		workspaceId,
 		endpoint: withoutExtras(access.ingest),
 	};
-	const days = unwrap(
-		await fetchSessionImportDays(
-			access.readApiBase,
-			access.accessToken,
-			readFetch,
-		),
-	);
-	const sinceMs = deps.now() - days * DAY_MS;
-	const sentBy = (agent: Agent) =>
-		sentRepositories(state, access.workspaceId, agent, deps.now());
-	const claude = await scanSessions({
-		projectsDir: join(await recordBase(deps, args.claudeConfigDir), "projects"),
-		sinceMs,
-		connected: sentBy("claude_code"),
-		git: deps.git,
-	});
-	// Codexの記録の基点は、利用者が`--codex-home`で明示した場所か`~/.codex`とする。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
-	const codex = await scanCodexSessions({
-		codexDir: args.codexHome ?? join(deps.homeDir, ".codex"),
-		sinceMs,
-		connected: sentBy("codex"),
-		git: deps.git,
-		...(deps.zstd ? { zstd: deps.zstd } : {}),
-	});
 	const skippedLines = claude.skippedLines + codex.skippedLines;
 	const skippedFiles = claude.skippedFiles + codex.skippedFiles;
 	if (skippedLines > 0 || skippedFiles > 0)
 		deps.stdout(
 			`Skipped ${skippedLines} unreadable line(s) and ${skippedFiles} unreadable file(s)\n`,
 		);
-	if (codex.unextractable > 0)
+	const unextractable = codex.unextractable.filter(
+		(u) =>
+			u.decision.result === "send" && u.decision.workspaceId === workspaceId,
+	).length;
+	if (unextractable > 0)
 		deps.stdout(
-			`Did not import ${codex.unextractable} Codex session(s) whose model or token count could not be read\n`,
+			`Did not import ${unextractable} Codex session(s) whose model or token count could not be read\n`,
 		);
 	if (codex.compressed > 0)
 		deps.stdout(
 			`Did not import ${codex.compressed} compressed Codex session record(s) because Node.js ${(deps.zstd ?? runtimeZstd).version} cannot read them. Node.js 22.15 or later (23.8 or later on 23.x) can\n`,
 		);
-	const scanned = [...claude.sessions, ...codex.sessions];
+	const all = [...claude.sessions, ...codex.sessions];
+	// このWorkspaceより長い範囲で読んだsessionのうち、このWorkspaceの範囲の前に終わったもの。
+	const earlier = all.filter((s) => Date.parse(s.endedAt) < sinceMs);
+	const inRange = all.filter((s) => Date.parse(s.endedAt) >= sinceMs);
+	const targets = sendable(inRange, sinceMs);
+	const items = targets
+		.filter((s) => s.attribution?.workspaceId === workspaceId)
+		.flatMap((s): SessionImport[] => (s.item ? [s.item] : []));
 	const statePath = importStatePath(deps.homeDir);
 	const sent = await readSentSessions(statePath, destination);
-	const unsent = scanned.filter((s) => !sent.has(sessionStateKey(s)));
-	const result = await sendSessions({
+	const unsent = items.filter((s) => !sent.has(sessionStateKey(s)));
+	const transport = {
 		endpoint: access.ingest,
 		ingestKey: access.ingestKey,
-		sessions: unsent,
 		fetch: deps.fetch,
 		sleep: deps.sleep,
+	};
+	const result = await sendSessions({
+		...transport,
+		sessions: unsent,
 		record: (ids) =>
 			recordSentSessions(statePath, destination, ids).catch(() =>
 				stopWith(MESSAGES.stateFailed),
 			),
 	});
-	// correlation.md「sessionの作業位置」: 送り終えたsessionを含め、取り込む対象のsessionの作業位置を送る。前の版のimportで
-	// 送り終えたsessionも、作業位置はこの実行で送られる。sessionの送信を途中で止めた場合は送らない。
-	const locations =
-		result.kind === "done"
-			? await sendWorkLocations({
-					endpoint: access.ingest,
-					ingestKey: access.ingestKey,
-					locations: [...claude.locations, ...codex.locations],
-					fetch: deps.fetch,
-					sleep: deps.sleep,
-				})
-			: undefined;
+	// correlation.md「sessionの作業位置」: 送り終えたsessionを含め、取り込む対象のsessionの作業位置とcommitを送る。帰属先が別の
+	// Workspaceのsessionは、登録と作業の証拠だけを送る。sessionの送信を途中で止めた場合は送らない。
+	let evidence: ElementsResult | undefined;
+	if (result.kind === "done") {
+		evidence = await sendRegistrations({
+			...transport,
+			registrations: targets.flatMap(
+				(s) => registrationFor(s, workspaceId) ?? [],
+			),
+		});
+		if (evidence.kind === "done")
+			evidence = await sendWorkLocations({
+				...transport,
+				locations: targets.flatMap((s) => locationsFor(s, workspaceId)),
+			});
+	}
 	// ingestの401: 本人による失効とMembershipの削除を区別できないため、写しを消して送らない。
-	if (result.kind === "unauthorized" || locations?.kind === "unauthorized")
-		await deleteCopy(deps.homeDir, access.workspaceId).catch(() => undefined);
+	if (result.kind === "unauthorized" || evidence?.kind === "unauthorized")
+		await deleteCopy(deps.homeDir, workspaceId).catch(() => undefined);
 	const copy = state.workspaces.find(
-		(w) => w.workspaceId === access.workspaceId,
+		(w) => w.workspaceId === workspaceId,
 	)?.copy;
 	const assignedCount = copy?.repositories.size ?? 0;
 	const notImported = {
-		alreadySent: scanned.length - unsent.length,
-		...sumNotImported(claude.notImported, codex.notImported),
+		alreadySent: items.length - unsent.length,
+		outOfRange:
+			claude.notImported.outOfRange +
+			codex.notImported.outOfRange +
+			earlier.length,
+		outsideGit: claude.notImported.outsideGit + codex.notImported.outsideGit,
+		notSent:
+			inRange.filter((s) => s.attribution === undefined).length +
+			codex.unextractable.filter((u) => u.decision.result !== "send").length,
 	};
 	const repositories = buildRepositoryRows({
-		workspaceId: access.workspaceId,
-		scanned,
+		workspaceId,
+		sessions: inRange,
+		unextractable: codex.unextractable,
 		alreadySent: sent,
 		invalid: result.kind === "done" ? result.invalidSessions : [],
-		byRepository: [claude.byRepository, codex.byRepository],
 		projectKeyOf: (repository) =>
 			copy?.repositories.get(repository)?.projectKey,
 	});
@@ -372,42 +454,76 @@ async function importInto(
 		result,
 		{
 			breakdown: notImported,
-			repositoryLines: repositoryLines(repositories),
+			repositoryLines: repositoryLines(repositories, locale),
 			otherNoticeShown:
 				skippedLines > 0 ||
 				skippedFiles > 0 ||
-				codex.unextractable > 0 ||
+				unextractable > 0 ||
 				codex.compressed > 0,
 			connectedCount: assignedCount,
+			hasUnassigned: repositories.some(
+				(row) => (row.notSent.not_assigned ?? 0) > 0,
+			),
+			locale,
 		},
 		deps,
 	);
 	const summary: WorkspaceSummary | undefined =
 		result.kind === "done"
 			? {
-					workspaceId: access.workspaceId,
+					workspaceId,
 					imported: result.imported,
 					invalid: result.invalid,
 					skippedLines,
 					skippedFiles,
 					notImported: {
 						...notImported,
-						unextractable: codex.unextractable,
+						unextractable,
 						compressed: codex.compressed,
 					},
 					repositories,
 				}
 			: undefined;
-	// セッションは送り終えて状態fileに記録済みのため、作業位置の送信が失敗しても内訳は残す。
-	if (locations?.kind === "unauthorized") {
+	// セッションは送り終えて状態fileに記録済みのため、作業の証拠の送信が失敗しても内訳は残す。
+	if (evidence?.kind === "unauthorized") {
 		deps.stderr(`${MESSAGES.revoked}\n`);
 		return { code: 1, summary };
 	}
-	if (locations?.kind === "failed") {
+	if (evidence?.kind === "failed") {
 		deps.stderr(`${MESSAGES.sendFailed}\n`);
 		return { code: 1, summary };
 	}
 	return { code, summary };
+}
+
+async function scanAll(
+	state: AllowState,
+	sinceMs: number,
+	args: ImportArgs,
+	deps: ImportDeps,
+): Promise<Scanned> {
+	const locator = createLocator(deps.git);
+	const decideFor = (agent: Agent) => (located: Identified) =>
+		decideRepository(state, located, {
+			agent,
+			isClientUnsupported: false,
+			nowMs: deps.now(),
+		});
+	const claude = await scanSessions({
+		projectsDir: join(await recordBase(deps, args.claudeConfigDir), "projects"),
+		sinceMs,
+		locator,
+		decide: decideFor("claude_code"),
+	});
+	// Codexの記録の基点は、利用者が`--codex-home`で明示した場所か`~/.codex`とする。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
+	const codex = await scanCodexSessions({
+		codexDir: args.codexHome ?? join(deps.homeDir, ".codex"),
+		sinceMs,
+		locator,
+		decide: decideFor("codex"),
+		...(deps.zstd ? { zstd: deps.zstd } : {}),
+	});
+	return { claude, codex };
 }
 
 /**
@@ -421,18 +537,41 @@ async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
 	// login済みのWorkspaceが無い端末も、keychainを使えない文言と宛先の違いの文言を従来の順で示す。
 	if (workspaceIds.length === 0)
 		await verifyCliAccess(printed, ACCESS_MESSAGES);
-	const opened: WorkspaceAccess[] = [];
-	for (const workspaceId of workspaceIds)
-		opened.push(await openWorkspace(workspaceId, printed));
+	const opened: OpenedWorkspace[] = [];
+	for (const workspaceId of workspaceIds) {
+		const workspace = await openWorkspace(workspaceId, printed);
+		const days = unwrap(
+			await fetchSessionImportDays(
+				workspace.access.readApiBase,
+				workspace.access.accessToken,
+				workspace.readFetch,
+			),
+		);
+		opened.push({ ...workspace, sinceMs: deps.now() - days * DAY_MS });
+	}
 	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const blocked = deviceBlock(state, deps.now());
 	if (blocked) stopWith(notImportedLine(blocked));
+	// 記録は1回だけ読む。範囲はWorkspaceごとに違うため、最も長い範囲で読み、Workspaceごとに絞る。
+	const scanned = await scanAll(
+		state,
+		Math.min(...opened.map((w) => w.sinceMs)),
+		args,
+		deps,
+	);
+	const locale = localeOf(deps.env);
 	let code = 0;
 	const summaries: WorkspaceSummary[] = [];
 	for (const workspace of opened) {
 		if (opened.length > 1)
 			printed.stdout(`Workspace ${printable(workspace.access.workspaceId)}:\n`);
-		const outcome = await importInto(state, workspace, args, printed);
+		const outcome = await importInto(
+			state,
+			workspace,
+			scanned,
+			printed,
+			locale,
+		);
 		code = Math.max(code, outcome.code);
 		if (outcome.summary) summaries.push(outcome.summary);
 	}

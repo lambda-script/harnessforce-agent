@@ -3,7 +3,21 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { resolveRepository } from "@harnessforce/agent-core/vcs";
-import type { SessionImport, SessionWorkLocation } from "@harnessforce/semconv";
+import {
+	MAX_IMPORT_MODELS,
+	type ModelTokens,
+	type SessionImport,
+} from "@harnessforce/semconv";
+import type { Agent } from "../allow/choices.js";
+import type { Decision } from "../allow/decide.js";
+import type { Identified } from "../allow/state.js";
+import {
+	type Attribution,
+	attributeSession,
+	type Locator,
+	type WorkspaceEvidence,
+} from "./attribution.js";
+import type { EvidenceRow } from "./evidence.js";
 import {
 	CODEX_PARSER_VERSION,
 	COMPRESSED_ROLLOUT,
@@ -18,58 +32,40 @@ import {
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 // correlation.md「session import」: 取り込まなかったsessionの理由別の件数。1つのsessionは最初に当たる1つで数える。
-export type NotImported = {
+// notSentは、repositoryを求められたが、帰属先を決められなかったsession（同意済みのrepositoryで作業の証拠を持たない）。
+type NotImported = {
 	outOfRange: number;
 	outsideGit: number;
-	notConnected: number;
+	notSent: number;
 };
 
-// repositoryを求められたsessionのうち、取り込まなかったものの件数。repositoryを求める前に外したsession（範囲の外、gitの外）は含めない。
-export type RepositoryNotImported = {
-	notConnected: number;
-	// modelまたはtoken数を読めないsession（Codexだけ）。
-	unextractable: number;
+/** 範囲とgitの判定を通ったsessionの、帰属先と作業の証拠。 */
+export type PlannedSession = {
+	agent: Agent;
+	sessionId: string;
+	startedAt: string;
+	endedAt: string;
+	attribution: Attribution | undefined;
+	// 帰属先へ送るsession importの要素。帰属先が無ければ無い。
+	item: SessionImport | undefined;
+	evidence: Map<string, WorkspaceEvidence>;
+	touched: Map<string, Decision>;
 };
+
+// modelまたはtoken数を読めないCodexのsessionの、開始時のrepositoryとその判定。
+export type Unextractable = { repository: string; decision: Decision };
 
 export type SessionScan = {
-	sessions: SessionImport[];
-	// 取り込むsessionのうち、開始時点と異なるbranchで作業したsessionの作業位置。順はsessionsと同じ。
-	locations: SessionWorkLocation[];
+	sessions: PlannedSession[];
 	skippedLines: number;
 	skippedFiles: number;
 	notImported: NotImported;
-	byRepository: ReadonlyMap<string, RepositoryNotImported>;
 };
-
-type Verdict =
-	| { kind: "import"; repository: string }
-	| { kind: "notConnected"; repository: string }
-	| { kind: "outOfRange" | "outsideGit" };
-
-function countFor(
-	tally: Map<string, RepositoryNotImported>,
-	repository: string,
-	key: keyof RepositoryNotImported,
-): void {
-	const row = tally.get(repository) ?? { notConnected: 0, unextractable: 0 };
-	tally.set(repository, { ...row, [key]: row[key] + 1 });
-}
-
-// 取り込まなかった理由を、全体の件数と、repositoryを求められたものはrepositoryごとの件数へ数える。
-function countNotImported(
-	verdict: Exclude<Verdict, { kind: "import" }>,
-	notImported: NotImported,
-	byRepository: Map<string, RepositoryNotImported>,
-): void {
-	notImported[verdict.kind] += 1;
-	if (verdict.kind === "notConnected")
-		countFor(byRepository, verdict.repository, "notConnected");
-}
 
 const noneNotImported = (): NotImported => ({
 	outOfRange: 0,
 	outsideGit: 0,
-	notConnected: 0,
+	notSent: 0,
 });
 
 type ScanOptions = {
@@ -77,9 +73,9 @@ type ScanOptions = {
 	projectsDir: string;
 	// これより前に終わったsessionは取り込まない（session_import_days）。
 	sinceMs: number;
-	// Workspaceに接続済みのrepository（正規化した`<host>/<owner>/<name>`）。
-	connected: ReadonlySet<string>;
-	git: RunGit;
+	locator: Locator;
+	// hookと同じ判定の関数。agentごとに決める。
+	decide: (located: Identified) => Decision;
 };
 
 const readDir = (dir: string): Promise<Dirent[]> =>
@@ -101,10 +97,26 @@ export async function listTranscripts(projectsDir: string): Promise<string[]> {
 	return files.flat();
 }
 
+const claudeModels = (session: TranscriptSession): ModelTokens[] | undefined =>
+	session.models.length > 0 && session.models.length <= MAX_IMPORT_MODELS
+		? session.models.map((m) => ({
+				model: m.model,
+				input_tokens: m.inputTokens,
+				output_tokens: m.outputTokens,
+				cache_read_tokens: m.cacheReadTokens,
+				cache_write_tokens: m.cacheCreationTokens,
+			}))
+		: undefined;
+
+/** 開始時のrepositoryのsession importの要素。帰属先が別のrepositoryなら、`attribution`でrepositoryとbranchを置き換える。 */
 export function toSessionImport(
 	session: TranscriptSession,
 	repository: string,
+	attribution?: Attribution,
 ): SessionImport {
+	const branch =
+		attribution && !attribution.isStart ? attribution.branch : session.branch;
+	const models = claudeModels(session);
 	return {
 		agent: "claude_code",
 		source: "import",
@@ -113,7 +125,7 @@ export function toSessionImport(
 			? { first_prompt_id: session.firstPromptId }
 			: {}),
 		repository,
-		...(session.branch ? { branch: session.branch } : {}),
+		...(branch ? { branch } : {}),
 		started_at: session.startedAt,
 		ended_at: session.endedAt,
 		model: session.model,
@@ -121,40 +133,18 @@ export function toSessionImport(
 		output_tokens: session.outputTokens,
 		cache_read_tokens: session.cacheReadTokens,
 		cache_write_tokens: session.cacheCreationTokens,
+		...(models ? { models } : {}),
 		tool_calls: session.toolCalls,
 		parser_version: PARSER_VERSION,
 	};
 }
 
-/**
- * correlation.md「sessionの作業位置」: transcriptの`user`と`assistant`の行のうち、`cwd`が開始時点の`cwd`の外へ出る前の行の
- * `gitBranch`（transcript.ts）を、sessionのrepositoryとの組にする。行の`cwd`からは
- * repositoryを求めない。取り込む時点ではworktreeを消していることがあり、求めた値が記録した時点の値と異なりうるためである。
- * 開始時点のbranch（登録が持つ値）だけで作業したsessionは、登録で結び付くため作業位置を作らない。
- */
-function toWorkLocation(
-	session: TranscriptSession,
-	repository: string,
-): SessionWorkLocation | undefined {
-	if (session.branches.every((branch) => branch === session.branch))
-		return undefined;
-	return {
-		agent: "claude_code",
-		agent_session_id: session.sessionId,
-		locations: session.branches.map((branch) => ({ repository, branch })),
-	};
-}
-
 // 同じ入力からは同じ順で送り、途中で止まった後も同じsessionから続ける。
-const sortedSessions = (sessions: ReadonlyMap<string, SessionImport>) =>
+const sortedSessions = (sessions: ReadonlyMap<string, PlannedSession>) =>
 	[...sessions.values()].sort(
 		(a, b) =>
-			Date.parse(a.started_at) - Date.parse(b.started_at) ||
-			(a.agent_session_id < b.agent_session_id
-				? -1
-				: a.agent_session_id > b.agent_session_id
-					? 1
-					: 0),
+			Date.parse(a.startedAt) - Date.parse(b.startedAt) ||
+			(a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0),
 	);
 
 export const cachedRepositoryOf = (git: RunGit) => {
@@ -166,29 +156,51 @@ export const cachedRepositoryOf = (git: RunGit) => {
 	};
 };
 
-// 範囲、gitのrepository、接続済みの順に確かめ、最初に当たる理由で取り込まない。
-async function judge(
-	session: { endedAt: string; cwd?: string },
-	options: { sinceMs: number; connected: ReadonlySet<string> },
-	repositoryOf: (cwd: string) => Promise<string | undefined>,
-): Promise<Verdict> {
-	if (Date.parse(session.endedAt) < options.sinceMs)
-		return { kind: "outOfRange" };
-	const repository = session.cwd ? await repositoryOf(session.cwd) : undefined;
-	if (repository === undefined) return { kind: "outsideGit" };
-	return options.connected.has(repository)
-		? { kind: "import", repository }
-		: { kind: "notConnected", repository };
+type Planned =
+	| { kind: "planned"; session: PlannedSession }
+	| { kind: "outsideGit" };
+
+// session-scope.md「import」: 記録の行の順に作業の証拠を辿り、帰属先と、Workspaceごとの作業の証拠を決める。
+async function plan(
+	agent: Agent,
+	session: {
+		sessionId: string;
+		startedAt: string;
+		endedAt: string;
+		cwd?: string;
+		evidence: readonly EvidenceRow[];
+	},
+	options: { locator: Locator; decide: (located: Identified) => Decision },
+	toItem: (attribution: Attribution) => SessionImport,
+): Promise<Planned> {
+	const attributed = await attributeSession({
+		startCwd: session.cwd ?? session.evidence[0]?.cwd,
+		evidence: session.evidence,
+		locator: options.locator,
+		decide: options.decide,
+	});
+	if (!attributed.isInRepository) return { kind: "outsideGit" };
+	const { attribution } = attributed;
+	return {
+		kind: "planned",
+		session: {
+			agent,
+			sessionId: session.sessionId,
+			startedAt: session.startedAt,
+			endedAt: session.endedAt,
+			attribution,
+			item: attribution ? toItem(attribution) : undefined,
+			evidence: attributed.evidence,
+			touched: attributed.touched,
+		},
+	};
 }
 
-// correlation.md「session import」: 範囲内に終わり、cwdのrepositoryが接続済みのsessionだけを返す。
-// gitのrepositoryの外のsessionと、一致しないsessionは返さない（端末から送らない）。
+// correlation.md「session import」: 範囲内に終わったsessionを、帰属先と作業の証拠とともに返す。
+// gitのrepositoryを1つも求められないsessionは返さない（端末から送らない）。
 export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
-	const repositoryOf = cachedRepositoryOf(options.git);
-	const sessions = new Map<string, SessionImport>();
-	const locations = new Map<string, SessionWorkLocation>();
+	const sessions = new Map<string, PlannedSession>();
 	const notImported = noneNotImported();
-	const byRepository = new Map<string, RepositoryNotImported>();
 	let skippedLines = 0;
 	let skippedFiles = 0;
 	for (const file of await listTranscripts(options.projectsDir)) {
@@ -203,42 +215,38 @@ export async function scanSessions(options: ScanOptions): Promise<SessionScan> {
 		if (result.kind === "unreadable") skippedFiles += 1;
 		if (result.kind !== "session") continue;
 		const { session } = result;
-		const verdict = await judge(session, options, repositoryOf);
-		if (verdict.kind !== "import")
-			countNotImported(verdict, notImported, byRepository);
-		else if (!sessions.has(session.sessionId)) {
-			sessions.set(
-				session.sessionId,
-				toSessionImport(session, verdict.repository),
-			);
-			const location = toWorkLocation(session, verdict.repository);
-			if (location) locations.set(session.sessionId, location);
+		if (sessions.has(session.sessionId)) continue;
+		if (Date.parse(session.endedAt) < options.sinceMs) {
+			notImported.outOfRange += 1;
+			continue;
+		}
+		const planned = await plan("claude_code", session, options, (a) =>
+			toSessionImport(session, a.repository, a),
+		);
+		if (planned.kind === "outsideGit") notImported.outsideGit += 1;
+		else {
+			if (!planned.session.attribution) notImported.notSent += 1;
+			sessions.set(session.sessionId, planned.session);
 		}
 	}
-	const sorted = sortedSessions(sessions);
 	return {
-		sessions: sorted,
-		locations: sorted.flatMap((s) => locations.get(s.agent_session_id) ?? []),
+		sessions: sortedSessions(sessions),
 		skippedLines,
 		skippedFiles,
 		notImported,
-		byRepository,
 	};
 }
 
 export type CodexScan = SessionScan & {
-	// modelまたはtoken数を読めないsession（範囲とrepositoryの判定を通ったものだけ）。
-	unextractable: number;
+	// modelまたはtoken数を読めないsession（範囲の判定を通り、開始時のrepositoryを求められたもの）。
+	unextractable: Unextractable[];
 	// zstdを展開できない場合の、範囲内の圧縮されたrollout（`.jsonl.zst`）。中は読まない。
 	compressed: number;
 };
 
-type CodexScanOptions = {
+type CodexScanOptions = Omit<ScanOptions, "projectsDir"> & {
 	// Codexの記録の基点（`~/.codex`）。この下の`sessions/YYYY/MM/DD`を読む。
 	codexDir: string;
-	sinceMs: number;
-	connected: ReadonlySet<string>;
-	git: RunGit;
 	zstd?: ZstdRuntime;
 };
 
@@ -305,14 +313,29 @@ const localDayKey = (ms: number) => {
 export function toCodexSessionImport(
 	session: RolloutSession,
 	repository: string,
+	attribution?: Attribution,
 ): SessionImport {
+	const isStart = !attribution || attribution.isStart;
+	const branch = isStart ? session.branch : attribution.branch;
+	const models =
+		session.models &&
+		session.models.length > 0 &&
+		session.models.length <= MAX_IMPORT_MODELS
+			? session.models.map((m) => ({
+					model: m.model,
+					input_tokens: m.inputTokens,
+					output_tokens: m.outputTokens,
+					cache_read_tokens: m.cacheReadTokens,
+				}))
+			: undefined;
 	return {
 		agent: "codex",
 		source: "import",
 		agent_session_id: session.sessionId,
 		repository,
-		...(session.branch ? { branch: session.branch } : {}),
-		...(session.commit ? { commit: session.commit } : {}),
+		...(branch ? { branch } : {}),
+		// 開始時点のcommitは、開始時のrepositoryが帰属先の場合だけ登録の値になる。
+		...(isStart && session.commit ? { commit: session.commit } : {}),
 		started_at: session.startedAt,
 		ended_at: session.endedAt,
 		model: session.model,
@@ -320,29 +343,28 @@ export function toCodexSessionImport(
 		output_tokens: session.outputTokens,
 		// rolloutはcache writeを記録しないため、cache_write_tokensは省略する。
 		cache_read_tokens: session.cacheReadTokens,
+		...(models ? { models } : {}),
 		// rolloutには呼び出しの成否がすべての種類について保存されないため、failuresは省略する。
 		tool_calls: session.toolCalls.map(({ tool, calls }) => ({ tool, calls })),
 		parser_version: CODEX_PARSER_VERSION,
 	};
 }
 
-// correlation.md「Codexのrollout」: 範囲内に終わり、cwdのrepositoryが接続済みのsessionだけを返す。
+// correlation.md「Codexのrollout」: 範囲内に終わったsessionを、帰属先と作業の証拠とともに返す。
 export async function scanCodexSessions(
 	options: CodexScanOptions,
 ): Promise<CodexScan> {
-	const repositoryOf = cachedRepositoryOf(options.git);
 	const zstd = options.zstd ?? runtimeZstd;
 	const { files, compressed } = await listRollouts(
 		join(options.codexDir, "sessions"),
 		localDayKey(options.sinceMs),
 		zstd.decompress !== undefined,
 	);
-	const sessions = new Map<string, SessionImport>();
+	const sessions = new Map<string, PlannedSession>();
 	const notImported = noneNotImported();
-	const byRepository = new Map<string, RepositoryNotImported>();
+	const unextractable: Unextractable[] = [];
 	let skippedLines = 0;
 	let skippedFiles = 0;
-	let unextractable = 0;
 	for (const file of files) {
 		const modifiedMs = (await stat(file).catch(() => undefined))?.mtimeMs;
 		if (modifiedMs !== undefined && modifiedMs < options.sinceMs) {
@@ -353,32 +375,45 @@ export async function scanCodexSessions(
 		skippedLines += result.skippedLines;
 		if (result.kind === "unreadable") skippedFiles += 1;
 		if (result.kind === "unextractable") {
-			const verdict = await judge(result, options, repositoryOf);
-			if (verdict.kind === "import") {
-				unextractable += 1;
-				countFor(byRepository, verdict.repository, "unextractable");
-			} else countNotImported(verdict, notImported, byRepository);
+			if (Date.parse(result.endedAt) < options.sinceMs) {
+				notImported.outOfRange += 1;
+				continue;
+			}
+			// 費用を数えられないため、開始時のrepositoryだけで数える。
+			const located =
+				result.cwd === undefined
+					? undefined
+					: await options.locator.locate(result.cwd);
+			if (!located) {
+				notImported.outsideGit += 1;
+				continue;
+			}
+			const decision = options.decide(located);
+			if (decision.result !== "send") notImported.notSent += 1;
+			unextractable.push({ repository: located.repository, decision });
 			continue;
 		}
 		if (result.kind !== "session") continue;
 		const { session } = result;
-		const verdict = await judge(session, options, repositoryOf);
-		if (verdict.kind !== "import")
-			countNotImported(verdict, notImported, byRepository);
-		else if (!sessions.has(session.sessionId))
-			sessions.set(
-				session.sessionId,
-				toCodexSessionImport(session, verdict.repository),
-			);
+		if (sessions.has(session.sessionId)) continue;
+		if (Date.parse(session.endedAt) < options.sinceMs) {
+			notImported.outOfRange += 1;
+			continue;
+		}
+		const planned = await plan("codex", session, options, (a) =>
+			toCodexSessionImport(session, a.repository, a),
+		);
+		if (planned.kind === "outsideGit") notImported.outsideGit += 1;
+		else {
+			if (!planned.session.attribution) notImported.notSent += 1;
+			sessions.set(session.sessionId, planned.session);
+		}
 	}
-	// correlation.md「sessionの作業位置」: rolloutはbranchをsessionの開始時点の1つだけ持つため、作業位置を作らない。
 	return {
 		sessions: sortedSessions(sessions),
-		locations: [],
 		skippedLines,
 		skippedFiles,
 		notImported,
-		byRepository,
 		unextractable,
 		compressed,
 	};

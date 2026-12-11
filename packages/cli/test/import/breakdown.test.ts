@@ -104,7 +104,7 @@ describe("harnessforce import breakdown by repository", () => {
 			code: 0,
 			out:
 				"Sessions imported: 2\n" +
-				"Sessions not imported: in a repository not assigned to a project 1\n" +
+				"Sessions not imported: only in repositories that are not sent 1\n" +
 				"Repositories:\n" +
 				"  github.com/acme/docs: not sent: not assigned to a project 1\n" +
 				"  github.com/acme/web: workspace ws1, project WEB: imported 2\n",
@@ -164,7 +164,9 @@ describe("harnessforce import breakdown by repository", () => {
 							imported: 0,
 							already_sent: 0,
 							invalid: 0,
+							linked: 0,
 							not_assigned: 1,
+							not_sent: { not_assigned: 1 },
 							unreadable_model_or_tokens: 0,
 						},
 						{
@@ -174,7 +176,9 @@ describe("harnessforce import breakdown by repository", () => {
 							imported: 2,
 							already_sent: 0,
 							invalid: 0,
+							linked: 0,
 							not_assigned: 0,
+							not_sent: {},
 							unreadable_model_or_tokens: 0,
 						},
 					],

@@ -93,6 +93,14 @@ describe("parseRollout", () => {
 				inputTokens: 150,
 				outputTokens: 40,
 				cacheReadTokens: 50,
+				// 応答ごとのtoken数が無く、modelが2つあるため、modelごとに分けない。
+				evidence: [
+					{
+						cwd: "/work/repo",
+						ms: Date.parse("2026-09-01T00:00:00.000Z"),
+						branch: "main",
+					},
+				],
 				toolCalls: [
 					{ tool: "apply_patch", calls: 2 },
 					{ tool: "shell", calls: 1 },
@@ -170,5 +178,129 @@ describe("parseRollout", () => {
 		expect(await parseRollout("/nonexistent/rollout.jsonl")).toMatchObject({
 			kind: "unreadable",
 		});
+	});
+
+	// codex-rollout.md「rust-v0.172.0の照合と実機」: 応答ごとの`token_usage_record`のmodelは、同じturnの`turn_context`にある。
+	it("adds up the tokens of each response under the model of its turn", async () => {
+		const turnOf = (model: string, turnId: string) =>
+			line({
+				timestamp: "2026-09-01T00:00:01.000Z",
+				type: "turn_context",
+				payload: { model, turn_id: turnId },
+			});
+		const usage = (turnId: string, input: number, cached: number) =>
+			line({
+				timestamp: "2026-09-01T00:00:02.000Z",
+				type: "token_usage_record",
+				payload: {
+					turn_id: turnId,
+					usage: {
+						input_tokens: input,
+						cached_input_tokens: cached,
+						output_tokens: 3,
+						reasoning_output_tokens: 1,
+					},
+				},
+			});
+		const result = await parse(
+			meta() +
+				turnOf("gpt-a", "t1") +
+				usage("t1", 10, 4) +
+				usage("t1", 20, 5) +
+				turnOf("gateway/unknown", "t2") +
+				usage("t2", 7, 0) +
+				tokenCount({
+					input_tokens: 37,
+					cached_input_tokens: 9,
+					output_tokens: 9,
+				}),
+		);
+		if (result.kind !== "session") throw new Error("expected a session");
+		expect(result.session.models).toEqual([
+			{ model: "gpt-a", inputTokens: 21, outputTokens: 6, cacheReadTokens: 9 },
+			{
+				model: "gateway/unknown",
+				inputTokens: 7,
+				outputTokens: 3,
+				cacheReadTokens: 0,
+			},
+		]);
+	});
+
+	it("does not split the tokens by model when a response's turn has no model", async () => {
+		const result = await parse(
+			meta() +
+				turn("gpt-a") +
+				turn("gpt-b") +
+				line({
+					timestamp: "2026-09-01T00:00:02.000Z",
+					type: "token_usage_record",
+					payload: {
+						turn_id: "unknown",
+						usage: { input_tokens: 1, output_tokens: 1 },
+					},
+				}) +
+				tokenCount({ input_tokens: 1, output_tokens: 1 }),
+		);
+		if (result.kind !== "session") throw new Error("expected a session");
+		expect(result.session).not.toHaveProperty("models");
+	});
+
+	it("reads only the commit summary lines of shell commands, with the command's cwd", async () => {
+		const command = (
+			cwd: string,
+			output: string,
+			status = "completed",
+			at = "2026-09-01T00:01:00.000Z",
+		) =>
+			line({
+				timestamp: at,
+				type: "event_msg",
+				payload: {
+					type: "item_completed",
+					thread_id: "019a-session",
+					turn_id: "t1",
+					item: {
+						type: "CommandExecution",
+						command: ["/bin/bash", "-lc", "SECRET-COMMAND"],
+						cwd,
+						status,
+						exit_code: status === "completed" ? 0 : 1,
+						aggregated_output: output,
+					},
+				},
+			});
+		const result = await parse(
+			meta() +
+				turn("gpt-a") +
+				command(
+					"/work/repo/.worktrees/eng-7",
+					"[eng-7 4f172d5] SECRET-SUBJECT\n 1 file changed, 1 insertion(+)",
+				) +
+				// 続けて実行したcommandが失敗しても、commitは作られている。
+				command(
+					"/work/repo",
+					"[main (root-commit) b401e46] SECRET\nerror: SECRET",
+					"failed",
+					"2026-09-01T00:02:00.000Z",
+				) +
+				command("/work/repo", "[main 1234567] SECRET", "declined") +
+				command("/work/repo", "SECRET [main 7654321] in the middle") +
+				tokenCount({ input_tokens: 1, output_tokens: 1 }),
+		);
+		if (result.kind !== "session") throw new Error("expected a session");
+		expect(result.session.evidence.filter((row) => row.commit)).toEqual([
+			{
+				cwd: "/work/repo/.worktrees/eng-7",
+				ms: Date.parse("2026-09-01T00:01:00.000Z"),
+				commit: { shortSha: "4f172d5", branch: "eng-7" },
+			},
+			{
+				cwd: "/work/repo",
+				ms: Date.parse("2026-09-01T00:02:00.000Z"),
+				commit: { shortSha: "b401e46", branch: "main" },
+			},
+		]);
+		expect(JSON.stringify(result)).not.toContain("SECRET");
 	});
 });

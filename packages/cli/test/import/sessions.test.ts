@@ -8,6 +8,12 @@ import {
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
+import type { Decision } from "../../src/allow/decide.js";
+import type { Identified } from "../../src/allow/state.js";
+import {
+	createLocator,
+	workLocationElements,
+} from "../../src/import/attribution.js";
 import { scanSessions } from "../../src/import/sessions.js";
 import { PARSER_VERSION } from "../../src/import/transcript.js";
 
@@ -78,8 +84,30 @@ function projects(
 }
 
 const connected = new Set(["github.com/acme/web"]);
+// 接続済みのrepositoryはws1へ送り、それ以外はProjectに割り当てていないものとする判定。
+const decide = ({ repository }: Identified): Decision =>
+	repository !== undefined && connected.has(repository)
+		? {
+				result: "send",
+				workspaceId: "ws1",
+				project: { key: "WEB" },
+				repository,
+			}
+		: {
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository,
+			};
 const scan = (projectsDir: string, git: RunGit, days = 30) =>
-	scanSessions({ projectsDir, sinceMs: NOW - days * DAY, connected, git });
+	scanSessions({
+		projectsDir,
+		sinceMs: NOW - days * DAY,
+		locator: createLocator(git),
+		decide,
+	});
+const ids = (result: Awaited<ReturnType<typeof scan>>) =>
+	result.sessions.flatMap((s) => (s.item ? [s.item.agent_session_id] : []));
 
 describe("scanSessions", () => {
 	it("builds session imports for sessions in connected repositories", async () => {
@@ -90,33 +118,57 @@ describe("scanSessions", () => {
 		});
 		const { git } = fakeGit({ "/work/web": "git@github.com:Acme/Web.git" });
 		const result = await scan(dir, git);
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			skippedLines: 0,
 			skippedFiles: 0,
-			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
-			byRepository: new Map(),
-			// 開始時点のbranchだけで作業したsessionは作業位置を持たない。
-			locations: [],
-			sessions: [
+			notImported: { outOfRange: 0, outsideGit: 0, notSent: 0 },
+		});
+		const [session] = result.sessions;
+		expect(session?.attribution).toEqual({
+			workspaceId: "ws1",
+			projectKey: "WEB",
+			repository: "github.com/acme/web",
+			isStart: true,
+			branch: undefined,
+		});
+		expect(session?.item).toEqual({
+			agent: "claude_code",
+			source: "import",
+			agent_session_id: "s1",
+			first_prompt_id: "p-s1",
+			repository: "github.com/acme/web",
+			branch: "main",
+			started_at: "2026-09-01T00:00:00.000Z",
+			ended_at: "2026-09-20T00:00:00.000Z",
+			model: "claude-a",
+			input_tokens: 3,
+			output_tokens: 4,
+			cache_read_tokens: 5,
+			cache_write_tokens: 6,
+			models: [
 				{
-					agent: "claude_code",
-					source: "import",
-					agent_session_id: "s1",
-					first_prompt_id: "p-s1",
-					repository: "github.com/acme/web",
-					branch: "main",
-					started_at: "2026-09-01T00:00:00.000Z",
-					ended_at: "2026-09-20T00:00:00.000Z",
 					model: "claude-a",
 					input_tokens: 3,
 					output_tokens: 4,
 					cache_read_tokens: 5,
 					cache_write_tokens: 6,
-					tool_calls: [],
-					parser_version: PARSER_VERSION,
 				},
 			],
+			tool_calls: [],
+			parser_version: PARSER_VERSION,
 		});
+		// 開始時点のbranchだけで作業したsessionは、登録で結び付くため作業位置の要素を作らない。
+		const evidence = session?.evidence.get("ws1");
+		expect(evidence?.pairs).toEqual([
+			{ repository: "github.com/acme/web", branch: "main" },
+		]);
+		expect(
+			evidence &&
+				workLocationElements("claude_code", "s1", evidence, {
+					repository: "github.com/acme/web",
+					branch: "main",
+				}),
+		).toEqual([]);
 	});
 
 	it("pairs the branches a session moved to with the session's repository", async () => {
@@ -136,12 +188,20 @@ describe("scanSessions", () => {
 			},
 			"-work-web/s2.jsonl": { content: moved },
 		});
-		// 行のcwd（消したworktree）からはrepositoryを求めない。
-		const { git, calls } = fakeGit({
+		const { git } = fakeGit({
 			"/work/web": "git@github.com:Acme/Web.git",
+			"/work/web/.worktrees/eng-42": "git@github.com:Acme/Web.git",
 		});
-		const { locations } = await scan(dir, git);
-		expect(locations).toEqual([
+		const { sessions } = await scan(dir, git);
+		const s2 = sessions.find((s) => s.sessionId === "s2");
+		const evidence = s2?.evidence.get("ws1");
+		const elements =
+			evidence &&
+			workLocationElements("claude_code", "s2", evidence, {
+				repository: "github.com/acme/web",
+				branch: "main",
+			});
+		expect(elements).toEqual([
 			{
 				agent: "claude_code",
 				agent_session_id: "s2",
@@ -151,9 +211,8 @@ describe("scanSessions", () => {
 				],
 			},
 		]);
-		for (const location of locations)
-			expect(isWorkLocation(location)).toBe(true);
-		expect(calls.some((call) => call.includes(".worktrees"))).toBe(false);
+		for (const element of elements ?? [])
+			expect(isWorkLocation(element)).toBe(true);
 	});
 
 	it("produces elements that satisfy the published session import schema", async () => {
@@ -164,7 +223,7 @@ describe("scanSessions", () => {
 		});
 		const { git } = fakeGit({ "/work/web": "https://github.com/acme/web" });
 		const [session] = (await scan(dir, git)).sessions;
-		expect(isSessionImport(session)).toBe(true);
+		expect(isSessionImport(session?.item)).toBe(true);
 	});
 
 	it("keeps only sessions that ended within session_import_days", async () => {
@@ -183,7 +242,7 @@ describe("scanSessions", () => {
 		});
 		const { git } = fakeGit({ "/work/web": "https://github.com/acme/web" });
 		const result = await scan(dir, git, 14);
-		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["in"]);
+		expect(ids(result)).toEqual(["in"]);
 		expect(result.skippedLines).toBe(0);
 	});
 
@@ -202,7 +261,7 @@ describe("scanSessions", () => {
 		const { git, calls } = fakeGit({
 			"/work/other": "https://github.com/acme/other",
 		});
-		expect((await scan(dir, git)).sessions).toEqual([]);
+		expect(ids(await scan(dir, git))).toEqual([]);
 		expect(calls.some((call) => call.startsWith("work "))).toBe(false);
 	});
 
@@ -225,18 +284,16 @@ describe("scanSessions", () => {
 			"/work/other": "https://github.com/acme/other",
 		});
 		const result = await scan(dir, git, 14);
-		expect(result.sessions).toEqual([]);
+		expect(ids(result)).toEqual([]);
 		expect(result.notImported).toEqual({
 			outOfRange: 2,
 			outsideGit: 1,
-			notConnected: 1,
+			notSent: 1,
 		});
-		// repositoryを求めたsessionだけを、repositoryごとにも数える。範囲外とgitの外は数えない。
-		expect(result.byRepository).toEqual(
-			new Map([
-				["github.com/acme/other", { notConnected: 1, unextractable: 0 }],
-			]),
-		);
+		// repositoryを求めたsessionだけが、そのrepositoryの判定を持つ。範囲外とgitの外は持たない。
+		expect(
+			result.sessions.map((s) => [...s.touched].map(([r, d]) => [r, d.result])),
+		).toEqual([[["github.com/acme/other", "not_assigned"]]]);
 	});
 
 	it("counts skipped lines and ignores other files", async () => {
@@ -256,7 +313,7 @@ describe("scanSessions", () => {
 		});
 		const { git } = fakeGit({ "/work/web": "https://github.com/acme/web" });
 		const result = await scan(dir, git);
-		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["s1"]);
+		expect(ids(result)).toEqual(["s1"]);
 		expect(result).toMatchObject({ skippedLines: 3, skippedFiles: 0 });
 	});
 
@@ -273,7 +330,7 @@ describe("scanSessions", () => {
 			chmodSync(join(dir, "-work-web/locked.jsonl"), 0o000);
 			const { git } = fakeGit({ "/work/web": "https://github.com/acme/web" });
 			const result = await scan(dir, git);
-			expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["s1"]);
+			expect(ids(result)).toEqual(["s1"]);
 			expect(result).toMatchObject({ skippedLines: 0, skippedFiles: 1 });
 		},
 	);
@@ -293,8 +350,10 @@ describe("scanSessions", () => {
 			"/work/web": "https://github.com/acme/web",
 		});
 		const result = await scan(dir, git);
-		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["a", "b"]);
-		expect(calls.filter((call) => call.includes("rev-parse"))).toHaveLength(1);
+		expect(ids(result)).toEqual(["a", "b"]);
+		expect(
+			calls.filter((call) => call.includes("rev-parse --is-inside-work-tree")),
+		).toHaveLength(1);
 	});
 
 	it("reads nothing when the projects directory does not exist", async () =>
@@ -302,8 +361,6 @@ describe("scanSessions", () => {
 			sessions: [],
 			skippedLines: 0,
 			skippedFiles: 0,
-			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
-			byRepository: new Map(),
-			locations: [],
+			notImported: { outOfRange: 0, outsideGit: 0, notSent: 0 },
 		}));
 });
