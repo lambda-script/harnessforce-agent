@@ -6,6 +6,8 @@ import { isObject } from "./object.js";
 // client-collection-control.md「MCP serverの切り替え」: hookとskillの`harnessforce`と、MCP serverだけの`harnessforce-mcp`。
 export const PLUGIN_ID = "harnessforce@harnessforce-agent";
 export const MCP_PLUGIN_ID = "harnessforce-mcp@harnessforce-agent";
+// issue #241: `harnessforce`の代わりに入れる、テレメトリのhookだけのplugin。
+export const COLLECTOR_PLUGIN_ID = "harnessforce-collector@harnessforce-agent";
 
 type Settings = Record<string, unknown>;
 
@@ -53,6 +55,26 @@ const isMissing = (path: string) =>
 		() => false,
 		(error: NodeJS.ErrnoException) => error.code === "ENOENT",
 	);
+
+/**
+ * `isLegacyDevice`を、`config.json`とuser settingsのfileから判定する。読めない`config.json`は、この仕様より前の
+ * 端末と判定しない（無いfileだけを、形の版を持たない端末として読む）。
+ */
+export async function isLegacyDeviceAt(options: {
+	userSettingsPath: string;
+	homeDir: string;
+}): Promise<boolean> {
+	const deviceSettingsPath = join(
+		options.homeDir,
+		".harnessforce",
+		"config.json",
+	);
+	const device = await readJsonObject(deviceSettingsPath);
+	if (device === undefined && !(await isMissing(deviceSettingsPath)))
+		return false;
+	const settings = await readJsonObject(options.userSettingsPath);
+	return settings !== undefined && isLegacyDevice(device, settings);
+}
 
 /**
  * 新しいpluginのSessionStartが行う、この仕様より前の端末の`harnessforce-mcp`の有効化。CLIが`config.json`を

@@ -10,7 +10,11 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
-import { MCP_PLUGIN_ID, PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
+import {
+	COLLECTOR_PLUGIN_ID,
+	MCP_PLUGIN_ID,
+	PLUGIN_ID,
+} from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import { MARKETPLACE_NAME } from "@harnessforce/agent-core/plugin-auto-update";
 import type { Env } from "@harnessforce/agent-core/types";
@@ -204,6 +208,9 @@ export function mergeUserSettings(
 	// loginはMCP pluginのentryに`false`を書かない。`false`が残るのは利用者が`/plugin`で外した場合だけで、利用者の選択として保つ。
 	// `mcp`がoffならentryを消し、後で`mcp on`にしたときloginの書いた値と利用者の値を区別できるようにする。
 	const { [MCP_PLUGIN_ID]: mcpEntry, ...otherPlugins } = plugins;
+	// collectorを有効にした端末に`harnessforce`を足すと、同じhookが2回動く。entryが無ければ書かない。
+	const isCollectorOnly =
+		plugins[COLLECTOR_PLUGIN_ID] === true && !Object.hasOwn(plugins, PLUGIN_ID);
 	return {
 		settings: {
 			...settings,
@@ -213,7 +220,7 @@ export function mergeUserSettings(
 				: otelHeadersHelper,
 			enabledPlugins: {
 				...otherPlugins,
-				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
+				...(!isCollectorOnly && { [PLUGIN_ID]: plugins[PLUGIN_ID] !== false }),
 				...(mcp && { [MCP_PLUGIN_ID]: mcpEntry !== false || isMcpRequested }),
 			},
 		},
@@ -289,6 +296,7 @@ export function withoutLoginSettings(
 	isLoginHelper: (value: unknown) => boolean,
 ): Settings {
 	const { otelHeadersHelper, env, ...rest } = settings;
+	const plugins = (settings.enabledPlugins as Settings | undefined) ?? {};
 	return {
 		...rest,
 		...(!isLoginHelper(otelHeadersHelper) && otelHeadersHelper !== undefined
@@ -302,8 +310,11 @@ export function withoutLoginSettings(
 			),
 		}),
 		enabledPlugins: {
-			...(settings.enabledPlugins as Settings | undefined),
+			...plugins,
 			[PLUGIN_ID]: false,
+			...(Object.hasOwn(plugins, COLLECTOR_PLUGIN_ID) && {
+				[COLLECTOR_PLUGIN_ID]: false,
+			}),
 		},
 	};
 }

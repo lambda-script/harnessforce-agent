@@ -16,8 +16,9 @@ claude plugin install harnessforce-collector@harnessforce-agent
 claude plugin disable harnessforce@harnessforce-agent
 ```
 
-A plain `harnessforce login` keeps an `enabledPlugins` entry that is `false`, so it does not turn the
-`harnessforce` plugin on again.
+`harnessforce login` keeps an `enabledPlugins` entry that is `false`, and on a machine with the collector on
+it does not add the `harnessforce` plugin, so it does not turn the `harnessforce` plugin on again.
+`harnessforce logout` turns both plugins off.
 
 What else runs is each chosen on its own, as with the `harnessforce` plugin:
 

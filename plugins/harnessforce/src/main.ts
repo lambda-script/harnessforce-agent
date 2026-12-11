@@ -7,7 +7,10 @@ import {
 	warningOnlyOutput,
 } from "@harnessforce/agent-core/hook-warning";
 import { managedDirFor } from "@harnessforce/agent-core/managed";
-import { enableLegacyMcpPlugin } from "@harnessforce/agent-core/mcp-plugin";
+import {
+	enableLegacyMcpPlugin,
+	isLegacyDeviceAt,
+} from "@harnessforce/agent-core/mcp-plugin";
 import {
 	isPluginAutoUpdateEffective,
 	isPluginPinned,
@@ -131,6 +134,8 @@ async function main(): Promise<void> {
 		isPluginPinned: () => isPluginPinned(userSettingsPath),
 		enableLegacyMcpPlugin: () =>
 			enableLegacyMcpPlugin({ userSettingsPath, homeDir: homedir() }),
+		isLegacyDevice: () =>
+			isLegacyDeviceAt({ userSettingsPath, homeDir: homedir() }),
 	});
 }
 

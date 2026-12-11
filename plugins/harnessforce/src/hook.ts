@@ -120,6 +120,8 @@ export type HookDeps = {
 	isPluginPinned: () => Promise<boolean>;
 	// この仕様より前の端末で`harnessforce-mcp`も有効にする（client-collection-control.md「既存の端末の更新」）。
 	enableLegacyMcpPlugin: () => Promise<unknown>;
+	// client-collection-control.md「既存の端末の更新」: この仕様より前の端末か（`config.json`が形の版を持たず、以前のloginの痕跡がある）。
+	isLegacyDevice: () => Promise<boolean>;
 	// pluginが起動するCLIのcommandとoptionをすべて持つ最も古いCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
 	requiredCliVersion: string;
 	// `harnessforce --version`の出力。起動できない、上限時間を超えた、0以外で終わった場合はundefined。
@@ -663,13 +665,15 @@ async function withUpdateLine(
 /**
  * CLIの答えが無い経路（送信先が無い、keyを読めない、401の印、対応外の版、開始の記録が無いresumeとcompact）の量。
  * 利用者が選んだ`none`や`minimal`を全文で上書きせず、Codexのhookと同じく`config.json`を読む。Workspace用のkeyの端末は
- * 判定の対象外で、全文とする。読めない`config.json`は、鍵が無い端末と同じく何も注入しない。
+ * 判定の対象外で、全文とする。この仕様より前の端末は、CLIが移行するまで`session_context`を持たないため、従来の全文とする
+ * （CLIは自動で更新されず、pluginだけが更新された端末がある）。読めない`config.json`は、鍵が無い端末と同じく何も注入しない。
  */
 async function contextWithoutCli(deps: Deps): Promise<ContextChoice> {
 	const managed = await readManagedEnv(deps.managedDir, [
 		"HARNESSFORCE_INGEST_KEY",
 	]);
 	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
+	if (await deps.isLegacyDevice().catch(() => false)) return { level: "full" };
 	const text = await readFile(
 		join(deps.homeDir, ".harnessforce", "config.json"),
 		"utf8",

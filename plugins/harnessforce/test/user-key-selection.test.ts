@@ -464,6 +464,16 @@ describe("the amount of session context", () => {
 		},
 	);
 
+	// client-collection-control.md「既存の端末の更新」: CLIを更新せずpluginだけが更新された、この仕様より前の端末は、
+	// CLIの移行が`session_context`を書くまで従来の全文とする。
+	it("injects the full text on a machine from before this spec whose CLI does not say", async () => {
+		const h = harness({ ...noManaged, env: userEnv, legacyDevice: true });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
+
 	it("injects the full text with the Workspace key whatever config.json says", async () => {
 		const h = harness({ env: {}, homeDir: homeChoosing("none") });
 		await start(h);

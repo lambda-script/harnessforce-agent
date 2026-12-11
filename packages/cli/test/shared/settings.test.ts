@@ -13,6 +13,7 @@ import {
 	readUserSettings,
 	userSettingsPath,
 	withoutHarnessforceSettings,
+	withoutLoginSettings,
 	writeUserSettings,
 } from "../../src/shared/settings.js";
 
@@ -144,6 +145,39 @@ describe("user settings", () => {
 				false,
 			).settings.enabledPlugins,
 		).toEqual({ "harnessforce@harnessforce-agent": false }));
+
+	// issue #241: collectorは`harnessforce`の代わりに入れる。両方を有効にすると同じhookが2回動く。
+	it("does not add the harnessforce plugin next to the collector", () =>
+		expect(
+			mergeUserSettings(
+				{
+					enabledPlugins: {
+						"harnessforce-collector@harnessforce-agent": true,
+					},
+				},
+				{},
+				HELPER,
+				merge,
+				false,
+			).settings.enabledPlugins,
+		).toEqual({ "harnessforce-collector@harnessforce-agent": true }));
+
+	it("turns the collector off at logout, as it does the harnessforce plugin", () =>
+		expect(
+			withoutLoginSettings(
+				{
+					enabledPlugins: {
+						"harnessforce-collector@harnessforce-agent": true,
+						"other@x": true,
+					},
+				},
+				() => false,
+			).enabledPlugins,
+		).toEqual({
+			"harnessforce-collector@harnessforce-agent": false,
+			"harnessforce@harnessforce-agent": false,
+			"other@x": true,
+		}));
 
 	// client-collection-control.md「MCP serverの切り替え」: MCP serverのpluginは端末の選択`mcp`に合わせる。
 	describe("the harnessforce-mcp plugin", () => {
