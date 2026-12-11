@@ -506,7 +506,9 @@ export async function recordObservedWork(
 	const before = await readLocationState(statePath);
 	const observations = (
 		await Promise.all(
-			[...new Set(directories)].map((directory) => observe(directory, deps.git)),
+			[...new Set(directories)].map((directory) =>
+				observe(directory, deps.git),
+			),
 		)
 	).flatMap((observation) => observation ?? []);
 	// `Stop`では、観測済みのworking treeのreflogだけを読み、そのbranchを読み直さない。sessionが離れた後に他のsessionや人が

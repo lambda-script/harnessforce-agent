@@ -301,7 +301,11 @@ export function createUnauthorizedReporter(
 // 長くする。`Stop`のhookはasyncで、turnの終わりを待たせない。
 const WORK_DELIVERY_TIMEOUT_MS = 15_000;
 
-export type WorkDelivery = { cwd: string; sessionId: string; statePath: string };
+export type WorkDelivery = {
+	cwd: string;
+	sessionId: string;
+	statePath: string;
+};
 // CLIが送った結果。`missing`はCLIを起動できない、`unreadable`は答えを読めない（`--work-state`を知らない版のCLIを含む）。
 export type WorkDelivered =
 	| "sent"
