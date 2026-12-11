@@ -14,7 +14,6 @@ import {
 	HOLD_KEEP_MS,
 	HOLD_REASONS,
 	holdSessionStart,
-	MAX_HELD_ITEMS,
 	type ReleasedHold,
 	readSessionAttribution,
 	reapplyHolds,
@@ -429,8 +428,9 @@ describe("the limits of the holds", () => {
 		expect(await summarizeHolds(home, NOW)).toEqual([]);
 	});
 
-	it(`holds at most ${MAX_HELD_ITEMS} items and discards the oldest sessions first`, async () => {
+	it("holds at most 1,000 items and discards the oldest sessions first", async () => {
 		const home = tempDir("hf-attribution-");
+		const maxHeldItems = 1_000;
 		const over = 3;
 		// 1つ目の記録と同じ形のfileを、session IDと保留した時刻だけ変えて並べる。
 		await holdSessionStart(
@@ -443,7 +443,7 @@ describe("the limits of the holds", () => {
 		const saved = JSON.parse(
 			readFileSync(join(attributionDir(home), first as string), "utf8"),
 		);
-		for (let i = 1; i < MAX_HELD_ITEMS + over; i += 1)
+		for (let i = 1; i < maxHeldItems + over; i += 1)
 			writeFileSync(
 				join(
 					attributionDir(home),
@@ -460,10 +460,10 @@ describe("the limits of the holds", () => {
 			home,
 			decideBy({}),
 			release,
-			NOW + MAX_HELD_ITEMS + over,
+			NOW + maxHeldItems + over,
 		);
 		expect(result.discarded).toBe(over);
-		expect(readdirSync(attributionDir(home))).toHaveLength(MAX_HELD_ITEMS);
+		expect(readdirSync(attributionDir(home))).toHaveLength(maxHeldItems);
 		for (let i = 0; i < over; i += 1)
 			expect(
 				await readSessionAttribution(home, {
