@@ -376,7 +376,7 @@ Examples:
 	},
 	import: {
 		summary: "Send past local sessions to the Workspace",
-		text: `Usage: harnessforce import
+		text: `Usage: harnessforce import [--json] [--claude-config-dir <dir>] [--codex-home <dir>]
 
 When to use:
   Right after login, to backfill sessions that ran before Harnessforce was
@@ -386,7 +386,18 @@ What it does:
   Reads Claude Code and Codex session records on this machine, keeps the
   sessions of repositories assigned to a project and inside the Workspace's
   import window, and sends a summary of each. When it imports nothing, it prints why
-  and what to do next.
+  and what to do next. It then lists each repository with the Workspace and
+  project it was sent to, and how many of its sessions were imported, already
+  sent, or not imported (and why).
+
+Options:
+  --json                    Print the result as one JSON object instead of text.
+  --claude-config-dir <dir> Read Claude Code records from this absolute path
+                            instead of ~/.claude (or CLAUDE_CONFIG_DIR in
+                            ~/.claude/settings.json).
+  --codex-home <dir>        Read Codex records from this absolute path instead
+                            of ~/.codex. The CODEX_HOME and CLAUDE_CONFIG_DIR
+                            of the shell are never read.
 
 Sends:
   Per session: agent, session ID, repository, branch, start and end time,
@@ -405,6 +416,8 @@ Exit codes:
 
 Examples:
   harnessforce import
+  harnessforce import --json
+  harnessforce import --codex-home /data/codex
 `,
 	},
 	status: {

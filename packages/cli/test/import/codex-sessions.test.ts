@@ -100,6 +100,7 @@ describe("scanCodexSessions", () => {
 			unextractable: 0,
 			compressed: 0,
 			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
+			byRepository: new Map(),
 			locations: [],
 			sessions: [
 				{

@@ -278,8 +278,8 @@ export function initializedKeychain(
 	return fakeKeychain({ items: { ...items, ...extra } });
 }
 
-export function runImport(deps: Partial<CliDeps>) {
-	return runCli(["import"], {
+export function runImport(deps: Partial<CliDeps>, args: string[] = []) {
+	return runCli(["import", ...args], {
 		defaultUrl: "https://default.example.test",
 		now: () => new Date(NOW),
 		...deps,

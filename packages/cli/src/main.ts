@@ -50,6 +50,7 @@ import { sessionStart } from "./hook/session-start.js";
 import { subagentStart } from "./hook/subagent-start.js";
 import { userPromptSubmit } from "./hook/user-prompt-submit.js";
 import { workLocationHook } from "./hook/work-location.js";
+import { parseImportArgs } from "./import/args.js";
 import { type ImportDeps, importCommand } from "./import/command.js";
 import {
 	type InsightsCommandDeps,
@@ -425,7 +426,7 @@ export async function run(
 	});
 	// 引数を取らないcommandに余分な引数がある。
 	const [extra] = rest;
-	if ((command === "import" || command === "logout") && extra !== undefined)
+	if (command === "logout" && extra !== undefined)
 		return fail(usageError(command, unexpectedArgument(extra)));
 	if (command === "otel-headers") {
 		const otelArgs = parseOtelHeadersArgs(rest);
@@ -514,14 +515,18 @@ export async function run(
 			}),
 		);
 	}
-	if (command === "import")
+	if (command === "import") {
+		const importArgs = parseImportArgs(rest);
+		if ("error" in importArgs)
+			return fail(usageError(command, importArgs.error));
 		return guarded(() =>
-			importCommand({
+			importCommand(importArgs, {
 				...cli,
 				git: cli.importGit,
 				now: () => cli.now().getTime(),
 			}),
 		);
+	}
 	if (command === "logout")
 		return noticed(() =>
 			logoutCommand({

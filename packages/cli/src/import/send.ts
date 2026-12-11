@@ -16,7 +16,12 @@ type LimitReason = "monthly_event_limit" | "workspace_read_only";
 
 export type SendResult =
 	// invalid: schemaに違反したため取り込まれなかったsession（再送しても受け付けられない）。
-	| { kind: "done"; imported: number; invalid: number }
+	| {
+			kind: "done";
+			imported: number;
+			invalid: number;
+			invalidSessions: SessionImport[];
+	  }
 	// notImported: この回で取り込めなかったsessionと、送らなかったsessionの合計。
 	| { kind: "limited"; reason: LimitReason; notImported: number }
 	| { kind: "unauthorized" }
@@ -132,7 +137,7 @@ async function postWithResends(
 export async function sendSessions(options: SendOptions): Promise<SendResult> {
 	const url = underBase(options.endpoint, "v1/imports/sessions");
 	let imported = 0;
-	let invalid = 0;
+	const invalidSessions: SessionImport[] = [];
 	for (let start = 0; start < options.sessions.length; start += BATCH_SIZE) {
 		const batch = options.sessions.slice(start, start + BATCH_SIZE);
 		const reply = await postWithResends(url, options, batch);
@@ -153,11 +158,17 @@ export async function sendSessions(options: SendOptions): Promise<SendResult> {
 				notImported: limitedIndexes.size + unsent,
 			};
 		}
-		invalid += new Set(reply.rejected.map((r) => r.index)).size;
+		for (const index of new Set(reply.rejected.map((r) => r.index)))
+			invalidSessions.push(batch[index] as SessionImport);
 		// correlation.md「session import」: 取り込んだ件数は`accepted`の合計とする。
 		imported += reply.accepted;
 	}
-	return { kind: "done", imported, invalid };
+	return {
+		kind: "done",
+		imported,
+		invalid: invalidSessions.length,
+		invalidSessions,
+	};
 }
 
 export type LocationsResult =

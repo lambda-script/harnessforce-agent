@@ -36,10 +36,15 @@ export async function readTrustedEnv<const N extends string>(
 	return found;
 }
 
-export async function recordBase(deps: {
-	homeDir: string;
-	managedDir: string;
-}): Promise<string> {
+// override: 利用者が`--claude-config-dir`で明示した場所。無ければ信頼できるsettingsの値、~/.claudeの順。
+export async function recordBase(
+	deps: {
+		homeDir: string;
+		managedDir: string;
+	},
+	override?: string,
+): Promise<string> {
+	if (override !== undefined) return override;
 	const { CLAUDE_CONFIG_DIR: configDir } = await readTrustedEnv(deps, [
 		"CLAUDE_CONFIG_DIR",
 	]);
