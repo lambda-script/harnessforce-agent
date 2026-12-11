@@ -8,10 +8,13 @@ To turn the MCP server on or off, use the one switch of the CLI, then log in aga
 
 ```sh
 harnessforce config set mcp on
-harnessforce login
+harnessforce login --mcp on
 ```
 
-`harnessforce login --mcp on` does both in one step. Login enables the plugin in `enabledPlugins` and installs it
+`harnessforce login --mcp on` alone does both in one step. The `--mcp on` is needed on the second line because
+a plain `harnessforce login` keeps an `enabledPlugins` entry that is `false` (a plugin turned off in `/plugin`,
+or left by an older CLI that logged in with `mcp` off). To turn it off, run `harnessforce config set mcp off` and
+a plain `harnessforce login`. Login enables the plugin in `enabledPlugins` and installs it
 when Claude Code does not have it. Only if that install fails, run
 `claude plugin install harnessforce-mcp@harnessforce-agent` as a last resort.
 
