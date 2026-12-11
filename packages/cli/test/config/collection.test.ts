@@ -8,7 +8,6 @@ import {
 	writeAllowCopy,
 } from "../support/allow.js";
 import { runCli } from "../support/cli.js";
-import { SESSION_CONTEXT_NONE_LINE } from "../../src/shared/messages.js";
 
 // client-collection-control.md「許可の正本と同意」「構成によらない選択」: 端末の同意と、構成によらない選択を変えるcommand。
 // どれも`config.json`だけを書き、通信もkeychainの読み出しもしない（`runCli`の既定のkeychainは使うと失敗する）。
@@ -173,7 +172,7 @@ describe("harnessforce config get|set session-context", () => {
 	it("reads none on a machine that never chose", async () =>
 		expect(await config(home(), "get", "session-context")).toEqual({
 			code: 0,
-			out: `none\n${SESSION_CONTEXT_NONE_LINE}\n`,
+			out: `none\n${NONE_LINE}`,
 			err: "",
 		}));
 

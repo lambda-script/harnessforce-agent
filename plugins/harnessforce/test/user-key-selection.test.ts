@@ -230,14 +230,17 @@ describe("hook key selection", () => {
 			unchosenLine,
 		],
 		["the Workspace key", {}, WORKSPACE_KEY_REVOKED, sessionContextLine],
-	])("shows the revoked notice for %s once", async (_, options, message, line) => {
-		const h = harness({ ...options, status: 401 });
-		const dir = scratchpad();
-		await start(h, { scratchpad_dir: dir });
-		await submit(h, { scratchpad_dir: dir, prompt_id: "p-1" });
-		expect(h.out()).toBe(line({ systemMessage: message }));
-		expect(h.err()).toBe(`${message}\n`);
-	});
+	])(
+		"shows the revoked notice for %s once",
+		async (_, options, message, line) => {
+			const h = harness({ ...options, status: 401 });
+			const dir = scratchpad();
+			await start(h, { scratchpad_dir: dir });
+			await submit(h, { scratchpad_dir: dir, prompt_id: "p-1" });
+			expect(h.out()).toBe(line({ systemMessage: message }));
+			expect(h.err()).toBe(`${message}\n`);
+		},
+	);
 
 	describe("Workspace key from managed settings files only", () => {
 		const repositoryEnv = {

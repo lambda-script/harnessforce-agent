@@ -27,20 +27,29 @@ describe("plugin skeleton", () => {
 					package: "@harnessforce/claude-code-mcp-plugin",
 				}),
 			}),
+			// issue #241: `harnessforce`の代わりに入れる、テレメトリのhookだけのplugin。
+			expect.objectContaining({
+				name: "harnessforce-collector",
+				source: expect.objectContaining({
+					source: "npm",
+					package: "@harnessforce/claude-code-collector-plugin",
+				}),
+			}),
 		]);
 		expect(plugin.name).toBe("harnessforce");
 		expect(
 			read("plugins/harnessforce-mcp/.claude-plugin/plugin.json").name,
 		).toBe("harnessforce-mcp");
+		expect(
+			read("plugins/harnessforce-collector/.claude-plugin/plugin.json").name,
+		).toBe("harnessforce-collector");
 	});
 
 	// client-collection-control.md「Claude Codeのplugin」: 版を持たないnpmのsourceは置かない。releaseの
 	// `version-packages`が、changesetsの上げたpackageの版をここへ写す（scripts/write-marketplace-versions.mjs）。
 	it("installs each plugin from npm at the version of its package", () => {
 		for (const entry of marketplace.plugins) {
-			const dir =
-				entry.name === "harnessforce-mcp" ? "harnessforce-mcp" : "harnessforce";
-			const pkg = read(`plugins/${dir}/package.json`);
+			const pkg = read(`plugins/${entry.name}/package.json`);
 			expect(entry.source).toEqual({
 				source: "npm",
 				package: pkg.name,
@@ -78,9 +87,15 @@ describe("plugin skeleton", () => {
 		expect(marketplace.description).toEqual(expect.any(String)));
 
 	// correlation.md「Codexのplugin」: CodexはrepositoryのmarketplaceとしてこのfileをClaude Code向けのfileより先に読む。
-	// 2つのagentが同じmarketplaceの名前、plugin、npmのsourceを読むよう、同じ値に保つ。
+	// 2つのagentが同じmarketplaceの名前、plugin、npmのsourceを読むよう、同じ値に保つ。`harnessforce-collector`は
+	// Claude Codeだけのpluginであり、Codexのhookは`harnessforce login`が`config.toml`へ書くため、Codexには載せない。
 	it("gives Codex the same marketplace in .agents/plugins/marketplace.json", () =>
-		expect(read(".agents/plugins/marketplace.json")).toEqual(marketplace));
+		expect(read(".agents/plugins/marketplace.json")).toEqual({
+			...marketplace,
+			plugins: marketplace.plugins.filter(
+				(entry: { name: string }) => entry.name !== "harnessforce-collector",
+			),
+		}));
 
 	// 同じpluginを2つのagentへ配る。
 	it("describes the marketplace and the plugin for both Claude Code and Codex", () => {

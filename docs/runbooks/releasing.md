@@ -78,14 +78,17 @@ that does bundle the tarballs (see [Building the local marketplace](./local-mark
 `dist/npm` is published.
 
 `@harnessforce/claude-code-mcp-plugin` is `plugins/harnessforce-mcp`, the MCP server on its own, built and
-published the same way. The two plugins are a changesets `fixed` group, so they always have the same
-version; a changeset for `@harnessforce/claude-code-plugin` bumps both.
+published the same way, and so is `@harnessforce/claude-code-collector-plugin`
+(`plugins/harnessforce-collector`), the telemetry hooks alone, whose build copies the hooks and scripts of
+`plugins/harnessforce/dist/npm`. The three plugins are a changesets `fixed` group, so they always have the
+same version; a changeset for `@harnessforce/claude-code-plugin` bumps all three.
 
 The marketplace definition in this repository (`.claude-plugin/marketplace.json`, and its copy for Codex
-`.agents/plugins/marketplace.json`) installs both plugins from npm at a fixed version: each source is
+`.agents/plugins/marketplace.json`) installs the plugins from npm at a fixed version: each source is
 `{"source": "npm", "package": "<package>", "version": "<version>"}`. `pnpm run version-packages` runs
 `scripts/write-marketplace-versions.mjs` after `changeset version`, so the version pull request writes the
-bumped versions into both files, and `changeset publish` tags that commit
+bumped versions into both files (the Codex copy leaves out `harnessforce-collector`, a Claude Code plugin
+only), and `changeset publish` tags that commit
 (`@harnessforce/claude-code-plugin@<version>`). The tag's marketplace therefore names the version it
 was released with, which is what a device that pins the plugin to the tag installs, and `main`'s
 marketplace names the latest release, which is what Claude Code and Codex update to. Between the merge of
@@ -102,3 +105,13 @@ maintainer with 2FA does steps 3 and 4 of [Enabling publishing](#enabling-publis
 `release` environment. `scripts/check-first-release.mjs` lets it start at the version of its `fixed`
 group instead of 0.1.0, because `@harnessforce/claude-code-plugin` is already on npm. Without the
 trusted publisher, `changeset publish` fails for it and `scripts/verify-published.mjs` fails the run.
+
+### Adding `@harnessforce/claude-code-collector-plugin` (once)
+
+The same as [Adding `@harnessforce/claude-code-mcp-plugin`](#adding-harnessforceclaude-code-mcp-plugin-once):
+before the first release that contains it, a maintainer with 2FA publishes the `0.0.0-bootstrap.0`
+placeholder of `@harnessforce/claude-code-collector-plugin` with `repository.directory`
+`plugins/harnessforce-collector`, then attaches the trusted publisher bound to the `release` environment.
+It starts at the version of its `fixed` group. Until that release, `main`'s marketplace names a version of
+`harnessforce-collector` that npm does not have, so installing that one plugin fails; the other plugins are
+not affected.

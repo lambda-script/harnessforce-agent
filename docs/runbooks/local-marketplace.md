@@ -27,7 +27,9 @@ expected …`). Read the host from the running `apps/web` instead of assuming it
 The build writes two outputs: `plugins/harnessforce/dist/npm`, the package published to npm as
 `@harnessforce/claude-code-plugin` (no CLI tarballs), and the marketplace directory
 `plugins/harnessforce/dist/marketplace` described below. It also copies `plugins/harnessforce-mcp/dist/npm`, the
-`harnessforce-mcp` plugin published as `@harnessforce/claude-code-mcp-plugin`, into the marketplace. The
+`harnessforce-mcp` plugin published as `@harnessforce/claude-code-mcp-plugin`, into the marketplace, and writes
+`harnessforce-collector`, the same hooks and scripts with no skills, commands or MCP server (published as
+`@harnessforce/claude-code-collector-plugin`; see its [README](../../plugins/harnessforce-collector/README.md)). The
 plugins in it contain:
 
 - `hooks/hooks.json` and `scripts/`: the session registration hooks (see the

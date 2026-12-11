@@ -58,6 +58,7 @@ jobs:
       - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict .
       - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict plugins/harnessforce/dist/npm
       - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict plugins/harnessforce-mcp/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict plugins/harnessforce-collector/dist/npm
 
   # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
   # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。

@@ -1,0 +1,8 @@
+{
+	"name": "harnessforce-collector",
+	"description": "Only the Harnessforce telemetry hooks for Claude Code, with no skills, commands or MCP server",
+	"author": { "name": "Lambda Script" },
+	"homepage": "https://harnessforce.dev",
+	"repository": "https://github.com/lambda-script/harnessforce-agent",
+	"license": "Apache-2.0"
+}

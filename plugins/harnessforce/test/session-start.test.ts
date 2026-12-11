@@ -233,7 +233,9 @@ describe("SessionStart hook", () => {
 		await start(h, { scratchpad_dir: dir });
 		expect(h.requests).toEqual([]);
 		// keyを選べず、利用者用のkeyを読むCLIも見つからない（support.tsの既定）。
-		expect(h.out()).toBe(`${JSON.stringify({ systemMessage: CLI_NOT_FOUND })}\n`);
+		expect(h.out()).toBe(
+			`${JSON.stringify({ systemMessage: CLI_NOT_FOUND })}\n`,
+		);
 		expect(h.err()).toBe(
 			"harnessforce: session registration skipped (no ingest key)\n",
 		);

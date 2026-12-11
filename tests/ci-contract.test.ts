@@ -66,6 +66,9 @@ describe("ci workflow", () => {
 		expect(check).toContainEqual(validate("\\."));
 		expect(check).toContainEqual(validate("plugins/harnessforce/dist/npm"));
 		expect(check).toContainEqual(validate("plugins/harnessforce-mcp/dist/npm"));
+		expect(check).toContainEqual(
+			validate("plugins/harnessforce-collector/dist/npm"),
+		);
 		const firstValidate = check.findIndex((run) =>
 			run.includes("plugin validate"),
 		);
