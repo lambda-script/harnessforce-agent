@@ -236,7 +236,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
-   - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`
+   - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`, written only while the device's `mcp` choice is on
+     (`harnessforce config set mcp on`); when it is off, an existing entry is removed
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
@@ -370,7 +371,8 @@ so that work done before the plugin was installed can be linked to issues too. R
 - The formats are not documented, so the parsers are versioned (`parser_version`), and unreadable lines
   and files are skipped and counted.
 - Only these values are sent: agent, session ID, start and end time, repository, branch, the most used
-  model, input and output token counts (without cache tokens), and the number of calls per tool. Claude
+  model, input and output token counts, the cache read and cache write token counts (a Codex rollout has no
+  cache write count, so a Codex session sends only the cache reads), and the number of calls per tool. Claude
   Code sessions also send the first prompt ID and the number of failures per tool. Codex sessions also
   send the commit the session started on, and no failure counts, because a rollout does not keep whether
   every call succeeded. Prompts, responses and tool inputs and outputs are never sent.
