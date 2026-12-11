@@ -612,7 +612,7 @@ describe("harnessforce status and what this machine sends", () => {
 		).toEqual({ value: "none", source: "device" });
 	});
 
-	// `/plugin`で外した`harnessforce-mcp`は、`mcp`が`on`のままなら次のloginで戻る。選択と実際の状態の食い違いを示す。
+	// `/plugin`で外した`harnessforce-mcp`は、`mcp`が`on`のままでもloginは戻さない。選択と実際の状態の食い違いを示す。
 	it("shows the mcp choice and says when the harnessforce-mcp plugin was disabled in Claude Code", async () => {
 		const { run, home } = await setup();
 		writeFileSync(
@@ -634,7 +634,7 @@ describe("harnessforce status and what this machine sends", () => {
 		expect(linesOf(result.out)).toEqual(
 			expect.arrayContaining([
 				"mcp: on (this machine's choice)",
-				"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` turns it on again; run `harnessforce config set mcp off` to keep it off",
+				"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` leaves it off; turn it on again in `/plugin`, or run `harnessforce config set mcp off` so the choice matches",
 			]),
 		);
 		expect(

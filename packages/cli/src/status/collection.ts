@@ -362,7 +362,7 @@ export function collectionLines(
 		`mcp: ${onOff(choices.mcp.value)} (${SOURCE_LABELS[choices.mcp.source]})`,
 		...(choices.mcp.value && choices.mcp.claude_code_plugin === "disabled"
 			? [
-					"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` turns it on again; run `harnessforce config set mcp off` to keep it off",
+					"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` leaves it off; turn it on again in `/plugin`, or run `harnessforce config set mcp off` so the choice matches",
 				]
 			: []),
 		...forkLines(status.fork_upstream),
