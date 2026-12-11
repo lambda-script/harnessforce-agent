@@ -36,13 +36,24 @@ function enLines(summaries: readonly HoldSummary[]): string[] {
 	];
 }
 
+// 日本語の表示は、期限を日本時間で示す。enと`--json`はUTCのISO 8601のまま。例: "2026-10-04T00:00:00.000Z" → "2026/10/04 9:00（日本時間）"。
+const JA_TIME = new Intl.DateTimeFormat("ja-JP", {
+	timeZone: "Asia/Tokyo",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "numeric",
+	minute: "2-digit",
+});
+const jaTime = (iso: string) => `${JA_TIME.format(new Date(iso))}（日本時間）`;
+
 function jaLines(summaries: readonly HoldSummary[]): string[] {
 	return [
 		"この端末で保留していて、まだ送っていない作業（repositoryを送れるようになったら送り、7日で捨てます）:",
 		...summaries.map((summary) => {
 			const next = nextCommandOf(summary.reason);
 			const where = next === "harnessforce link" ? "repositoryの中で" : "";
-			return `  ${summary.reason}: ${summary.sessions}件のsessionの${summary.items}件${JA_WHAT[summary.reason] ?? ""}。最も古いものを${summary.expiresAt}に捨てます${next ? `。${where}\`${next}\`を実行してください` : ""}`;
+			return `  ${summary.reason}: ${summary.items}件（${summary.sessions}個のsession）${JA_WHAT[summary.reason] ?? ""}。最も古いものを${jaTime(summary.expiresAt)}に捨てます${next ? `。${where}\`${next}\`を実行してください` : ""}`;
 		}),
 		"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
 	];

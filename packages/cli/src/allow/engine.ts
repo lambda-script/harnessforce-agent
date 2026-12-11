@@ -140,7 +140,7 @@ export async function decideSessionStart(
 		return recorded;
 	}
 	const decision = await decideAt(deps, state, agent, cwd);
-	if (!isWaitingForFirstCopy(state, decision)) {
+	if (!isWaitingForFirstCopy(state, decision))
 		await writeSessionDecision(
 			deps.homeDir,
 			agent,
@@ -149,13 +149,13 @@ export async function decideSessionStart(
 			deps.now(),
 			link,
 		).catch(() => undefined);
-		await holdSessionStart(
-			deps.homeDir,
-			{ agent, sessionId },
-			decision,
-			deps.now(),
-		).catch(() => undefined);
-	}
+	// 初めての写しを待つ間の`copy_stale`も保留する。判定は記録しないが、写しが届いた後の当て直しで送れるようにする。
+	await holdSessionStart(
+		deps.homeDir,
+		{ agent, sessionId },
+		decision,
+		deps.now(),
+	).catch(() => undefined);
 	await reapplyHeldSilently(deps, state);
 	return decision;
 }

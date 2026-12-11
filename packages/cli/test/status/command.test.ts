@@ -177,11 +177,23 @@ describe("harnessforce status", () => {
 			},
 			NOW,
 		);
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-2" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: "github.com/acme/held",
+			},
+			NOW,
+		);
 		const result = await run([], { env: { LANG: "ja_JP.UTF-8" } });
 		expect(result.out).toContain(
 			[
 				"この端末で保留していて、まだ送っていない作業（repositoryを送れるようになったら送り、7日で捨てます）:",
-				"  unidentified: 1件のsessionの1件（GitHubのremoteを持つrepositoryの外で始めたもの）。最も古いものを2026-10-04T00:00:00.000Zに捨てます",
+				"  not_assigned: 1件（1個のsession）。最も古いものを2026/10/04 9:00（日本時間）に捨てます。repositoryの中で`harnessforce link`を実行してください",
+				"  unidentified: 1件（1個のsession）（GitHubのremoteを持つrepositoryの外で始めたもの）。最も古いものを2026/10/04 9:00（日本時間）に捨てます",
 				"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
 			].join("\n"),
 		);

@@ -36,7 +36,7 @@ const NOT_ASSIGNED_LINE =
 	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
 // SessionStartの1行は、判定が後から`send`になりうるsessionを端末で保留していることを示す。
 const HELD_NOT_ASSIGNED_LINE =
-	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the session for 7 days and sends it once this repository can be sent. Run `harnessforce link`";
+	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
 
 const keychain = () =>
 	fakeKeychain({
@@ -473,7 +473,7 @@ describe("harnessforce allow", () => {
 			env: { ...ENV, LANG: "ja_JP.UTF-8" },
 		});
 		expect(JSON.parse(result.out).message).toBe(
-			"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionを7日間保留し、このrepositoryを送れるようになったら送ります。`harnessforce link`を実行してください",
+			"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionの開始と作業の記録を7日間保留し、このrepositoryを送れるようになったら送ります。費用は`harnessforce import`で取り込めます。`harnessforce link`を実行してください",
 		);
 	});
 
@@ -626,6 +626,31 @@ describe("harnessforce allow", () => {
 		expect(spawned).toEqual([REFRESH_ARGS]);
 		writeAllowCopy(home, "ws1", [WEB]);
 		expect((await start(home, "/work/web")).code).toBe(0);
+	});
+
+	// session-scope.md「端末での保留」: 判定は記録しないが、初めての写しを待つ間の`copy_stale`も保留する。
+	it("holds the session that started while the first copy is still missing", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, {
+			preset: "team",
+			agents: ["claude_code"],
+			require_link: false,
+			include_projects: { ws1: "all" },
+			workspace_id: "ws1",
+		});
+		const first = await start(home, "/work/web", {
+			spawnBackground: () => undefined,
+			sleep: async () => undefined,
+		});
+		expect(JSON.parse(first.out).result).toBe("copy_stale");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toMatchObject({
+			held: [{ repository: WEB, reason: "copy_stale", includesStart: true }],
+		});
 	});
 
 	// client-collection-control.md「既存の端末の更新」「写しの鮮度」: この仕様より前の端末を更新した直後の最初のsessionも、

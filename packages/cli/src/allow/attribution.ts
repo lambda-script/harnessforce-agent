@@ -384,6 +384,10 @@ export type ReleasedHold = SessionKey & {
 /**
  * 保留から`send`になったものを送る口。送れたらtrueを返し、保留から外す。falseなら保留に残し、次の当て直しで送り直す。
  * 送る中身（登録、作業位置、commit）は、作業の証拠を観測するhookと同じ関数で作る。
+ * 口はlockの外で、lockの外で読んだ記録に対して呼ばれる。並ぶ当て直しが同じ保留を2回渡すこと、送った後に保留から外す書き込みが
+ * lockを取れず次の当て直しで同じものを渡すことがある。実装は送り先で`session_id`とcommitのSHAに対して冪等に送ること。
+ * 外す書き込みは保留のentryを丸ごと外すため、口を呼んだ後に同じentryへ足されたevidenceは送らずに消えうる。送る口を実装するときに
+ * lockの中で読み直したentryから送ったevidenceだけを外す形へ変える。
  */
 export type ReleaseHeld = (released: ReleasedHold) => Promise<boolean>;
 
