@@ -51,7 +51,10 @@ Options:
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
-                    Codex.
+                    Codex. This is the one switch: "harnessforce config set mcp
+                    on|off" changes the same choice. Apply it with
+                    "harnessforce login --mcp on|off": a login without the
+                    flag leaves an entry turned off in /plugin off.
   --dry-run         Print the files, keys, and values it would write, and write
                     nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).

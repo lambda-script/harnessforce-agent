@@ -398,6 +398,9 @@ async function plan(
 				choices: chosen.choices,
 				additions: chosen.additions,
 				decidePluginPin: pluginPinDecider(args, deps),
+				isMcpRequested:
+					chosen.choices.mcp &&
+					(args.choices.mcp === true || args.choices.preset !== undefined),
 				isDryRun: args.isDryRun || isRehearsal,
 			},
 			loggedIn.filter((id) => id !== DRY_RUN_WORKSPACE),

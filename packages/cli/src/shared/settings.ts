@@ -172,8 +172,7 @@ const isUserHelper = (value: unknown, merge: UserSettingsMerge) =>
  * 最上位はenv、otelHeadersHelper、enabledPluginsだけを変え、envとenabledPluginsの他の鍵は残す。
  * otelHeadersHelperはkeychainからheaderを作るhelperで、keyを設定ファイルに書かない（correlation.md「CLI」の手順6）。
  * 利用者が別の送信先や別のhelperにした値は変えず、userValuesに返す。pluginのentryを利用者が`false`にしていれば`true`に戻さない。
- * MCP serverのpluginは端末の選択`mcp`に合わせる（client-collection-control.md「MCP serverの切り替え」）。`off`では、
- * 有効なentryだけを`false`にし、無いentryを作らない。
+ * MCP serverのpluginは端末の選択`mcp`に合わせる（client-collection-control.md「MCP serverの切り替え」）。`off`ではentryを消す。
  */
 export function mergeUserSettings(
 	settings: Settings,
@@ -181,6 +180,9 @@ export function mergeUserSettings(
 	otelHeadersHelper: string,
 	merge: UserSettingsMerge,
 	mcp: boolean,
+	// このloginが`--mcp on`か`--preset`でMCP serverを選んだ。0.10.0と0.11.0のloginが書いた`false`は`/plugin`で外した`false`と
+	// 見分けられないため、選び直したloginだけが`true`へ戻す。
+	isMcpRequested = false,
 ): { settings: Settings; userValues: UserValue[] } {
 	const currentEnv = (settings.env as Settings | undefined) ?? {};
 	const userValues: UserValue[] = [];
@@ -199,6 +201,9 @@ export function mergeUserSettings(
 	if (keepsHelper)
 		userValues.push({ key: "otelHeadersHelper", expected: otelHeadersHelper });
 	const plugins = (settings.enabledPlugins as Settings | undefined) ?? {};
+	// loginはMCP pluginのentryに`false`を書かない。`false`が残るのは利用者が`/plugin`で外した場合だけで、利用者の選択として保つ。
+	// `mcp`がoffならentryを消し、後で`mcp on`にしたときloginの書いた値と利用者の値を区別できるようにする。
+	const { [MCP_PLUGIN_ID]: mcpEntry, ...otherPlugins } = plugins;
 	return {
 		settings: {
 			...settings,
@@ -207,11 +212,9 @@ export function mergeUserSettings(
 				? settings.otelHeadersHelper
 				: otelHeadersHelper,
 			enabledPlugins: {
-				...plugins,
+				...otherPlugins,
 				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
-				...((mcp || plugins[MCP_PLUGIN_ID] !== undefined) && {
-					[MCP_PLUGIN_ID]: mcp,
-				}),
+				...(mcp && { [MCP_PLUGIN_ID]: mcpEntry !== false || isMcpRequested }),
 			},
 		},
 		userValues,

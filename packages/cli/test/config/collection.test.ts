@@ -45,6 +45,27 @@ function home(included: unknown = "all") {
 	return dir;
 }
 
+describe("harnessforce config set mcp", () => {
+	it("tells to apply on with `login --mcp on`, because a plain login keeps a plugin turned off in /plugin", async () => {
+		const dir = home();
+		expect(await config(dir, "set", "mcp", "on")).toEqual({
+			code: 0,
+			out: "mcp is on\nRun `harnessforce login --mcp on` to apply it to the agent settings\n",
+			err: "",
+		});
+		expect(configOf(dir).mcp).toBe(true);
+	});
+
+	it("tells to apply off with a plain login", async () => {
+		const dir = home();
+		expect(await config(dir, "set", "mcp", "off")).toEqual({
+			code: 0,
+			out: "mcp is off\nRun `harnessforce login` to apply it to the agent settings\n",
+			err: "",
+		});
+	});
+});
+
 describe("harnessforce config set require-link / omit-config-and-usage", () => {
 	it.each([
 		["require-link", "require_link"],

@@ -148,6 +148,9 @@ const COLLECTION_MESSAGES = {
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
 	applyWithLogin: "Run `harnessforce login` to apply it to the agent settings",
+	// flag 無しの login は /plugin で外した false を保つため、on は --mcp on で login に伝える。
+	applyMcpOn:
+		"Run `harnessforce login --mcp on` to apply it to the agent settings",
 	noPreset:
 		"No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
 	// この仕様より前の端末は、構成の名前を持たないまま従来どおり送る（client-collection-control.md「既存の端末の更新」）。
@@ -534,7 +537,7 @@ async function setMcp(
 	}));
 	return report(
 		saved,
-		`mcp is ${onOff(isOn)}\n${COLLECTION_MESSAGES.applyWithLogin}`,
+		`mcp is ${onOff(isOn)}\n${isOn ? COLLECTION_MESSAGES.applyMcpOn : COLLECTION_MESSAGES.applyWithLogin}`,
 		deps,
 	);
 }

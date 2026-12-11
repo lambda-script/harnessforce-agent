@@ -200,7 +200,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      (a space, as in `C:\Users\John Doe`)
    - `enabledPlugins["harnessforce@harnessforce-agent"]`, and `enabledPlugins["harnessforce-mcp@harnessforce-agent"]`
      as the device's `mcp` choice says. When it is on and Claude Code does not have the `harnessforce-mcp`
-     plugin, login runs `claude plugin install harnessforce-mcp@harnessforce-agent`.
+     plugin, login installs it itself (internally `claude plugin install harnessforce-mcp@harnessforce-agent`). Users turn
+     it on or off with `harnessforce config set mcp on|off` or `--mcp on|off`, never by installing the plugin by hand.
    - `extraKnownMarketplaces["harnessforce-agent"]` (or `additionalMarketplaces` when only that alias is
      present): the GitHub source, and, only when the entry has no `autoUpdate` boolean yet, `autoUpdate`
      from `plugin_auto_update` in `~/.harnessforce/config.json`: `true`, so Claude Code updates the plugin in

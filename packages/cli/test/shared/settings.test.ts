@@ -154,26 +154,44 @@ describe("user settings", () => {
 			mergeUserSettings({ enabledPlugins }, {}, HELPER, merge, mcp).settings
 				.enabledPlugins;
 
-		it("turns it on when the MCP server is chosen, even after /plugin turned it off", () => {
+		it("turns it on when the MCP server is chosen and no entry or an enabled entry exists", () => {
 			expect(pluginsAfter({}, true)).toEqual({
 				"harnessforce@harnessforce-agent": true,
 				"harnessforce-mcp@harnessforce-agent": true,
 			});
+		});
+
+		it("keeps an entry /plugin turned off, because login itself never writes false", () =>
 			expect(
 				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": false }, true),
 			).toEqual({
-				"harnessforce-mcp@harnessforce-agent": true,
-				"harnessforce@harnessforce-agent": true,
-			});
-		});
-
-		it("turns it off when the MCP server is not chosen, and adds no entry", () => {
-			expect(
-				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": true }, false),
-			).toEqual({
 				"harnessforce-mcp@harnessforce-agent": false,
 				"harnessforce@harnessforce-agent": true,
-			});
+			}));
+
+		// 0.10.0と0.11.0のloginは、mcp offで`true`を`false`へ書いた。`/plugin`で外した`false`と見分けられないため、
+		// `--mcp on`か`--preset`で選び直したloginだけが`true`へ戻す。
+		it("turns an entry back on when this login chose the MCP server on its own", () =>
+			expect(
+				mergeUserSettings(
+					{
+						enabledPlugins: { "harnessforce-mcp@harnessforce-agent": false },
+					},
+					{},
+					HELPER,
+					merge,
+					true,
+					true,
+				).settings.enabledPlugins,
+			).toEqual({
+				"harnessforce-mcp@harnessforce-agent": true,
+				"harnessforce@harnessforce-agent": true,
+			}));
+
+		it("removes the entry when the MCP server is not chosen, so a later mcp on can tell /plugin from login", () => {
+			expect(
+				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": true }, false),
+			).toEqual({ "harnessforce@harnessforce-agent": true });
 			expect(pluginsAfter({}, false)).toEqual({
 				"harnessforce@harnessforce-agent": true,
 			});
