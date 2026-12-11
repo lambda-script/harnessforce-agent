@@ -275,9 +275,10 @@ value is checked instead. A missing or unreadable `config.toml`, no OTLP/HTTP ex
 warning to its stderr. Its output also has `"Harnessforce-Send-Content"`, `"on"` or `"off"` as
 `harnessforce config get send-content` reads it (`on` when `~/.harnessforce/config.json` or its
 `send_content` is missing). When that file cannot be read, is not a JSON object, or `send_content` is not
-`true` or `false`, the header is `off` and the key is still printed with exit 0. Codex sends tool arguments
-and output whatever `log_user_prompt` and `log_agent_responses` say, so Harnessforce does not store content
-from a request whose header is `off`. Codex runs the helper at start and every 29 minutes, so a changed
+`true` or `false`, the header is `off` and the key is still printed with exit 0. Codex emits tool arguments
+and output whatever `log_user_prompt` and `log_agent_responses` say. Harnessforce's local forwarder removes
+them before sending when this machine does not send content, so this retired helper is not what keeps them
+off the network. Codex runs the helper at start and every 29 minutes, so a changed
 setting reaches it at the next run.
 
 ### Refreshing the API token

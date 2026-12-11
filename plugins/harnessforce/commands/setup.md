@@ -36,6 +36,8 @@ If `harnessforce --version` succeeds, do not install anything, and do the check 
 npm install -g @harnessforce/cli
 ```
 
+To keep a version you chose, install that version instead: `npm install -g @harnessforce/cli@<version>` (the versions are listed by `npm view @harnessforce/cli versions`). Setup's default stays the unpinned install above.
+
 If the install fails, show its output and stop at this step. When npm cannot write to its global install location (`EACCES`), also show the following before the last line.
 
 > npm cannot write to its global install location. Use a Node.js installed with a version manager such as nvm, or change npm's prefix to your own directory, then try again.
@@ -44,13 +46,13 @@ If the install fails, show its output and stop at this step. When npm cannot wri
 
 This plugin needs CLI 0.11.0 or later. If the version that `harnessforce --version` printed is lower than that, show the following line with the printed version in place of `<installed>`, do not update the CLI, and stop at step 3 (Install the CLI). Whether to replace the installed CLI is the user's choice. After the user updates the CLI with the command in the line and runs setup again, the check passes and setup goes on.
 
-> Harnessforce plugin needs CLI 0.11.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest`
+> Harnessforce plugin needs CLI 0.11.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest` (or `npm install -g @harnessforce/cli@<version>` to stay on a version you chose, 0.11.0 or later)
 
 ## 4. Connect to Harnessforce
 
 Run `harnessforce login --connect-only`. It logs in and saves the keys, but writes no agent settings yet. Tell the user to log in to Harnessforce in the browser, or sign up, and choose one Workspace to connect. A user without a Workspace can create one on the same page and continue. If the browser does not open, show the user the URL that the command prints. The command waits up to 5 minutes for the login to complete, so run it with a Bash timeout of 10 minutes.
 
-If it ends with the line saying the CLI version is unsupported and exit code 1, run `npm install -g @harnessforce/cli@latest`, then run this step again. If it fails for any other reason, show what it printed and stop at this step; a failed `harnessforce login` changes neither the keychain nor the settings files.
+If it ends with the line saying the CLI version is unsupported and exit code 1, run `npm install -g @harnessforce/cli@latest` (or `@<version>` for a version you chose that supports this plugin), then run this step again. If it fails for any other reason, show what it printed and stop at this step; a failed `harnessforce login` changes neither the keychain nor the settings files.
 
 ## 5. Choose a preset
 

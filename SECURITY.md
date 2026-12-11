@@ -33,7 +33,7 @@ include:
   is removed when you run `harnessforce login` again.
 - Prompts, responses, tool inputs or outputs being sent anywhere other than the pinned destination, or after
   `harnessforce config set send-content off` or managed settings stopped them, and file contents being sent anywhere.
-  Codex sends tool arguments in full and tool output up to 2 KiB (Codex's default limit) whatever that setting
-  says; Harnessforce storing them after `off` is in scope, Codex sending them is not.
+  Codex emits tool arguments and output whatever that setting says; the local forwarder must remove them before
+  sending after `off`, so them leaving the machine then is in scope, Codex emitting them is not.
 - A repository's `.claude/settings.json` or other untrusted input changing where keys are sent, or
   making `harnessforce` or the plugin hook run unintended commands.
