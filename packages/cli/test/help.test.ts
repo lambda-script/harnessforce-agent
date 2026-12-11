@@ -91,6 +91,7 @@ describe("harnessforce <command> --help", () => {
 			(await runCli([command, "--help"])).out;
 		expect(await out("login")).toContain("--send-content on|off");
 		expect(await out("login")).toContain("--mcp on|off");
+		expect(await out("login")).not.toContain("the next login applies it");
 		expect(await out("login")).toContain("--dry-run");
 		expect(await out("config")).toContain("set send-content off");
 		expect(await out("config")).toContain("set send-content on|off");
