@@ -53,7 +53,7 @@ function jaLines(summaries: readonly HoldSummary[]): string[] {
 		...summaries.map((summary) => {
 			const next = nextCommandOf(summary.reason);
 			const where = next === "harnessforce link" ? "repositoryの中で" : "";
-			return `  ${summary.reason}: ${summary.items}件（${summary.sessions}個のsession）${JA_WHAT[summary.reason] ?? ""}。最も古いものを${jaTime(summary.expiresAt)}に捨てます${next ? `。${where}\`${next}\`を実行してください` : ""}`;
+			return `  ${summary.reason}: ${summary.sessions}個のsessionの${summary.items}件${JA_WHAT[summary.reason] ?? ""}。最も古いものを${jaTime(summary.expiresAt)}に捨てます${next ? `。${where}\`${next}\`を実行してください` : ""}`;
 		}),
 		"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
 	];

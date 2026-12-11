@@ -429,7 +429,7 @@ describe("harnessforce hook session-start", () => {
 		// 設定の不備ではないため警告にせず、送らない理由の1行だけを示す。
 		expect(JSON.parse(result.out)).toEqual(
 			warned(
-				"Harnessforce is not sending this session yet: this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent",
+				"Harnessforce is not sending this session yet: this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent; `harnessforce import` brings in its cost",
 			),
 		);
 	});
@@ -469,7 +469,7 @@ describe("harnessforce hook session-start", () => {
 		expect(sent).toEqual([]);
 		expect(JSON.parse(result.out)).toEqual(
 			warned(
-				"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`",
+				"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`",
 			),
 		);
 	});
@@ -486,6 +486,16 @@ describe("harnessforce hook session-start", () => {
 			warned(
 				"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionの開始と作業の記録を7日間保留し、このrepositoryを送れるようになったら送ります。費用は`harnessforce import`で取り込めます。`harnessforce link`を実行してください",
 			),
+		);
+	});
+
+	it("says in Japanese that the cost of a session outside a repository comes in with import", async () => {
+		const { run } = setup({
+			env: { LANG: "ja_JP.UTF-8" },
+			git: async () => undefined,
+		});
+		expect(JSON.parse((await run()).out).systemMessage).toMatch(
+			/この端末はsessionの開始を7日間保留し、送るrepositoryでsessionが作業したら送ります。費用は`harnessforce import`で取り込めます$/,
 		);
 	});
 

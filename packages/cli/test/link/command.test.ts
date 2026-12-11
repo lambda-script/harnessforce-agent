@@ -248,7 +248,7 @@ describe("harnessforce link: an assigned repository", () => {
 		expect(result.code).toBe(0);
 		expect(result.out.split("\n").slice(-3)).toEqual([
 			"Sent 0 items of work held on this machine for acme/web; 1 item still held",
-			"Run `harnessforce import` to bring in work of acme/web that was not held on this machine",
+			"Run `harnessforce import` to bring in work of acme/web whose records remain on this machine, including the cost of sessions sent from holds",
 			"",
 		]);
 	});
@@ -278,7 +278,7 @@ describe("harnessforce link: an assigned repository", () => {
 		expect(result.code).toBe(0);
 		expect(result.out.split("\n").slice(-3)).toEqual([
 			"この端末で保留していたacme/webの作業を0件送りました。1件はまだ保留しています",
-			"`harnessforce import`を実行すると、この端末で保留していないacme/webの作業を取り込めます",
+			"`harnessforce import`を実行すると、記録が端末に残る期間のacme/webの作業を、保留から送ったsessionの費用も含めて取り込めます",
 			"",
 		]);
 	});
@@ -294,7 +294,7 @@ describe("harnessforce link: an assigned repository", () => {
 			[
 				"acme/web is assigned to Project ENG (Engineering)",
 				"harnessforce check: send: sending to Project ENG.",
-				"Run `harnessforce import` to bring in work of acme/web that was not held on this machine",
+				"Run `harnessforce import` to bring in work of acme/web whose records remain on this machine, including the cost of sessions sent from holds",
 				"",
 			].join("\n"),
 		);

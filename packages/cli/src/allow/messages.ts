@@ -167,13 +167,13 @@ export function sessionStartLine(decision: Decision, locale: Locale): string {
 	if (locale === "ja") {
 		const next = nextCommand ? `。\`${nextCommand}\`を実行してください` : "";
 		return result === "unidentified"
-			? `Harnessforceはこのsessionをまだ送っていません: ${reason}。この端末はsessionの開始を7日間保留し、送るrepositoryでsessionが作業したら送ります`
+			? `Harnessforceはこのsessionをまだ送っていません: ${reason}。この端末はsessionの開始を7日間保留し、送るrepositoryでsessionが作業したら送ります。費用は\`harnessforce import\`で取り込めます`
 			: `Harnessforceはこのsessionをまだ送っていません: ${reason}。この端末はsessionの開始と作業の記録を7日間保留し、このrepositoryを送れるようになったら送ります。費用は\`harnessforce import\`で取り込めます${next}`;
 	}
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
 	return result === "unidentified"
-		? `Harnessforce is not sending this session yet: ${reason}. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent`
-		: `Harnessforce is not sending this session yet: ${reason}. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; \`harnessforce import\` brings in its cost${next}`;
+		? `Harnessforce is not sending this session yet: ${reason}. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent; \`harnessforce import\` brings in its cost`
+		: `Harnessforce is not sending this session yet: ${reason}. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; \`harnessforce import\` brings in its cost${next}`;
 }
 
 /**

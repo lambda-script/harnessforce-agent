@@ -692,7 +692,7 @@ async function heldLines(target: Target, deps: LinkDeps): Promise<string[]> {
 						`この端末で保留していた${name}の作業を${sent}件送りました${stillHeld > 0 ? `。${stillHeld}件はまだ保留しています` : ""}`,
 					]
 				: []),
-			`\`harnessforce import\`を実行すると、この端末で保留していない${name}の作業を取り込めます`,
+			`\`harnessforce import\`を実行すると、記録が端末に残る期間の${name}の作業を、保留から送ったsessionの費用も含めて取り込めます`,
 		];
 	return [
 		...(hasHeld
@@ -700,7 +700,7 @@ async function heldLines(target: Target, deps: LinkDeps): Promise<string[]> {
 					`Sent ${items(sent)} of work held on this machine for ${name}${stillHeld > 0 ? `; ${items(stillHeld)} still held` : ""}`,
 				]
 			: []),
-		`Run \`harnessforce import\` to bring in work of ${name} that was not held on this machine`,
+		`Run \`harnessforce import\` to bring in work of ${name} whose records remain on this machine, including the cost of sessions sent from holds`,
 	];
 }
 

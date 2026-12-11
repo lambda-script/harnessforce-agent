@@ -36,7 +36,7 @@ const NOT_ASSIGNED_LINE =
 	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
 // SessionStartの1行は、判定が後から`send`になりうるsessionを端末で保留していることを示す。
 const HELD_NOT_ASSIGNED_LINE =
-	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
+	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
 
 const keychain = () =>
 	fakeKeychain({
