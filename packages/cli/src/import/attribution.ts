@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import {
 	MAX_WORK_COMMITS,
@@ -27,7 +27,10 @@ const exists = (path: string) =>
 
 const isSameOrUnder = (path: string, base: string) => {
 	const rel = relative(resolve(base), resolve(path));
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	return (
+		rel === "" ||
+		(rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+	);
 };
 
 /**
@@ -245,11 +248,13 @@ export function workLocationElements(
 	evidence: WorkspaceEvidence,
 	registered: WorkLocationPair | undefined,
 ): SessionWorkLocation[] {
-	const pairs = [...evidence.pairs];
-	for (const pair of evidence.summaryPairs)
-		if (!pairs.some((p) => p.repository === pair.repository))
-			pairs.unshift(pair);
-	const locations = pairs.slice(-MAX_WORK_LOCATIONS);
+	// commitの要約のbranchで補う組は、そのrepositoryの組が他に無い場合だけ足し、上限で先に削られないよう残す。
+	const fallbacks = evidence.summaryPairs.filter(
+		(pair) => !evidence.pairs.some((p) => p.repository === pair.repository),
+	);
+	const room = MAX_WORK_LOCATIONS - fallbacks.length;
+	const newest = room > 0 ? evidence.pairs.slice(-room) : [];
+	const locations = [...fallbacks.slice(0, MAX_WORK_LOCATIONS), ...newest];
 	if (locations.length === 0) return [];
 	if (
 		evidence.commits.length === 0 &&

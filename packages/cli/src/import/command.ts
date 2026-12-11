@@ -182,8 +182,17 @@ type Notes = {
 	connectedCount: number;
 	// 送らない理由がProjectに割り当てていないrepositoryを含むか。割り当てを促す案内はこのときだけ示す。
 	hasUnassigned: boolean;
+	// 取り込む範囲の記録が1件でもあるか。別のWorkspaceへ帰属したsessionだけの場合も、記録は見つかっている。
+	hasRecords: boolean;
 	locale: Locale;
 };
+
+const CONNECT_JA = {
+	connectNone:
+		"Projectに割り当てたGitHubのrepositoryがありません。GitHub Appを接続し、HarnessforceでrepositoryをProjectに割り当ててから、`harnessforce import`でsessionを取り込んでください",
+	connectOther:
+		"sessionのrepositoryはProjectに割り当てられていません。GitHub Appに接続し、HarnessforceでProjectに割り当ててから、`harnessforce import`で取り込んでください",
+} as const;
 
 function reportNotImported(
 	imported: number,
@@ -193,15 +202,12 @@ function reportNotImported(
 	const line = breakdownLine(notes.breakdown, notes.locale);
 	if (line) deps.stdout(`${line}\n`);
 	if (imported > 0) return;
-	if (notes.hasUnassigned)
+	if (notes.hasUnassigned) {
+		const hints = notes.locale === "ja" ? CONNECT_JA : MESSAGES;
 		deps.stdout(
-			`${notes.connectedCount === 0 ? MESSAGES.connectNone : MESSAGES.connectOther}\n`,
+			`${notes.connectedCount === 0 ? hints.connectNone : hints.connectOther}\n`,
 		);
-	else if (
-		!line &&
-		!notes.otherNoticeShown &&
-		notes.repositoryLines.length === 0
-	)
+	} else if (!line && !notes.otherNoticeShown && !notes.hasRecords)
 		deps.stdout(`${MESSAGES.nothingFound}\n`);
 }
 
@@ -303,10 +309,10 @@ type OpenedWorkspace = WorkspaceAccess & { sinceMs: number };
 function registrationFor(
 	session: PlannedSession,
 	workspaceId: string,
+	costWorkspaceId: string | undefined,
 ): SessionRegistration | undefined {
 	const evidence = session.evidence.get(workspaceId);
-	if (!evidence || session.attribution?.workspaceId === workspaceId)
-		return undefined;
+	if (!evidence || costWorkspaceId === workspaceId) return undefined;
 	return {
 		agent: session.agent,
 		agent_session_id: session.sessionId,
@@ -320,21 +326,25 @@ function registrationFor(
 function locationsFor(
 	session: PlannedSession,
 	workspaceId: string,
+	costWorkspaceId: string | undefined,
 ): SessionWorkLocation[] {
 	const evidence = session.evidence.get(workspaceId);
 	if (!evidence) return [];
 	const { attribution, item } = session;
+	// 費用を前の実行で別の帰属先へ送ったsessionは、その時の登録の組が分からないため、組をすべて送る。
 	const registered =
-		attribution?.workspaceId === workspaceId
-			? item?.branch === undefined
-				? undefined
-				: { repository: attribution.repository, branch: item.branch }
-			: evidence.first.branch === undefined
-				? undefined
-				: {
-						repository: evidence.first.repository,
-						branch: evidence.first.branch,
-					};
+		costWorkspaceId !== attribution?.workspaceId
+			? undefined
+			: attribution?.workspaceId === workspaceId
+				? item?.branch === undefined
+					? undefined
+					: { repository: attribution.repository, branch: item.branch }
+				: evidence.first.branch === undefined
+					? undefined
+					: {
+							repository: evidence.first.repository,
+							branch: evidence.first.branch,
+						};
 	return workLocationElements(
 		session.agent,
 		session.sessionId,
@@ -353,6 +363,7 @@ async function importInto(
 	state: AllowState,
 	workspace: OpenedWorkspace,
 	scanned: Scanned,
+	costSentTo: ReadonlyMap<string, string>,
 	deps: ImportDeps,
 	locale: Locale,
 ): Promise<WorkspaceOutcome> {
@@ -387,8 +398,14 @@ async function importInto(
 	const earlier = all.filter((s) => Date.parse(s.endedAt) < sinceMs);
 	const inRange = all.filter((s) => Date.parse(s.endedAt) >= sinceMs);
 	const targets = sendable(inRange, sinceMs);
+	// 費用は1つのWorkspaceにだけ数える。前の実行で費用を送ったWorkspaceがあれば、割り当てや同意が変わって帰属先が変わっても
+	// そのWorkspaceを帰属先のままとし、新しい帰属先へは登録と作業の証拠だけを送る。
+	const costWorkspaceOf = (s: PlannedSession) =>
+		costSentTo.get(
+			sessionStateKey({ agent: s.agent, agent_session_id: s.sessionId }),
+		) ?? s.attribution?.workspaceId;
 	const items = targets
-		.filter((s) => s.attribution?.workspaceId === workspaceId)
+		.filter((s) => costWorkspaceOf(s) === workspaceId)
 		.flatMap((s): SessionImport[] => (s.item ? [s.item] : []));
 	const statePath = importStatePath(deps.homeDir);
 	const sent = await readSentSessions(statePath, destination);
@@ -414,13 +431,15 @@ async function importInto(
 		evidence = await sendRegistrations({
 			...transport,
 			registrations: targets.flatMap(
-				(s) => registrationFor(s, workspaceId) ?? [],
+				(s) => registrationFor(s, workspaceId, costWorkspaceOf(s)) ?? [],
 			),
 		});
 		if (evidence.kind === "done")
 			evidence = await sendWorkLocations({
 				...transport,
-				locations: targets.flatMap((s) => locationsFor(s, workspaceId)),
+				locations: targets.flatMap((s) =>
+					locationsFor(s, workspaceId, costWorkspaceOf(s)),
+				),
 			});
 	}
 	// ingestの401: 本人による失効とMembershipの削除を区別できないため、写しを消して送らない。
@@ -461,6 +480,7 @@ async function importInto(
 				unextractable > 0 ||
 				codex.compressed > 0,
 			connectedCount: assignedCount,
+			hasRecords: inRange.length > 0,
 			hasUnassigned: repositories.some(
 				(row) => (row.notSent.not_assigned ?? 0) > 0,
 			),
@@ -494,6 +514,24 @@ async function importInto(
 		return { code: 1, summary };
 	}
 	return { code, summary };
+}
+
+// sessionの記録の鍵から、前の実行でそのsessionの費用を送ったWorkspaceへの対応。
+async function costDestinations(
+	opened: readonly OpenedWorkspace[],
+	homeDir: string,
+): Promise<Map<string, string>> {
+	const statePath = importStatePath(homeDir);
+	const costSentTo = new Map<string, string>();
+	for (const { access } of opened) {
+		const sent = await readSentSessions(statePath, {
+			workspaceId: access.workspaceId,
+			endpoint: withoutExtras(access.ingest),
+		});
+		for (const key of sent)
+			if (!costSentTo.has(key)) costSentTo.set(key, access.workspaceId);
+	}
+	return costSentTo;
 }
 
 async function scanAll(
@@ -560,6 +598,7 @@ async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
 		deps,
 	);
 	const locale = localeOf(deps.env);
+	const costSentTo = await costDestinations(opened, deps.homeDir);
 	let code = 0;
 	const summaries: WorkspaceSummary[] = [];
 	for (const workspace of opened) {
@@ -569,6 +608,7 @@ async function runImport(args: ImportArgs, deps: ImportDeps): Promise<number> {
 			state,
 			workspace,
 			scanned,
+			costSentTo,
 			printed,
 			locale,
 		);
