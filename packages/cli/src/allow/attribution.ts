@@ -36,7 +36,7 @@ const isStartHoldReason = (result: DecisionResult): result is StartHoldReason =>
 /** 保留の期限。許可の写しを使える期限と同じ7日（session-scope.md「端末での保留」）。 */
 export const HOLD_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** 端末全体で保留する件数の上限。超えたら最初に保留した時点の古いsessionの分から捨てる。 */
-export const MAX_HELD_ITEMS = 1_000;
+const MAX_HELD_ITEMS = 1_000;
 
 export type Attribution = {
 	workspaceId: string;
