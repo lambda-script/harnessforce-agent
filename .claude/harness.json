@@ -1,0 +1,9 @@
+{
+  "mode": "trust",
+  "observe": {
+    "workflows": ["CI", "Release"]
+  },
+  "boundaries": {
+    "F": [".github/*", ".gitignore"]
+  }
+}
