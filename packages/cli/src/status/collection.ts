@@ -365,6 +365,11 @@ export function collectionLines(
 					"The harnessforce-mcp plugin is disabled in Claude Code. A plain `harnessforce login` leaves it off. Turn it on again with `harnessforce login --mcp on`, or run `harnessforce config set mcp off` so the choice matches",
 				]
 			: []),
+		...(!choices.mcp.value && choices.mcp.claude_code_plugin === "enabled"
+			? [
+					"The harnessforce-mcp plugin is enabled in Claude Code while mcp is off. The next `harnessforce login` removes that entry. Run `harnessforce config set mcp on` to keep it",
+				]
+			: []),
 		...forkLines(status.fork_upstream),
 		...linkLines(status.links, choices.require_link.value),
 		...consented,

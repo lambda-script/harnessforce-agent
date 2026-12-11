@@ -646,6 +646,33 @@ describe("harnessforce status and what this machine sends", () => {
 		});
 	});
 
+	// `mcp`がoffのまま`/plugin`で有効にした場合、次のloginがentryを消すことを示す。
+	it("says that the next login removes a harnessforce-mcp plugin enabled in Claude Code while mcp is off", async () => {
+		const { run, home } = await setup();
+		writeFileSync(
+			configOf(home),
+			JSON.stringify({
+				...JSON.parse(readFileSync(configOf(home), "utf8")),
+				mcp: false,
+			}),
+		);
+		const settingsFile = join(home, ".claude", "settings.json");
+		writeFileSync(
+			settingsFile,
+			JSON.stringify({
+				...JSON.parse(readFileSync(settingsFile, "utf8")),
+				enabledPlugins: { "harnessforce-mcp@harnessforce-agent": true },
+			}),
+		);
+		const result = await run();
+		expect(linesOf(result.out)).toEqual(
+			expect.arrayContaining([
+				"mcp: off (this machine's choice)",
+				"The harnessforce-mcp plugin is enabled in Claude Code while mcp is off. The next `harnessforce login` removes that entry. Run `harnessforce config set mcp on` to keep it",
+			]),
+		);
+	});
+
 	// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。実際に注入する量を示す。
 	it("shows full from managed settings on a machine with the Workspace key", async () => {
 		const { run, home } = await setup();
