@@ -1,7 +1,9 @@
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { normalizeRepository } from "@harnessforce/semconv";
+import { summarizeHolds } from "../allow/attribution.js";
 import { deleteCopy, writeCopy } from "../allow/copy.js";
+import { reapplyHeld } from "../allow/engine.js";
 import {
 	dueLegacyNotice,
 	markLegacyNoticeShown,
@@ -33,6 +35,7 @@ import {
 } from "./agent-versions.js";
 import { collectionLines, readCollectionStatus } from "./collection.js";
 import { forwarderLine } from "./forwarder.js";
+import { heldJson, heldLines } from "./held.js";
 import { checkHookCli, type HookCliReader } from "./hook-cli.js";
 import {
 	readRepositoryServerStatus,
@@ -185,6 +188,9 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		access.workspaceId,
 	).catch(() => undefined);
 	const collection = await readCollectionStatus(allowDeps);
+	// 取得し直した写しで保留に判定を当て直してから、残った件数を示す。
+	await reapplyHeld(allowDeps).catch(() => undefined);
+	const held = await summarizeHolds(deps.homeDir, deps.now()).catch(() => []);
 	if (json) {
 		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
 		if (hook.rewritten) deps.stderr(`${hook.rewritten}\n`);
@@ -197,6 +203,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				otel_headers_helper: hook.otelHeadersHelper,
 				collection: collection.status,
 				repository_status: server ?? null,
+				held: heldJson(held),
 			})}\n`,
 		);
 		return 0;
@@ -229,6 +236,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				collection.decision,
 				collection.hasPreset,
 			),
+			...heldLines(held),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),

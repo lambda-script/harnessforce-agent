@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { readSessionAttribution } from "../../src/allow/attribution.js";
 import { REFRESH_ARGS } from "../../src/allow/engine.js";
 import type { CliDeps } from "../../src/main.js";
 import {
@@ -33,6 +34,9 @@ const DIRS = {
 const ENV = { HARNESSFORCE_ENDPOINT: "https://ingest.example.test/base" };
 const NOT_ASSIGNED_LINE =
 	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
+// SessionStartの1行は、判定が後から`send`になりうるsessionを端末で保留していることを示す。
+const HELD_NOT_ASSIGNED_LINE =
+	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the session for 7 days and sends it once this repository can be sent. Run `harnessforce link`";
 
 const keychain = () =>
 	fakeKeychain({
@@ -394,6 +398,63 @@ describe("harnessforce allow", () => {
 		).toBe(true);
 	});
 
+	// session-scope.md「端末での保留」: Claude CodeのsessionもCodexと同じ関数（decideSessionStart）で保留する。
+	it("holds the start of a session in a repository that is not assigned", async () => {
+		const home = allowedHome();
+		await start(home, "/work/other");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toMatchObject({
+			attribution: undefined,
+			held: [
+				{ repository: OTHER, reason: "not_assigned", includesStart: true },
+			],
+		});
+	});
+
+	it("applies the decision again to the holds at a later hook of a session it does not send", async () => {
+		const home = allowedHome();
+		await start(home, "/work/other");
+		// 別のWorkspaceが割り当てたが、この端末はそのProjectへ同意していない。
+		writeAllowCopy(home, "ws2", [{ repository: OTHER, project_id: "p2" }]);
+		await run(
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--repository",
+				OTHER,
+			],
+			{ homeDir: home },
+		);
+		expect(
+			(
+				await readSessionAttribution(home, {
+					agent: "claude_code",
+					sessionId: "s-1",
+				})
+			)?.held,
+		).toEqual([
+			expect.objectContaining({ repository: OTHER, reason: "not_consented" }),
+		]);
+	});
+
+	it("holds nothing for a session it sends", async () => {
+		const home = allowedHome();
+		await start(home, "/work/web");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toBeUndefined();
+	});
+
 	it("exits with 6 and the line to show, without reading the keychain", async () => {
 		const result = await start(allowedHome(), "/work/other", {
 			keychain: undefined as never,
@@ -401,7 +462,7 @@ describe("harnessforce allow", () => {
 		expect(result.code).toBe(6);
 		expect(JSON.parse(result.out)).toEqual({
 			result: "not_assigned",
-			message: NOT_ASSIGNED_LINE,
+			message: HELD_NOT_ASSIGNED_LINE,
 			session_context: "full",
 		});
 	});

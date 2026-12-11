@@ -1,4 +1,5 @@
 import { printable } from "../shared/terminal.js";
+import { isHoldReason } from "./attribution.js";
 import type { Decision, DecisionResult } from "./decide.js";
 
 // client-collection-control.md「判定の結果」の「利用者に示すこと」。理由の文と、次に打つcommandを結果ごとに1つ持つ。
@@ -117,6 +118,20 @@ export function notSendingLine(decision: Decision): string {
 	const { reason, nextCommand } = explain(decision);
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
 	return `Harnessforce is not sending this session: ${reason}${next}`;
+}
+
+/**
+ * SessionStartの、送らない理由の1行（client-collection-control.md「hookの送信」）。判定が後から`send`になりうるsessionは、
+ * 端末で保留していることを示す（session-scope.md「端末での保留」）。
+ */
+export function sessionStartLine(decision: Decision): string {
+	const { reason, nextCommand } = explain(decision);
+	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
+	if (isHoldReason(decision.result))
+		return `Harnessforce is not sending this session yet: ${reason}. This machine holds the session for 7 days and sends it once this repository can be sent${next}`;
+	if (decision.result === "unidentified")
+		return `Harnessforce is not sending this session yet: ${reason}. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent`;
+	return notSendingLine(decision);
 }
 
 /**

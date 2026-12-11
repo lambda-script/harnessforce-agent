@@ -9,6 +9,7 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
+import { readSessionAttribution } from "../../src/allow/attribution.js";
 import {
 	ingestKeyAccount,
 	ingestOriginAccount,
@@ -428,9 +429,33 @@ describe("harnessforce hook session-start", () => {
 		// 設定の不備ではないため警告にせず、送らない理由の1行だけを示す。
 		expect(JSON.parse(result.out)).toEqual(
 			warned(
-				"Harnessforce is not sending this session: this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project",
+				"Harnessforce is not sending this session yet: this directory is not a Git repository with a GitHub remote, so it cannot be matched to a Project. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent",
 			),
 		);
+	});
+
+	it("holds the start of a Codex session in a repository that is not assigned", async () => {
+		const { run, home } = setup({
+			git: (async (cwd: string, args: readonly string[]) =>
+				args[0] === "remote" && args.length > 1
+					? "git@github.com:acme/other.git"
+					: gitRepo(cwd, args)) as typeof gitRepo,
+		});
+		await run();
+		expect(
+			await readSessionAttribution(home, {
+				agent: "codex",
+				sessionId: "sess-1",
+			}),
+		).toMatchObject({
+			held: [
+				{
+					repository: "github.com/acme/other",
+					reason: "not_assigned",
+					includesStart: true,
+				},
+			],
+		});
 	});
 
 	it("shows why it is not sending in a repository that is not assigned", async () => {
@@ -444,7 +469,7 @@ describe("harnessforce hook session-start", () => {
 		expect(sent).toEqual([]);
 		expect(JSON.parse(result.out)).toEqual(
 			warned(
-				"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`",
+				"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the session for 7 days and sends it once this repository can be sent. Run `harnessforce link`",
 			),
 		);
 	});
@@ -790,7 +815,7 @@ describe("the amount of session context", () => {
 		const out = JSON.parse((await run()).out);
 		expect(out).not.toHaveProperty("hookSpecificOutput");
 		expect(out.systemMessage).toMatch(
-			/^Harnessforce is not sending this session: /,
+			/^Harnessforce is not sending this session yet: /,
 		);
 	});
 

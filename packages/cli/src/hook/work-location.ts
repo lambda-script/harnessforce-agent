@@ -11,7 +11,7 @@ import {
 	undecidedRepositories,
 } from "@harnessforce/agent-core/work-location";
 import { isToken } from "@harnessforce/semconv";
-import { allowedLocations } from "../allow/engine.js";
+import { allowedLocations, reapplyHeldSilently } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
 import {
 	allowDepsOf,
@@ -68,6 +68,8 @@ async function observe(
 	);
 	const state = await recordObservedPairs(statePath, directories, deps);
 	if (event !== "stop") return;
+	// turnの終わりごとに、保留に判定を当て直す。送らないと決めたsessionの`Stop`も、ここを通る。
+	await reapplyHeldSilently(allowDepsOf(deps));
 	// 送る組が無いturnでは、keychainの読み出しを伴う送信先の解決をしない。
 	if (!locationsToSend(state)) return;
 	if (await isSendingBlocked(deps)) return;

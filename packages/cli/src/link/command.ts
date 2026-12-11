@@ -1,8 +1,9 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { countHeldItems } from "../allow/attribution.js";
 import { repositoryNameOf } from "../allow/choices.js";
 import { EXIT_NOT_ALLOWED } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
-import type { AllowDeps } from "../allow/engine.js";
+import { type AllowDeps, reapplyHeld } from "../allow/engine.js";
 import { explain } from "../allow/messages.js";
 import { refreshCopies } from "../allow/refresh.js";
 import {
@@ -663,7 +664,33 @@ async function linkRepository(
 	// `require_link`の端末で、写しの次の更新を待たずに送れるよう、許可の写しを取り直す。
 	await refreshCopies([api.workspaceId], deps);
 	deps.stdout(`${await checkLine(target, deps)}\n`);
+	deps.stdout(`${(await heldLines(target, deps)).join("\n")}\n`);
 	return 0;
+}
+
+const items = (count: number) => `${count} item${count === 1 ? "" : "s"}`;
+
+/**
+ * session-scope.md「端末での保留」: 取り直した写しで保留に判定を当て直し、このrepositoryの保留から送った件数を示す。
+ * 保留の期限より前の作業は、`harnessforce import`で取り込めることも示す。
+ */
+async function heldLines(target: Target, deps: LinkDeps): Promise<string[]> {
+	const reapplied = await reapplyHeld(deps).catch(() => undefined);
+	const sent = (reapplied?.sent ?? [])
+		.filter((entry) => entry.repository === target.repository)
+		.reduce((sum, entry) => sum + entry.items, 0);
+	const stillHeld = await countHeldItems(deps.homeDir, target.repository).catch(
+		() => 0,
+	);
+	const name = shortName(target.repository);
+	return [
+		...(sent + stillHeld === 0
+			? []
+			: [
+					`Sent ${items(sent)} of work held on this machine for ${name}${stillHeld > 0 ? `; ${items(stillHeld)} still held` : ""}`,
+				]),
+		`Run \`harnessforce import\` to bring in earlier work of ${name}`,
+	];
 }
 
 // Workspace用のkeyはmanaged settingsのfileからだけ読む（hookと同じ）。

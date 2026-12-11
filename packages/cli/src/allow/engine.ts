@@ -1,6 +1,15 @@
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { AgentProcess } from "./agent-process.js";
-import type { Agent } from "./choices.js";
+import {
+	type Attribution,
+	attributionOf,
+	holdSessionStart,
+	type ReapplyResult,
+	type ReleaseHeld,
+	readSessionAttribution,
+	reapplyHolds,
+} from "./attribution.js";
+import { AGENTS, type Agent } from "./choices.js";
 import type { Decision } from "./decide.js";
 import {
 	addProcessSession,
@@ -126,9 +135,12 @@ export async function decideSessionStart(
 		await addProcessSession(deps.homeDir, link.agentProcess, sessionId).catch(
 			() => undefined,
 		);
-	if (recorded) return recorded;
+	if (recorded) {
+		await reapplyHeldSilently(deps, state);
+		return recorded;
+	}
 	const decision = await decideAt(deps, state, agent, cwd);
-	if (!isWaitingForFirstCopy(state, decision))
+	if (!isWaitingForFirstCopy(state, decision)) {
 		await writeSessionDecision(
 			deps.homeDir,
 			agent,
@@ -137,6 +149,14 @@ export async function decideSessionStart(
 			deps.now(),
 			link,
 		).catch(() => undefined);
+		await holdSessionStart(
+			deps.homeDir,
+			{ agent, sessionId },
+			decision,
+			deps.now(),
+		).catch(() => undefined);
+	}
+	await reapplyHeldSilently(deps, state);
 	return decision;
 }
 
@@ -223,4 +243,61 @@ export async function decideHereWithCopies(
 	agent: Agent | undefined = undefined,
 ): Promise<Decision> {
 	return decideAt(deps, await readStateWithCopies(deps), agent, cwd);
+}
+
+// 保留から送る中身（登録、作業位置、commit）は、hookが作業の証拠を送る関数で作る。その関数を持たない間は、`send`になった
+// 保留も送らずに残し、期限まで当て直す。
+const keepHeld: ReleaseHeld = async () => false;
+
+/**
+ * 保留した作業に、今の写しと端末の記録で判定を当て直し、`send`になったものを送る口へ渡す（session-scope.md「端末での保留」）。
+ * hookの実行、`harnessforce status`、`harnessforce link`、許可の写しの更新が呼ぶ。Claude CodeとCodexで同じ判定の関数を使う。
+ */
+export async function reapplyHeld(
+	deps: AllowDeps,
+	state?: AllowState,
+	release: ReleaseHeld = keepHeld,
+): Promise<ReapplyResult> {
+	const current =
+		state ?? (await readAllowState(deps.env, deps.homeDir, deps.managedFile));
+	const nowMs = deps.now();
+	return reapplyHolds(
+		deps.homeDir,
+		(agent, repository) =>
+			decideRepository(
+				current,
+				{ repository, upstream: undefined },
+				{ agent, isClientUnsupported: deps.isClientUnsupported, nowMs },
+			),
+		release,
+		nowMs,
+	);
+}
+
+/** hookの中の当て直し。失敗してもsessionの判定と送信を変えない。 */
+export const reapplyHeldSilently = (deps: AllowDeps, state?: AllowState) =>
+	reapplyHeld(deps, state).catch(() => undefined);
+
+/**
+ * sessionの帰属先（session-scope.md「帰属先」）。保留から決まった帰属先か、開始の判定が`send`ならその判定。agentを
+ * 渡さなければ、どのagentのsessionかを問わずに探す。記録が無ければundefined。
+ */
+export async function readAttribution(
+	deps: Pick<AllowDeps, "homeDir">,
+	agent: Agent | undefined,
+	sessionId: string,
+): Promise<Attribution | undefined> {
+	for (const candidate of agent === undefined ? AGENTS : [agent]) {
+		const key = { agent: candidate, sessionId };
+		const held = await readSessionAttribution(deps.homeDir, key);
+		if (held?.attribution) return held.attribution;
+		const started = await readSessionDecision(
+			deps.homeDir,
+			candidate,
+			sessionId,
+		);
+		const attribution = started && attributionOf(started);
+		if (attribution) return attribution;
+	}
+	return undefined;
 }

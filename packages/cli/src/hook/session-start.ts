@@ -44,7 +44,7 @@ import {
 	dueLegacyNotice,
 	markLegacyNoticeShown,
 } from "../allow/legacy-notice.js";
-import { contextStatusLine, notSendingLine } from "../allow/messages.js";
+import { contextStatusLine, sessionStartLine } from "../allow/messages.js";
 import {
 	dueCodexMigrationNotice,
 	markCodexMigrationNoticeShown,
@@ -291,7 +291,7 @@ export async function resolveDestination(
 		// 選ばれていないagentのhookは、何も送らず何も示さない。
 		return decision.result === "agent_not_selected"
 			? {}
-			: { notice: notSendingLine(decision) };
+			: { notice: sessionStartLine(decision) };
 	const resolved = await resolveWithinLimit(deps, workspaceId);
 	if (resolved.kind === "ok") {
 		const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
