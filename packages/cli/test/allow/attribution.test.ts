@@ -160,11 +160,13 @@ describe("holding the start of a session", () => {
 			expect.stringMatching(/^[0-9a-f]{64}\.json$/),
 			expect.stringMatching(/^[0-9a-f]{64}\.json$/),
 		]);
-		for (const name of names)
-			expect(statSync(join(attributionDir(home), name)).mode & 0o777).toBe(
-				0o600,
-			);
-		expect(statSync(attributionDir(home)).mode & 0o777).toBe(0o700);
+		if (process.platform !== "win32") {
+			for (const name of names)
+				expect(statSync(join(attributionDir(home), name)).mode & 0o777).toBe(
+					0o600,
+				);
+			expect(statSync(attributionDir(home)).mode & 0o777).toBe(0o700);
+		}
 	});
 });
 
