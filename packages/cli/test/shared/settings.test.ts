@@ -169,6 +169,25 @@ describe("user settings", () => {
 				"harnessforce@harnessforce-agent": true,
 			}));
 
+		// 0.10.0と0.11.0のloginは、mcp offで`true`を`false`へ書いた。`/plugin`で外した`false`と見分けられないため、
+		// `--mcp on`か`--preset`で選び直したloginだけが`true`へ戻す。
+		it("turns an entry back on when this login chose the MCP server on its own", () =>
+			expect(
+				mergeUserSettings(
+					{
+						enabledPlugins: { "harnessforce-mcp@harnessforce-agent": false },
+					},
+					{},
+					HELPER,
+					merge,
+					true,
+					true,
+				).settings.enabledPlugins,
+			).toEqual({
+				"harnessforce-mcp@harnessforce-agent": true,
+				"harnessforce@harnessforce-agent": true,
+			}));
+
 		it("removes the entry when the MCP server is not chosen, so a later mcp on can tell /plugin from login", () => {
 			expect(
 				pluginsAfter({ "harnessforce-mcp@harnessforce-agent": true }, false),

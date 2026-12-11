@@ -180,6 +180,9 @@ export function mergeUserSettings(
 	otelHeadersHelper: string,
 	merge: UserSettingsMerge,
 	mcp: boolean,
+	// このloginが`--mcp on`か`--preset`でMCP serverを選んだ。0.10.0と0.11.0のloginが書いた`false`は`/plugin`で外した`false`と
+	// 見分けられないため、選び直したloginだけが`true`へ戻す。
+	isMcpRequested = false,
 ): { settings: Settings; userValues: UserValue[] } {
 	const currentEnv = (settings.env as Settings | undefined) ?? {};
 	const userValues: UserValue[] = [];
@@ -211,7 +214,7 @@ export function mergeUserSettings(
 			enabledPlugins: {
 				...otherPlugins,
 				[PLUGIN_ID]: plugins[PLUGIN_ID] !== false,
-				...(mcp && { [MCP_PLUGIN_ID]: mcpEntry !== false }),
+				...(mcp && { [MCP_PLUGIN_ID]: mcpEntry !== false || isMcpRequested }),
 			},
 		},
 		userValues,

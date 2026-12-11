@@ -115,6 +115,8 @@ export type PlanArgs = {
 	// loginで決めた選択のうち、`config.json`へ足すもの。差分に含め、他のfileと一緒に書く。
 	additions: Record<string, unknown>;
 	decidePluginPin: DecidePluginPin;
+	// `--mcp on`か`--preset`でMCP serverを選んだlogin。`/plugin`で外された`false`も`true`へ戻す。
+	isMcpRequested: boolean;
 	// `--dry-run`は、statusLineの修復のbackupも書かない。
 	isDryRun: boolean;
 };
@@ -296,6 +298,7 @@ async function planClaudeCode(
 		otelHeadersHelper,
 		merge,
 		choices.mcp,
+		args.isMcpRequested,
 	);
 	const decided = await args.decidePluginPin(before, pluginAutoUpdate);
 	const { settings, isOn, isPinned } = withPluginAutoUpdate(

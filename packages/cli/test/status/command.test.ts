@@ -634,7 +634,7 @@ describe("harnessforce status and what this machine sends", () => {
 		expect(linesOf(result.out)).toEqual(
 			expect.arrayContaining([
 				"mcp: on (this machine's choice)",
-				"The harnessforce-mcp plugin is disabled in Claude Code. `harnessforce login` leaves it off; turn it on again in `/plugin`, or run `harnessforce config set mcp off` so the choice matches",
+				"The harnessforce-mcp plugin is disabled in Claude Code. A plain `harnessforce login` leaves it off. Turn it on again with `harnessforce login --mcp on`, or run `harnessforce config set mcp off` so the choice matches",
 			]),
 		);
 		expect(
