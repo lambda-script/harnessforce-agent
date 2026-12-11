@@ -42,11 +42,15 @@ function codexSession(
 		[root, "main"],
 		[worktree, "eng-42-login"],
 	]);
+	// working treeごとのHEADのreflogの出力（`%H\tHEAD@{<秒>}\t%gs`の行）。
+	const reflogs = new Map<string, string>();
 	const git = async (cwd: string, args: readonly string[]) => {
 		const tree = treeOf(cwd);
 		if (!tree) return undefined;
 		const key = args.join(" ");
 		if (key === "rev-parse --is-inside-work-tree") return "true";
+		if (key === "rev-parse --show-toplevel") return tree;
+		if (args[0] === "reflog") return reflogs.get(tree);
 		if (key === "remote") return "origin";
 		if (key === "remote get-url origin")
 			return tree === worktree ? worktreeRemote : "git@github.com:Acme/Web.git";
@@ -104,7 +108,7 @@ function codexSession(
 	};
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
-	return { root, worktree, run, sent, keychainWithTimeoutCalls, home };
+	return { root, worktree, run, sent, keychainWithTimeoutCalls, home, reflogs };
 }
 
 describe("harnessforce hook post-tool-use and stop", () => {
@@ -340,10 +344,33 @@ describe("harnessforce hook post-tool-use and stop", () => {
 	});
 
 	// client-collection-control.md「hookの送信」: 作業位置は、開始時に許可したsessionの、許可したrepositoryの分だけ送る。
-	it("sends nothing for a session without a recorded decision", async () => {
+	// session-scope.md M16: 端末に帰属先の記録が無いsession（別の端末で始めた、記録を消した）は、作業した場所から帰属先を決め、
+	// そのrepositoryで登録してから作業位置を送る。
+	it("registers a session without a recorded decision where it works, then sends its work", async () => {
 		const s = codexSession(() => 202, undefined, false);
 		await s.run("stop", {});
-		expect(s.sent).toEqual([]);
+		await s.run("stop", {});
+		expect(s.sent).toMatchObject([
+			{
+				url: `${ENDPOINT}/v1/sessions`,
+				body: [
+					{
+						agent: "codex",
+						agent_session_id: "sess-1",
+						repository: "github.com/acme/web",
+						branch: "main",
+						source: "hook",
+					},
+				],
+			},
+			{
+				url: `${ENDPOINT}/v1/sessions/locations`,
+				body: [{ locations: [{ repository: "github.com/acme/web", branch: "main" }] }],
+			},
+		]);
+		expect(
+			(s.sent[0] as { body: Record<string, unknown>[] }).body[0],
+		).not.toHaveProperty("send_configuration");
 	});
 
 	it("leaves out the working tree of a repository that is not assigned", async () => {

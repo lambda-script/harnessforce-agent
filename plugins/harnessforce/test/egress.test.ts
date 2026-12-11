@@ -24,7 +24,7 @@ import {
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { type HookDeps, runHook } from "../src/hook.js";
-import { createAllowReader } from "../src/user-key.js";
+import { createAllowReader, createWorkDeliverer } from "../src/user-key.js";
 import { harness, PLUGIN_VERSION, scratchpad } from "./support.js";
 
 // client-collection-control.md「送信の実物の回帰test」: Claude Codeのhookを、本物の`harnessforce allow`（CLIのsource）と
@@ -44,6 +44,28 @@ function claudeHookDeps(device: EgressDevice): HookDeps {
 	const settings = JSON.parse(device.readHome(".claude", "settings.json")) as {
 		env: Record<string, string>;
 	};
+	const readerOptions = {
+		platform: process.platform,
+		env,
+		processCwd: process.cwd(),
+		homeDir: device.home,
+		execPath: process.execPath,
+		pluginVersion: PLUGIN_VERSION,
+		exec: async (
+			_file: string,
+			args: readonly string[],
+			options: { env: NodeJS.ProcessEnv },
+		) => {
+			const result = await device.run([...args], {
+				env: options.env as Record<string, string>,
+			});
+			return {
+				ok: result.code === 0,
+				stdout: result.out,
+				exitCode: result.code,
+			};
+		},
+	};
 	return {
 		...harness({ managed: null }).deps,
 		env: { ...settings.env, ...env },
@@ -57,24 +79,8 @@ function claudeHookDeps(device: EgressDevice): HookDeps {
 			excludeTarget: true,
 		}),
 		fetch: (url, init) => fetch(url, init),
-		readAllowance: createAllowReader({
-			platform: process.platform,
-			env,
-			processCwd: process.cwd(),
-			homeDir: device.home,
-			execPath: process.execPath,
-			pluginVersion: PLUGIN_VERSION,
-			exec: async (_file, args, options) => {
-				const result = await device.run([...args], {
-					env: options.env as Record<string, string>,
-				});
-				return {
-					ok: result.code === 0,
-					stdout: result.out,
-					exitCode: result.code,
-				};
-			},
-		}),
+		readAllowance: createAllowReader(readerOptions),
+		deliverWork: createWorkDeliverer(readerOptions),
 	};
 }
 
@@ -131,22 +137,43 @@ describe.each(EGRESS_SCENARIOS)(
 			).toEqual([]);
 			const ingest = device.hf.ingestRequests(CONTEXT.workspaceId);
 			const paths = ingest.map((request) => request.path);
-			if (!isSessionSent) {
+			const sentLocations = () =>
+				ingest
+					.filter((request) => request.path === "/v1/sessions/locations")
+					.flatMap(
+						(request) => JSON.parse(request.body) as { locations: unknown }[],
+					)
+					.flatMap((item) => item.locations);
+			if (!isSessionSent && scenario.location === "allowed") {
 				expect(device.hf.allIngestRequests()).toEqual([]);
+				return;
+			}
+			if (!isSessionSent) {
+				// session-scope.md M7: 開始の判定が`send`でないsessionも、同意済みのrepositoryで作業した時点で、そのrepositoryで
+				// 登録と作業位置を送る。開始のrepositoryの名前、config snapshot、利用の要約は送らない。
+				expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+				expect(paths).toEqual(["/v1/sessions", "/v1/sessions/locations"]);
+				expect(
+					ingest
+						.filter((request) => request.path === "/v1/sessions")
+						.flatMap(
+							(request) =>
+								JSON.parse(request.body) as { repository?: string }[],
+						)
+						.map((item) => item.repository),
+				).toEqual([CONTEXT.repository]);
+				expect(sentLocations()).toEqual([
+					{ repository: CONTEXT.repository, branch: "main" },
+				]);
 				return;
 			}
 			expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
 			expect(paths).toContain("/v1/sessions");
 			expect(paths).toContain("/v1/sessions/locations");
 			expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
-			expect(
-				ingest
-					.filter((request) => request.path === "/v1/sessions/locations")
-					.flatMap(
-						(request) => JSON.parse(request.body) as { locations: unknown }[],
-					)
-					.flatMap((item) => item.locations),
-			).toEqual([{ repository: CONTEXT.repository, branch: "main" }]);
+			expect(sentLocations()).toEqual([
+				{ repository: CONTEXT.repository, branch: "main" },
+			]);
 		});
 	},
 );

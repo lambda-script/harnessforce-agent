@@ -24,13 +24,17 @@ function checkouts() {
 		[root, "main"],
 		[worktree, "eng-42-login"],
 	]);
+	// working treeごとのHEADのreflogの出力（`%H\tHEAD@{<秒>}\t%gs`の行）。
+	const reflogs = new Map<string, string>();
 	const treeOf = (cwd: string) =>
 		cwd.startsWith(worktree) ? worktree : cwd.startsWith(root) ? root : "";
 	const git: RunGit = async (cwd, args) => {
 		const tree = treeOf(cwd);
 		if (!tree) return undefined;
+		if (args[0] === "reflog") return reflogs.get(tree);
 		const answers: Record<string, string | undefined> = {
 			"rev-parse --is-inside-work-tree": "true",
+			"rev-parse --show-toplevel": tree,
 			remote: "origin",
 			"remote get-url origin": "git@github.com:Acme/Web.git",
 			"symbolic-ref --quiet --short HEAD": branches.get(tree),
@@ -38,7 +42,7 @@ function checkouts() {
 		};
 		return answers[args.join(" ")];
 	};
-	return { root, worktree, branches, git };
+	return { root, worktree, branches, reflogs, git };
 }
 
 function session(options: HarnessOptions = {}) {
@@ -103,19 +107,44 @@ describe("session work locations from Claude Code", () => {
 		expect(sent(s.h)).toHaveLength(1);
 	});
 
-	it("does not read the user key in a turn whose pairs did not change", async () => {
-		const s = session({
-			managed: null,
-			env: {
-				HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
-				HARNESSFORCE_WORKSPACE_ID: "ws1",
+	// session-scope.md「commit」のliveのhook。
+	it("sends the commits the session made in a working tree, without the message", async () => {
+		const s = session();
+		const startSec = Math.floor(Date.parse("2026-09-26T00:00:00Z") / 1000);
+		await s.run("session-start", { source: "startup" });
+		s.reflogs.set(
+			s.worktree,
+			[
+				`${"c".repeat(40)}\tHEAD@{${startSec + 5}}\tcommit: secret message`,
+				`${"b".repeat(40)}\tHEAD@{${startSec + 4}}\tcheckout: moving from main to eng-42-login`,
+				`${"d".repeat(40)}\tHEAD@{${startSec - 60}}\tcommit: before the session`,
+			].join("\n"),
+		);
+		// Bashのcommandだけでcommitした作業も、観測したworking treeのreflogを`Stop`で読んで拾う。
+		await s.run("cwd-changed", { old_cwd: s.root, new_cwd: s.worktree });
+		await s.run("stop", { cwd: s.worktree });
+		const bodies = sent(s.h);
+		expect(bodies.flat()).toEqual([
+			{
+				agent: "claude_code",
+				agent_session_id: "s-1",
+				locations: [pair("main"), pair("eng-42-login")].filter(
+					(p) => p.branch === "eng-42-login",
+				),
+				commits: [
+					{
+						repository: "github.com/acme/web",
+						sha: "c".repeat(40),
+						observed_at: "2026-09-26T00:00:00.000Z",
+					},
+				],
 			},
-			userKey: { kind: "found", key: "hf_ik_ws1_user" },
-		});
-		await s.run("stop");
-		await s.run("stop");
+		]);
+		expect(bodies.flat().every(isWorkLocation)).toBe(true);
+		expect(JSON.stringify(bodies)).not.toContain("secret message");
+		expect(JSON.stringify(bodies)).not.toContain(s.worktree);
+		await s.run("stop", { cwd: s.worktree });
 		expect(sent(s.h)).toHaveLength(1);
-		expect(s.h.userKeyReads()).toBe(1);
 	});
 
 	it("sends the new branch after the working directory moves to another checkout", async () => {
@@ -249,84 +278,49 @@ describe("session work locations from Claude Code", () => {
 		expect(sent(h)).toHaveLength(2);
 	});
 
-	// client-collection-control.md「hookの送信」: 作業位置は、開始時に許可したsessionの、許可したrepositoryの分だけ送る。
+	// session-scope.md「作業の証拠」: 利用者用のkeyの端末は、記録のfileをCLIへ渡し、repositoryごとのWorkspaceへ送らせる。
 	describe("with a user key", () => {
-		const WEB = "github.com/acme/web";
-		const OTHER = "github.com/acme/other";
 		const USER = {
 			managed: null,
 			env: { HARNESSFORCE_ENDPOINT: "https://ingest.example.test" },
 		} as const;
 
-		// rootは割り当てたrepository、worktreeの場所には別のrepositoryがある。
-		function mixedSession(userKey: HarnessOptions["userKey"]) {
-			const repo = checkouts();
-			const git: RunGit = async (cwd, args) =>
-				cwd.startsWith(repo.worktree) &&
-				args.join(" ") === "remote get-url origin"
-					? "git@github.com:acme/other.git"
-					: repo.git(cwd, args);
-			const pad = scratchpad();
-			const h = harness({ ...USER, userKey, git });
-			const run = (event: string, input: Record<string, unknown> = {}) =>
-				runHook(
-					event,
-					JSON.stringify({
-						session_id: "s-1",
-						cwd: repo.root,
-						scratchpad_dir: pad,
-						...input,
-					}),
-					h.deps,
-				);
-			const edit = () =>
-				run("work-location", {
-					tool_name: "Edit",
-					tool_input: { file_path: join(repo.worktree, "src/a.ts") },
-				});
-			return { ...repo, h, run, edit };
-		}
-
-		it("asks the CLI about each repository once and leaves out the one that is not sent", async () => {
-			const s = mixedSession((request) => ({
-				kind: "found",
-				key: "hf_ik_ws1_user",
-				repositories: (request.repositories ?? []).filter(
-					(repository) => repository === WEB,
-				),
-			}));
-			await s.edit();
+		it("hands the locations file to the CLI only in a turn with something new, and never reads a key itself", async () => {
+			const s = session({ ...USER, workDelivered: "sent" });
+			// gitの外で終わったturnには、送るものが無い。
+			await s.run("stop", { cwd: tempDir("hf-plain-") });
+			expect(s.h.workDeliveries).toEqual([]);
 			await s.run("stop");
-			await s.run("stop");
-
-			expect(s.h.allowRequests).toEqual([
+			expect(s.h.workDeliveries).toEqual([
 				{
 					cwd: s.root,
 					sessionId: "s-1",
-					starts: false,
-					repositories: expect.arrayContaining([WEB, OTHER]),
+					statePath: expect.stringMatching(/locations-s-1\.json$/),
 				},
 			]);
-			expect(sent(s.h)).toEqual([
-				[
-					{
-						agent: "claude_code",
-						agent_session_id: "s-1",
-						locations: [pair("main")],
-					},
-				],
-			]);
-			expect(JSON.stringify(sent(s.h))).not.toContain("other");
+			expect(s.h.userKeyReads()).toBe(0);
+			expect(s.h.requests).toEqual([]);
 		});
 
-		it("sends nothing for a session the CLI did not allow, and does not ask again", async () => {
-			const s = mixedSession({ kind: "notAllowed" });
-			await s.edit();
+		it("marks the session after the CLI received a 401 from where the session is counted", async () => {
+			const s = session({ ...USER, workDelivered: "unauthorized" });
+			await s.run("stop");
+			await s.run("cwd-changed", { old_cwd: s.root, new_cwd: s.worktree });
+			await s.run("stop", { cwd: s.worktree });
+			expect(s.h.workDeliveries).toHaveLength(1);
+			expect(s.h.err()).toContain(
+				"harnessforce: session location failed (unauthorized)",
+			);
+		});
+
+		it("says when the CLI could not send, and hands the file again at the next turn", async () => {
+			const s = session({ ...USER, workDelivered: "unreadable" });
 			await s.run("stop");
 			await s.run("stop");
-			expect(s.h.requests).toEqual([]);
-			expect(s.h.userKeyReads()).toBe(1);
-			expect(s.h.out()).toBe("");
+			expect(s.h.workDeliveries).toHaveLength(2);
+			expect(s.h.err()).toContain(
+				"harnessforce: session location failed (unreadable)",
+			);
 		});
 	});
 });

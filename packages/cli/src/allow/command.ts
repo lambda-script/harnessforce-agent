@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { Env } from "@harnessforce/agent-core/types";
 import {
 	readDeviceSettings,
@@ -12,6 +12,7 @@ import { printable } from "../shared/terminal.js";
 import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
 import { allowDir, rejectCopy } from "./copy.js";
 import type { Decision } from "./decide.js";
+import { deliverWork } from "./deliver.js";
 import {
 	type AllowDeps,
 	allowedLocations,
@@ -215,7 +216,9 @@ export type AllowArgs =
 	// hookが、このsessionの送信でingestから401を受けたことを渡す。
 	| { kind: "unauthorized"; agent: Agent; sessionId: string }
 	// pluginが、sessionの開始で返した選び直す手順の1行を、利用者へ示したことを渡す。
-	| { kind: "notice-shown"; agent: Agent; sessionId: string };
+	| { kind: "notice-shown"; agent: Agent; sessionId: string }
+	// pluginの`Stop`が、作業位置とcommitの記録のfileを渡し、送らせる（session-scope.md「作業の証拠」）。
+	| { kind: "work"; agent: Agent; sessionId: string; statePath: string };
 
 const isAgent = (value: string | undefined): value is Agent =>
 	(AGENTS as readonly string[]).includes(value ?? "");
@@ -251,7 +254,8 @@ export function parseAllowArgs(
 			arg !== "--agent" &&
 			arg !== "--session-id" &&
 			arg !== "--cwd" &&
-			arg !== "--repository"
+			arg !== "--repository" &&
+			arg !== "--work-state"
 		)
 			return { error: `unexpected argument "${arg}"` };
 		const value = args[i + 1];
@@ -267,6 +271,21 @@ export function parseAllowArgs(
 	const cwd = values["--cwd"];
 	if (!isAgent(agent)) return { error: 'missing or unknown "--agent"' };
 	if (!sessionId) return { error: 'missing "--session-id"' };
+	const statePath = values["--work-state"];
+	if (statePath !== undefined) {
+		if (
+			isNoticeShown ||
+			isUnauthorized ||
+			starts ||
+			cwd !== undefined ||
+			repositories.length > 0
+		)
+			return {
+				error:
+					'"--work-state" takes only "--agent", "--session-id" and the file',
+			};
+		return { kind: "work", agent, sessionId, statePath };
+	}
 	if (isNoticeShown) {
 		if (
 			isUnauthorized ||
@@ -294,6 +313,35 @@ export function parseAllowArgs(
 	if (repositories.length > 0)
 		return { error: 'unexpected argument "--repository"' };
 	return { kind: "session-start", agent, sessionId, cwd };
+}
+
+// pluginの記録のfileの名前（correlation.md「記録のfile」）。他のfileを読み書きさせない。
+const isWorkStatePath = (path: string, sessionId: string) =>
+	isAbsolute(path) && basename(path) === `locations-${sessionId}.json`;
+
+/**
+ * pluginの`Stop`の送信。repositoryごとの判定のWorkspaceへ、そのWorkspaceのkeyで送る。結果は`result`で返し、終了コードは0とする。
+ * `unauthorized`は帰属先のWorkspaceから401を受けたことを、`failed`は送れなかったWorkspaceがあったことを示す。
+ */
+async function deliverCommand(
+	args: Extract<AllowArgs, { kind: "work" }>,
+	deps: AllowCommandDeps,
+): Promise<number> {
+	if (!isWorkStatePath(args.statePath, args.sessionId)) {
+		deps.stderr('"--work-state" must name the locations file of the session\n');
+		return EXIT_FAILED;
+	}
+	const delivered = await deliverWork(deps, args, args.statePath);
+	const result =
+		delivered.kind === "unchanged"
+			? "unchanged"
+			: delivered.isUnauthorized
+				? "unauthorized"
+				: delivered.failed.length > 0
+					? "failed"
+					: "sent";
+	deps.stdout(`${JSON.stringify({ result })}\n`);
+	return 0;
 }
 
 // hookが自身の版を渡す環境変数（client-collection-control.md「hookの送信」）。
@@ -468,6 +516,7 @@ export async function allowCommand(
 	}
 	// 開始の後のhookでも、保留に判定を当て直す。送らないと決めたsessionのhookも、ここを通る。
 	await reapplyHeldSilently(deps);
+	if (args.kind === "work") return deliverCommand(args, deps);
 	const decision = await readSessionStartDecision(deps, args);
 	const workspaceId = decision?.workspaceId;
 	if (args.kind === "unauthorized") {

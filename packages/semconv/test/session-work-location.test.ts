@@ -12,6 +12,15 @@ const withLocations = (locations: unknown[]) => ({
 	...sessionWorkLocation,
 	locations,
 });
+const commit = (sha: string) => ({
+	repository: "github.com/acme/web",
+	sha,
+	observed_at: "2026-12-11T01:02:03.000Z",
+});
+const withCommits = (commits: unknown[]) => ({
+	...sessionWorkLocation,
+	commits,
+});
 
 describe("session work location", () => {
 	it("accepts the example and ten pairs", () => {
@@ -21,7 +30,43 @@ describe("session work location", () => {
 		).toBe(true);
 	});
 
+	it("accepts commits beside the pairs, up to a hundred", () => {
+		expect(check(withCommits([commit("a".repeat(40))]))).toBe(true);
+		expect(
+			check(
+				withCommits(
+					Array.from({ length: 100 }, (_, i) =>
+						commit(i.toString(16).padStart(40, "0")),
+					),
+				),
+			),
+		).toBe(true);
+	});
+
 	it.each([
+		["no commits in the list", withCommits([])],
+		[
+			"a hundred and one commits",
+			withCommits(
+				Array.from({ length: 101 }, (_, i) =>
+					commit(i.toString(16).padStart(40, "0")),
+				),
+			),
+		],
+		["a short sha", withCommits([commit("abc1234")])],
+		[
+			"a commit message",
+			withCommits([{ ...commit("a".repeat(40)), message: "fix" }]),
+		],
+		[
+			"a commit author",
+			withCommits([{ ...commit("a".repeat(40)), author: "ada" }]),
+		],
+		[
+			"a commit without the time it was seen",
+			withCommits([{ repository: "github.com/acme/web", sha: "a".repeat(40) }]),
+		],
+		["commits without pairs", { ...withCommits([commit("a".repeat(40))]), locations: [] }],
 		["no pairs", withLocations([])],
 		[
 			"eleven pairs",
