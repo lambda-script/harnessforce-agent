@@ -265,14 +265,15 @@ const isFailed = (value: unknown): value is { failed: string } =>
 const isUnauthorizedWrite = (outcome: WriteOutcome<unknown>) =>
 	outcome.kind === "unauthorized";
 
-// Projectのidが両方にあればidで、無ければkeyで比べる。どちらでも比べられなければ、同じProjectとみなす。
+// Projectのidが両方にあればidで、無ければkeyで比べる。どちらでも比べられなければ、別のProjectとみなす。
+// 同じWorkspaceの登録は`session_id`ごとに1行で、誤って登録すると帰属先のIssueへの紐付けを上書きするためである。
 function isSameProject(
 	a: Attribution["project"],
 	b: Attribution["project"],
 ): boolean {
 	if (a.id !== undefined && b.id !== undefined) return a.id === b.id;
 	if (a.key !== undefined && b.key !== undefined) return a.key === b.key;
-	return true;
+	return false;
 }
 
 /**
@@ -309,15 +310,6 @@ async function start(
 	);
 	if (isOutsideSessionScope(attribution, decision))
 		return { kind: "outside_session_scope" };
-	// 帰属先の無いsession（保留の間、記録の消えた端末）は、名指したrepositoryを帰属先に決めてから登録する。
-	const decided = attributionOf(decision);
-	if (attribution === undefined && decided)
-		await recordAttribution(
-			deps.homeDir,
-			{ agent: args.agent, sessionId: args.agentSessionId },
-			decided,
-			deps.now(),
-		).catch(() => undefined);
 	const session = await apiTokenSession(decision.workspaceId, deps);
 	if (isFailed(session)) return { kind: "failed", message: session.failed };
 	const written = await session.withToken(
@@ -336,6 +328,15 @@ async function start(
 	);
 	if (isFailed(written)) return { kind: "failed", message: written.failed };
 	if (written.kind === "ok") {
+		// 帰属先の無いsession（保留の間、記録の消えた端末）は、名指したrepositoryが帰属先になる。
+		const decided = attributionOf(decision);
+		if (attribution === undefined && decided)
+			await recordAttribution(
+				deps.homeDir,
+				{ agent: args.agent, sessionId: args.agentSessionId },
+				decided,
+				deps.now(),
+			).catch(() => undefined);
 		await recordStartedWorkspace(
 			deps.homeDir,
 			written.value.sessionId,

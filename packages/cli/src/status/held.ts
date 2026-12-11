@@ -27,7 +27,7 @@ export function heldLines(summaries: readonly HoldSummary[]): string[] {
 		"Held on this machine and not sent yet (sent once the repository can be sent, discarded after 7 days):",
 		...summaries.map((summary) => {
 			const next = nextCommandOf(summary.reason);
-			return `  ${summary.reason}: ${plural(summary.items, "item")} of ${plural(summary.sessions, "session")}${WHAT[summary.reason] ?? ""}, the oldest discarded at ${summary.expiresAt}${next ? `. Run \`${next}\` in the repository` : ""}`;
+			return `  ${summary.reason}: ${plural(summary.items, "item")} of ${plural(summary.sessions, "session")}${WHAT[summary.reason] ?? ""}, the oldest discarded at ${summary.expiresAt}${next ? `. Run \`${next}\`${next === "harnessforce link" ? " in the repository" : ""}` : ""}`;
 		}),
 		"After assigning or linking a repository, run `harnessforce import` to bring in its work that is no longer held",
 	];

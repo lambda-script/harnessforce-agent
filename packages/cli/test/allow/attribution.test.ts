@@ -1,4 +1,12 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -46,6 +54,19 @@ const decideBy =
 	(results: Record<string, DecisionResult>) =>
 	(_agent: string, repository: string) =>
 		decision(results[repository] ?? "not_assigned", repository);
+
+const reapply = (
+	home: string,
+	decideFor: (agent: string, repository: string) => Decision,
+	release: (hold: ReleasedHold) => Promise<boolean>,
+	nowMs: number,
+	isCountedAtStart = false,
+) =>
+	reapplyHolds(
+		home,
+		{ decideFor, release, isCountedAtStart: async () => isCountedAtStart },
+		nowMs,
+	);
 
 const recordingRelease = (isSent: boolean) => {
 	const released: ReleasedHold[] = [];
@@ -152,7 +173,7 @@ describe("applying the decision again", () => {
 		const home = tempDir("hf-attribution-");
 		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 		const { released, release } = recordingRelease(true);
-		const result = await reapplyHolds(
+		const result = await reapply(
 			home,
 			decideBy({ [OTHER]: "send" }),
 			release,
@@ -193,11 +214,11 @@ describe("applying the decision again", () => {
 		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 		const { released, release } = recordingRelease(false);
 		const decideFor = decideBy({ [OTHER]: "send" });
-		expect(await reapplyHolds(home, decideFor, release, NOW)).toEqual({
+		expect(await reapply(home, decideFor, release, NOW)).toEqual({
 			sent: [],
 			discarded: 0,
 		});
-		await reapplyHolds(home, decideFor, release, NOW + MINUTE_MS);
+		await reapply(home, decideFor, release, NOW + MINUTE_MS);
 		expect(released).toHaveLength(2);
 		expect((await readSessionAttribution(home, KEY))?.held).toHaveLength(1);
 	});
@@ -206,28 +227,89 @@ describe("applying the decision again", () => {
 		const home = tempDir("hf-attribution-");
 		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 		const { released, release } = recordingRelease(true);
-		await reapplyHolds(
-			home,
-			decideBy({ [OTHER]: "not_consented" }),
-			release,
-			NOW,
-		);
+		await reapply(home, decideBy({ [OTHER]: "not_consented" }), release, NOW);
 		expect(released).toEqual([]);
 		expect((await readSessionAttribution(home, KEY))?.held).toEqual([
 			expect.objectContaining({ reason: "not_consented" }),
 		]);
 	});
 
-	it.each<DecisionResult>(["excluded", "not_logged_in", "agent_not_selected"])(
-		"discards a hold whose repository is now %s",
+	it("discards a hold whose repository this machine now excludes", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
+		const { release } = recordingRelease(true);
+		await reapply(home, decideBy({ [OTHER]: "excluded" }), release, NOW);
+		expect(await readSessionAttribution(home, KEY)).toBeUndefined();
+	});
+
+	// 送る構成を一時的に持たない間（logoutしてloginし直す、agentを選び直す）も、期限までは保留に残す。
+	it.each<DecisionResult>(["not_logged_in", "agent_not_selected", "no_preset"])(
+		"keeps a hold unchanged while the machine is %s",
 		async (result) => {
 			const home = tempDir("hf-attribution-");
 			await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 			const { release } = recordingRelease(true);
-			await reapplyHolds(home, decideBy({ [OTHER]: result }), release, NOW);
-			expect(await readSessionAttribution(home, KEY)).toBeUndefined();
+			await reapply(home, decideBy({ [OTHER]: result }), release, NOW);
+			expect((await readSessionAttribution(home, KEY))?.held).toEqual([
+				expect.objectContaining({ reason: "not_assigned" }),
+			]);
 		},
 	);
+
+	it("keeps the reason of a fork, which the decision applied again reads as not assigned", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("fork_of_assigned"), NOW);
+		const { release } = recordingRelease(true);
+		await reapply(home, decideBy({ [OTHER]: "not_assigned" }), release, NOW);
+		expect((await readSessionAttribution(home, KEY))?.held).toEqual([
+			expect.objectContaining({ reason: "fork_of_assigned" }),
+		]);
+	});
+
+	// session-scope.md「帰属先」の1: 開始の判定が`send`のsessionは、保留から帰属先を決め直さない。
+	it("does not count a session whose start was sent where a released hold is", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
+		const { release } = recordingRelease(true);
+		await reapply(home, decideBy({ [OTHER]: "send" }), release, NOW, true);
+		expect(await readSessionAttribution(home, KEY)).toBeUndefined();
+	});
+
+	it("does not rewrite a record whose holds did not change", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
+		const [name] = readdirSync(attributionDir(home));
+		const path = join(attributionDir(home), name as string);
+		const old = new Date(NOW - MINUTE_MS);
+		utimesSync(path, old, old);
+		const { release } = recordingRelease(false);
+		await reapply(home, decideBy({ [OTHER]: "send" }), release, NOW);
+		expect(statSync(path).mtimeMs).toBe(old.getTime());
+	});
+
+	// 当て直しの間に別のprocessが書いた帰属先を、読んだ時点の写しで上書きしない。
+	it("keeps an attribution another process records while the decision is applied again", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
+		const named = {
+			workspaceId: "ws2",
+			project: { id: "p9" },
+			repository: WEB,
+		};
+		await reapply(
+			home,
+			decideBy({ [OTHER]: "send" }),
+			async () => {
+				await recordAttribution(home, KEY, named, NOW);
+				return true;
+			},
+			NOW,
+		);
+		expect(await readSessionAttribution(home, KEY)).toMatchObject({
+			attribution: named,
+			held: [],
+		});
+	});
 
 	// 帰属先は一度決めたら変えない。保留から送っても、決まっている帰属先はそのままにする。
 	it("keeps the attribution a session already has", async () => {
@@ -246,7 +328,7 @@ describe("applying the decision again", () => {
 			NOW,
 		);
 		const { release } = recordingRelease(true);
-		await reapplyHolds(home, decideBy({ [OTHER]: "send" }), release, NOW);
+		await reapply(home, decideBy({ [OTHER]: "send" }), release, NOW);
 		expect((await readSessionAttribution(home, KEY))?.attribution).toEqual(
 			first,
 		);
@@ -269,7 +351,7 @@ describe("applying the decision again", () => {
 		const home = tempDir("hf-attribution-");
 		await holdSessionStart(home, KEY, decision("unidentified"), NOW);
 		const { released, release } = recordingRelease(true);
-		await reapplyHolds(home, decideBy({}), release, NOW);
+		await reapply(home, decideBy({}), release, NOW);
 		expect(released).toEqual([]);
 		expect((await readSessionAttribution(home, KEY))?.held).toHaveLength(1);
 	});
@@ -280,7 +362,7 @@ describe("the limits of the holds", () => {
 		const home = tempDir("hf-attribution-");
 		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 		const { release } = recordingRelease(true);
-		const result = await reapplyHolds(
+		const result = await reapply(
 			home,
 			decideBy({}),
 			release,
@@ -294,7 +376,7 @@ describe("the limits of the holds", () => {
 		const home = tempDir("hf-attribution-");
 		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
 		const { released, release } = recordingRelease(true);
-		const result = await reapplyHolds(
+		const result = await reapply(
 			home,
 			decideBy({ [OTHER]: "send" }),
 			release,
@@ -311,25 +393,68 @@ describe("the limits of the holds", () => {
 		const attribution = { workspaceId: "ws1", project: {}, repository: WEB };
 		await recordAttribution(home, KEY, attribution, NOW);
 		const { release } = recordingRelease(true);
-		await reapplyHolds(home, decideBy({}), release, NOW + HOLD_KEEP_MS);
+		await reapply(home, decideBy({}), release, NOW + HOLD_KEEP_MS);
 		expect(await readSessionAttribution(home, KEY)).toMatchObject({
 			attribution,
 			held: [],
 		});
 	});
 
+	it("removes a record that only says where the session is counted 30 days after the session started", async () => {
+		const home = tempDir("hf-attribution-");
+		const attribution = { workspaceId: "ws1", project: {}, repository: WEB };
+		await recordAttribution(home, KEY, attribution, NOW);
+		const { release } = recordingRelease(true);
+		await reapply(
+			home,
+			decideBy({}),
+			release,
+			NOW + 30 * 24 * 60 * MINUTE_MS - 1,
+		);
+		expect(await readSessionAttribution(home, KEY)).toBeDefined();
+		await reapply(home, decideBy({}), release, NOW + 30 * 24 * 60 * MINUTE_MS);
+		expect(await readSessionAttribution(home, KEY)).toBeUndefined();
+	});
+
+	it("reads a hold without the time it was first held as no record", async () => {
+		const home = tempDir("hf-attribution-");
+		await holdSessionStart(home, KEY, decision("not_assigned"), NOW);
+		const [name] = readdirSync(attributionDir(home));
+		const path = join(attributionDir(home), name as string);
+		const saved = JSON.parse(readFileSync(path, "utf8"));
+		writeFileSync(path, JSON.stringify({ ...saved, held_since: undefined }));
+		expect(await readSessionAttribution(home, KEY)).toBeUndefined();
+		expect(await summarizeHolds(home, NOW)).toEqual([]);
+	});
+
 	it(`holds at most ${MAX_HELD_ITEMS} items and discards the oldest sessions first`, async () => {
 		const home = tempDir("hf-attribution-");
 		const over = 3;
-		for (let i = 0; i < MAX_HELD_ITEMS + over; i += 1)
-			await holdSessionStart(
-				home,
-				{ agent: "codex", sessionId: `s-${i}` },
-				decision("not_assigned"),
-				NOW + i,
+		// 1つ目の記録と同じ形のfileを、session IDと保留した時刻だけ変えて並べる。
+		await holdSessionStart(
+			home,
+			{ agent: "codex", sessionId: "s-0" },
+			decision("not_assigned"),
+			NOW,
+		);
+		const [first] = readdirSync(attributionDir(home));
+		const saved = JSON.parse(
+			readFileSync(join(attributionDir(home), first as string), "utf8"),
+		);
+		for (let i = 1; i < MAX_HELD_ITEMS + over; i += 1)
+			writeFileSync(
+				join(
+					attributionDir(home),
+					`${createHash("sha256").update(`codex\ns-${i}`).digest("hex")}.json`,
+				),
+				JSON.stringify({
+					...saved,
+					session_id: `s-${i}`,
+					held_since: new Date(NOW + i).toISOString(),
+				}),
 			);
 		const { release } = recordingRelease(true);
-		const result = await reapplyHolds(
+		const result = await reapply(
 			home,
 			decideBy({}),
 			release,

@@ -55,6 +55,8 @@ async function observe(
 	input: Input,
 	deps: SessionStartDeps,
 ): Promise<void> {
+	// turnの終わりごとに、保留に判定を当て直す。送らないと決めたsessionの`Stop`も、作業位置を記録できない端末の`Stop`もここを通る。
+	if (event === "stop") await reapplyHeldSilently(allowDepsOf(deps));
 	const statePath = await codexLocationStatePath(
 		deps.hookTmpDir,
 		input.sessionId,
@@ -68,8 +70,6 @@ async function observe(
 	);
 	const state = await recordObservedPairs(statePath, directories, deps);
 	if (event !== "stop") return;
-	// turnの終わりごとに、保留に判定を当て直す。送らないと決めたsessionの`Stop`も、ここを通る。
-	await reapplyHeldSilently(allowDepsOf(deps));
 	// 送る組が無いturnでは、keychainの読み出しを伴う送信先の解決をしない。
 	if (!locationsToSend(state)) return;
 	if (await isSendingBlocked(deps)) return;

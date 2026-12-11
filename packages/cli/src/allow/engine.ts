@@ -263,13 +263,18 @@ export async function reapplyHeld(
 	const nowMs = deps.now();
 	return reapplyHolds(
 		deps.homeDir,
-		(agent, repository) =>
-			decideRepository(
-				current,
-				{ repository, upstream: undefined },
-				{ agent, isClientUnsupported: deps.isClientUnsupported, nowMs },
-			),
-		release,
+		{
+			decideFor: (agent, repository) =>
+				decideRepository(
+					current,
+					{ repository, upstream: undefined },
+					{ agent, isClientUnsupported: deps.isClientUnsupported, nowMs },
+				),
+			isCountedAtStart: async ({ agent, sessionId }) =>
+				(await readSessionDecision(deps.homeDir, agent, sessionId))?.result ===
+				"send",
+			release,
+		},
 		nowMs,
 	);
 }
@@ -279,7 +284,7 @@ export const reapplyHeldSilently = (deps: AllowDeps, state?: AllowState) =>
 	reapplyHeld(deps, state).catch(() => undefined);
 
 /**
- * sessionの帰属先（session-scope.md「帰属先」）。保留から決まった帰属先か、開始の判定が`send`ならその判定。agentを
+ * sessionの帰属先（session-scope.md「帰属先」）。開始の判定が`send`ならその判定、そうでなければ保留か名指しで決めた帰属先。agentを
  * 渡さなければ、どのagentのsessionかを問わずに探す。記録が無ければundefined。
  */
 export async function readAttribution(
@@ -288,16 +293,19 @@ export async function readAttribution(
 	sessionId: string,
 ): Promise<Attribution | undefined> {
 	for (const candidate of agent === undefined ? AGENTS : [agent]) {
-		const key = { agent: candidate, sessionId };
-		const held = await readSessionAttribution(deps.homeDir, key);
-		if (held?.attribution) return held.attribution;
+		// 開始の判定が`send`なら、それが帰属先である（session-scope.md「帰属先」の1）。
 		const started = await readSessionDecision(
 			deps.homeDir,
 			candidate,
 			sessionId,
 		);
-		const attribution = started && attributionOf(started);
-		if (attribution) return attribution;
+		const atStart = started && attributionOf(started);
+		if (atStart) return atStart;
+		const held = await readSessionAttribution(deps.homeDir, {
+			agent: candidate,
+			sessionId,
+		});
+		if (held?.attribution) return held.attribution;
 	}
 	return undefined;
 }
