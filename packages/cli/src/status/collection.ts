@@ -61,6 +61,8 @@ export type CollectionStatus = {
 		send_content: { value: boolean; source: Source };
 		require_link: { value: boolean; source: Source };
 		omit_config_and_usage: { value: boolean; source: Source };
+		// `harnessforce config get plugin-auto-update`と同じく、`false`のときだけoff。
+		plugin_auto_update: { value: boolean; source: Source };
 		// `claude_code_plugin`は、user settingsの`enabledPlugins`にある`harnessforce-mcp`の実際の状態。
 		mcp: {
 			value: boolean;
@@ -232,6 +234,10 @@ export async function readCollectionStatus(
 				value: choices.omitConfigAndUsage,
 				source: sourceOf("omit_config_and_usage"),
 			},
+			plugin_auto_update: {
+				value: value.plugin_auto_update !== false,
+				source: sourceOf("plugin_auto_update"),
+			},
 			mcp: {
 				value: value.mcp === true,
 				source: sourceOf("mcp"),
@@ -355,6 +361,7 @@ export function collectionLines(
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,
 		`omit-config-and-usage: ${onOff(choices.omit_config_and_usage.value)} (${SOURCE_LABELS[choices.omit_config_and_usage.source]})`,
+		`plugin-auto-update: ${onOff(choices.plugin_auto_update.value)} (${SOURCE_LABELS[choices.plugin_auto_update.source]})`,
 		`session-context: ${choices.session_context.value} (${SOURCE_LABELS[choices.session_context.source]})`,
 		...(choices.session_context.value === "none"
 			? [SESSION_CONTEXT_NONE_LINE]

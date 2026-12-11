@@ -80,10 +80,12 @@ const COLLECTION_LINES = [
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"preset: team (version 1)",
+	"Preset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on",
 	"Agents: Claude Code, Codex (this machine's choice)",
 	"send-content: on (not chosen)",
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
+	"plugin-auto-update: on (not chosen)",
 	"session-context: full (not chosen)",
 	"mcp: off (not chosen)",
 	"Linked repositories: none",
@@ -117,6 +119,46 @@ describe("harnessforce status", () => {
 		);
 	});
 
+	// client-collection-control.md「構成によらない選択」: metadataを最初に選んだ端末は、紐付けたrepositoryだけを送り、pluginを固定する。
+	it("shows require-link on and plugin-auto-update off on a new machine that chose the metadata preset", async () => {
+		const { run, home } = await setup();
+		const path = join(home, ".harnessforce", "config.json");
+		const {
+			preset: _preset,
+			preset_version: _version,
+			require_link: _requireLink,
+			omit_config_and_usage: _omit,
+			plugin_auto_update: _autoUpdate,
+			...rest
+		} = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		writeFileSync(path, JSON.stringify(rest));
+		const chosen = await runCli(["config", "preset", "metadata"], {
+			homeDir: home,
+		});
+		expect(chosen.code).toBe(0);
+
+		const lines = (await run()).out.split("\n");
+		expect(lines).toEqual(
+			expect.arrayContaining([
+				"Collection here: not sending: this machine sends linked repositories only (require-link is on) and this repository is not linked. Run `harnessforce link`",
+				"preset: metadata (version 1)",
+				"Preset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off",
+				"require-link: on (this machine's choice)",
+				"plugin-auto-update: off (this machine's choice)",
+			]),
+		);
+		const json = JSON.parse((await run(["--json"])).out);
+		expect(json.collection.choices).toMatchObject({
+			require_link: { value: true, source: "device" },
+			plugin_auto_update: { value: false, source: "device" },
+		});
+		expect(json.collection.preset).toMatchObject({
+			name: "metadata",
+			first_choice: { "require-link": true, "plugin-auto-update": false },
+			first_choice_differences: [],
+		});
+	});
+
 	// client-collection-control.md「非対話の導入と、組織が配る構成」: 読めないmanaged.jsonは判定に効かせず、読めないことを示す。
 	it("says an unreadable managed.json is not applied, and keeps sending as this machine chose", async () => {
 		const { run, home } = await setup();
@@ -126,7 +168,7 @@ describe("harnessforce status", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toContain("Collection here: sending (Workspace ws1)\n");
 		expect(result.out).toContain(
-			"preset: team (version 1)\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
+			"preset: team (version 1)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
 		);
 	});
 

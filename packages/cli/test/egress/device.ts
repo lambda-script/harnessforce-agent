@@ -4,6 +4,7 @@ import { createGitRunner } from "@harnessforce/agent-core/process/git";
 import type { CapturedRequest } from "@harnessforce/test-support/egress/receiver";
 import type { EgressScenario } from "@harnessforce/test-support/egress/scenarios";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
+import type { PresetName } from "../../src/config/presets.js";
 import { startLoopback } from "../../src/login/loopback.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 import {
@@ -35,9 +36,15 @@ export async function egressDevice(
 	// 既定のWorkspaceに足すものと、loginするWorkspaceの順。既定は、既定のWorkspaceへの1回だけ。
 	options: Parameters<typeof egressFixture>[1] & {
 		logins?: readonly string[];
+		// loginの前に`harnessforce config preset <name>`で選ぶ構成。新しい端末の選び方を再現する。
+		presetBeforeLogin?: PresetName;
 	} = {},
 ): Promise<EgressDevice> {
-	const { logins = [CONTEXT.workspaceId], ...extra } = options;
+	const {
+		logins = [CONTEXT.workspaceId],
+		presetBeforeLogin,
+		...extra
+	} = options;
 	const fixture = await egressFixture(scenario, extra);
 	const { hf, home, sessionCwd } = fixture;
 	let loginWorkspaceId = CONTEXT.workspaceId;
@@ -89,6 +96,11 @@ export async function egressDevice(
 		if (result.code !== 0)
 			throw new Error(`login to the fake Harnessforce failed: ${result.err}`);
 	};
+	if (presetBeforeLogin !== undefined) {
+		const chosen = await run(["config", "preset", presetBeforeLogin]);
+		if (chosen.code !== 0)
+			throw new Error(`choosing the preset failed: ${chosen.err}`);
+	}
 	for (const workspaceId of logins) await login(workspaceId);
 	dropPresetAfterLogin(scenario, home);
 	const before = hf.receiver.requests.length;

@@ -93,7 +93,8 @@ export function presetScreen({
 			"               Content (prompts, responses, tool input and output) is not sent.",
 			"               Work on an Issue is linked to it as a Session",
 			`               (about ${contextKb(metadata)} KB of guidance is added at session start).`,
-			"               The plugin updates automatically unless you pin its version.",
+			"               Nothing is sent from a repository until you run `harnessforce link` in it.",
+			"               The plugin stays on the installed version until you turn updates on.",
 		],
 		team: [
 			managedPreset === "team"
@@ -103,6 +104,7 @@ export function presetScreen({
 			"               Imports past sessions (without content), and turns on the MCP server",
 			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
 			"               Issues are linked the same way as metadata.",
+			"               Sends from those repositories without `harnessforce link`.",
 			"               The plugin updates automatically unless you pin its version.",
 		],
 	};
@@ -118,8 +120,8 @@ export function presetScreen({
 		"",
 		...(limits === undefined ? [] : [...limitLines(limits), ""]),
 		...(offered.includes("team") ? [...MCP_CONNECTION_LINES, ""] : []),
-		"Later, `harnessforce config` can pin the plugin version, send only the repositories",
-		"you link, and stop sending the configuration structure and usage summaries.",
+		"Later, `harnessforce config` can change whether the plugin updates and whether only the",
+		"repositories you link are sent, and stop sending the configuration structure and usage summaries.",
 	].join("\n");
 }
 

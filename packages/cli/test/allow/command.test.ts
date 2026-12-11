@@ -535,6 +535,65 @@ describe("harnessforce allow", () => {
 		});
 	});
 
+	// client-collection-control.md「sessionの単位」「止められないもの」: 紐付けたrepositoryだけを送る端末（metadataの既定）で、
+	// agentのprocessが始まった後にsessionが別のrepositoryへ移った場合。agentのOTLPはprocessの開始時の判定のまま送り、
+	// 作業位置は今の判定が開始時と同じWorkspaceへ送ると決めたrepositoryだけを送る。紐付けを足しても、動いているprocessの
+	// 判定は変えず、次に起動したprocessとsessionから送る。
+	describe("with require-link on, a session that moves after its agent process started", () => {
+		const helper = (home: string, cwd: string, pid: number) =>
+			run(["otel-headers"], {
+				homeDir: home,
+				cwd,
+				agentProcess: async () => ({ pid, startedAt: String(pid) }),
+			});
+		const link = (home: string, repository: string) => {
+			const path = join(home, ".harnessforce", "config.json");
+			const config = JSON.parse(readFileSync(path, "utf8"));
+			config.links = { ...config.links, [repository]: { workspace_id: "ws1" } };
+			writeFileSync(path, JSON.stringify(config));
+		};
+		const linkedHome = () => {
+			const home = tempDir("hf-allow-home-");
+			mergeDeviceConfig(home, { require_link: true });
+			allowRepositories(home, "ws1", [WEB, OTHER]);
+			link(home, WEB);
+			return home;
+		};
+
+		it("keeps the agent process decision of the repository it started in", async () => {
+			const home = linkedHome();
+			expect((await helper(home, "/work/web", 100)).code).toBe(0);
+			// 同じprocessが紐付けの無いrepositoryで再実行しても、開始時の判定を返す（止められないもの）。
+			expect((await helper(home, "/work/other", 100)).code).toBe(0);
+
+			const unlinked = await helper(home, "/work/other", 200);
+			expect(unlinked.code).toBe(6);
+			expect(unlinked.err).toContain("harnessforce link");
+			link(home, OTHER);
+			// 紐付けの前に始まったprocessは、紐付けた後も送らない。
+			expect((await helper(home, "/work/other", 200)).code).toBe(6);
+			expect((await helper(home, "/work/other", 300)).code).toBe(0);
+		});
+
+		it("sends the work locations of the moved-to repository only once it is linked", async () => {
+			const home = linkedHome();
+			expect((await start(home, "/work/web")).code).toBe(0);
+			const moved = await later(home, [OTHER, WEB]);
+			expect(moved.code).toBe(0);
+			expect(JSON.parse(moved.out).repositories).toEqual([WEB]);
+			link(home, OTHER);
+			expect(
+				JSON.parse((await later(home, [OTHER, WEB])).out).repositories,
+			).toEqual([OTHER, WEB]);
+		});
+
+		it("does not send a session that started in an unlinked repository after it moves to a linked one", async () => {
+			const home = linkedHome();
+			expect((await start(home, "/work/other")).code).toBe(6);
+			expect((await later(home, [WEB])).code).toBe(6);
+		});
+	});
+
 	// 写しをまだ取得していない端末の最初の判定は、背景の取得が終われば変わるため記録しない。
 	it("does not record the decision while the first copy is still missing", async () => {
 		const home = tempDir("hf-allow-home-");

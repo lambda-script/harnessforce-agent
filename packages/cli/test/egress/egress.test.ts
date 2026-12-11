@@ -1,5 +1,8 @@
 import { join } from "node:path";
-import { EGRESS_SCENARIOS } from "@harnessforce/test-support/egress/scenarios";
+import {
+	EGRESS_SCENARIOS,
+	type EgressScenario,
+} from "@harnessforce/test-support/egress/scenarios";
 import {
 	BODY_MARKERS,
 	CONTENT_MARKERS,
@@ -185,5 +188,66 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 		}
 		// 判定は端末の記録だけで行い、serverへ問い合わせない。
 		expect(device.sessionRequests()).toEqual([]);
+	});
+});
+
+// client-collection-control.md「構成によらない選択」: metadataを最初に選んだ新しい端末は、この端末で`harnessforce link`した
+// repositoryだけを送る。割り当てられ、同意したProjectのrepositoryでも、紐付ける前は何も出ない。
+describe("egress of a new machine that chose the metadata preset", () => {
+	const scenario: EgressScenario = {
+		name: "metadata chosen on a new machine",
+		config: (context) => ({
+			format_version: 1,
+			agents: ["claude_code", "codex"],
+			include_projects: { [context.workspaceId]: [context.projectId] },
+		}),
+		location: "allowed",
+		expects: { isSessionSent: false, isConfigAndUsageSent: false },
+	};
+
+	it("sends nothing from the hooks and the helper before harnessforce link", async () => {
+		const device = await egressDevice(scenario, {
+			presetBeforeLogin: "metadata",
+		});
+		const key = device.hf.ingestKey(CONTEXT.workspaceId);
+		const session = { session_id: "egress-codex-new", cwd: device.sessionCwd };
+		const results = [
+			await device.run(["hook", "session-start"], {
+				stdin: {
+					...session,
+					source: "startup",
+					hook_event_name: "SessionStart",
+				},
+			}),
+			await device.run(["hook", "stop"], {
+				stdin: { ...session, hook_event_name: "Stop" },
+			}),
+			await device.run(["otel-headers"]),
+			await device.run([
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-start",
+				"--session-id",
+				"egress-claude-new",
+				"--cwd",
+				device.sessionCwd,
+			]),
+		];
+		for (const result of results) {
+			expect(result.out).not.toContain(key);
+			expect(result.err).not.toContain(key);
+		}
+		expect(device.hf.allIngestRequests()).toEqual([]);
+		expect(device.sessionRequests()).toEqual([]);
+		const check = await device.run(["check"]);
+		expect(check.out).toContain("harnessforce link");
+		expect(
+			JSON.parse(device.readHome(".harnessforce", "config.json")),
+		).toMatchObject({
+			preset: "metadata",
+			require_link: true,
+			plugin_auto_update: false,
+		});
 	});
 });

@@ -23,9 +23,9 @@ const config = (home: string, ...args: string[]) =>
 
 describe("presetAdditions", () => {
 	it("fills the restrictions only on the first choice and keeps one the user chose", () => {
-		expect(presetAdditions({ require_link: true }, "metadata")).toEqual({
+		expect(presetAdditions({ require_link: false }, "metadata")).toEqual({
 			omit_config_and_usage: false,
-			plugin_auto_update: true,
+			plugin_auto_update: false,
 			send_content: false,
 			mcp: false,
 			session_context: "minimal",
@@ -53,6 +53,47 @@ describe("presetStatus", () => {
 			version: 1,
 			latest_version: 1,
 			differences: [{ option: "send-content", value: false, preset: true }],
+			first_choice: {
+				"require-link": false,
+				"omit-config-and-usage": false,
+				"plugin-auto-update": true,
+			},
+			first_choice_differences: [],
+		});
+	});
+
+	it("names the choices that differ from what the preset sets when first chosen", () => {
+		expect(
+			presetStatus({
+				preset: "metadata",
+				preset_version: 1,
+				require_link: false,
+				plugin_auto_update: false,
+			}),
+		).toMatchObject({
+			first_choice: {
+				"require-link": true,
+				"omit-config-and-usage": false,
+				"plugin-auto-update": false,
+			},
+			first_choice_differences: [
+				{ option: "require-link", value: false, preset: true },
+			],
+		});
+	});
+});
+
+describe("presetAdditions by preset", () => {
+	it("turns require-link on and plugin-auto-update off for metadata, and the reverse for team", () => {
+		expect(presetAdditions({}, "metadata")).toMatchObject({
+			require_link: true,
+			omit_config_and_usage: false,
+			plugin_auto_update: false,
+		});
+		expect(presetAdditions({}, "team")).toMatchObject({
+			require_link: false,
+			omit_config_and_usage: false,
+			plugin_auto_update: true,
 		});
 	});
 });
@@ -88,7 +129,9 @@ describe("harnessforce config preset", () => {
 			send_content: false,
 			mcp: false,
 			session_context: "minimal",
-			require_link: false,
+			// metadataは、この端末で`harnessforce link`したrepositoryだけを送り、pluginを確かめた版に留める。
+			require_link: true,
+			plugin_auto_update: false,
 			omit_config_and_usage: true,
 			legacy_defaults: ["include_projects"],
 		});
@@ -99,13 +142,13 @@ describe("harnessforce config preset", () => {
 		await config(home, "preset", "team");
 		await config(home, "set", "mcp", "off");
 		expect((await config(home, "preset")).out).toBe(
-			"preset: team (version 1)\nmcp is off on this machine (preset team: on)\n",
+			"preset: team (version 1)\nmcp is off on this machine (preset team: on)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n",
 		);
 		mergeDeviceConfig(home, {});
 		const older = tempDir("hf-preset-home-");
 		mergeDeviceConfig(older, { preset: "metadata", preset_version: 0 });
 		expect((await config(older, "preset")).out).toBe(
-			"preset: metadata (version 0)\nPreset metadata is now version 1 (send-content off, mcp off, session-context minimal). Run `harnessforce config preset metadata` to choose it again\n",
+			"preset: metadata (version 0)\nPreset metadata is now version 1 (send-content off, mcp off, session-context minimal). Run `harnessforce config preset metadata` to choose it again\nPreset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off\n",
 		);
 	});
 
