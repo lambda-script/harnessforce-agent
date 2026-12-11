@@ -9,12 +9,13 @@ import {
 	toInstantMs,
 	tokens,
 } from "../top/session.js";
+import { commitSummaries, type EvidenceRow, EvidenceRows } from "./evidence.js";
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 export const COMPRESSED_ROLLOUT = ".jsonl.zst";
 
 // correlation.md「Codexのrollout」の取り出し方を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
-export const CODEX_PARSER_VERSION = "1.0.0";
+export const CODEX_PARSER_VERSION = "1.1.0";
 
 const DETACHED = "HEAD";
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -22,7 +23,16 @@ const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const SHELL = "shell";
 const NAMED_CALLS = new Set(["function_call", "custom_tool_call"]);
 
+// 1つのmodelの応答のtoken数の合計。rolloutはcache writeを記録しないため持たない。
+type RolloutModelUsage = {
+	model: string;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+};
+
 // 取り出すのは送る項目の元になる値だけで、指示、応答、toolの入力と出力の本文は読んでも持たない。
+// shellの実行の出力からは`git commit`の要約の行だけを読む。
 export type RolloutSession = {
 	sessionId: string;
 	cwd?: string;
@@ -34,6 +44,10 @@ export type RolloutSession = {
 	inputTokens: number;
 	outputTokens: number;
 	cacheReadTokens: number;
+	// modelごとのtoken数。応答ごとのtoken数のmodelを決められないsessionでは無い。
+	models?: RolloutModelUsage[];
+	// 行の順の作業の証拠（開始のcwdとbranch、shellの実行のcwdと`git commit`の要約の行）。
+	evidence: EvidenceRow[];
 	toolCalls: { tool: string; calls: number }[];
 };
 
@@ -68,6 +82,10 @@ class Accumulator {
 	private readonly models = new Map<string, { count: number; last: number }>();
 	private turnIndex = 0;
 	private readonly tools = new Map<string, number>();
+	private readonly evidence = new EvidenceRows();
+	// turnごとのmodelと、応答ごとのtoken数（turn）。
+	private readonly turnModels = new Map<string, string>();
+	private readonly responses: { turnId: string | undefined; usage: Row }[] = [];
 
 	add(row: Row): void {
 		const ms = toInstantMs(row.timestamp);
@@ -79,7 +97,7 @@ class Accumulator {
 		if (!payload) return;
 		switch (row.type) {
 			case "session_meta":
-				this.addMeta(payload);
+				this.addMeta(payload, ms);
 				break;
 			case "turn_context":
 				this.addTurn(payload);
@@ -89,11 +107,21 @@ class Accumulator {
 				break;
 			case "event_msg":
 				if (payload.type === "token_count") this.addTokenCount(payload);
+				if (payload.type === "item_completed" && ms !== undefined)
+					this.addCommandCommits(payload, ms);
+				break;
+			case "token_usage_record":
+				if (isObject(payload.usage))
+					this.responses.push({
+						turnId:
+							typeof payload.turn_id === "string" ? payload.turn_id : undefined,
+						usage: payload.usage,
+					});
 				break;
 		}
 	}
 
-	private addMeta(payload: Row): void {
+	private addMeta(payload: Row, ms: number | undefined): void {
 		if (this.sessionId !== undefined || !isToken(payload.id, 256)) return;
 		this.sessionId = payload.id;
 		if (typeof payload.cwd === "string") this.cwd = payload.cwd;
@@ -102,11 +130,30 @@ class Accumulator {
 			this.branch = git.branch;
 		if (typeof git.commit_hash === "string" && COMMIT_SHA.test(git.commit_hash))
 			this.commit = git.commit_hash;
+		// rolloutはbranchを開始時点の値として1回だけ持つ（codex-rollout.md「branchの記録」）。
+		if (this.cwd !== undefined && ms !== undefined)
+			this.evidence.addLocation(this.cwd, ms, this.branch);
+	}
+
+	// session-scope.md「commit」のimport: shellの実行の出力から`git commit`の要約の行だけを読む。拒否された実行は読まない。
+	private addCommandCommits(payload: Row, ms: number): void {
+		const item = isObject(payload.item) ? payload.item : undefined;
+		if (
+			item?.type !== "CommandExecution" ||
+			item.status === "declined" ||
+			typeof item.cwd !== "string" ||
+			typeof item.aggregated_output !== "string"
+		)
+			return;
+		for (const commit of commitSummaries(item.aggregated_output))
+			this.evidence.addCommit(item.cwd, ms, commit);
 	}
 
 	private addTurn(payload: Row): void {
 		this.sawResponse = true;
 		if (!isToken(payload.model, MAX_MODEL)) return;
+		if (typeof payload.turn_id === "string")
+			this.turnModels.set(payload.turn_id, payload.model);
 		this.turnIndex += 1;
 		const known = this.models.get(payload.model);
 		this.models.set(payload.model, {
@@ -141,6 +188,49 @@ class Accumulator {
 		this.output = output;
 	}
 
+	/**
+	 * 応答ごとのtoken数（`token_usage_record`）を、同じturnの`turn_context`のmodelごとに足す。応答の記録が無い版のrolloutでは、
+	 * modelが1つだけならsessionの合計をそのmodelのものとし、2つ以上ならmodelごとに分けられないため返さない。
+	 */
+	private modelUsages(
+		model: string,
+		total: { input: number; output: number },
+	): RolloutModelUsage[] | undefined {
+		if (this.responses.length === 0)
+			return this.models.size === 1
+				? [
+						{
+							model,
+							inputTokens: total.input,
+							outputTokens: total.output,
+							cacheReadTokens: this.cacheRead,
+						},
+					]
+				: undefined;
+		const byModel = new Map<string, RolloutModelUsage>();
+		for (const { turnId, usage } of this.responses) {
+			const turnModel =
+				turnId === undefined ? undefined : this.turnModels.get(turnId);
+			const input = tokens(usage.input_tokens);
+			const output = tokens(usage.output_tokens);
+			if (
+				turnModel === undefined ||
+				input === undefined ||
+				output === undefined
+			)
+				return undefined;
+			const cached = tokens(usage.cached_input_tokens) ?? 0;
+			const known = byModel.get(turnModel);
+			byModel.set(turnModel, {
+				model: turnModel,
+				inputTokens: (known?.inputTokens ?? 0) + Math.max(0, input - cached),
+				outputTokens: (known?.outputTokens ?? 0) + output,
+				cacheReadTokens: (known?.cacheReadTokens ?? 0) + cached,
+			});
+		}
+		return [...byModel.values()];
+	}
+
 	result(skippedLines: number): RolloutResult {
 		if (this.sessionId === undefined || !Number.isFinite(this.firstMs))
 			return { kind: "unreadable", skippedLines };
@@ -159,6 +249,10 @@ class Accumulator {
 				endedAt: new Date(this.lastMs).toISOString(),
 				...(this.cwd ? { cwd: this.cwd } : {}),
 			};
+		const models = this.modelUsages(model, {
+			input: this.input,
+			output: this.output,
+		});
 		return {
 			kind: "session",
 			skippedLines,
@@ -173,6 +267,8 @@ class Accumulator {
 				inputTokens: this.input,
 				outputTokens: this.output,
 				cacheReadTokens: this.cacheRead,
+				...(models ? { models } : {}),
+				evidence: this.evidence.rows,
 				toolCalls: [...this.tools]
 					.map(([tool, calls]) => ({ tool, calls }))
 					.sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0)),
