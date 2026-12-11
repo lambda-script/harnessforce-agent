@@ -92,12 +92,7 @@ describe("real Codex: two CODEX_HOME directories", () => {
 		expect(configured.session.stdout + configured.session.stderr).toContain(
 			CONTENT_MARKERS.response,
 		);
-		const deadline = Date.now() + 20_000;
-		while (
-			!device.ingestRequests().some((request) => request.path === "/v1/logs") &&
-			Date.now() < deadline
-		)
-			await new Promise((resolve) => setTimeout(resolve, 200));
+		await untilIngestSettles(device);
 		expect(
 			device.ingestRequests().some((request) => isOtlp(request.path)),
 		).toBe(true);
@@ -115,3 +110,22 @@ describe("real Codex: two CODEX_HOME directories", () => {
 		expect(device.ingestRequests().slice(before)).toEqual([]);
 	});
 });
+
+// 1つ目のsessionのlogsとtracesは別々に遅れて届く。到着が止まってから区切りを取らないと、
+// 遅れて届いた分が2つ目のsessionの漏れに見える。
+async function untilIngestSettles(device: {
+	ingestRequests(): readonly unknown[];
+}): Promise<void> {
+	const quietMs = 4_000;
+	const deadline = Date.now() + 30_000;
+	let count = -1;
+	let changedAt = Date.now();
+	while (Date.now() < deadline) {
+		const now = device.ingestRequests().length;
+		if (now !== count) {
+			count = now;
+			changedAt = Date.now();
+		} else if (count > 0 && Date.now() - changedAt >= quietMs) return;
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+}
