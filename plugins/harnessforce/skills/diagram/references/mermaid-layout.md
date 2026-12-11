@@ -19,7 +19,6 @@ Rules for making Mermaid flowcharts readable at a glance, learned by changing on
 ---
 title: <system> <environment> architecture
 config:
-  theme: neutral
   layout: elk
   elk:
     forceNodeModelOrder: true
@@ -44,11 +43,11 @@ flowchart LR
   browser -->|HTTPS| app
   app -->|SQL| db
 
-  linkStyle 0,1 stroke:#2563eb,stroke-width:2.5px,color:#2563eb
+  linkStyle 0,1 stroke:#2861e6,stroke-width:2px,color:#2861e6
   style clients fill:none,stroke:none
-  style vendor fill:#f5f8ff,stroke:#93b4f5,stroke-width:1.5px
-  style data fill:#f5f8ff,stroke:#93b4f5,stroke-width:1.5px
-  classDef tile fill:none,stroke:none,color:#1e293b,font-size:18px
+  style vendor fill:#f2f6fe,stroke:#b4c8f6,stroke-width:1px
+  style data fill:#f8fafd,stroke:#d3dde9,stroke-width:1px
+  classDef tile fill:none,stroke:none,color:#0d1b2e,font-size:18px
   class browser,app,db tile
 ```
 
@@ -58,23 +57,29 @@ The overview of an architecture drawn in layers has no groups at all: [architect
 
 ## Style
 
-Use these colors; `scripts/render.mjs` swaps exactly these for their dark counterparts when it renders the dark PNG. Other colors stay as written in both themes. The dark render switches the theme only through a frontmatter `config.theme` line, as in the template; a `%%{init}%%` directive is not changed.
+Draw in the Harnessforce theme: write no `theme` in the frontmatter, as in the template. `scripts/render.mjs` then renders the diagram with `theme: base` and the theme variables of `scripts/theme.mjs`, whose colors are the Harnessforce app's design tokens (light for the PNG, dark for the dark PNG), and adds the CSS that finishes the diagram's type: rounded boxes, 1 px frames, no shadows, titles in 600 weight, and the rules each type's reference describes. `--portable` writes the same variables and CSS into the frontmatter, so the diagram looks the same on mermaid.live and in GitHub. None of the CSS uses `var(...)`, which only the app defines, or `>`, `<` and `url(data:`, for which mermaid drops a diagram's whole `themeCSS`. A diagram's own `themeVariables` and `themeCSS` win over the theme's. A diagram that names a stock theme (`neutral`, `default`) keeps it and gets none of this; its dark render switches the theme to `dark` through the frontmatter `config.theme` line only, not a `%%{init}%%` directive.
 
-| Use | Light | Dark |
-| --- | --- | --- |
-| Primary edge | `stroke:#2563eb,stroke-width:2.5px,color:#2563eb` | `#60a5fa` |
-| Secondary edge (internal calls, queues, external APIs) | `stroke:#64748b,stroke-width:1.4px,color:#64748b` | `#94a3b8` |
-| Deploy and IaC edge | `stroke:#64748b,stroke-width:1.4px,stroke-dasharray:5 5,color:#64748b` on a `-.->` edge | `#94a3b8` |
-| Failure edge (a check fails, a message gives up) | `stroke:#dc2626,stroke-width:1.6px,color:#dc2626`, dashed (`stroke-dasharray:6 4`) when the failure is a condition rather than a step | `#f87171` |
-| Waiting edge (a retry with its delay) | `stroke:#d97706,stroke-width:1.6px,color:#d97706` | `#fbbf24` |
-| DNS or other weak link | `stroke:#94a3b8,stroke-width:1.2px,stroke-dasharray:2 4` | `#64748b` |
-| Group, default | `fill:#f5f8ff,stroke:#93b4f5,stroke-width:1.5px` | `#16213a` / `#3b5ea8` |
-| Group, vendor accent (orange) | `fill:#fff7ed,stroke:#f59e0b,stroke-width:1.5px` | `#2a1f12` / `#b45309` |
-| Group, green | `fill:#f0fdf4,stroke:#86efac,stroke-width:1.5px` | `#12261a` / `#2f855a` |
-| Node, red (dead letters, failures) | `fill:#fef2f2,stroke:#f87171,stroke-width:1.5px` | `#2a1416` / `#b91c1c` |
-| Group, nested or neutral | `fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px` | `#1e293b` / `#475569` |
-| Group used only as a column | `fill:none,stroke:none` | same |
-| Tile (`classDef tile`, image nodes only) | `fill:none,stroke:none,color:#1e293b,font-size:18px`; `render.mjs` draws the white rounded tile (stroke `#cbd5e1`) around each logo | same tile, text `#e2e8f0` |
+For what a diagram colors itself (`linkStyle`, `style`, `classDef`), use these colors. `render.mjs` swaps exactly the light colors below for their dark counterparts in the dark render; any other color stays as written in both. It still swaps the colors of the palette the skill used before this theme (`#2563eb`, `#64748b`, `#f5f8ff`, …) as well, so a delivered diagram rendered again from its source keeps its dark render; write new diagrams in the colors below. The status colors (the green, amber and red frames, the waiting edge) and white stay the same in both, as in the app.
+
+| Use | Light | Dark | Token |
+| --- | --- | --- | --- |
+| Primary edge | `stroke:#2861e6,stroke-width:2px,color:#2861e6` | `#6e9bf0` | `--primary` |
+| Secondary edge (internal calls, queues, external APIs) | `stroke:#6b7c93,stroke-width:1.25px,color:#6b7c93` | `#a3b0c3` | `--tone` |
+| Deploy and IaC edge | `stroke:#6b7c93,stroke-width:1.25px,stroke-dasharray:5 5,color:#6b7c93` on a `-.->` edge | `#a3b0c3` | `--tone` |
+| Failure edge (a check fails, a message gives up) | `stroke:#b91c1c,stroke-width:1.5px,color:#b91c1c`, dashed (`stroke-dasharray:6 4`) when the failure is a condition rather than a step | `#f47b7b` | `--destructive` |
+| Waiting edge (a retry with its delay) | `stroke:#c98500,stroke-width:1.5px,color:#c98500` | same | `--chart-4` |
+| DNS or other weak link | `stroke:#9aa9be,stroke-width:1px,stroke-dasharray:2 4,color:#6b7c93` | `#5e6a7a` | `--axis` |
+| Group, default | `fill:#f8fafd,stroke:#d3dde9,stroke-width:1px` | `#111821` / `#3b4049` | `--panel` / `--input` |
+| Group, primary (the platform the diagram is about, the jobs every pull request runs) | `fill:#f2f6fe,stroke:#b4c8f6,stroke-width:1px` | `#1a2436` / `#39517c` | `--primary` mixed into the page |
+| Group or node, amber (waiting, a vendor accent, a second domain) | `fill:#fef4dd,stroke:#f7b828,stroke-width:1px` | `#332e1f` / same | `--status-warning` |
+| Group or node, green (passed, the states the entity works in) | `fill:#e5f8ef,stroke:#48cd8c,stroke-width:1px` | `#17322f` / same | `--status-good` |
+| Group or node, red (dead letters, failures) | `fill:#faebeb,stroke:#d03736,stroke-width:1px` | `#311a22` / same | `--status-critical` |
+| Node, ended; group, nested | `fill:#eef2f7,stroke:#d3dde9,stroke-width:1px` | `#242c38` / `#3b4049` | `--muted` / `--input` |
+| Node, unused or from another domain | `fill:#f8fafd,stroke:#9aa9be,stroke-width:1px,stroke-dasharray:4 4` | `#111821` / `#5e6a7a` | `--panel` / `--axis` |
+| Group used only as a column | `fill:none,stroke:none` | same | |
+| Tile (`classDef tile`, image nodes only) | `fill:none,stroke:none,color:#0d1b2e,font-size:18px`; `render.mjs` draws the white rounded tile (stroke `#d3dde9`) around each logo | same tile, text `#eef1f7` | `--foreground` |
+
+Text on a colored fill takes `color:#0d1b2e` (`--foreground`), which the dark render makes `#eef1f7`. Labels are set in IBM Plex Sans JP, the app's font, or Arimo and Arial where it is not installed; ER types and keys and Gantt durations in IBM Plex Mono.
 
 ## Rules
 
@@ -152,7 +157,7 @@ mermaid 12.3.0 accepts `mergeEdges`, `straightenEdges`, `lineHops`, `preset`, `n
 - **Rule 41: AWS service icons go without the white tile.** They carry their own colored square; on the 60-unit tile they were fitted into its 34-unit box and looked half the size of the brand logos beside them, framed twice. `render.mjs` draws a spec with `aws/` bare, filling the tile's square ([cloud-providers.md](cloud-providers.md)).
 - **Rule 43: In a diagram of about ten nodes, use `nodeSpacing: 30`, `rankSpacing: 50` and a `wrappingWidth` just above the longest label.** Six diagrams of about ten nodes, drawn from one-paragraph descriptions, came out sparse with the template's 50, 80 and 200: every image-node label is widened to `wrappingWidth` (rule 33), so short labels left wide gaps. With 30, 50 and 160 (200 for cloud diagrams, whose service names are long) the same layouts were 10–12% narrower. `layeringStrategy: MIN_WIDTH` and `BF_MODEL_ORDER` and `nodePlacementStrategy: LINEAR_SEGMENTS` made them worse, and `layeringStrategy: STRETCH_WIDTH` did not finish within two minutes.
 - **Rule 44: Put the vendor's mark in front of a group title with an `<img>` whose `src` is an icon spec.** `subgraph vercel["<img src='icon:vercel' width='26' height='26' style='vertical-align:middle'/> <b>Vercel</b>"]` draws the mark on its white tile (bare for AWS icons, rule 41) beside a bold title; `render.mjs` replaces the quoted `icon:<spec>` as it does for nodes, then moves every group title from mermaid's center to the group's top left (12 px in, 6 px down) and draws the mark in front of the name through CSS, because GitHub's mermaid removes an `<img>` from a group title. It finds the title's place in a first render, so a diagram with groups takes one render more.
-- **Rule 45: Color an edge's label like the edge with `color:` in its `linkStyle`.** `linkStyle 3,4,5 stroke:#2563eb,stroke-width:2.5px,color:#2563eb` draws `HTTPS` in the primary blue, so the label reads as part of its edge. The dark theme puts edge labels on gray boxes, on which blue text was hard to read; `render.mjs` gives them the page color in the dark render. On a group's fill a box of the page color still showed as a dark patch, so `render.mjs` gives the label of an edge between two nodes of one filled group that group's fill, in both themes (the innermost filled group holding both ends; `style <group> fill:` must be set). It reads group membership only from node lines inside a subgraph (`id`, `id[...]`, `id@{...}`), not from edge lines or `:::`, and only plain edges (`a -->|x| b`), not chains or `&` lists; a label it misses stays on the page color.
+- **Rule 45: Color an edge's label like the edge with `color:` in its `linkStyle`.** `linkStyle 3,4,5 stroke:#2861e6,stroke-width:2px,color:#2861e6` draws `HTTPS` in the primary blue, so the label reads as part of its edge. The dark theme puts edge labels on gray boxes, on which blue text was hard to read; `render.mjs` gives them the page color in the dark render. On a group's fill a box of the page color still showed as a dark patch, so `render.mjs` gives the label of an edge between two nodes of one filled group that group's fill, in both themes (the innermost filled group holding both ends; `style <group> fill:` must be set). It reads group membership only from node lines inside a subgraph (`id`, `id[...]`, `id@{...}`), not from edge lines or `:::`, and only plain edges (`a -->|x| b`), not chains or `&` lists; a label it misses stays on the page color.
 
 - **Rule 50: Put a mark on every group that a product or tool runs, not only on vendor groups.** In a CI diagram, the triggers group takes the forge's mark (GitHub) and each group of jobs the CI system's (GitHub Actions), with the bold group name before the condition: `"<img src='icon:actions' …/> <b>Light suites</b>: every push"`. A logo file with empty space inside its viewBox (GitHub Actions' mark) comes out smaller than its neighbors at 26 px; it is still recognizable, so keep the official file (icons.md).
 - **Rule 51: Color an outcome by putting its tile in a one-node group with the outcome's fill.** Tiles are white in both themes and do not take a `classDef` fill, so a green `Pass` group around the merge and a red `Fail` group around the issue a failed run opens carry the outcome. In the CI diagram the two groups came out stacked right of the gate, with the success edge on the primary row.

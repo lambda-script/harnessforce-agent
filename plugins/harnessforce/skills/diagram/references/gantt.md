@@ -7,6 +7,7 @@ Work over time: what was built when, what is in progress, what is planned. Draw 
 - Sources and what to take from them
 - Where a bar ends
 - Shape of the chart
+- Stages and their colors
 - Template
 - Limits
 
@@ -51,55 +52,79 @@ Keep the issue's close as a `milestone` when the gap matters, for example a batc
 - Put the source instants above each task as a `%%` comment, so a reviewer can check the bar without converting time zones.
 - Name the time zone in the title.
 
-`gantt` takes no layout engine, logos or `classDef`. Color it with `themeVariables` from the palette in [mermaid-layout.md](mermaid-layout.md), which `render.mjs` swaps for the dark theme; the `neutral` theme honors them. `themeCSS` sets the axis font size and the grid lines' color (below).
+`gantt` takes no layout engine, logos or `classDef`. `render.mjs` colors it from the Harnessforce theme (mermaid-layout.md, Style): `done` bars gray, `active` bars blue, `crit` bars red, milestones in a white frame, and its CSS lightens the grid to `--line`, sets the axis in 11 px `--tone`, rounds the bars, stripes every other section, and colors the stages below.
+
+## Stages and their colors
+
+When the question is where each item's time went (at work, waiting for review, in CI), draw stages instead of one bar per item: one section per issue or PR, named `#41 Short title`, and one bar per stage, back to back. A stage's id starts with its prefix, and `render.mjs` colors the bar from it; mermaid gives each bar the element id `<diagram>-<task id>`, which its CSS matches (`rect[id*='-wr']`). The tags `done`, `active` and `crit` are not needed and would read as a second meaning.
+
+| Prefix | Stage | Color | Token |
+| --- | --- | --- | --- |
+| `ag` | at work: an agent session or a person on it | blue | `--chart-1` |
+| `wr` | waiting for review | gray | `--foreground` at 30% |
+| `ir` | in review | indigo | `--chart-7` |
+| `ci` | CI running, or failing and waiting for a fix | orange | `--chart-2` |
+| `wm` | approved, waiting to merge | amber | `--chart-4` at 70% |
+| `la` | likely arrival, a forecast after today | primary tint, dashed primary frame | `--primary` |
+| `mg` | merged (milestone) | green | `--status-good` |
+| `rv` | reverted (milestone) | red | `--status-critical` |
+| `fx` | fixed again by a later change (milestone) | coral | `--status-serious` |
+| `rl` | released (milestone) | blue | `--primary` |
+
+- Number the ids after the prefix (`ag1`, `wr1`, `ag2b`); an id must be unique in the chart.
+- Name each stage bar with its length (`20h 10m`, `1d 3h`): the section names the item, and the color names the stage.
+- A stage's name that does not fit inside its bar is not drawn: mermaid would put it beside the bar, over the next stage, so the theme hides the names outside the bars of stage ids (`[id*='-wr'].taskTextOutsideRight`, …). Stage milestones carry no visible name either; name them for the reader of the source (`Merged 57`). A chart of whole items, whose ids start with no stage prefix (`i12`), keeps its names beside short bars; give its ids no stage prefix by accident.
+- `displayMode: compact` puts an item's stages on one row. Keep a milestone at least one bar height clear of the bars around it, or it takes a row of its own: a revert drawn at the moment the next stage starts did.
+- Explain the colors in a table under the chart, one row per prefix the chart uses (mermaid-layout.md rule 52).
 
 ## Template
 
 ```mermaid
 ---
-title: "Project release blockers: from report to fix (UTC+9)"
+title: "Project issues, from report to merge (UTC+9)"
 config:
-  theme: neutral
-  themeVariables:
-    doneTaskBkgColor: "#86efac"
-    doneTaskBorderColor: "#86efac"
-    critBkgColor: "#f87171"
-    critBorderColor: "#f87171"
-    taskBkgColor: "#93b4f5"
-    taskBorderColor: "#2563eb"
-    taskTextDarkColor: "#1e293b"
-    taskTextColor: "#1e293b"
-    taskTextOutsideColor: "#64748b"
-  themeCSS: ".tick text { font-size: 13px; } .titleText { font-size: 20px; font-weight: 600; }"
   gantt:
-    useWidth: 1600
-    barHeight: 26
-    barGap: 6
-    fontSize: 14
-    sectionFontSize: 15
-    leftPadding: 140
+    displayMode: compact
+    useWidth: 1100
+    barHeight: 20
+    barGap: 14
+    topPadding: 56
+    leftPadding: 250
+    rightPadding: 24
+    gridLineStartPadding: 36
+    fontSize: 11
+    sectionFontSize: 12
+    numberSectionStyles: 2
+    topAxis: true
 ---
 gantt
   dateFormat YYYY-MM-DD HH:mm
-  axisFormat %m/%d %H:%M
-  tickInterval 6hour
+  axisFormat %a %-d
+  tickInterval 1day
   todayMarker off
 
-  section Area A
-  %% #12 opened 2026-01-05T01:00:00Z; #15 merged 2026-01-05T06:30:00Z
-  #12 Short title · fix #15     :done, i12, 2026-01-05 10:00, 2026-01-05 15:30
-  %% #12 reopened 2026-01-06T00:00:00Z; #18 merged 2026-01-06T03:00:00Z
-  #12 reopened · fix #18        :crit, i12b, 2026-01-06 09:00, 2026-01-06 12:00
+  section #12 Short title
+  %% #12 opened 2026-01-05T00:30:00Z; #15 opened 2026-01-05T05:00:00Z, merged 2026-01-06T08:10:00Z
+  4h 30m       :ag1, 2026-01-05 09:30, 2026-01-05 14:00
+  20h 10m      :wr1, 2026-01-05 14:00, 2026-01-06 10:10
+  2h           :ir1, 2026-01-06 10:10, 2026-01-06 12:10
+  5h           :wm1, 2026-01-06 12:10, 2026-01-06 17:10
+  Merged 15    :milestone, mg1, 2026-01-06 17:10, 0m
+
+  section #13 Another title
+  %% #13 opened 2026-01-06T00:00:00Z; #16 open
+  8h           :ag2, 2026-01-06 09:00, 2026-01-06 17:00
+  1d 2h        :wr2, 2026-01-06 17:00, 2026-01-07 19:00
+  likely 2d    :la2, 2026-01-07 19:00, 2026-01-09 19:00
 
   section Release
-  Re-verification starts        :milestone, m1, 2026-01-06 10:00, 0m
-  Last blocker closed           :vert, m2, 2026-01-06 12:10, 0m
+  v1.4.0       :milestone, rl3, 2026-01-08 15:00, 0m
 ```
 
 ## Limits
 
 - A task is one continuous bar: a PR that waited two weeks for review looks like two weeks of work, and an issue bar includes the time before anyone started on it. Say so under the chart when it matters.
-- `themeVariables.gridColor` does not reach the grid lines (d3 sets their stroke itself). Lighten them through `themeCSS`: `.grid .tick line { stroke: #cbd5e1; }`; the default black lines run through the labels drawn outside the bars. `render.mjs` appends the frontmatter `themeCSS` to its own, so it applies.
+- `themeVariables.gridColor` does not reach the grid lines (d3 sets their stroke itself); the default black lines ran through the labels drawn outside the bars. The theme's CSS sets them to `--line`. A diagram's own frontmatter `themeCSS` comes after the theme's, so it can change any of these rules.
 - A `:vert` task draws a vertical line across every section, for one moment that frames the chart (the last blocker closed). Its label sits under the axis; two or three `vert` lines a few hours apart printed their labels over each other. Use one, and keep the other moments as milestones.
 - Excluded days (`excludes weekends`) lengthen tasks instead of cutting them.
 - Dates come in UTC from GitHub. `dateFormat` carries no offset, so write the wall-clock time of the team's zone (convert before taking the date part) and keep the UTC instant in the comment. `render.mjs` renders in UTC, so a daylight-saving change on the rendering machine cannot move a bar.

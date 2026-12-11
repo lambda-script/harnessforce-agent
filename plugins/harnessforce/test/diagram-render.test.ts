@@ -27,7 +27,13 @@ import {
 	sourcesOfMarkdown,
 	titleLogoCss,
 	toDark,
+	withTheme,
 } from "../skills/diagram/scripts/render.mjs";
+import {
+	FONT_FAMILY,
+	PALETTE,
+	themeCss,
+} from "../skills/diagram/scripts/theme.mjs";
 
 const RENDER = fileURLToPath(
 	new URL("../skills/diagram/scripts/render.mjs", import.meta.url),
@@ -147,7 +153,7 @@ it("inlineIcons puts every logo on the same square tile, centered in the same bo
 			tile,
 			/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="60" height="60" viewBox="0 0 60 60">/,
 		);
-		assert.match(tile, /<rect [^>]*rx="10" fill="#ffffff" stroke="#cbd5e1"/);
+		assert.match(tile, /<rect [^>]*rx="10" fill="#ffffff" stroke="#d3dde9"/);
 		assert.match(
 			tile,
 			/<svg [^>]*x="8" y="13" width="44" height="34" preserveAspectRatio="xMidYMid meet"/,
@@ -262,40 +268,58 @@ it("inlineIcons does not touch the word icon: outside a quoted value", () => {
 	assert.equal(inlineIcons(source, [iconsDir()]).text, source);
 });
 
-it("toDark switches the frontmatter theme and swaps each palette color once", () => {
+it("toDark switches a stock frontmatter theme to dark and swaps each palette color", () => {
 	const source = [
 		"---",
 		"config:",
 		"  theme: neutral",
 		"---",
 		"flowchart LR",
-		"  linkStyle 0 stroke:#2563EB",
-		"  linkStyle 1 stroke:#64748b",
-		"  linkStyle 2 stroke:#94a3b8",
+		"  linkStyle 0 stroke:#2861E6",
+		"  linkStyle 1 stroke:#6b7c93",
+		"  linkStyle 2 stroke:#a3b0c3",
 		"  style g fill:#123456",
 	].join("\n");
 	const dark = toDark(source);
 	assert.match(dark, /^ {2}theme: dark$/m);
+	assert.match(dark, /linkStyle 0 stroke:#6e9bf0/);
+	assert.match(dark, /linkStyle 1 stroke:#a3b0c3/);
+	// Already the dark tone: a color outside the light palette stays as it is.
+	assert.match(dark, /linkStyle 2 stroke:#a3b0c3/);
+	assert.match(dark, /fill:#123456/);
+});
+
+it("toDark still swaps the palette diagrams were drawn in before the theme, each color once", () => {
+	const dark = toDark(
+		"flowchart LR\n  linkStyle 0 stroke:#2563EB\n  linkStyle 1 stroke:#64748b\n  linkStyle 2 stroke:#94a3b8\n  classDef dead fill:#fef2f2,stroke:#f87171",
+	);
 	assert.match(dark, /linkStyle 0 stroke:#60a5fa/);
 	// #64748b becomes #94a3b8, which is itself a light color; it must not be swapped again.
 	assert.match(dark, /linkStyle 1 stroke:#94a3b8/);
 	assert.match(dark, /linkStyle 2 stroke:#64748b/);
-	assert.match(dark, /fill:#123456/);
+	assert.match(dark, /classDef dead fill:#2a1416,stroke:#b91c1c$/);
 });
 
-it("toDark swaps the red node fill and stroke", () => {
-	const dark = toDark(
-		"flowchart TD\n  classDef dead fill:#fef2f2,stroke:#f87171,stroke-width:1.5px",
+it("toDark keeps the base theme, whose dark variables render.mjs adds", () => {
+	assert.match(
+		toDark("---\nconfig:\n  theme: base\n---\nflowchart LR\n  a"),
+		/^ {2}theme: base$/m,
 	);
-	assert.match(dark, /classDef dead fill:#2a1416,stroke:#b91c1c,/);
 });
 
-it("toDark swaps the failure and waiting edge colors", () => {
+it("toDark swaps the red node fill and keeps its status stroke", () => {
 	const dark = toDark(
-		"flowchart LR\n  linkStyle 0 stroke:#dc2626\n  linkStyle 1 stroke:#d97706",
+		"flowchart TD\n  classDef dead fill:#faebeb,stroke:#d03736,stroke-width:1px",
 	);
-	assert.match(dark, /linkStyle 0 stroke:#f87171\n/);
-	assert.match(dark, /linkStyle 1 stroke:#fbbf24$/);
+	assert.match(dark, /classDef dead fill:#311a22,stroke:#d03736,/);
+});
+
+it("toDark swaps the failure edge color and keeps the waiting one, which reads on both pages", () => {
+	const dark = toDark(
+		"flowchart LR\n  linkStyle 0 stroke:#b91c1c\n  linkStyle 1 stroke:#c98500",
+	);
+	assert.match(dark, /linkStyle 0 stroke:#f47b7b\n/);
+	assert.match(dark, /linkStyle 1 stroke:#c98500$/);
 });
 
 it("diagramThemeCss returns the frontmatter themeCSS, which the config file passed to mermaid-cli would replace", () => {
@@ -657,7 +681,7 @@ it.skipIf(process.platform === "win32")(
 				"const arg = (flag) => process.argv[process.argv.indexOf(flag) + 1];",
 				'const { themeCSS } = JSON.parse(readFileSync(arg("-c"), "utf8"));',
 				'if (arg("-o").endsWith(".layout.svg")) { require("node:fs").writeFileSync(arg("-o"), "<svg/>"); process.exit(0); }',
-				'const onPage = themeCSS.includes(".edgeLabel .labelBkg { background-color: #0f172a; }");',
+				'const onPage = themeCSS.includes(".edgeLabel .labelBkg { background-color: #0e141d; }");',
 				'process.exit(onPage === arg("-o").endsWith(".dark.png") ? 0 : 1);',
 				"",
 			].join("\n"),
@@ -687,9 +711,9 @@ it.skipIf(process.platform === "win32")(
 				'if (arg("-o").endsWith(".layout.svg")) return require("node:fs").writeFileSync(arg("-o"), "<svg/>");',
 				'const { themeCSS } = JSON.parse(readFileSync(arg("-c"), "utf8"));',
 				'const dark = arg("-o").endsWith(".dark.png");',
-				'const fill = dark ? "#2a1f12" : "#fff7ed";',
+				'const fill = dark ? "#1a2436" : "#f2f6fe";',
 				'const group = themeCSS.indexOf(\'[data-id="L_a_b_0"] .labelBkg { background-color: \' + fill + "; }");',
-				'const page = themeCSS.indexOf(".edgeLabel .labelBkg { background-color: #0f172a; }");',
+				'const page = themeCSS.indexOf(".edgeLabel .labelBkg { background-color: #0e141d; }");',
 				"process.exit(group >= 0 && (!dark || page < group) ? 0 : 1);",
 				"",
 			].join("\n"),
@@ -698,7 +722,7 @@ it.skipIf(process.platform === "win32")(
 		const diagram = join(dir, "x.mmd");
 		writeFileSync(
 			diagram,
-			"flowchart LR\n  subgraph g[G]\n    a\n    b\n  end\n  a -->|x| b\n  style g fill:#fff7ed\n",
+			"flowchart LR\n  subgraph g[G]\n    a\n    b\n  end\n  a -->|x| b\n  style g fill:#f2f6fe\n",
 		);
 		const result = spawnSync("node", [RENDER, diagram, "--no-fetch"], {
 			encoding: "utf8",
@@ -720,7 +744,7 @@ it.skipIf(process.platform === "win32")(
 				'const { readFileSync } = require("node:fs");',
 				"const arg = (flag) => process.argv[process.argv.indexOf(flag) + 1];",
 				'const { themeCSS } = JSON.parse(readFileSync(arg("-c"), "utf8"));',
-				'const color = arg("-o").endsWith(".dark.png") ? "#475569" : "#cbd5e1";',
+				'const color = arg("-o").endsWith(".dark.png") ? "#3b4049" : "#d3dde9";',
 				'const own = themeCSS.indexOf(".image-shape { background-color: transparent; }");',
 				'const diagram = themeCSS.indexOf(".x { stroke: " + color + "; }");',
 				"process.exit(own >= 0 && diagram > own ? 0 : 1);",
@@ -731,7 +755,7 @@ it.skipIf(process.platform === "win32")(
 		const diagram = join(dir, "x.mmd");
 		writeFileSync(
 			diagram,
-			'---\nconfig:\n  theme: neutral\n  themeCSS: ".x { stroke: #cbd5e1; }"\n---\ngantt\n  a :a1, 2026-01-01, 1d\n',
+			'---\nconfig:\n  theme: neutral\n  themeCSS: ".x { stroke: #d3dde9; }"\n---\ngantt\n  a :a1, 2026-01-01, 1d\n',
 		);
 		const result = spawnSync("node", [RENDER, diagram, "--no-fetch"], {
 			encoding: "utf8",
@@ -831,7 +855,7 @@ it("portableMarkdown wraps the diagram in one mermaid block with every label rul
 		!css.includes("L_hono_neon_0"),
 		"an edge leaving the group keeps its label box",
 	);
-	assert.ok(css.includes(".flowchartTitleText { fill: #64748b; }"), css);
+	assert.ok(css.includes(`.flowchartTitleText { fill: ${PAGE_TEXT}; }`), css);
 });
 
 it("portableMarkdown clears the label boxes of names inside a filled group only", () => {
@@ -856,15 +880,19 @@ it("portableMarkdown adds a frontmatter to a diagram without one", () => {
 	const markdown = portableMarkdown("flowchart LR\n  a --> b\n", "x") ?? "";
 	assert.match(
 		markdown,
-		/```mermaid\n---\nconfig:\n {2}themeCSS: "[^"\n]+"\n {2}fontFamily: [^\n]+\n---\nflowchart LR\n/,
+		/```mermaid\n---\nconfig:\n {2}themeCSS: "[^"\n]+"\n {2}fontFamily: [^\n]+\n {2}theme: base\n {2}themeVariables:\n(?: {4}.+\n)+---\nflowchart LR\n/,
 	);
 });
 
 it("portableMarkdown takes a block of exactly 50,000 characters and refuses one more", () => {
-	const css = themeCssOf(portableMarkdown("flowchart LR\n", "x"));
-	const head = `---\nconfig:\n  themeCSS: "${css}"\n  fontFamily: 'Arimo, Arial, "Liberation Sans", sans-serif'\n---\nflowchart LR\n  a["`;
+	const diagram = (label: string) => `flowchart LR\n  a["${label}"]\n`;
+	// The block is what the fence holds, with the newline that ends the diagram.
+	const empty = portableMarkdown(diagram(""), "x")?.match(
+		/```mermaid\n([\s\S]*)\n```\n$/,
+	)?.[1];
+	assert.ok(empty);
 	const fill = (length: number) =>
-		`flowchart LR\n  a["${"x".repeat(length - head.length - 3)}"]\n`;
+		diagram("x".repeat(length - empty.length - 1));
 	assert.ok(portableMarkdown(fill(50_000), "x"));
 	assert.equal(portableMarkdown(fill(50_001), "x"), undefined);
 });
@@ -875,14 +903,14 @@ it("portableMarkdown adds config to a frontmatter that has only a title", () => 
 		"";
 	assert.match(
 		markdown,
-		/```mermaid\n---\ntitle: T\nconfig:\n {2}themeCSS: "[^"\n]+"\n {2}fontFamily: [^\n]+\n---\nflowchart LR\n/,
+		/```mermaid\n---\ntitle: T\nconfig:\n {2}themeCSS: "[^"\n]+"\n {2}fontFamily: [^\n]+\n {2}theme: base\n {2}themeVariables:\n(?: {4}.+\n)+---\nflowchart LR\n/,
 	);
 });
 
 it("portableMarkdown sets the font the labels were measured in, so a page's default font does not wrap them", () => {
 	assert.ok(
 		portableMarkdown(GROUPED, "x")?.includes(
-			`\n  fontFamily: 'Arimo, Arial, "Liberation Sans", sans-serif'\n`,
+			`\n  fontFamily: '${FONT_FAMILY}'\n`,
 		),
 	);
 });
@@ -928,7 +956,7 @@ function themeVariablesOf(markdown: string | undefined) {
 }
 
 // The block keeps its light theme on GitHub's dark page: text straight on the page needs the gray that reads on both.
-const PAGE_TEXT = "#64748b";
+const PAGE_TEXT = "#6b7c93";
 
 it("portableMarkdown colors the text a sequence diagram draws on the page gray, through themeVariables", () => {
 	const diagram =
@@ -944,7 +972,7 @@ it("portableMarkdown colors the text a sequence diagram draws on the page gray, 
 
 it("portableMarkdown colors the titles of ER and state diagrams gray", () => {
 	for (const type of ["erDiagram", "stateDiagram-v2", "stateDiagram"]) {
-		const diagram = `---\ntitle: T\n---\n%% source.prisma:1\n${type}\n`;
+		const diagram = `---\ntitle: T\nconfig:\n  theme: neutral\n---\n%% source.prisma:1\n${type}\n`;
 		assert.deepEqual(
 			themeVariablesOf(portableMarkdown(diagram, "x")),
 			{ textColor: PAGE_TEXT },
@@ -956,7 +984,10 @@ it("portableMarkdown colors the titles of ER and state diagrams gray", () => {
 it("portableMarkdown colors a gantt chart's title, sections, axis and labels beside their bars gray", () => {
 	assert.deepEqual(
 		themeVariablesOf(
-			portableMarkdown("gantt\n  section A\n  t :t1, 2026-01-01, 1d\n", "x"),
+			portableMarkdown(
+				"---\nconfig:\n  theme: neutral\n---\ngantt\n  section A\n  t :t1, 2026-01-01, 1d\n",
+				"x",
+			),
 		),
 		{
 			textColor: PAGE_TEXT,
@@ -999,7 +1030,10 @@ it("portableMarkdown merges into a themeVariables block that ends the frontmatte
 			1,
 			markdown,
 		);
-		assert.ok(markdown.includes('    signalTextColor: "#64748b"\n'), markdown);
+		assert.ok(
+			markdown.includes(`    signalTextColor: "${PAGE_TEXT}"\n`),
+			markdown,
+		);
 	}
 });
 
@@ -1019,6 +1053,108 @@ it("portableMarkdown refuses a block-style themeCSS, whose rules it cannot carry
 	assert.throws(() => portableMarkdown(diagram, "x"), /one quoted line/);
 });
 
+it("the palette gives every role a hex color in light and dark", () => {
+	assert.deepEqual(
+		Object.keys(PALETTE.dark).sort(),
+		Object.keys(PALETTE.light).sort(),
+	);
+	for (const mode of ["light", "dark"] as const) {
+		for (const [role, color] of Object.entries(PALETTE[mode])) {
+			assert.match(color, /^#[0-9a-f]{6}$/, `${mode} ${role}`);
+		}
+	}
+});
+
+it("themeCss finishes every diagram type in both modes with CSS that mermaid keeps from a diagram", () => {
+	for (const type of ["flowchart", "sequence", "state", "er", "gantt"]) {
+		for (const mode of ["light", "dark"] as const) {
+			const css = themeCss(type, mode);
+			assert.ok(css.length > 0, `${type} ${mode}`);
+			// Only the app defines var(); mermaid empties a diagram's whole themeCSS that holds the others.
+			for (const refused of ["var(", "<", ">", "url(data:"]) {
+				assert.ok(!css.includes(refused), `${type} ${mode}: ${refused}`);
+			}
+		}
+	}
+	assert.equal(themeCss("pie", "light"), "");
+});
+
+it("withTheme draws a diagram without a theme in the harnessforce palette, light or dark", () => {
+	const light = withTheme("---\ntitle: T\n---\nerDiagram\n", "light");
+	assert.match(
+		light,
+		/^---\ntitle: T\nconfig:\n {2}theme: base\n {2}themeVariables:\n {4}darkMode: false\n/,
+	);
+	assert.ok(light.includes(`    background: "${PALETTE.light.page}"\n`), light);
+	const dark = withTheme("erDiagram\n", "dark");
+	assert.match(
+		dark,
+		/^---\nconfig:\n {2}theme: base\n {2}themeVariables:\n {4}darkMode: true\n/,
+	);
+	assert.ok(dark.includes(`    background: "${PALETTE.dark.page}"\n`), dark);
+});
+
+it("withTheme keeps the variables a diagram sets itself and leaves another stock theme alone", () => {
+	const own = withTheme(
+		'---\nconfig:\n  themeVariables:\n    noteBkgColor: "#123456"\n---\nsequenceDiagram\n  a->>b: hi\n',
+		"light",
+	);
+	assert.equal(own.match(/noteBkgColor/g)?.length, 1, own);
+	assert.ok(own.includes('noteBkgColor: "#123456"'), own);
+	const neutral = "---\nconfig:\n  theme: neutral\n---\nflowchart LR\n  a\n";
+	assert.equal(withTheme(neutral, "dark"), neutral);
+});
+
+it("portableMarkdown carries the harnessforce theme and the type's finish in the frontmatter, with no var()", () => {
+	const markdown =
+		portableMarkdown("gantt\n  section A\n  t :ag1, 2026-01-01, 1d\n", "x") ??
+		"";
+	assert.match(markdown, /^ {2}theme: base$/m);
+	const css = themeCssOf(markdown);
+	assert.ok(
+		css.includes(`rect[id*='-ag'] { fill: ${PALETTE.light.chart1}; }`),
+		css,
+	);
+	assert.ok(!css.includes("var("), css);
+	const variables = themeVariablesOf(markdown);
+	assert.equal(variables.taskBkgColor, PALETTE.light.chart1);
+	// Text straight on the page stays gray, which reads on GitHub's dark page as well.
+	assert.equal(variables.titleColor, PAGE_TEXT);
+});
+
+it.skipIf(process.platform === "win32")(
+	"render.mjs draws a diagram without a theme in the harnessforce palette, dark in the dark render",
+	() => {
+		const dir = mkdtempSync(join(work, "harnessforce-theme-"));
+		const stub = join(dir, "mmdc");
+		writeFileSync(
+			stub,
+			[
+				"#!/usr/bin/env node",
+				'const { readFileSync, writeFileSync } = require("node:fs");',
+				"const arg = (flag) => process.argv[process.argv.indexOf(flag) + 1];",
+				'if (arg("-o").endsWith(".layout.svg")) { writeFileSync(arg("-o"), "<svg/>"); process.exit(0); }',
+				'const { themeCSS } = JSON.parse(readFileSync(arg("-c"), "utf8"));',
+				'const input = readFileSync(arg("-i"), "utf8");',
+				'const dark = arg("-o").endsWith(".dark.png");',
+				`const page = dark ? "${PALETTE.dark.page}" : "${PALETTE.light.page}";`,
+				'const themed = input.includes("\\n  theme: base\\n") && input.includes("    darkMode: " + dark + "\\n") && input.includes(\'    background: "\' + page + \'"\');',
+				'const finished = themeCSS.includes(".flowchartTitleText { font-size: 20px; font-weight: 600; }");',
+				"process.exit(themed && finished ? 0 : 1);",
+				"",
+			].join("\n"),
+		);
+		chmodSync(stub, 0o755);
+		const diagram = join(dir, "x.mmd");
+		writeFileSync(diagram, "flowchart LR\n  a --> b\n");
+		const result = spawnSync("node", [RENDER, diagram, "--no-fetch"], {
+			encoding: "utf8",
+			env: { ...process.env, MMDC: stub },
+		});
+		assert.equal(result.status, 0, result.stderr);
+	},
+);
+
 // A stub mermaid-cli that writes what it was asked for, so a test can list the files a render leaves.
 function writingStub(dir: string) {
 	const stub = join(dir, "mmdc");
@@ -1029,9 +1165,9 @@ function writingStub(dir: string) {
 			'const { readFileSync, writeFileSync } = require("node:fs");',
 			"const arg = (flag) => process.argv[process.argv.indexOf(flag) + 1];",
 			'const { fontFamily, themeCSS } = JSON.parse(readFileSync(arg("-c"), "utf8"));',
-			'if (!fontFamily.startsWith("Arimo, Arial")) process.exit(1);',
+			`if (fontFamily !== ${JSON.stringify(FONT_FAMILY)}) process.exit(1);`,
 			'if (!themeCSS.includes(".label [height], .cluster-label [height] { overflow: visible; }")) process.exit(1);',
-			'const theme = arg("-b") === "#0f172a" ? "dark" : "light";',
+			'const theme = arg("-b") === "#0e141d" ? "dark" : "light";',
 			"writeFileSync(arg('-o'), '<svg id=\"my-svg\" data-theme=\"' + theme + '\"><g/></svg>');",
 			"",
 		].join("\n"),
