@@ -52,6 +52,10 @@ describe("real Claude Code: settings that the repository overrides", () => {
 	});
 });
 
+// この場面が確かめるのは、移った先のremoteとbranchがhookのHTTPとOTLPへ出ないことと、送信先が開始したrepositoryの
+// Workspaceのままであること。作業位置（/v1/sessions/locations）の経路は通らない: Claude Codeの`-p`は`scratchpad_dir`を
+// hookへ渡さず、`codex exec`は非同期のPostToolUseとStopのhookを終了までに動かさない。移る先を送る集合から除くことは
+// agent-coreの`locationsToSend`のtestが持つ。
 describe("real Claude Code: a session that moves to another repository", () => {
 	it("sends only to the workspace of the repository where it started, and does not carry the repository it moved to", async () => {
 		const device = await realDevice(TWO_WORKSPACES, {
