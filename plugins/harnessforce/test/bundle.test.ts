@@ -144,6 +144,12 @@ function loginHome(): string {
 			otelHeadersHelper: "harnessforce otel-headers",
 		}),
 	);
+	// `team`の構成を選んだ端末。`session_context`を選んでいない端末へは、hookはcontextを注入しない。
+	mkdirSync(join(home, ".harnessforce"), { recursive: true });
+	writeFileSync(
+		join(home, ".harnessforce/config.json"),
+		JSON.stringify({ format_version: 1, session_context: "full" }),
+	);
 	return home;
 }
 

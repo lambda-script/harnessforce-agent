@@ -605,7 +605,7 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 		deps,
 		input.sessionId,
 		blocked || registered.warning !== undefined,
-	).catch((): ContextChoice => ({ level: "full" }));
+	).catch((): ContextChoice => ({ level: "none" }));
 	deps.stdout(
 		`${JSON.stringify({
 			...sessionContext(input.sessionId, context.level, context.statusLine),

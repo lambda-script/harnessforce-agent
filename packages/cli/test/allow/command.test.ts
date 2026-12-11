@@ -350,7 +350,7 @@ describe("harnessforce allow", () => {
 				content: { prompts: true, model_and_tools: true },
 				config_and_usage: true,
 			},
-			session_context: "full",
+			session_context: "none",
 		});
 		expect(started.err).toBe("");
 	});
@@ -402,7 +402,7 @@ describe("harnessforce allow", () => {
 		expect(JSON.parse(result.out)).toEqual({
 			result: "not_assigned",
 			message: NOT_ASSIGNED_LINE,
-			session_context: "full",
+			session_context: "none",
 		});
 	});
 
@@ -414,7 +414,7 @@ describe("harnessforce allow", () => {
 		expect(result.code).toBe(6);
 		expect(JSON.parse(result.out)).toEqual({
 			result: "agent_not_selected",
-			session_context: "full",
+			session_context: "none",
 		});
 	});
 
@@ -424,7 +424,7 @@ describe("harnessforce allow", () => {
 		expect(result.code).toBe(3);
 		expect(JSON.parse(result.out)).toEqual({
 			result: "not_logged_in",
-			session_context: "full",
+			session_context: "none",
 		});
 	});
 

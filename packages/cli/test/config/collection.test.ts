@@ -8,6 +8,7 @@ import {
 	writeAllowCopy,
 } from "../support/allow.js";
 import { runCli } from "../support/cli.js";
+import { SESSION_CONTEXT_NONE_LINE } from "../../src/shared/messages.js";
 
 // client-collection-control.md「許可の正本と同意」「構成によらない選択」: 端末の同意と、構成によらない選択を変えるcommand。
 // どれも`config.json`だけを書き、通信もkeychainの読み出しもしない（`runCli`の既定のkeychainは使うと失敗する）。
@@ -169,10 +170,10 @@ const NONE_LINE =
 	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.\n";
 
 describe("harnessforce config get|set session-context", () => {
-	it("reads full on a machine that never chose", async () =>
+	it("reads none on a machine that never chose", async () =>
 		expect(await config(home(), "get", "session-context")).toEqual({
 			code: 0,
-			out: "full\n",
+			out: `none\n${SESSION_CONTEXT_NONE_LINE}\n`,
 			err: "",
 		}));
 

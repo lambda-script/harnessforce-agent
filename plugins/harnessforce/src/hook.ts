@@ -663,7 +663,7 @@ async function withUpdateLine(
 /**
  * CLIの答えが無い経路（送信先が無い、keyを読めない、401の印、対応外の版、開始の記録が無いresumeとcompact）の量。
  * 利用者が選んだ`none`や`minimal`を全文で上書きせず、Codexのhookと同じく`config.json`を読む。Workspace用のkeyの端末は
- * 判定の対象外で、全文とする。読めない`config.json`は、鍵が無い端末と同じく全文と読む。
+ * 判定の対象外で、全文とする。読めない`config.json`は、鍵が無い端末と同じく何も注入しない。
  */
 async function contextWithoutCli(deps: Deps): Promise<ContextChoice> {
 	const managed = await readManagedEnv(deps.managedDir, [
@@ -723,7 +723,7 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	const context =
 		started.context ??
 		(await contextWithoutCli(deps).catch(
-			(): ContextChoice => ({ level: "full" }),
+			(): ContextChoice => ({ level: "none" }),
 		));
 	writeJson(deps, {
 		...sessionContext(input.sessionId, context.level, context.statusLine),

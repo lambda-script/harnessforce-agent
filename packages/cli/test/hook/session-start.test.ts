@@ -65,9 +65,14 @@ function setup(
 		allows?: boolean;
 		agents?: string[];
 		omitsConfigAndUsage?: boolean;
+		// `config.json`の`session_context`。nullは鍵を書かない（選んでいない端末）。
+		sessionContext?: string | null;
 	} = {},
 ) {
 	const home = tempDir("hf-hook-home-");
+	const sessionContext = options.sessionContext ?? "full";
+	if (options.sessionContext !== null)
+		mergeDeviceConfig(home, { session_context: sessionContext });
 	// 既定は、sessionのrepositoryを許可した端末。
 	if (options.agents || options.omitsConfigAndUsage)
 		mergeDeviceConfig(home, {
@@ -391,6 +396,7 @@ describe("harnessforce hook session-start", () => {
 		const sent: unknown[] = [];
 		const started = Date.now();
 		const home = tempDir("hf-hook-home-");
+		mergeDeviceConfig(home, { session_context: "full" });
 		allowRepositories(home, WORKSPACE, ["github.com/acme/web"]);
 		const result = await runCli(["hook", "session-start"], {
 			homeDir: home,
@@ -761,11 +767,8 @@ describe("the amount of session context", () => {
 		JSON.parse(out).hookSpecificOutput?.additionalContext as string | undefined;
 
 	it("injects the session ID line, the sending status and the linking guide for minimal", async () => {
-		const { run, home } = setup();
-		mergeDeviceConfig(home, {
-			session_context: "minimal",
-			send_content: false,
-		});
+		const { run, home } = setup({ sessionContext: "minimal" });
+		mergeDeviceConfig(home, { send_content: false });
 		const result = await run();
 		expect(additionalContextOf(result.out)).toBe(
 			`harnessforce agent_session_id: sess-1\nharnessforce: sending this session without content.\n\n${linkingGuide}`,
@@ -773,8 +776,7 @@ describe("the amount of session context", () => {
 	});
 
 	it("injects the reason a session is not sent for minimal", async () => {
-		const { run, home } = setup({ allows: false });
-		mergeDeviceConfig(home, { session_context: "minimal" });
+		const { run, home } = setup({ allows: false, sessionContext: "minimal" });
 		allowRepositories(home, WORKSPACE, ["github.com/acme/other"]);
 		const context = additionalContextOf((await run()).out) ?? "";
 		expect(context.split("\n")[1]).toMatch(
@@ -784,8 +786,7 @@ describe("the amount of session context", () => {
 	});
 
 	it("injects nothing for none but still shows why the session is not sent", async () => {
-		const { run, home } = setup({ allows: false });
-		mergeDeviceConfig(home, { session_context: "none" });
+		const { run, home } = setup({ allows: false, sessionContext: "none" });
 		allowRepositories(home, WORKSPACE, ["github.com/acme/other"]);
 		const out = JSON.parse((await run()).out);
 		expect(out).not.toHaveProperty("hookSpecificOutput");
@@ -796,8 +797,10 @@ describe("the amount of session context", () => {
 
 	// 送れていない端末で、送っているかのように示さない。
 	it("leaves out the sending status for minimal when the key is missing", async () => {
-		const { run, home } = setup({ keychain: { items: {} } });
-		mergeDeviceConfig(home, { session_context: "minimal" });
+		const { run } = setup({
+			keychain: { items: {} },
+			sessionContext: "minimal",
+		});
 		const out = JSON.parse((await run()).out);
 		expect(out.hookSpecificOutput.additionalContext).toBe(
 			`harnessforce agent_session_id: sess-1\n\n${linkingGuide}`,
@@ -805,8 +808,20 @@ describe("the amount of session context", () => {
 		expect(out.systemMessage).toEqual(expect.any(String));
 	});
 
-	it("injects the full text on a machine that never chose", async () => {
-		const { run } = setup();
-		expect(JSON.parse((await run()).out)).toMatchObject(context("sess-1"));
+	// issue #241: 選んでいない端末へは注入しない。送るかの判定が送らない側へ倒すのと揃える。
+	it("injects nothing on a machine that never chose", async () => {
+		const { run } = setup({ sessionContext: null });
+		expect(JSON.parse((await run()).out)).not.toHaveProperty(
+			"hookSpecificOutput",
+		);
+	});
+
+	it("injects nothing when config.json cannot be read", async () => {
+		const { run, home } = setup({ sessionContext: null, allows: false });
+		mkdirSync(join(home, ".harnessforce"), { recursive: true });
+		writeFileSync(join(home, ".harnessforce", "config.json"), "{");
+		expect(JSON.parse((await run()).out)).not.toHaveProperty(
+			"hookSpecificOutput",
+		);
 	});
 });

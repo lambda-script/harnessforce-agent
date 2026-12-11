@@ -479,7 +479,7 @@ describe("reading the harnessforce allow output", () => {
 			{ level: "minimal", statusLine: "line" },
 		],
 		[{ session_context: "none", status_line: "line" }, { level: "none" }],
-		[{ session_context: "unknown" }, { level: "full" }],
+		[{ session_context: "unknown" }, { level: "none" }],
 	])("reads the amount of session context %j", async (fields, context) =>
 		expect(
 			await readWith({

@@ -21,7 +21,7 @@ describe("session context", () => {
 		));
 
 	it("is the SessionStart additionalContext object", () =>
-		expect(sessionContext("sess-1")).toEqual({
+		expect(sessionContext("sess-1", "full")).toEqual({
 			hookSpecificOutput: {
 				hookEventName: "SessionStart",
 				additionalContext: `harnessforce agent_session_id: sess-1\n\n${usingHarnessforceBody}`,
@@ -66,9 +66,10 @@ describe("session context levels", () => {
 		["none", "none"],
 		["minimal", "minimal"],
 		["full", "full"],
-		[undefined, "full"],
-		["off", "full"],
-		[true, "full"],
+		// issue #241: 選んでいない、知らない値はcontextを注入しない。送るかの判定が送らない側へ倒すのと揃える。
+		[undefined, "none"],
+		["off", "none"],
+		[true, "none"],
 	])("reads %j as %s", (value, level) =>
 		expect(sessionContextLevelOf(value)).toBe(level),
 	);

@@ -44,6 +44,8 @@ const start = (h: Harness, input: Record<string, unknown> = {}) =>
 
 const warned = (h: Harness) => JSON.parse(h.out());
 const warning = (message: string) => sessionContext({ systemMessage: message });
+// 利用者用のkeyの端末で`session_context`を選んでいない（`config.json`が無い）。contextは注入せず、警告だけを示す。
+const unchosen = (message: string) => ({ systemMessage: message });
 const VALID_ENDPOINT = { HARNESSFORCE_ENDPOINT: "https://ingest.example.test" };
 const USER_ENV = { ...VALID_ENDPOINT, HARNESSFORCE_WORKSPACE_ID: "ws1" };
 
@@ -55,14 +57,14 @@ describe("SessionStart hook warning", () => {
 			userKey: { kind: "notLoggedIn" },
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(NOT_CONFIGURED));
+		expect(warned(h)).toEqual(unchosen(NOT_CONFIGURED));
 		expect(h.requests).toEqual([]);
 	});
 
 	it("warns that sending is not configured when no endpoint exists, before judging the endpoint", async () => {
 		const h = harness({ managed: null, env: {} });
 		await start(h);
-		expect(warned(h)).toEqual(warning(NOT_CONFIGURED));
+		expect(warned(h)).toEqual(unchosen(NOT_CONFIGURED));
 	});
 
 	it("warns about an endpoint that is set but not allowed", async () => {
@@ -87,7 +89,7 @@ describe("SessionStart hook warning", () => {
 		async (_, userKey, message) => {
 			const h = harness({ managed: null, env: USER_ENV, userKey });
 			await start(h);
-			expect(warned(h)).toEqual(warning(message));
+			expect(warned(h)).toEqual(unchosen(message));
 			expect(h.err()).toContain("skipped (no ingest key)");
 			expect(h.requests).toEqual([]);
 		},
@@ -101,7 +103,7 @@ describe("SessionStart hook warning", () => {
 			userKey: { kind: "missing" },
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(CLI_NOT_FOUND));
+		expect(warned(h)).toEqual(unchosen(CLI_NOT_FOUND));
 	});
 
 	it("does not look for the CLI with the workspace key", async () => {
@@ -118,7 +120,7 @@ describe("SessionStart hook warning", () => {
 			otelHeadersHelperRunnable: false,
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(HELPER_UNRUNNABLE));
+		expect(warned(h)).toEqual(unchosen(HELPER_UNRUNNABLE));
 		expect(h.requests.length).toBeGreaterThan(0);
 	});
 
@@ -131,7 +133,7 @@ describe("SessionStart hook warning", () => {
 			otelHeadersHelperRunnable: false,
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(TELEMETRY_NOT_CONFIGURED));
+		expect(warned(h)).toEqual(unchosen(TELEMETRY_NOT_CONFIGURED));
 	});
 
 	it("does not judge the otelHeadersHelper for the workspace key", async () => {
@@ -149,7 +151,7 @@ describe("SessionStart hook warning", () => {
 				userKey: { kind: "absent" },
 			});
 			await start(h, { source });
-			expect(warned(h)).toEqual(sessionContext());
+			expect(warned(h)).toEqual({});
 		},
 	);
 
@@ -161,7 +163,7 @@ describe("SessionStart hook warning", () => {
 			telemetryConfigured: false,
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(TELEMETRY_NOT_CONFIGURED));
+		expect(warned(h)).toEqual(unchosen(TELEMETRY_NOT_CONFIGURED));
 		expect(h.requests.length).toBeGreaterThan(0);
 	});
 
@@ -180,7 +182,7 @@ describe("SessionStart hook warning", () => {
 			status: 401,
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(USER_KEY_REVOKED));
+		expect(warned(h)).toEqual(unchosen(USER_KEY_REVOKED));
 	});
 
 	it("prefers missing telemetry settings over a failed registration", async () => {
@@ -192,7 +194,7 @@ describe("SessionStart hook warning", () => {
 			status: 500,
 		});
 		await start(h);
-		expect(warned(h)).toEqual(warning(TELEMETRY_NOT_CONFIGURED));
+		expect(warned(h)).toEqual(unchosen(TELEMETRY_NOT_CONFIGURED));
 	});
 
 	it("shows nothing when sending is healthy", async () => {
@@ -202,7 +204,7 @@ describe("SessionStart hook warning", () => {
 			userKey: { kind: "found", key: "hf_ik_ws1_user" },
 		});
 		await start(h);
-		expect(warned(h)).toEqual(sessionContext());
+		expect(warned(h)).toEqual({});
 	});
 
 	it.each([500, 404])(
@@ -240,7 +242,7 @@ describe("SessionStart hook warning", () => {
 		async (source) => {
 			const h = harness({ managed: null, env: {} });
 			await start(h, { source });
-			expect(warned(h)).toEqual(sessionContext());
+			expect(warned(h)).toEqual({});
 		},
 	);
 
@@ -266,7 +268,7 @@ describe("SessionStart hook warning", () => {
 				env: { ...env, CLAUDE_PLUGIN_DATA: pluginData() },
 			});
 			await start(h, { source });
-			expect(warned(h)).toEqual(sessionContext());
+			expect(warned(h)).toEqual({});
 		},
 	);
 

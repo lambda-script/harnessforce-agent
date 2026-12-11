@@ -130,6 +130,11 @@ describe("built harnessforce", () => {
 	// correlation.md「using-harnessforce」: buildしたbundleが、実行時にfileを読まずに本文を注入する。
 	it("injects the using-harnessforce body from the bundle alone", () => {
 		const home = tempDir("hf-cli-hook-home-");
+		mkdirSync(join(home, ".harnessforce"), { recursive: true });
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ session_context: "full" }),
+		);
 		const out = execFileSync(
 			process.execPath,
 			[join(dist, "bin.js"), "hook", "session-start"],
