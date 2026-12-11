@@ -492,3 +492,109 @@ describe("harnessforce otel-headers", () => {
 		});
 	});
 });
+
+// client-collection-control.md「本文の送信の設定」: 本文を送らないと選んだ端末では、Claude Codeの本文の変数が有効なら
+// keyを出さない。repositoryのsettingsとshellの環境変数はuser settingsより優先されうるため、helperのprocessに渡った値で判定する。
+describe("content variables on a machine with send-content off", () => {
+	const CONTENT_WITHHELD =
+		"harnessforce: user key withheld (OTEL_LOG_* turns on content that send-content off does not send)\n";
+	const contentOff = () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { send_content: false });
+		return home;
+	};
+	const contentOffEnv = {
+		...userEnv,
+		OTEL_LOG_USER_PROMPTS: "0",
+		OTEL_LOG_ASSISTANT_RESPONSES: "0",
+		OTEL_LOG_TOOL_DETAILS: "0",
+		OTEL_LOG_TOOL_CONTENT: "0",
+	};
+
+	it("prints the key while every content variable is off", async () =>
+		expect(
+			await runHelper({
+				env: contentOffEnv,
+				keychain: pinned(),
+				homeDir: contentOff(),
+			}),
+		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }));
+
+	it.each([
+		"OTEL_LOG_USER_PROMPTS",
+		"OTEL_LOG_ASSISTANT_RESPONSES",
+		"OTEL_LOG_TOOL_DETAILS",
+		"OTEL_LOG_TOOL_CONTENT",
+		"OTEL_LOG_RAW_API_BODIES",
+	])("withholds the key while %s is on", async (name) =>
+		expect(
+			await runHelper({
+				env: { ...contentOffEnv, [name]: "1" },
+				keychain: pinned(),
+				homeDir: contentOff(),
+			}),
+		).toEqual({ code: 4, out: "", err: CONTENT_WITHHELD }),
+	);
+
+	// Claude Codeが有効と読む値の書き方は版で変わりうる。無効と分かる値のほかは、有効として扱う。
+	it.each(["true", "TRUE", "yes", "on", "2", " 1"])(
+		"withholds the key for the value %j",
+		async (value) =>
+			expect(
+				await runHelper({
+					env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: value },
+					keychain: pinned(),
+					homeDir: contentOff(),
+				}),
+			).toMatchObject({ code: 4, out: "" }),
+	);
+
+	it.each(["", "0", "false", "FALSE", "no", "off"])(
+		"prints the key for the value %j",
+		async (value) =>
+			expect(
+				await runHelper({
+					env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: value },
+					keychain: pinned(),
+					homeDir: contentOff(),
+				}),
+			).toMatchObject({ code: 0, out: header("hf_ik_ws1_user") }),
+	);
+
+	it("prints the key on a machine that sends content", async () => {
+		const home = allowedHome();
+		mergeDeviceConfig(home, { send_content: true });
+		expect(
+			await runHelper({
+				env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: "1" },
+				keychain: pinned(),
+				homeDir: home,
+			}),
+		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" });
+	});
+
+	// privacy-and-retention.md「本文の送信の設定」: managed settingsが配る本文の変数は、端末の設定より優先される組織の決定である。
+	it("prints the key when the managed settings set the variable that is on", async () =>
+		expect(
+			await runHelper({
+				env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: "1" },
+				keychain: pinned(),
+				homeDir: contentOff(),
+				managedDir: managedDir({ env: { OTEL_LOG_TOOL_DETAILS: "1" } }),
+			}),
+		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }));
+
+	it("withholds the key when a variable the managed settings do not set is on", async () =>
+		expect(
+			await runHelper({
+				env: {
+					...contentOffEnv,
+					OTEL_LOG_TOOL_DETAILS: "1",
+					OTEL_LOG_USER_PROMPTS: "1",
+				},
+				keychain: pinned(),
+				homeDir: contentOff(),
+				managedDir: managedDir({ env: { OTEL_LOG_TOOL_DETAILS: "1" } }),
+			}),
+		).toEqual({ code: 4, out: "", err: CONTENT_WITHHELD }));
+});

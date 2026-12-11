@@ -20,7 +20,12 @@ const PLUGIN_DIR = fileURLToPath(
  */
 export async function claudeSession(
 	device: RealDevice,
-	options: { cwd?: string; via?: readonly string[] } = {},
+	options: {
+		cwd?: string;
+		via?: readonly string[];
+		// sessionを起動するshellの環境変数に足すもの。
+		env?: Record<string, string>;
+	} = {},
 ) {
 	const model = await startModelStub({
 		// もう一方のrepositoryへ移る。許可していないrepositoryの作業位置は送らない。
@@ -43,6 +48,7 @@ export async function claudeSession(
 	const session = await device.spawn(command as string, args, {
 		...(options.cwd ? { cwd: options.cwd } : {}),
 		env: {
+			...options.env,
 			ANTHROPIC_BASE_URL: model.url,
 			ANTHROPIC_API_KEY: "sk-ant-egress-stub",
 			// この端末のglobalのagentを更新しない。
