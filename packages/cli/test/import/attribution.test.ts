@@ -332,6 +332,40 @@ describe("harnessforce import attribution", () => {
 		]);
 	});
 
+	// 開始時点のrepositoryが後から割り当てられ、帰属先が変わったsession。費用は2つのWorkspaceに数えない。
+	it("keeps the cost in the workspace it was first sent to when the attribution changes later", async () => {
+		const web = repository("git@github.com:Acme/Web.git");
+		const api = repository("git@github.com:Acme/Api.git");
+		const t = await setupWorkspaces(
+			{ ws1: [], ws2: [API] },
+			session(web.dir, [
+				{ cwd: web.dir, branch: "eng-1" },
+				{ cwd: api.dir, branch: "api-2", commit: api.short },
+			]),
+		);
+		expect((await t.run()).code).toBe(0);
+		expect(t.sentTo("ws2").map((r) => r.path)).toEqual([
+			"POST /ingest/v1/imports/sessions",
+			"POST /ingest/v1/sessions/locations",
+		]);
+		t.assign({ ws1: [WEB], ws2: [API] });
+		const before = t.hf.requests.length;
+		expect((await t.run()).code).toBe(0);
+		const second = t.hf.requests.slice(before);
+		const ws1 = second.filter(
+			(r) => r.headers.authorization === "Bearer hf_ik_ws1_user",
+		);
+		// 新しい帰属先には、登録と作業の証拠だけを送る。
+		expect(ws1.map((r) => r.path)).toEqual([
+			"POST /ingest/v1/sessions",
+			"POST /ingest/v1/sessions/locations",
+		]);
+		expect(
+			second.filter((r) => r.path === "POST /ingest/v1/imports/sessions"),
+		).toEqual([]);
+		expect(JSON.stringify(ws1)).not.toContain("tokens");
+	});
+
 	it("shows the breakdown in Japanese where the locale is Japanese", async () => {
 		const web = repository("git@github.com:Acme/Web.git");
 		const api = repository("git@github.com:Acme/Api.git");
@@ -350,7 +384,7 @@ describe("harnessforce import attribution", () => {
 				`  ${WEB}: Workspace ws1、Project WS1: 取り込み 1\n` +
 				"Workspace ws2:\n" +
 				"取り込んだsession: 0\n" +
-				"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\n" +
+				"Projectに割り当てたGitHubのrepositoryがありません。GitHub Appを接続し、HarnessforceでrepositoryをProjectに割り当ててから、`harnessforce import`でsessionを取り込んでください\n" +
 				"repositoryごとの内訳:\n" +
 				`  ${API}: 送らない: Projectに割り当てていない 1\n`,
 		);
