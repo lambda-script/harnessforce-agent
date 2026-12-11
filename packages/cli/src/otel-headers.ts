@@ -120,9 +120,10 @@ async function selectKey(deps: OtelHeadersDeps): Promise<KeySelection> {
 		const shippedOrigins = DESTINATION_VARIABLES.map(
 			(name) => parseAllowedUrl(managed[name])?.origin,
 		).filter((origin) => origin !== undefined);
-		return isShippedDestination(env, shippedOrigins)
-			? { kind: "key", key: managed.HARNESSFORCE_INGEST_KEY }
-			: { kind: "withheld" };
+		if (!isShippedDestination(env, shippedOrigins)) return { kind: "withheld" };
+		// 本文の選択は、repositoryの判定と違い、Workspace用のkeyで送る端末にも当てる。
+		if (await turnsOnUnsentContent(deps)) return { kind: "contentWithheld" };
+		return { kind: "key", key: managed.HARNESSFORCE_INGEST_KEY };
 	}
 	const decision = await decideForAgentProcess(deps, {
 		agent: "claude_code",
@@ -164,7 +165,10 @@ const CHECKED_CONTENT_ENV = [
 // user settingsへ書く`0`だけである。repositoryのsettingsとshellの環境変数はそれを上書きしうるため、helperのprocessに渡った値で
 // 確かめ、本文を送らないと選んだ端末ではkeyを出さない。managed settingsが配る変数は、端末の選択より優先される組織の決定として除く。
 async function turnsOnUnsentContent(deps: OtelHeadersDeps): Promise<boolean> {
-	if ((await readSendContent(deps.homeDir)) === true) return false;
+	const sendContent = await readSendContent(deps.homeDir).catch(
+		() => "unreadable" as const,
+	);
+	if (sendContent === true) return false;
 	const managed = await readManagedEnv(deps.managedDir, CHECKED_CONTENT_ENV);
 	return CHECKED_CONTENT_ENV.some(
 		(name) =>

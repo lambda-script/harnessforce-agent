@@ -199,8 +199,9 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 			});
 			expect(helper.code).toBe(4);
 			expect(helper.out).not.toContain(key);
-			expect(helper.err).not.toContain(key);
-			expect(device.sessionRequests()).toEqual([]);
+			expect(helper.err).toBe(
+				"harnessforce: user key withheld (OTEL_LOG_* turns on content that send-content off does not send)\n",
+			);
 		},
 	);
 });

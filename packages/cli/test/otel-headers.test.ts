@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -595,6 +597,49 @@ describe("content variables on a machine with send-content off", () => {
 				keychain: pinned(),
 				homeDir: contentOff(),
 				managedDir: managedDir({ env: { OTEL_LOG_TOOL_DETAILS: "1" } }),
+			}),
+		).toEqual({ code: 4, out: "", err: CONTENT_WITHHELD }));
+
+	// 本文を送らない指示を読み損ねないよう、読めない`send_content`は送らない選択として扱う。
+	it.each([
+		["a send_content that is not a boolean", { send_content: "x" }],
+		["an unreadable config.json", undefined],
+	])("withholds the key for %s", async (_, config) => {
+		const home = allowedHome();
+		if (config) mergeDeviceConfig(home, config);
+		else writeFileSync(join(home, ".harnessforce", "config.json"), "{");
+		const result = await runHelper({
+			env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: "1" },
+			keychain: pinned(),
+			homeDir: home,
+		});
+		expect(result.out).toBe("");
+		expect(result.code).not.toBe(0);
+	});
+
+	it("prints the key on a machine that never chose", async () =>
+		expect(
+			await runHelper({
+				env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: "1" },
+				keychain: pinned(),
+			}),
+		).toEqual({ code: 0, out: header("hf_ik_ws1_user"), err: "" }));
+
+	// Workspace用のkeyを配った端末でも、本人が本文を送らないと選んでいればkeyを出さない。
+	it("withholds the managed key while a content variable the managed settings do not set is on", async () =>
+		expect(
+			await runHelper({
+				env: {
+					HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+					OTEL_LOG_TOOL_DETAILS: "1",
+				},
+				homeDir: contentOff(),
+				managedDir: managedDir({
+					env: {
+						HARNESSFORCE_INGEST_KEY: "hf_ik_ws9_managed",
+						HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+					},
+				}),
 			}),
 		).toEqual({ code: 4, out: "", err: CONTENT_WITHHELD }));
 });

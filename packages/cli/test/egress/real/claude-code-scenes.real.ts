@@ -173,6 +173,8 @@ describe("real Claude Code: two workspaces", () => {
 
 // client-collection-control.md「本文の送信の設定」: 端末が本文を送らないと選んだら、repositoryのsettingsや環境変数が
 // Claude Codeの本文の変数を有効にしても、本文は端末から出ない。
+// repositoryのsettingsがuser settingsを上書きする版（2.1.281で観測）でだけ、helperがkeyを出さないことに依って通る。
+// 上書きしない版（2.1.345で観測）では、修正の有無によらず通る。動かした版は`pnpm egress:real`の最初の出力にある。
 describe("real Claude Code: content variables that send-content off did not choose", () => {
 	const CONTENT_ON = {
 		OTEL_LOG_USER_PROMPTS: "1",
