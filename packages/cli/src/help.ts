@@ -168,8 +168,10 @@ What it does:
   Codex: "on" sends only the categories the Workspace stores; "off" stops
   Claude Code from sending them after a restart. Codex's own settings cannot
   stop it from emitting tool arguments and tool output, so Harnessforce's local
-  forwarder removes them before anything leaves this machine ("off" removes
-  both; "on" sends them when the Workspace stores that category).
+  forwarder removes them before sending, once this CLI has pointed Codex at it
+  on its first run; a Codex session started before that keeps its old
+  destination ("off" removes both; "on" sends them when the Workspace stores
+  that category).
   "set plugin-auto-update" applies at once, even when the value is the same:
   "off" pins the Claude Code marketplace to the commit of the release tag of
   the installed plugin and adds the Codex marketplace again with that tag;
