@@ -33,6 +33,9 @@ const userEnv = {
 	HARNESSFORCE_WORKSPACE_ID: "ws1",
 };
 const noManaged = { managed: null };
+// `session_context`を選んでいない端末のSessionStartの出力。contextは注入しない（issue #241）。
+const unchosenLine = (extra: { systemMessage?: string } = {}) =>
+	`${JSON.stringify(extra)}\n`;
 const userKey = { kind: "found", key: "hf_ik_ws1_user" } as const;
 
 const event =
@@ -149,7 +152,7 @@ describe("hook key selection", () => {
 		await start(h, { scratchpad_dir: scratchpad() });
 		expect(h.requests).toEqual([]);
 		expect(h.out()).toBe(
-			sessionContextLine({
+			unchosenLine({
 				systemMessage:
 					"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`",
 			}),
@@ -164,7 +167,7 @@ describe("hook key selection", () => {
 		});
 		await start(h, { scratchpad_dir: scratchpad() });
 		expect(h.requests).toEqual([]);
-		expect(h.out()).toBe(sessionContextLine({}));
+		expect(h.out()).toBe(unchosenLine({}));
 	});
 
 	it("checks the endpoint before reading the user key", async () => {
@@ -188,7 +191,7 @@ describe("hook key selection", () => {
 		});
 		await start(h);
 		expect(h.requests).toEqual([]);
-		expect(h.out()).toBe(sessionContextLine({ systemMessage: CLI_NOT_FOUND }));
+		expect(h.out()).toBe(unchosenLine({ systemMessage: CLI_NOT_FOUND }));
 		expect(h.err()).toBe(
 			"harnessforce: session registration skipped (no ingest key)\n",
 		);
@@ -218,17 +221,26 @@ describe("hook key selection", () => {
 		expect(h.requests).toHaveLength(2);
 	});
 
+	// 利用者用のkeyの端末は選んだ量が無いため注入せず、Workspace用のkeyの端末は全文を注入する。
 	it.each([
-		["the user key", { ...noManaged, env: userEnv, userKey }, USER_KEY_REVOKED],
-		["the Workspace key", {}, WORKSPACE_KEY_REVOKED],
-	])("shows the revoked notice for %s once", async (_, options, message) => {
-		const h = harness({ ...options, status: 401 });
-		const dir = scratchpad();
-		await start(h, { scratchpad_dir: dir });
-		await submit(h, { scratchpad_dir: dir, prompt_id: "p-1" });
-		expect(h.out()).toBe(sessionContextLine({ systemMessage: message }));
-		expect(h.err()).toBe(`${message}\n`);
-	});
+		[
+			"the user key",
+			{ ...noManaged, env: userEnv, userKey },
+			USER_KEY_REVOKED,
+			unchosenLine,
+		],
+		["the Workspace key", {}, WORKSPACE_KEY_REVOKED, sessionContextLine],
+	])(
+		"shows the revoked notice for %s once",
+		async (_, options, message, line) => {
+			const h = harness({ ...options, status: 401 });
+			const dir = scratchpad();
+			await start(h, { scratchpad_dir: dir });
+			await submit(h, { scratchpad_dir: dir, prompt_id: "p-1" });
+			expect(h.out()).toBe(line({ systemMessage: message }));
+			expect(h.err()).toBe(`${message}\n`);
+		},
+	);
 
 	describe("Workspace key from managed settings files only", () => {
 		const repositoryEnv = {
@@ -397,12 +409,11 @@ describe("the amount of session context", () => {
 		);
 	});
 
-	it("injects the full text when the CLI does not say", async () => {
+	// issue #241: CLIが量を答えず、`config.json`にも選んだ量が無い端末へは注入しない。
+	it("injects nothing when the CLI does not say and this machine never chose", async () => {
 		const h = harness({ ...noManaged, env: userEnv, userKey });
 		await start(h);
-		expect(contextOf(h)).toBe(
-			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
-		);
+		expect(contextOf(h)).toBeUndefined();
 	});
 
 	// CLIの答えが無い経路でも、利用者が選んだ量を全文で上書きしない（Codexのhookと同じく`config.json`を読む）。
@@ -452,6 +463,16 @@ describe("the amount of session context", () => {
 			}
 		},
 	);
+
+	// client-collection-control.md「既存の端末の更新」: CLIを更新せずpluginだけが更新された、この仕様より前の端末は、
+	// CLIの移行が`session_context`を書くまで従来の全文とする。
+	it("injects the full text on a machine from before this spec whose CLI does not say", async () => {
+		const h = harness({ ...noManaged, env: userEnv, legacyDevice: true });
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
 
 	it("injects the full text with the Workspace key whatever config.json says", async () => {
 		const h = harness({ env: {}, homeDir: homeChoosing("none") });

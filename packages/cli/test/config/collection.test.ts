@@ -169,10 +169,10 @@ const NONE_LINE =
 	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.\n";
 
 describe("harnessforce config get|set session-context", () => {
-	it("reads full on a machine that never chose", async () =>
+	it("reads none on a machine that never chose", async () =>
 		expect(await config(home(), "get", "session-context")).toEqual({
 			code: 0,
-			out: "full\n",
+			out: `none\n${NONE_LINE}`,
 			err: "",
 		}));
 

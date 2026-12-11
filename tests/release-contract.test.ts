@@ -74,6 +74,7 @@ const readRunbook = () =>
 describe.each([
 	["harnessforce", "@harnessforce/claude-code-plugin"],
 	["harnessforce-mcp", "@harnessforce/claude-code-mcp-plugin"],
+	["harnessforce-collector", "@harnessforce/claude-code-collector-plugin"],
 ])("plugin package %s", (dir, name) => {
 	const plugin = read(`plugins/${dir}/package.json`);
 
@@ -97,20 +98,24 @@ describe.each([
 		).toContain('"plugins"'));
 });
 
-// client-collection-control.md「Claude Codeのplugin」: 2つのpluginは同じ版を持ち、tagとmainのmarketplaceはその版をnpmのsourceに持つ。
+// client-collection-control.md「Claude Codeのplugin」: pluginは同じ版を持ち、tagとmainのmarketplaceはその版をnpmのsourceに持つ。
 describe("plugin versions", () => {
-	it("bumps both plugins to the same version", () =>
+	it("bumps every plugin to the same version", () =>
 		expect(read(".changeset/config.json").fixed).toEqual([
 			[
 				"@harnessforce/claude-code-plugin",
 				"@harnessforce/claude-code-mcp-plugin",
+				"@harnessforce/claude-code-collector-plugin",
 			],
 		]));
 
-	it("has the same version in both plugin packages", () =>
-		expect(read("plugins/harnessforce-mcp/package.json").version).toBe(
-			read("plugins/harnessforce/package.json").version,
-		));
+	it.each(["harnessforce-mcp", "harnessforce-collector"])(
+		"has the same version in %s as in the harnessforce plugin",
+		(dir) =>
+			expect(read(`plugins/${dir}/package.json`).version).toBe(
+				read("plugins/harnessforce/package.json").version,
+			),
+	);
 
 	// publishはversion pull requestのcommitにtagを付けるため、そのcommitのmarketplaceが版を持つ。
 	it("writes the bumped versions into the marketplaces in the version pull request", () =>

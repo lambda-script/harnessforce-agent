@@ -3,7 +3,11 @@
 	"changelog": "@changesets/cli/changelog",
 	"commit": false,
 	"fixed": [
-		["@harnessforce/claude-code-plugin", "@harnessforce/claude-code-mcp-plugin"]
+		[
+			"@harnessforce/claude-code-plugin",
+			"@harnessforce/claude-code-mcp-plugin",
+			"@harnessforce/claude-code-collector-plugin"
+		]
 	],
 	"linked": [],
 	"access": "public",

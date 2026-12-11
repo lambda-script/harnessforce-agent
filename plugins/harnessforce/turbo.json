@@ -11,7 +11,9 @@
 				"$TURBO_DEFAULT$",
 				"$TURBO_ROOT$/.claude-plugin/marketplace.json",
 				"$TURBO_ROOT$/.agents/plugins/marketplace.json",
-				"$TURBO_ROOT$/LICENSE"
+				"$TURBO_ROOT$/LICENSE",
+				"$TURBO_ROOT$/plugins/harnessforce-collector/package.json",
+				"$TURBO_ROOT$/plugins/harnessforce-collector/.claude-plugin/plugin.json"
 			],
 			"outputs": ["dist/**"],
 			"env": ["HARNESSFORCE_BUILD_URL"]

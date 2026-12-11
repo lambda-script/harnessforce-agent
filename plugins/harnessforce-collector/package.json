@@ -1,0 +1,43 @@
+{
+	"name": "@harnessforce/claude-code-collector-plugin",
+	"version": "0.10.0",
+	"description": "Only the Harnessforce telemetry hooks as their own plugin for Claude Code",
+	"keywords": [
+		"harnessforce",
+		"claude-code",
+		"claude-code-plugin",
+		"opentelemetry"
+	],
+	"license": "Apache-2.0",
+	"homepage": "https://harnessforce.dev",
+	"bugs": {
+		"url": "https://github.com/lambda-script/harnessforce-agent/issues"
+	},
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/lambda-script/harnessforce-agent.git",
+		"directory": "plugins/harnessforce-collector"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true,
+		"directory": "dist/npm"
+	},
+	"engines": {
+		"node": ">=18"
+	},
+	"scripts": {
+		"lint": "biome check .",
+		"typecheck": "tsc -p tsconfig.json",
+		"test": "vitest run",
+		"build": "node build.mjs"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
+		"@harnessforce/claude-code-plugin": "workspace:*",
+		"@types/node": "^26.0.0",
+		"typescript": "^7.0.2",
+		"vitest": "^5.0.0"
+	}
+}

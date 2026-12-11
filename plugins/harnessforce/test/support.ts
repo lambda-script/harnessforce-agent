@@ -84,6 +84,8 @@ export type HarnessOptions = {
 	cliVersion?: string;
 	// 接続先を与えたbuildのpluginか（client-updates.md「版の申告」）。
 	dev?: boolean;
+	// この仕様より前の端末か（client-collection-control.md「既存の端末の更新」）。既定は違う。
+	legacyDevice?: boolean;
 };
 
 // testのpluginが必要とするCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
@@ -158,6 +160,7 @@ export function harness(options: HarnessOptions = {}) {
 		enableLegacyMcpPlugin: async () => {
 			mcpEnables += 1;
 		},
+		isLegacyDevice: async () => options.legacyDevice ?? false,
 		stdout: (text) => {
 			order.push("stdout");
 			out.push(text);

@@ -34,6 +34,11 @@
 		},
 		"plugins/harnessforce-mcp": {
 			"project": ["test/**", "*.ts", "*.mjs"]
+		},
+		"plugins/harnessforce-collector": {
+			"project": ["test/**", "*.ts", "*.mjs"],
+			// buildが`plugins/harnessforce/dist/npm`のhookを写すため、turboの`^build`で先にbuildさせる。importはしない。
+			"ignoreDependencies": ["@harnessforce/claude-code-plugin"]
 		}
 	},
 	// .mjsのscriptに型を与えるdeclarationであり、tscがimportから読む。

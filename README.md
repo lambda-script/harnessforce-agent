@@ -38,6 +38,7 @@ and tool input and output are sent only if you choose to send them, and file con
 | [`@harnessforce/semconv`](packages/semconv) | `hf.*` attribute names and the JSON Schemas of the ingest API | npm |
 | [`harnessforce` plugin](plugins/harnessforce) | Claude Code hooks, `record-session` and `propose-improvements` skills, `/harnessforce:setup` and `/harnessforce:insights` | npm (`@harnessforce/claude-code-plugin`), installed through the Claude Code marketplace in this repository |
 | [`harnessforce-mcp` plugin](plugins/harnessforce-mcp) | The MCP server declaration, apart so that it can be turned off on its own | npm (`@harnessforce/claude-code-mcp-plugin`), installed by `harnessforce login` through the same marketplace |
+| [`harnessforce-collector` plugin](plugins/harnessforce-collector) | The Claude Code telemetry hooks alone, with no skills, commands or MCP server, in place of the `harnessforce` plugin | npm (`@harnessforce/claude-code-collector-plugin`), installed through the same marketplace with `claude plugin install harnessforce-collector@harnessforce-agent` |
 | `@harnessforce/agent-core` | Logic shared by `harnessforce` and the plugin hook, bundled into both | private |
 | `@harnessforce/test-support` | Test helpers | private |
 

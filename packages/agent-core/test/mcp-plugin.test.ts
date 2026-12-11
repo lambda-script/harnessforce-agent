@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
 	enableLegacyMcpPlugin,
+	isLegacyDeviceAt,
 	MCP_PLUGIN_ID,
 	PLUGIN_ID,
 	withLegacyMcpPlugin,
@@ -92,5 +93,43 @@ describe("enableLegacyMcpPlugin", () => {
 		const { options, read } = await setup(device, settings);
 		expect(await enableLegacyMcpPlugin(options)).toBe(false);
 		expect(read()).toEqual(settings);
+	});
+});
+
+// client-collection-control.md「既存の端末の更新」: `config.json`が形の版を持たず、以前のloginの痕跡がある端末。
+describe("isLegacyDeviceAt", () => {
+	const deviceWith = (config: string | undefined) => {
+		const home = tempDir("hf-legacy-");
+		const userSettingsPath = join(home, "settings.json");
+		writeFileSync(
+			userSettingsPath,
+			JSON.stringify({ env: { HARNESSFORCE_WORKSPACE_ID: "ws1" } }),
+		);
+		if (config !== undefined) {
+			const dir = join(home, ".harnessforce");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "config.json"), config);
+		}
+		return { userSettingsPath, homeDir: home };
+	};
+
+	it.each([
+		["no config.json", undefined, true],
+		["a config.json without format_version", "{}", true],
+		["a config.json with format_version", '{"format_version":1}', false],
+		["an unreadable config.json", "{", false],
+	])("reads a machine with %s as %s", async (_, config, expected) =>
+		expect(await isLegacyDeviceAt(deviceWith(config))).toBe(expected),
+	);
+
+	it("is false without the login trace in user settings", async () => {
+		const home = tempDir("hf-legacy-");
+		writeFileSync(join(home, "settings.json"), "{}");
+		expect(
+			await isLegacyDeviceAt({
+				userSettingsPath: join(home, "settings.json"),
+				homeDir: home,
+			}),
+		).toBe(false);
 	});
 });

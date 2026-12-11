@@ -22,6 +22,15 @@
 				"version": "0.10.0"
 			},
 			"description": "The Harnessforce MCP server for Claude Code, apart from the harnessforce plugin so that it can be turned off on its own"
+		},
+		{
+			"name": "harnessforce-collector",
+			"source": {
+				"source": "npm",
+				"package": "@harnessforce/claude-code-collector-plugin",
+				"version": "0.10.0"
+			},
+			"description": "Only the Harnessforce telemetry hooks for Claude Code, in place of the harnessforce plugin, with no skills, commands or MCP server"
 		}
 	]
 }

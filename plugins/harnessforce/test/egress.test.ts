@@ -29,7 +29,11 @@ import { harness, PLUGIN_VERSION, scratchpad } from "./support.js";
 
 // client-collection-control.md「送信の実物の回帰test」: Claude Codeのhookを、本物の`harnessforce allow`（CLIのsource）と
 // 本物のgitで動かし、手元の受け口が受けた要求で確かめる。HTTPは差し替えない。
-function claudeHookDeps(device: EgressDevice): HookDeps {
+// `fetched`には、hook自身が送った要求のURLを積む。CLIが送る要求は含まない。
+function claudeHookDeps(
+	device: EgressDevice,
+	fetched: string[] = [],
+): HookDeps {
 	// hookは`harnessforce`をPATHから解決する。見つけたfileの代わりに、同じ引数と環境変数でCLIのsourceを動かす。
 	const bin = tempDir("hf-egress-bin-");
 	// Windowsは、拡張子の無いfileをcommandとして解決しない。`.exe`は、cmd.exeを介さずそのまま起動する形である。
@@ -56,7 +60,10 @@ function claudeHookDeps(device: EgressDevice): HookDeps {
 			processCwd: process.cwd(),
 			excludeTarget: true,
 		}),
-		fetch: (url, init) => fetch(url, init),
+		fetch: (url, init) => {
+			fetched.push(String(url));
+			return fetch(url, init);
+		},
 		readAllowance: createAllowReader({
 			platform: process.platform,
 			env,
@@ -85,7 +92,8 @@ describe.each(EGRESS_SCENARIOS)(
 
 		it("sends only what the decision of the CLI allows", async () => {
 			const device = await egressDevice(scenario);
-			const deps = claudeHookDeps(device);
+			const fetched: string[] = [];
+			const deps = claudeHookDeps(device, fetched);
 			const pad = scratchpad();
 			const hook = (event: string, input: Record<string, unknown> = {}) =>
 				runHook(
@@ -120,6 +128,27 @@ describe.each(EGRESS_SCENARIOS)(
 				});
 			await hook("stop", { last_assistant_message: CONTENT_MARKERS.response });
 			await hook("session-end");
+
+			// harnessforce-collectorは、このhookと同じscriptを配る。hook自身の送信先はingestだけである。
+			// 手元の受け口はwebとingestを同じoriginで受けるため、受け口がingestとして受けたpathとも突き合わせる。
+			const { env } = JSON.parse(
+				device.readHome(".claude", "settings.json"),
+			) as {
+				env: Record<string, string>;
+			};
+			const ingestEndpoint = env.HARNESSFORCE_ENDPOINT;
+			expect(ingestEndpoint).toBeTruthy();
+			const ingestPaths = new Set(
+				device.hf.allIngestRequests().map((request) => request.path),
+			);
+			expect(
+				fetched.filter(
+					(url) =>
+						!url.startsWith(`${ingestEndpoint}`) ||
+						!ingestPaths.has(new URL(url).pathname),
+				),
+			).toEqual([]);
+			expect(fetched.length > 0).toBe(isSessionSent);
 
 			const requests = device.sessionRequests();
 			expect(

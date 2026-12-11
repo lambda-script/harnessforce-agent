@@ -283,6 +283,25 @@ async function buildNpmPackage() {
 const mcpPluginDir = join(repoRoot, "plugins/harnessforce-mcp");
 
 /**
+ * hookだけを持つ`harnessforce-collector`のplugin（issue #241）。そのpackageはこのpluginのbuildの出力を写すため、
+ * ここではその出力を待たずに、同じhookとscriptと、そのpackageのmanifestから作る。
+ */
+function writeCollectorPlugin(plugin) {
+	const collectorDir = join(repoRoot, "plugins/harnessforce-collector");
+	const { version } = readJson(join(collectorDir, "package.json"));
+	mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
+	writeFileSync(
+		join(plugin, ".claude-plugin/plugin.json"),
+		`${JSON.stringify({ ...readJson(join(collectorDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
+	);
+	for (const dir of ["hooks", "scripts"])
+		cpSync(join(pluginDir, "dist/npm", dir), join(plugin, dir), {
+			recursive: true,
+		});
+	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
+}
+
+/**
  * dist/marketplaceに、localのmarketplaceとして登録できるdirectoryを作る
  * （environments.md「接続先」: 開発者はbuildの出力を`/plugin marketplace add`する）。
  * npmのpackageと同じpluginに、同じbuildのCLIとsemconvのtarballを足し、setupがそれを導入する形にする。
@@ -327,6 +346,7 @@ async function buildMarketplace() {
 			filter: (from) => !["package.json", "README.md"].includes(basename(from)),
 		},
 	);
+	writeCollectorPlugin(join(outDir, "plugins/harnessforce-collector"));
 }
 
 await buildNpmPackage();
