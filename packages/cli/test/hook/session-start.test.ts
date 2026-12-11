@@ -229,19 +229,26 @@ describe("harnessforce hook session-start", () => {
 
 	// client-collection-control.md「sessionへの振り分け」: 転送口は、記録したCODEX_HOMEの`config.toml`から本文の区分を読む。
 	it.each([
-		["the absolute CODEX_HOME of the hook", "/data/codex-team", "/data/codex-team"],
+		[
+			"the absolute CODEX_HOME of the hook",
+			"/data/codex-team",
+			"/data/codex-team",
+		],
 		["~/.codex when CODEX_HOME is not set", undefined, ".codex"],
 		["~/.codex when CODEX_HOME is relative", "codex-rel", ".codex"],
-	])("records %s in the decision of the session", async (_, codexHome, expected) => {
-		const { run, home } = setup(
-			codexHome === undefined ? {} : { env: { CODEX_HOME: codexHome } },
-		);
-		await run();
-		const record = await readSessionRecord(home, "codex", "sess-1");
-		expect(record?.link.codexHome).toBe(
-			isAbsolute(expected) ? expected : join(home, expected),
-		);
-	});
+	])(
+		"records %s in the decision of the session",
+		async (_, codexHome, expected) => {
+			const { run, home } = setup(
+				codexHome === undefined ? {} : { env: { CODEX_HOME: codexHome } },
+			);
+			await run();
+			const record = await readSessionRecord(home, "codex", "sess-1");
+			expect(record?.link.codexHome).toBe(
+				isAbsolute(expected) ? expected : join(home, expected),
+			);
+		},
+	);
 
 	it("claims source=cli with the issue only when HARNESSFORCE_ISSUE is a valid identifier", async () => {
 		const valid = setup({ env: { HARNESSFORCE_ISSUE: "ENG-42" } });

@@ -61,11 +61,11 @@ import {
 	readSendContent,
 } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
-import { codexHomeOf } from "../shared/codex-config.js";
 import {
 	resolveUserDestination,
 	type UserDestination,
 } from "../credentials/user-destination.js";
+import { codexHomeOf } from "../shared/codex-config.js";
 import { sendCodexConfigSnapshot } from "./codex-config-snapshot.js";
 import {
 	type CodexRegistrationState,
