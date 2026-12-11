@@ -61,6 +61,7 @@ import {
 	readSendContent,
 } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
+import { codexHomeOf } from "../shared/codex-config.js";
 import {
 	resolveUserDestination,
 	type UserDestination,
@@ -233,7 +234,8 @@ async function resolveWorkspaceDestination(
 }
 
 // 記録に残す結び付き。agentのprocessは、転送口が`conversation.id`を持たないrecordを振り分けるのに使う
-// （client-collection-control.md「sessionへの振り分け」）。
+// （client-collection-control.md「sessionへの振り分け」）。`CODEX_HOME`は、転送口がそのsessionのrecordに当てる本文の区分を
+// 読むdirectoryである。転送口は1つのprocessで複数の`CODEX_HOME`のCodexから受けるため、起動した時の環境変数では決められない。
 const linkOf = async (
 	deps: SessionStartDeps,
 	parentSessionId: string | undefined,
@@ -242,6 +244,7 @@ const linkOf = async (
 	return {
 		...(agentProcess === undefined ? {} : { agentProcess }),
 		...(parentSessionId === undefined ? {} : { parentSessionId }),
+		codexHome: codexHomeOf(deps.env, deps.homeDir),
 	};
 };
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import type { AgentProcess } from "./agent-process.js";
@@ -80,12 +80,15 @@ export type SessionLink = {
 	agentProcess?: AgentProcess;
 	// subagentの親のsession。
 	parentSessionId?: string;
+	// hookが動いたCodexの`CODEX_HOME`（絶対path）。転送口は、このdirectoryの`config.toml`から本文の区分を読む。
+	codexHome?: string;
 };
 
 function parseLink(value: unknown): SessionLink {
 	if (!isObject(value)) return {};
 	const { agent_process: process } = value;
 	const parentSessionId = optionalString(value.parent_session_id);
+	const codexHome = optionalString(value.codex_home);
 	const agentProcess =
 		isObject(process) &&
 		typeof process.pid === "number" &&
@@ -95,10 +98,15 @@ function parseLink(value: unknown): SessionLink {
 	return {
 		...(agentProcess === undefined ? {} : { agentProcess }),
 		...(parentSessionId === undefined ? {} : { parentSessionId }),
+		...(codexHome === undefined || !isAbsolute(codexHome) ? {} : { codexHome }),
 	};
 }
 
-const serializeLink = ({ agentProcess, parentSessionId }: SessionLink) => ({
+const serializeLink = ({
+	agentProcess,
+	parentSessionId,
+	codexHome,
+}: SessionLink) => ({
 	...(agentProcess === undefined
 		? {}
 		: {
@@ -110,6 +118,7 @@ const serializeLink = ({ agentProcess, parentSessionId }: SessionLink) => ({
 	...(parentSessionId === undefined
 		? {}
 		: { parent_session_id: parentSessionId }),
+	...(codexHome === undefined ? {} : { codex_home: codexHome }),
 });
 
 const serialize = (decision: Decision, decidedAtMs: number) => ({

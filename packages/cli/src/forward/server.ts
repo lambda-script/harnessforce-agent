@@ -8,6 +8,7 @@ import { rejectCopy } from "../allow/copy.js";
 import { readProcessSessions } from "../allow/records.js";
 import { readDeviceSettings } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
+import { codexHomeOf } from "../shared/codex-config.js";
 import type { ContentChoice } from "./attributes.js";
 import { forwardEligibility, readContentChoice } from "./config.js";
 import {
@@ -95,7 +96,14 @@ type Held = {
 type Settings = {
 	isUnsupported: boolean;
 	isEligible: boolean;
-	content: ContentChoice;
+};
+
+// 同じWorkspaceへ同じsignalで送り、同じ本文の区分を当てるrecordの束。
+type Batch = {
+	workspaceId: string;
+	signal: Signal;
+	codexHome: string;
+	records: OtlpRecord[];
 };
 
 // 共有のdaemonの起動の引数。daemonは複数のsessionのrecordを同じ接続で送るため、相手のprocessでは振り分けない。
@@ -171,11 +179,11 @@ function serve(
 	let held: Held[] = [];
 	let heldBytes = 0;
 	let lastRequestAtMs = deps.now().getTime();
-	let settings: Settings = {
-		isUnsupported: false,
-		isEligible: true,
-		content: { prompts: false, modelAndTools: false },
-	};
+	let settings: Settings = { isUnsupported: false, isEligible: true };
+	// `CODEX_HOME`ごとの本文の区分。設定を読み直す間隔ごとに捨て、読み直す。
+	const contents = new Map<string, Promise<ContentChoice>>();
+	// sessionの記録が`CODEX_HOME`を持たない（前の版のhookが記録した）ときは、転送口を起動した環境変数のものを使う。
+	const ownCodexHome = codexHomeOf(deps.env, homeDir);
 	let settingsReadAtMs = 0;
 	let isDraining = false;
 
@@ -184,16 +192,23 @@ function serve(
 		if (nowMs - settingsReadAtMs < REFRESH_MS) return;
 		settingsReadAtMs = nowMs;
 		upstreams.clear();
-		const [isUnsupported, device, content] = await Promise.all([
+		contents.clear();
+		const [isUnsupported, device] = await Promise.all([
 			deps.isUnsupported().catch(() => true),
 			readDeviceSettings(homeDir),
-			readContentChoice(deps.env, homeDir),
 		]);
 		settings = {
 			isUnsupported,
 			isEligible: forwardEligibility(device).kind === "ok",
-			content,
 		};
+	};
+
+	const contentOf = (codexHome: string) => {
+		const known = contents.get(codexHome);
+		if (known) return known;
+		const reading = readContentChoice(homeDir, codexHome);
+		contents.set(codexHome, reading);
+		return reading;
 	};
 
 	let runningLookups = 0;
@@ -274,12 +289,12 @@ function serve(
 		return reading;
 	};
 
-	const send = (workspaceId: string, signal: Signal, records: OtlpRecord[]) => {
+	const send = ({ workspaceId, signal, codexHome, records }: Batch) => {
 		const sending = (async () => {
 			const upstream = await upstreamOf(workspaceId);
 			// keyが無い、または送信先がそのWorkspaceに固定したoriginと違うsessionのrecordは、送らずに捨てる。
 			if (!upstream) return;
-			const body = buildRequest(signal, records, settings.content);
+			const body = buildRequest(signal, records, await contentOf(codexHome));
 			if (!body) return;
 			const response = await deps.fetch(upstream.url(signal), {
 				method: "POST",
@@ -312,10 +327,7 @@ function serve(
 		try {
 			await refreshSettings();
 			const nowMs = deps.now().getTime();
-			const batches = new Map<
-				string,
-				{ workspaceId: string; signal: Signal; records: OtlpRecord[] }
-			>();
+			const batches = new Map<string, Batch>();
 			const kept: Held[] = [];
 			// 同じdrainの中では、同じsessionと同じ相手のprocessの判定を、fileから読み直さない。
 			const memo = new Map<string, Promise<Verdict | undefined>>();
@@ -335,10 +347,12 @@ function serve(
 					continue;
 				}
 				if (verdict.kind !== "send") continue;
-				const key = `${verdict.workspaceId}\n${item.record.signal}`;
+				const codexHome = verdict.codexHome ?? ownCodexHome;
+				const key = `${verdict.workspaceId}\n${item.record.signal}\n${codexHome}`;
 				const batch = batches.get(key) ?? {
 					workspaceId: verdict.workspaceId,
 					signal: item.record.signal,
+					codexHome,
 					records: [],
 				};
 				batch.records.push(item.record);
@@ -347,8 +361,7 @@ function serve(
 			held = kept;
 			heldBytes = kept.reduce((sum, item) => sum + item.record.size, 0);
 			if (settings.isUnsupported || !settings.isEligible) return;
-			for (const batch of batches.values())
-				send(batch.workspaceId, batch.signal, batch.records);
+			for (const batch of batches.values()) send(batch);
 		} finally {
 			isDraining = false;
 		}

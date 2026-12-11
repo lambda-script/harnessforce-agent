@@ -1,14 +1,13 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import { isObject } from "@harnessforce/agent-core/object";
-import type { Env } from "@harnessforce/agent-core/types";
 import { parseDeviceChoices } from "../allow/choices.js";
 import {
 	type DeviceSettings,
 	readDeviceSettings,
 } from "../config/device-settings.js";
 import { DEVICE_DESTINATION_KEYS } from "../destinations.js";
-import { codexConfigPath } from "../shared/codex-config.js";
 import type { ContentChoice } from "./attributes.js";
 
 // client-collection-control.md「転送口へ向ける設定」: 受け口の番号と、転送口を動かしてよい端末かの読み取り。
@@ -62,18 +61,18 @@ const NO_CONTENT: ContentChoice = { prompts: false, modelAndTools: false };
 /**
  * この端末が送る本文の区分（「転送口が送る属性」）。`harnessforce login`と`harnessforce config`が`[otel]`の
  * `log_user_prompt`と`log_agent_responses`を書く規則と同じであり、その2つと端末の本文の送信の設定から読む。
- * 読めない設定は送らない側で読む。
+ * 読めない設定は送らない側で読む。codexHomeは、recordを送るsessionの`CODEX_HOME`である。
  */
 export async function readContentChoice(
-	env: Env,
 	homeDir: string,
+	codexHome: string,
 ): Promise<ContentChoice> {
 	const settings = await readDeviceSettings(homeDir);
 	if (settings.kind !== "ok" || settings.value.send_content !== true)
 		return NO_CONTENT;
 	try {
 		const config: unknown = parse(
-			await readFile(codexConfigPath(env, homeDir), "utf8"),
+			await readFile(join(codexHome, "config.toml"), "utf8"),
 		);
 		const otel = isObject(config) && isObject(config.otel) ? config.otel : {};
 		return {

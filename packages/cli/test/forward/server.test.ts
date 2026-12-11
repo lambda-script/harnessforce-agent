@@ -657,6 +657,73 @@ describe("runForwarder: nothing sensitive leaves the machine", () => {
 	});
 });
 
+describe("runForwarder: the content setting of the session's own CODEX_HOME", () => {
+	const QUIET = "SESSION-quiet-home-0005";
+	const LOUD = "SESSION-loud-home-0006";
+	const QUIET_PROMPT = "SENTINEL-QUIET-PROMPT-71c0";
+	const LOUD_PROMPT = "SENTINEL-LOUD-PROMPT-93e2";
+
+	const writeCodexHome = (dir: string, logs: boolean) => {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "config.toml"),
+			`[otel]\nlog_user_prompt = ${logs}\nlog_agent_responses = ${logs}\n`,
+		);
+	};
+
+	const decideIn = (harness: Harness, session: string, codexHome?: string) =>
+		writeSessionDecision(
+			harness.home,
+			"codex",
+			session,
+			{
+				result: "send",
+				workspaceId: WORKSPACE,
+				project: {},
+				repository: "github.com/example/repo",
+			},
+			harness.clock.ms,
+			codexHome === undefined ? {} : { codexHome },
+		);
+
+	const prompts = () =>
+		logs(
+			logRecord("codex.user_prompt", QUIET, [attr(6, "prompt", QUIET_PROMPT)]),
+			logRecord("codex.user_prompt", LOUD, [attr(6, "prompt", LOUD_PROMPT)]),
+		);
+
+	it("applies to each session the [otel] setting of the CODEX_HOME its hook recorded, not the one the forwarder started with", async () => {
+		// 転送口を起動した`~/.codex`は本文を出さない。もう1つの`CODEX_HOME`は出す。
+		const harness = await boot({ sendContent: true, codexContent: false });
+		const loudHome = join(harness.home, "codex-loud");
+		writeCodexHome(loudHome, true);
+		await decideIn(harness, QUIET, join(harness.home, ".codex"));
+		await decideIn(harness, LOUD, loudHome);
+
+		await harness.post("/v1/logs", prompts());
+		await waitFor(() => sentLogs(harness).length >= 2);
+
+		const sent = everything(harness);
+		expect(sent.includes(LOUD_PROMPT)).toBe(true);
+		expect(sent.includes(QUIET_PROMPT)).toBe(false);
+	});
+
+	it("uses the CODEX_HOME of the forwarder for a session recorded without one", async () => {
+		const harness = await boot({ sendContent: true, codexContent: true });
+		const quietHome = join(harness.home, "codex-quiet");
+		writeCodexHome(quietHome, false);
+		await decideIn(harness, QUIET, quietHome);
+		await decideIn(harness, LOUD);
+
+		await harness.post("/v1/logs", prompts());
+		await waitFor(() => sentLogs(harness).length >= 2);
+
+		const sent = everything(harness);
+		expect(sent.includes(LOUD_PROMPT)).toBe(true);
+		expect(sent.includes(QUIET_PROMPT)).toBe(false);
+	});
+});
+
 describe("runForwarder: the request to Harnessforce", () => {
 	it.each([
 		[true, "on"],
