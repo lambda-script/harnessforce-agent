@@ -113,5 +113,6 @@ before the first release that contains it, a maintainer with 2FA publishes the `
 placeholder of `@harnessforce/claude-code-collector-plugin` with `repository.directory`
 `plugins/harnessforce-collector`, then attaches the trusted publisher bound to the `release` environment.
 It starts at the version of its `fixed` group. Until that release, `main`'s marketplace names a version of
-`harnessforce-collector` that npm does not have, so installing that one plugin fails; the other plugins are
-not affected.
+`harnessforce-collector` that npm does not have, and installing that plugin fails. Whether a marketplace
+update of the other plugins also fails meanwhile has not been checked, so do the steps above before the
+pull request that adds it is merged.
