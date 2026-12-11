@@ -97,6 +97,7 @@ describe("holding the start of a session", () => {
 						evidence: [],
 					},
 				],
+				registered: [],
 			});
 		},
 	);
@@ -207,6 +208,7 @@ describe("applying the decision again", () => {
 			},
 			heldSince: undefined,
 			held: [],
+			registered: [],
 		});
 	});
 

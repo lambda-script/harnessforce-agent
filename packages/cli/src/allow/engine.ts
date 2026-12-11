@@ -11,6 +11,7 @@ import {
 } from "./attribution.js";
 import { AGENTS, type Agent } from "./choices.js";
 import type { Decision } from "./decide.js";
+import { releaseHeldWork } from "./deliver.js";
 import {
 	addProcessSession,
 	readProcessDecision,
@@ -245,10 +246,6 @@ export async function decideHereWithCopies(
 	return decideAt(deps, await readStateWithCopies(deps), agent, cwd);
 }
 
-// 保留から送る中身（登録、作業位置、commit）は、hookが作業の証拠を送る関数で作る。その関数を持たない間は、`send`になった
-// 保留も送らずに残し、期限まで当て直す。
-const keepHeld: ReleaseHeld = async () => false;
-
 /**
  * 保留した作業に、今の写しと端末の記録で判定を当て直し、`send`になったものを送る口へ渡す（session-scope.md「端末での保留」）。
  * hookの実行、`harnessforce status`、`harnessforce link`、許可の写しの更新が呼ぶ。Claude CodeとCodexで同じ判定の関数を使う。
@@ -256,7 +253,7 @@ const keepHeld: ReleaseHeld = async () => false;
 export async function reapplyHeld(
 	deps: AllowDeps,
 	state?: AllowState,
-	release: ReleaseHeld = keepHeld,
+	release: ReleaseHeld = releaseHeldWork(deps),
 ): Promise<ReapplyResult> {
 	const current =
 		state ?? (await readAllowState(deps.env, deps.homeDir, deps.managedFile));

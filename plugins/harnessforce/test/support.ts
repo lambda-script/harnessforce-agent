@@ -14,6 +14,8 @@ import type {
 	AllowRead,
 	AllowRequest,
 	UnauthorizedReport,
+	WorkDelivered,
+	WorkDelivery,
 } from "../src/user-key.js";
 
 type UserKeyAnswer =
@@ -84,6 +86,8 @@ export type HarnessOptions = {
 	cliVersion?: string;
 	// 接続先を与えたbuildのpluginか（client-updates.md「版の申告」）。
 	dev?: boolean;
+	// `harnessforce allow --work-state`の結果。既定はCLIを起動できない場合とする。
+	workDelivered?: WorkDelivered;
 };
 
 // testのpluginが必要とするCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
@@ -109,6 +113,7 @@ export function harness(options: HarnessOptions = {}) {
 	const allowRequests: AllowRequest[] = [];
 	const unauthorizedReports: UnauthorizedReport[] = [];
 	const noticeShownReports: UnauthorizedReport[] = [];
+	const workDeliveries: WorkDelivery[] = [];
 	// stdoutへの出力と、示した1行の記録の順。
 	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
@@ -173,6 +178,10 @@ export function harness(options: HarnessOptions = {}) {
 			order.push("noticeShown");
 			noticeShownReports.push(report);
 		},
+		deliverWork: async (delivery) => {
+			workDeliveries.push(delivery);
+			return options.workDelivered ?? "missing";
+		},
 		readAllowance: async (request) => {
 			userKeyReads += 1;
 			allowRequests.push(request);
@@ -196,6 +205,7 @@ export function harness(options: HarnessOptions = {}) {
 		allowRequests,
 		unauthorizedReports,
 		noticeShownReports,
+		workDeliveries,
 		order,
 		cliVersionReads: () => cliVersionReads,
 		mcpEnables: () => mcpEnables,
