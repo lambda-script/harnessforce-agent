@@ -68,7 +68,6 @@ import {
 	isMarkedUnauthorized,
 	loadRegistration,
 	markUnauthorized,
-	type Scratchpad,
 	saveRegistration,
 } from "./scratchpad.js";
 import { COUNTING_EVENTS, countedOf } from "./usage/count.js";

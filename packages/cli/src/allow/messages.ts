@@ -173,7 +173,7 @@ export function sessionStartLine(decision: Decision, locale: Locale): string {
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
 	return result === "unidentified"
 		? `Harnessforce is not sending this session yet: ${reason}. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent`
-		: `Harnessforce is not sending this session yet: ${reason}. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; \`harnessforce import\` brings in its cost${next}`;
+		: `Harnessforce is not sending this session yet: ${reason}. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; \`harnessforce import\` brings in its cost${next}`;
 }
 
 /**

@@ -1,5 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+	readLocationState,
+	writeLocationState,
+} from "@harnessforce/agent-core/work-location";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
@@ -36,7 +40,7 @@ const NOT_ASSIGNED_LINE =
 	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
 // SessionStartの1行は、判定が後から`send`になりうるsessionを端末で保留していることを示す。
 const HELD_NOT_ASSIGNED_LINE =
-	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
+	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
 
 const keychain = () =>
 	fakeKeychain({
@@ -939,5 +943,95 @@ describe("harnessforce allow --refresh", () => {
 		const before = readFileSync(copyPath, "utf8");
 		await refresh();
 		expect(readFileSync(copyPath, "utf8")).toBe(before);
+	});
+});
+
+// session-scope.md「作業の証拠」: Claude Codeのhookは、記録のfileを渡し、repositoryごとのWorkspaceへCLIに送らせる。
+describe("harnessforce allow --work-state", () => {
+	async function stateFile(home: string, sessionId = "s-1") {
+		const path = join(home, `locations-${sessionId}.json`);
+		const empty = await readLocationState(path);
+		await writeLocationState(path, {
+			...empty,
+			startedAt: new Date(NOW).toISOString(),
+			pairs: [{ repository: WEB, branch: "main" }],
+			commits: [
+				{
+					repository: WEB,
+					sha: "c".repeat(40),
+					observed_at: new Date(NOW).toISOString(),
+				},
+			],
+		});
+		return path;
+	}
+	const deliver = (home: string, path: string, deps: Partial<CliDeps> = {}) =>
+		run(
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--work-state",
+				path,
+			],
+			{ homeDir: home, ...deps },
+		);
+
+	it("sends the work locations and commits with the key of the workspace and prints the result", async () => {
+		const home = allowedHome();
+		await recordSentSession(home, "claude_code", "s-1", "ws1", WEB);
+		const path = await stateFile(home);
+		const sent: { url: string; authorization: unknown; body: unknown }[] = [];
+		const fetch = async (url: URL | string, init?: RequestInit) => {
+			sent.push({
+				url: String(url),
+				authorization: ((init?.headers ?? {}) as Record<string, string>)
+					.authorization,
+				body: JSON.parse(String(init?.body)),
+			});
+			return new Response(null, { status: 202 });
+		};
+		expect(await deliver(home, path, { fetch })).toMatchObject({
+			code: 0,
+			out: '{"result":"sent"}\n',
+		});
+		expect(sent).toEqual([
+			{
+				url: "https://ingest.example.test/base/v1/sessions/locations",
+				authorization: "Bearer hf_ik_ws1_user",
+				body: [
+					{
+						agent: "claude_code",
+						agent_session_id: "s-1",
+						locations: [{ repository: WEB, branch: "main" }],
+						commits: [
+							{
+								repository: WEB,
+								sha: "c".repeat(40),
+								observed_at: new Date(NOW).toISOString(),
+							},
+						],
+					},
+				],
+			},
+		]);
+		expect(await deliver(home, path, { fetch })).toMatchObject({
+			out: '{"result":"unchanged"}\n',
+		});
+		expect(sent).toHaveLength(1);
+	});
+
+	it("refuses a file that is not the locations file of the session, without sending", async () => {
+		const home = allowedHome();
+		const path = await stateFile(home, "s-2");
+		const result = await deliver(home, path, {
+			fetch: async () => {
+				throw new Error("must not fetch");
+			},
+		});
+		expect(result.code).not.toBe(0);
+		expect(result.out).toBe("");
 	});
 });

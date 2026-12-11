@@ -66,7 +66,10 @@ describe("session work location", () => {
 			"a commit without the time it was seen",
 			withCommits([{ repository: "github.com/acme/web", sha: "a".repeat(40) }]),
 		],
-		["commits without pairs", { ...withCommits([commit("a".repeat(40))]), locations: [] }],
+		[
+			"commits without pairs",
+			{ ...withCommits([commit("a".repeat(40))]), locations: [] },
+		],
 		["no pairs", withLocations([])],
 		[
 			"eleven pairs",

@@ -469,7 +469,7 @@ describe("harnessforce hook session-start", () => {
 		expect(sent).toEqual([]);
 		expect(JSON.parse(result.out)).toEqual(
 			warned(
-				"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start and work locations of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`",
+				"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`",
 			),
 		);
 	});

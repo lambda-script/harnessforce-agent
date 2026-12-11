@@ -44,9 +44,9 @@ If the install fails, show its output and stop at this step. When npm cannot wri
 
 ### CLI version this plugin needs
 
-This plugin needs CLI 0.11.0 or later. If the version that `harnessforce --version` printed is lower than that, show the following line with the printed version in place of `<installed>`, do not update the CLI, and stop at step 3 (Install the CLI). Whether to replace the installed CLI is the user's choice. After the user updates the CLI with the command in the line and runs setup again, the check passes and setup goes on.
+This plugin needs CLI 0.12.0 or later. If the version that `harnessforce --version` printed is lower than that, show the following line with the printed version in place of `<installed>`, do not update the CLI, and stop at step 3 (Install the CLI). Whether to replace the installed CLI is the user's choice. After the user updates the CLI with the command in the line and runs setup again, the check passes and setup goes on.
 
-> Harnessforce plugin needs CLI 0.11.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest` (or `npm install -g @harnessforce/cli@<version>` to stay on a version you chose, 0.11.0 or later)
+> Harnessforce plugin needs CLI 0.12.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest` (or `npm install -g @harnessforce/cli@<version>` to stay on a version you chose, 0.12.0 or later)
 
 ## 4. Connect to Harnessforce
 

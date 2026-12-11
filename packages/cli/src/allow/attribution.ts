@@ -362,10 +362,7 @@ export async function recordAttribution(
 	);
 }
 
-const newRecord = (
-	key: SessionKey,
-	startedAt: string,
-): SessionAttribution => ({
+const newRecord = (key: SessionKey, startedAt: string): SessionAttribution => ({
 	...key,
 	startedAt,
 	attribution: undefined,

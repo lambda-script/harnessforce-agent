@@ -366,9 +366,7 @@ export async function deliverWork(
 			await rejectCopy(deps.homeDir, workspaceId).catch(() => undefined);
 			if (workspaceId === attribution?.workspaceId) isUnauthorized = true;
 		}
-		failed.push(
-			outcome.kind === "failed" ? outcome.reason : "HTTP 401",
-		);
+		failed.push(outcome.kind === "failed" ? outcome.reason : "HTTP 401");
 	}
 	await updateLocationState(statePath, (current) => ({
 		...withHandled(current, handledPairs, handledCommits),
@@ -387,10 +385,5 @@ async function sendWork(
 ): Promise<SendOutcome> {
 	const elements = locationElements(key, pairs, commits);
 	if (elements.length === 0) return { kind: "accepted" };
-	return postItems(
-		destination,
-		"v1/sessions/locations",
-		elements,
-		deps.fetch,
-	);
+	return postItems(destination, "v1/sessions/locations", elements, deps.fetch);
 }

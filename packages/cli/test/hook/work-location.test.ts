@@ -365,7 +365,11 @@ describe("harnessforce hook post-tool-use and stop", () => {
 			},
 			{
 				url: `${ENDPOINT}/v1/sessions/locations`,
-				body: [{ locations: [{ repository: "github.com/acme/web", branch: "main" }] }],
+				body: [
+					{
+						locations: [{ repository: "github.com/acme/web", branch: "main" }],
+					},
+				],
 			},
 		]);
 		expect(

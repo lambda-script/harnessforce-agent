@@ -15,9 +15,9 @@ Run `harnessforce --version`. If the command is not found, tell the user to run 
 
 ### CLI version this plugin needs
 
-This plugin needs CLI 0.11.0 or later. If the version that `harnessforce --version` printed is lower than that, show the following line with the printed version in place of `<installed>`, do not update the CLI, and stop without running any other command. Whether to replace the installed CLI is the user's choice.
+This plugin needs CLI 0.12.0 or later. If the version that `harnessforce --version` printed is lower than that, show the following line with the printed version in place of `<installed>`, do not update the CLI, and stop without running any other command. Whether to replace the installed CLI is the user's choice.
 
-> Harnessforce plugin needs CLI 0.11.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest`
+> Harnessforce plugin needs CLI 0.12.0 or later, but CLI <installed> is installed. Update it: `npm install -g @harnessforce/cli@latest`
 
 ## 2. Read the connection status
 

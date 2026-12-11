@@ -27,8 +27,8 @@ import {
 	createAllowReader,
 	createCliVersionReader,
 	createNoticeShownReporter,
-	createWorkDeliverer,
 	createUnauthorizedReporter,
+	createWorkDeliverer,
 	execHf,
 } from "./user-key.js";
 
