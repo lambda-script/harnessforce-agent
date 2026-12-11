@@ -159,6 +159,49 @@ describe("harnessforce status", () => {
 		});
 	});
 
+	// loginは既にある真偽値の`autoUpdate`を変えない。`plugin-auto-update`がoffでもClaude Codeが更新し続ける端末を示す。
+	it("says when Claude Code still updates the plugin while plugin-auto-update is off", async () => {
+		const { run, home } = await setup();
+		mergeDeviceConfig(home, {});
+		const path = join(home, ".harnessforce", "config.json");
+		writeFileSync(
+			path,
+			JSON.stringify({
+				...JSON.parse(readFileSync(path, "utf8")),
+				plugin_auto_update: false,
+			}),
+		);
+		const settingsPath = join(home, ".claude", "settings.json");
+		writeFileSync(
+			settingsPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(settingsPath, "utf8")),
+				extraKnownMarketplaces: {
+					"harnessforce-agent": {
+						source: {
+							source: "github",
+							repo: "lambda-script/harnessforce-agent",
+						},
+						autoUpdate: true,
+					},
+				},
+			}),
+		);
+		const out = (await run()).out;
+		expect(out).toContain("plugin-auto-update: off (this machine's choice)\n");
+		expect(out).toContain(
+			"Claude Code still updates the Harnessforce plugin automatically, because `harnessforce login` keeps the autoUpdate already in its settings. Run `harnessforce config set plugin-auto-update off` to pin it\n",
+		);
+		expect(
+			JSON.parse((await run(["--json"])).out).collection.choices
+				.plugin_auto_update,
+		).toEqual({
+			value: false,
+			source: "device",
+			claude_code_auto_update: true,
+		});
+	});
+
 	// client-collection-control.md「非対話の導入と、組織が配る構成」: 読めないmanaged.jsonは判定に効かせず、読めないことを示す。
 	it("says an unreadable managed.json is not applied, and keeps sending as this machine chose", async () => {
 		const { run, home } = await setup();

@@ -82,9 +82,11 @@ export type LoginPlan = {
 };
 
 // user settingsと、書いた後の`config.json`の`plugin_auto_update`から、書く自動更新と固定を決める。固定できなければPinFailedを投げる。
+// isFirstChoiceは、`plugin_auto_update`の値をこのloginが初めて書く（構成が最初に展開した既定）こと。
 export type DecidePluginPin = (
 	settings: Readonly<Record<string, unknown>>,
 	pluginAutoUpdate: unknown,
+	isFirstChoice: boolean,
 ) => Promise<{ pin: PluginPin | undefined; notice: string | undefined }>;
 
 // Harnessforceの値以外を変える差分。何も書かずに終える。
@@ -300,7 +302,11 @@ async function planClaudeCode(
 		choices.mcp,
 		args.isMcpRequested,
 	);
-	const decided = await args.decidePluginPin(before, pluginAutoUpdate);
+	const decided = await args.decidePluginPin(
+		before,
+		pluginAutoUpdate,
+		device.plugin_auto_update === undefined,
+	);
 	const { settings, isOn, isPinned } = withPluginAutoUpdate(
 		merged.settings,
 		decided.pin,

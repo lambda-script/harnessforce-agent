@@ -81,6 +81,18 @@ describe("presetStatus", () => {
 			],
 		});
 	});
+
+	it("does not name a choice the user narrowed beyond the preset", () => {
+		expect(
+			presetStatus({
+				preset: "team",
+				preset_version: 1,
+				require_link: true,
+				omit_config_and_usage: true,
+				plugin_auto_update: false,
+			})?.first_choice_differences,
+		).toEqual([]);
+	});
 });
 
 describe("presetAdditions by preset", () => {

@@ -70,7 +70,38 @@ export type ScreenInput = {
 	managedPreset?: PresetName | undefined;
 	// 端末で見つかったagentとOSに当てはまる、止められないものと欠けるもの。
 	limits?: CollectionLimits;
+	// 今の`config.json`。構成によらない選択は、値のある端末では構成を選んでも変わらないため、その値で示す。
+	device?: Readonly<Record<string, unknown>>;
 };
+
+const KEPT = " (kept from this machine's choice)";
+
+// 構成を選んだ後の、構成によらない選択の値。値のある端末ではその値のまま、無ければ構成が最初に展開する値になる。
+function firstChoiceLines(
+	name: PresetName,
+	device: Readonly<Record<string, unknown>>,
+): string[] {
+	const choiceOf = (key: "require_link" | "plugin_auto_update") => {
+		const current = device[key];
+		return typeof current === "boolean"
+			? { value: current, suffix: KEPT }
+			: { value: PRESETS[name].firstChoice[key], suffix: "" };
+	};
+	const link = choiceOf("require_link");
+	const plugin = choiceOf("plugin_auto_update");
+	return [
+		`               ${
+			link.value
+				? "Nothing is sent from a repository until you run `harnessforce link` in it"
+				: "Sends from those repositories without `harnessforce link`"
+		}${link.suffix}.`,
+		`               ${
+			plugin.value
+				? "The plugin updates automatically unless you pin its version"
+				: "The plugin stays on the installed version until you turn updates on"
+		}${plugin.suffix}.`,
+	];
+}
 
 /** 構成の画面。最後の行は答え方。 */
 export function presetScreen({
@@ -78,6 +109,7 @@ export function presetScreen({
 	content,
 	managedPreset,
 	limits,
+	device = {},
 }: ScreenInput): string {
 	const isContentStored =
 		content.isPromptsStored || content.isModelAndToolsStored;
@@ -93,8 +125,7 @@ export function presetScreen({
 			"               Content (prompts, responses, tool input and output) is not sent.",
 			"               Work on an Issue is linked to it as a Session",
 			`               (about ${contextKb(metadata)} KB of guidance is added at session start).`,
-			"               Nothing is sent from a repository until you run `harnessforce link` in it.",
-			"               The plugin stays on the installed version until you turn updates on.",
+			...firstChoiceLines("metadata", device),
 		],
 		team: [
 			managedPreset === "team"
@@ -104,8 +135,7 @@ export function presetScreen({
 			"               Imports past sessions (without content), and turns on the MCP server",
 			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
 			"               Issues are linked the same way as metadata.",
-			"               Sends from those repositories without `harnessforce link`.",
-			"               The plugin updates automatically unless you pin its version.",
+			...firstChoiceLines("team", device),
 		],
 	};
 	const offered = managedPreset === undefined ? PRESET_ORDER : [managedPreset];

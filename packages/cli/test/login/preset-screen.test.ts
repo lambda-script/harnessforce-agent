@@ -94,6 +94,37 @@ describe("the preset screen", () => {
 		).not.toContain(connection);
 	});
 
+	// client-collection-control.md「構成によらない選択」: 構成は値の無い鍵だけを展開するため、値のある端末ではその値で示す。
+	it("says what each preset sets for require-link and plugin updates, and keeps a machine's own values", () => {
+		const fresh = presetScreen({ projects, content });
+		const [metadata, team] = fresh.split("  2) team");
+		expect(metadata).toContain(
+			"Nothing is sent from a repository until you run `harnessforce link` in it.",
+		);
+		expect(metadata).toContain(
+			"The plugin stays on the installed version until you turn updates on.",
+		);
+		expect(team).toContain(
+			"Sends from those repositories without `harnessforce link`.",
+		);
+		expect(team).toContain(
+			"The plugin updates automatically unless you pin its version.",
+		);
+
+		const kept = presetScreen({
+			projects,
+			content,
+			device: { require_link: false, plugin_auto_update: true },
+		});
+		expect(kept).not.toContain("Nothing is sent from a repository");
+		expect(kept.split("  2) team")[0]).toContain(
+			"Sends from those repositories without `harnessforce link` (kept from this machine's choice).",
+		);
+		expect(kept.split("  2) team")[0]).toContain(
+			"The plugin updates automatically unless you pin its version (kept from this machine's choice).",
+		);
+	});
+
 	it("reads the answers", () => {
 		expect(
 			["1", " team ", "0", "3"].map((answer) => presetOfAnswer(answer)),

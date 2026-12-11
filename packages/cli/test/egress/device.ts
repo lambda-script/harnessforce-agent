@@ -38,11 +38,14 @@ export async function egressDevice(
 		logins?: readonly string[];
 		// loginの前に`harnessforce config preset <name>`で選ぶ構成。新しい端末の選び方を再現する。
 		presetBeforeLogin?: PresetName;
+		// `harnessforce login`に足す引数（setupが渡す`--preset`など）。
+		loginArgs?: readonly string[];
 	} = {},
 ): Promise<EgressDevice> {
 	const {
 		logins = [CONTEXT.workspaceId],
 		presetBeforeLogin,
+		loginArgs = [],
 		...extra
 	} = options;
 	const fixture = await egressFixture(scenario, extra);
@@ -92,7 +95,7 @@ export async function egressDevice(
 
 	const login: EgressDevice["login"] = async (workspaceId) => {
 		loginWorkspaceId = workspaceId;
-		const result = await run(["login"]);
+		const result = await run(["login", ...loginArgs]);
 		if (result.code !== 0)
 			throw new Error(`login to the fake Harnessforce failed: ${result.err}`);
 	};

@@ -813,8 +813,12 @@ describe("harnessforce link with require-link on", () => {
 			{ require_link: true, include_projects: { ws1: "all" } },
 		);
 		expect((await check()).result).toBe("not_linked");
-		await run(["link"]);
+		const linked = await run(["link"]);
 		expect((await check()).result).toBe("send");
+		// sessionとagentのprocessの判定は開始時の1回だけのため、紐付けの前に始めたものは送らないことを示す。
+		expect(linked.out).toContain(
+			"harnessforce check: send: sending to Project ENG.\nSessions and agent processes that started before this link are not sent. Restart Claude Code and Codex in this repository to send from it\n",
+		);
 	});
 
 	it("lists the linked repositories as the ones that can be sent", async () => {

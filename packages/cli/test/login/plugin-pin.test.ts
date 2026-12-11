@@ -249,6 +249,46 @@ describe("harnessforce login and the plugin version", () => {
 		);
 	});
 
+	// 構成が最初に展開した`plugin_auto_update: off`（metadata）では、固定できなくても構成を選ぶloginを止めない。
+	// 固定せずに書き、固定するcommandを示す。
+	const PIN_SKIPPED =
+		"so its version is not pinned. Run `harnessforce config set plugin-auto-update off` to pin it once they can be reached";
+	it("logs in without pinning when the metadata preset's first default cannot be pinned", async () => {
+		const { result, home, entry } = await login({
+			args: ["--preset", "metadata"],
+			claudeVersion: "2.1.340 (Claude Code)",
+			run: async () => ({ ok: false, stdout: "" }),
+		});
+		expect(result.code).toBe(0);
+		expect(result.out + result.err).toContain(PIN_SKIPPED);
+		expect(entry).toEqual({ source: SOURCE });
+		expect(
+			JSON.parse(
+				readFileSync(join(home.home, ".harnessforce", "config.json"), "utf8"),
+			),
+		).toMatchObject({ preset: "metadata", plugin_auto_update: false });
+	});
+
+	it("saves the key when metadata is chosen on the screen and the plugin cannot be pinned", async () => {
+		const server = await startCredentialsServer();
+		const home = makeHome("{}");
+		const result = await runLogin([], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async () => "1",
+			agentVersion: async (agent) =>
+				agent === "claude" ? "2.1.340 (Claude Code)" : undefined,
+			agentRun: async () => ({ ok: false, stdout: "" }),
+			lookupFetch: fakeLookup({ shas: {} }),
+		});
+		expect(result.code).toBe(0);
+		expect(result.out + result.err).toContain(PIN_SKIPPED);
+		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+	});
+
 	// 導入済みの版を読めないまま最新版へ固定すると、reviewしていない版になる。
 	it("changes nothing and fails when claude plugin list cannot be read", async () => {
 		const { result, home } = await login({

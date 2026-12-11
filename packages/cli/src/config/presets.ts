@@ -83,6 +83,13 @@ const FIRST_CHOICE_OPTION_NAMES = {
 	plugin_auto_update: "plugin-auto-update",
 } as const satisfies Record<keyof FirstChoiceDefaults, string>;
 
+// 構成によらない選択の、送るものを狭める側の値。
+const RESTRICTING = {
+	require_link: true,
+	omit_config_and_usage: true,
+	plugin_auto_update: false,
+} as const satisfies FirstChoiceDefaults;
+
 type OptionDifference = { option: string; value: unknown; preset: unknown };
 
 export type PresetStatus = {
@@ -95,7 +102,8 @@ export type PresetStatus = {
 	differences: OptionDifference[];
 	// 構成を最初に選んだときに展開する、構成によらない選択の値。commandの名前ごと。
 	first_choice: Record<string, boolean>;
-	// 構成によらない選択のうち、`first_choice`と違う端末の値。選び直しても揃わず、`harnessforce config set`で揃える。
+	// 構成によらない選択のうち、構成が最初に狭める値より広く送る端末の値。選び直しても揃わず、`harnessforce config set`で揃える。
+	// 利用者が構成より狭めた値は、利用者の選択であり、差として示さない。
 	first_choice_differences: OptionDifference[];
 };
 
@@ -134,7 +142,12 @@ export function presetStatus(value: Settings): PresetStatus | null {
 		),
 		first_choice_differences: differencesOf(
 			value,
-			preset.firstChoice,
+			Object.fromEntries(
+				Object.entries(preset.firstChoice).filter(
+					([key, defaultValue]) =>
+						defaultValue === RESTRICTING[key as keyof FirstChoiceDefaults],
+				),
+			),
 			FIRST_CHOICE_OPTION_NAMES,
 		),
 	};

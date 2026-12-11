@@ -32,7 +32,11 @@ import {
 } from "../shared/collection-limits.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
-import { readUserSettings, userSettingsPath } from "../shared/settings.js";
+import {
+	pluginAutoUpdateOf,
+	readUserSettings,
+	userSettingsPath,
+} from "../shared/settings.js";
 import { printable } from "../shared/terminal.js";
 
 // client-collection-control.md「端末で何が出るかの表示」: 実行したdirectoryについて、この端末から何が出るかを示す。
@@ -61,8 +65,13 @@ export type CollectionStatus = {
 		send_content: { value: boolean; source: Source };
 		require_link: { value: boolean; source: Source };
 		omit_config_and_usage: { value: boolean; source: Source };
-		// `harnessforce config get plugin-auto-update`と同じく、`false`のときだけoff。
-		plugin_auto_update: { value: boolean; source: Source };
+		// `harnessforce config get plugin-auto-update`と同じく、`false`のときだけoff。`claude_code_auto_update`は、
+		// user settingsのHarnessforceのmarketplaceの`autoUpdate`（真偽値でなければnull）。loginは既にある真偽値を変えない。
+		plugin_auto_update: {
+			value: boolean;
+			source: Source;
+			claude_code_auto_update: boolean | null;
+		};
 		// `claude_code_plugin`は、user settingsの`enabledPlugins`にある`harnessforce-mcp`の実際の状態。
 		mcp: {
 			value: boolean;
@@ -159,6 +168,15 @@ function withCodexTelemetry(
 	return { ...sends, telemetry, content: telemetry && sendsContent };
 }
 
+async function claudeCodeAutoUpdate(
+	deps: CollectionStatusDeps,
+): Promise<boolean | null> {
+	const read = await readUserSettings(userSettingsPath(deps.env, deps.homeDir));
+	return read.kind === "ok"
+		? (pluginAutoUpdateOf(read.settings) ?? null)
+		: null;
+}
+
 async function mcpPluginState(
 	deps: CollectionStatusDeps,
 ): Promise<"enabled" | "disabled" | "absent"> {
@@ -237,6 +255,7 @@ export async function readCollectionStatus(
 			plugin_auto_update: {
 				value: value.plugin_auto_update !== false,
 				source: sourceOf("plugin_auto_update"),
+				claude_code_auto_update: await claudeCodeAutoUpdate(deps),
 			},
 			mcp: {
 				value: value.mcp === true,
@@ -362,6 +381,12 @@ export function collectionLines(
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,
 		`omit-config-and-usage: ${onOff(choices.omit_config_and_usage.value)} (${SOURCE_LABELS[choices.omit_config_and_usage.source]})`,
 		`plugin-auto-update: ${onOff(choices.plugin_auto_update.value)} (${SOURCE_LABELS[choices.plugin_auto_update.source]})`,
+		...(!choices.plugin_auto_update.value &&
+		choices.plugin_auto_update.claude_code_auto_update === true
+			? [
+					"Claude Code still updates the Harnessforce plugin automatically, because `harnessforce login` keeps the autoUpdate already in its settings. Run `harnessforce config set plugin-auto-update off` to pin it",
+				]
+			: []),
 		`session-context: ${choices.session_context.value} (${SOURCE_LABELS[choices.session_context.source]})`,
 		...(choices.session_context.value === "none"
 			? [SESSION_CONTEXT_NONE_LINE]
