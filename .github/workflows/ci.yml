@@ -55,9 +55,9 @@ jobs:
       - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - run: node scripts/check-command-ledger.mjs
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
-      - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict .
-      - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict plugins/harnessforce/dist/npm
-      - run: npx --yes @anthropic-ai/claude-code@2.1.337 plugin validate --strict plugins/harnessforce-mcp/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict .
+      - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict plugins/harnessforce/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.341 plugin validate --strict plugins/harnessforce-mcp/dist/npm
 
   # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
   # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。
