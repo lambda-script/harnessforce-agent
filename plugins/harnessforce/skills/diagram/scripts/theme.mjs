@@ -125,8 +125,75 @@ const MONO = "'IBM Plex Mono', 'Liberation Mono', monospace";
 // --radius: 0.375rem.
 const RADIUS = 6;
 
-// mermaid's `base` theme takes every color from these variables; the stock themes (neutral, dark) override some.
-export function themeVariables(mode) {
+// mermaid's base theme derives each of these variables from the ones listed when a diagram leaves it unset (its
+// theme-base.js, mermaid 12.3; only the variables the theme writes are listed).
+const DERIVED_FROM = {
+	activationBkgColor: ["secondaryColor"],
+	activationBorderColor: ["secondaryColor"],
+	activeTaskBkgColor: ["primaryColor"],
+	activeTaskBorderColor: ["primaryColor"],
+	actorBkg: ["mainBkg"],
+	actorBorder: ["primaryBorderColor"],
+	actorLineColor: ["actorBorder"],
+	actorTextColor: ["primaryTextColor"],
+	clusterBkg: ["tertiaryColor"],
+	clusterBorder: ["tertiaryBorderColor"],
+	compositeBackground: ["background", "tertiaryColor"],
+	compositeTitleBackground: ["mainBkg"],
+	edgeLabelBackground: ["secondaryColor"],
+	labelBackgroundColor: ["stateBkg"],
+	labelBoxBkgColor: ["actorBkg"],
+	labelBoxBorderColor: ["actorBorder"],
+	labelTextColor: ["actorTextColor"],
+	lineColor: ["background"],
+	loopTextColor: ["actorTextColor"],
+	mainBkg: ["primaryColor"],
+	nodeBorder: ["primaryBorderColor"],
+	nodeTextColor: ["primaryTextColor"],
+	noteBorderColor: ["noteBkgColor"],
+	primaryBorderColor: ["primaryColor"],
+	secondaryBorderColor: ["secondaryColor"],
+	secondaryColor: ["primaryColor"],
+	secondaryTextColor: ["secondaryColor"],
+	sectionBkgColor: ["secondaryColor", "tertiaryColor"],
+	sectionBkgColor2: ["primaryColor"],
+	sequenceNumberColor: ["lineColor"],
+	signalColor: ["textColor"],
+	signalTextColor: ["textColor"],
+	stateBkg: ["mainBkg"],
+	stateLabelColor: ["primaryTextColor", "stateBkg"],
+	taskBkgColor: ["primaryColor"],
+	taskBorderColor: ["primaryBorderColor"],
+	taskTextColor: ["primaryTextColor", "textColor"],
+	taskTextDarkColor: ["textColor"],
+	taskTextLightColor: ["textColor"],
+	taskTextOutsideColor: ["textColor"],
+	tertiaryBorderColor: ["tertiaryColor"],
+	tertiaryColor: ["primaryColor"],
+	tertiaryTextColor: ["tertiaryColor"],
+	textColor: ["primaryTextColor"],
+	titleColor: ["tertiaryTextColor"],
+	transitionColor: ["lineColor"],
+	transitionLabelColor: ["textColor"],
+};
+
+const derivedFromAny = (key, own) =>
+	(DERIVED_FROM[key] ?? []).some(
+		(from) => own.has(from) || derivedFromAny(from, own),
+	);
+
+// mermaid's `base` theme takes every color from these variables; the stock themes (neutral, dark) override some. A
+// variable the diagram sets is left out, and so is every variable mermaid derives from one it sets: a diagram's own
+// primaryColor then tints its nodes, actors and bars as it would without the theme.
+export function themeVariables(mode, own = new Set()) {
+	return Object.fromEntries(
+		Object.entries(paletteVariables(mode)).filter(
+			([key]) => !own.has(key) && !derivedFromAny(key, own),
+		),
+	);
+}
+
+function paletteVariables(mode) {
 	const p = PALETTE[mode];
 	return {
 		darkMode: mode === "dark",
@@ -180,9 +247,10 @@ export function themeVariables(mode) {
 		sectionBkgColor2: p.page,
 		gridColor: p.line,
 		todayLineColor: p.primary,
-		taskBkgColor: p.chart1,
-		taskBorderColor: p.chart1,
-		taskTextColor: "#ffffff",
+		// A bar without done, active or crit is planned work: tinted, apart from the solid bar of active work.
+		taskBkgColor: p.primaryTint,
+		taskBorderColor: p.primaryFrame,
+		taskTextColor: p.ink,
 		taskTextLightColor: "#ffffff",
 		taskTextDarkColor: p.ink,
 		taskTextOutsideColor: p.inkMuted,
@@ -196,23 +264,74 @@ export function themeVariables(mode) {
 	};
 }
 
-// The gantt stages, colored by the prefix of the task's id (gantt.md): `ag1`, `wr2`, … Each color is a token.
-function ganttStages(p) {
-	return [
-		["ag", `fill: ${p.chart1};`], // at work: an agent session or a person on it
-		["wr", `fill: ${p.waitingBar};`], // waiting for review
-		["ir", `fill: ${p.chart7};`], // in review
-		["ci", `fill: ${p.chart2};`], // CI running or failing
-		["wm", `fill: ${p.mergeBar};`], // approved, waiting to merge
-		[
-			"la", // likely arrival, a forecast
+// The gantt stages, colored by the prefix of the task's id (gantt.md). Each color is a token; a stage whose bar is dark
+// enough has its length written in white.
+const STAGES = [
+	["ag", (p) => `fill: ${p.chart1}; stroke: none;`, "white"], // at work: an agent session or a person on it
+	["wr", (p) => `fill: ${p.waitingBar}; stroke: none;`], // waiting for review
+	["ir", (p) => `fill: ${p.chart7}; stroke: none;`, "white"], // in review
+	["ci", (p) => `fill: ${p.chart2}; stroke: none;`, "white"], // CI running or failing
+	["wm", (p) => `fill: ${p.mergeBar}; stroke: none;`], // approved, waiting to merge
+	[
+		"la", // likely arrival, a forecast
+		(p) =>
 			`fill: ${p.primaryTint}; stroke: ${p.primary}; stroke-width: 1.25px; stroke-dasharray: 4 3;`,
-		],
-		["mg", `fill: ${p.good};`], // merged
-		["rl", `fill: ${p.primary};`], // released
-		["rv", `fill: ${p.critical};`], // reverted
-		["fx", `fill: ${p.serious};`], // fixed again by a later change
-	];
+	],
+	["mg", (p) => `fill: ${p.good};`, "white"], // merged
+	["rl", (p) => `fill: ${p.primary};`, "white"], // released
+	["rv", (p) => `fill: ${p.critical};`, "white"], // reverted
+	["fx", (p) => `fill: ${p.serious};`, "white"], // fixed again by a later change
+];
+
+// A stage id is the stage's prefix and a number, with a letter for a later part of the same stage: `ag1`, `wr2`, `ag2b`.
+// Only such ids are colored, so a whole-item chart's `fix-ci`, `agent` or `i12` keeps mermaid's colors and names.
+const STAGE_ID = new RegExp(
+	`^(${STAGES.map(([prefix]) => prefix).join("|")})\\d+[a-z]?$`,
+);
+
+// The stage ids of a gantt chart's tasks: each comma-separated part after a task's colon that has the stage form.
+export function ganttStageIds(text) {
+	const body = text.replace(/^---\n[\s\S]*?\n---\n?/, "");
+	const parts = body
+		.split("\n")
+		.filter((line) => !line.trim().startsWith("%%"))
+		.flatMap((line) =>
+			line
+				.split(":")
+				.slice(1)
+				.join(":")
+				.split(",")
+				.map((part) => part.trim()),
+		);
+	return [...new Set(parts.filter((part) => STAGE_ID.test(part)))];
+}
+
+// mermaid gives a task's bar the id `<svg id>-<task id>` and its name `<svg id>-<task id>-text`.
+function ganttStageCss(p, stageIds) {
+	const rules = [];
+	for (const [prefix, rule, text] of STAGES) {
+		const ids = stageIds.filter((id) => id.match(STAGE_ID)[1] === prefix);
+		if (ids.length === 0) continue;
+		rules.push(
+			`${ids.map((id) => `rect[id$='-${id}']`).join(", ")} { ${rule(p)} }`,
+		);
+		if (text === "white")
+			rules.push(
+				`${ids.map((id) => `text[id$='-${id}-text']`).join(", ")} { fill: #ffffff; }`,
+			);
+	}
+	// A stage's name that does not fit its bar would be drawn beside it, over the next stage: the legend under the chart
+	// says what each color is, and the section names the item.
+	if (stageIds.length > 0)
+		rules.push(
+			`${stageIds
+				.flatMap((id) => [
+					`text[id$='-${id}-text'].taskTextOutsideRight`,
+					`text[id$='-${id}-text'].taskTextOutsideLeft`,
+				])
+				.join(", ")} { display: none; }`,
+		);
+	return rules;
 }
 
 // The finish of each type, as CSS mermaid accepts from a diagram: no var(), which only the app defines, and no ">",
@@ -250,8 +369,9 @@ const TYPE_CSS = {
 		".statediagramTitleText { font-size: 20px; font-weight: 600; }",
 		`.node circle.state-start { fill: ${p.primary}; stroke: ${p.primary}; }`,
 		// The end state is two circles drawn as paths: a ring and a dot, in the ink like a bullseye.
-		`.node[id*='_end-'] .outer-path path { stroke: ${p.ink}; }`,
-		`.node[id*='_end-'] .outer-path g path { fill: ${p.ink}; stroke: ${p.ink}; }`,
+		// mermaid names it <parent>_end; a state the diagram names `trial_end` is a statediagram-state.
+		`.node:not(.statediagram-state)[id*='_end-'] .outer-path path { stroke: ${p.ink}; }`,
+		`.node:not(.statediagram-state)[id*='_end-'] .outer-path g path { fill: ${p.ink}; stroke: ${p.ink}; }`,
 		`.node rect { rx: ${RADIUS}px; ry: ${RADIUS}px; }`,
 	],
 	er: (p) => [
@@ -266,7 +386,7 @@ const TYPE_CSS = {
 		`.relationshipLine { stroke: ${p.tone}; stroke-width: 1.25px; }`,
 		`.marker.er { stroke: ${p.tone}; }`,
 	],
-	gantt: (p) => [
+	gantt: (p, { stageIds }) => [
 		".titleText { font-size: 16px; font-weight: 600; }",
 		`.grid .tick line { stroke: ${p.line}; }`,
 		`.grid .tick text { fill: ${p.tone}; font: 400 11px ${SANS}; }`,
@@ -274,28 +394,26 @@ const TYPE_CSS = {
 		".section { stroke: none; }",
 		`.section0, .section2 { fill: ${p.page}; }`,
 		`.section1, .section3 { fill: ${p.stripe}; }`,
-		"rect.task { stroke: none; rx: 5px; ry: 5px; }",
-		`text.taskText { font: 500 11px ${MONO}; fill: #ffffff; text-anchor: middle; }`,
-		`rect.milestone { rx: 2px; ry: 2px; stroke: ${p.page}; stroke-width: 2px; }`,
-		...ganttStages(p).map(
-			([prefix, rule]) => `rect[id*='-${prefix}'] { ${rule} }`,
-		),
-		`text[id*='-wr'], text[id*='-wm'], text[id*='-la'] { fill: ${p.ink}; }`,
+		"rect.task { stroke-width: 1px; rx: 5px; ry: 5px; }",
+		`text.taskText { font: 500 11px ${MONO}; text-anchor: middle; }`,
+		// mermaid writes a name inside a bar in one ink, an active one with !important; active and crit bars are dark, so
+		// their names are white.
+		"text.taskText[class*=' activeText'], text.taskText[class*=' activeCritText'], text.taskText[class*=' critText'] { fill: #ffffff !important; }",
+		`rect.milestone { fill: ${p.primary}; rx: 2px; ry: 2px; stroke: ${p.page}; stroke-width: 2px; }`,
+		`rect.milestone[class*='done'] { fill: ${p.waitingBar}; }`,
+		`rect.milestone[class*='crit'] { fill: ${p.critical}; }`,
+		...ganttStageCss(p, stageIds),
 		`line.today { stroke: ${p.primary}; stroke-width: 1.5px; }`,
-		// A stage's name that does not fit its bar would be drawn beside it, over the next stage: the legend under the chart
-		// says what each color is, and the section names the item. A chart of whole items, without stage ids, keeps the
-		// names mermaid draws beside short bars.
-		`${ganttStages(p)
-			.map(
-				([prefix]) =>
-					`[id*='-${prefix}'].taskTextOutsideRight, [id*='-${prefix}'].taskTextOutsideLeft`,
-			)
-			.join(", ")} { display: none; }`,
 	],
 };
 
-// The CSS render.mjs puts before the diagram's own themeCSS, which can override any rule.
-export function themeCss(type, mode) {
-	const rules = TYPE_CSS[type]?.(PALETTE[mode]);
+// The CSS render.mjs puts before the diagram's own themeCSS, whose rules win over these when they weigh as much.
+// stageIds are a gantt chart's (ganttStageIds).
+export function themeCss(
+	type,
+	mode,
+	{ stageIds = /** @type {string[]} */ ([]) } = {},
+) {
+	const rules = TYPE_CSS[type]?.(PALETTE[mode], { stageIds });
 	return rules ? [...FLAT, ...rules].join("\n") : "";
 }

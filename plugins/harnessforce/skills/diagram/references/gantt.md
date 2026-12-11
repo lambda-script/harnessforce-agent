@@ -52,11 +52,11 @@ Keep the issue's close as a `milestone` when the gap matters, for example a batc
 - Put the source instants above each task as a `%%` comment, so a reviewer can check the bar without converting time zones.
 - Name the time zone in the title.
 
-`gantt` takes no layout engine, logos or `classDef`. `render.mjs` colors it from the Harnessforce theme (mermaid-layout.md, Style): `done` bars gray, `active` bars blue, `crit` bars red, milestones in a white frame, and its CSS lightens the grid to `--line`, sets the axis in 11 px `--tone`, rounds the bars, stripes every other section, and colors the stages below.
+`gantt` takes no layout engine, logos or `classDef`. `render.mjs` colors it from the Harnessforce theme (mermaid-layout.md, Style): `done` bars gray, `active` bars blue, `crit` bars red, planned bars (no tag) in a pale blue with a blue frame, milestones blue in a frame of the page color, and its CSS lightens the grid to `--line`, sets the axis in 11 px `--tone`, rounds the bars, stripes every other section, and colors the stages below.
 
 ## Stages and their colors
 
-When the question is where each item's time went (at work, waiting for review, in CI), draw stages instead of one bar per item: one section per issue or PR, named `#41 Short title`, and one bar per stage, back to back. A stage's id starts with its prefix, and `render.mjs` colors the bar from it; mermaid gives each bar the element id `<diagram>-<task id>`, which its CSS matches (`rect[id*='-wr']`). The tags `done`, `active` and `crit` are not needed and would read as a second meaning.
+When the question is where each item's time went (at work, waiting for review, in CI), draw stages instead of one bar per item: one section per issue or PR, named `#41 Short title`, and one bar per stage, back to back. A stage's id is its prefix and a number, with a letter for a later part of the same stage (`ag1`, `wr2`, `ag2b`). `render.mjs` reads those ids from the chart and colors each bar from its prefix; mermaid gives each bar the element id `<diagram>-<task id>`, which its CSS matches (`rect[id$='-wr2']`). The tags `done`, `active` and `crit` are not needed and would read as a second meaning.
 
 | Prefix | Stage | Color | Token |
 | --- | --- | --- | --- |
@@ -71,9 +71,9 @@ When the question is where each item's time went (at work, waiting for review, i
 | `fx` | fixed again by a later change (milestone) | coral | `--status-serious` |
 | `rl` | released (milestone) | blue | `--primary` |
 
-- Number the ids after the prefix (`ag1`, `wr1`, `ag2b`); an id must be unique in the chart.
+- Number the ids after the prefix (`ag1`, `wr1`, `ag2b`); an id must be unique in the chart. Only ids of that form are stages: `fix-ci`, `agent` and `i12` keep mermaid's colors and names.
 - Name each stage bar with its length (`20h 10m`, `1d 3h`): the section names the item, and the color names the stage.
-- A stage's name that does not fit inside its bar is not drawn: mermaid would put it beside the bar, over the next stage, so the theme hides the names outside the bars of stage ids (`[id*='-wr'].taskTextOutsideRight`, …). Stage milestones carry no visible name either; name them for the reader of the source (`Merged 57`). A chart of whole items, whose ids start with no stage prefix (`i12`), keeps its names beside short bars; give its ids no stage prefix by accident.
+- A stage's name that does not fit inside its bar is not drawn: mermaid would put it beside the bar, over the next stage, so the theme hides the names outside the bars of stage ids (`text[id$='-wr2-text'].taskTextOutsideRight`, …). Stage milestones carry no visible name either; name them for the reader of the source (`Merged 57`, `v1.4.0`). A chart of whole items keeps its names beside short bars, as long as no id has the stage form: write `i12`, not `ci12`.
 - `displayMode: compact` puts an item's stages on one row. Keep a milestone at least one bar height clear of the bars around it, or it takes a row of its own: a revert drawn at the moment the next stage starts did.
 - Explain the colors in a table under the chart, one row per prefix the chart uses (mermaid-layout.md rule 52).
 
@@ -124,7 +124,7 @@ gantt
 ## Limits
 
 - A task is one continuous bar: a PR that waited two weeks for review looks like two weeks of work, and an issue bar includes the time before anyone started on it. Say so under the chart when it matters.
-- `themeVariables.gridColor` does not reach the grid lines (d3 sets their stroke itself); the default black lines ran through the labels drawn outside the bars. The theme's CSS sets them to `--line`. A diagram's own frontmatter `themeCSS` comes after the theme's, so it can change any of these rules.
+- `themeVariables.gridColor` does not reach the grid lines (d3 sets their stroke itself); the default black lines ran through the labels drawn outside the bars. The theme's CSS sets them to `--line`. A diagram's own frontmatter `themeCSS` comes after the theme's, so its rule wins over one of the theme's that weighs as much: to recolor a stage, use the same form (`rect[id$='-ag1']`), since a class rule (`.task0`) weighs less.
 - A `:vert` task draws a vertical line across every section, for one moment that frames the chart (the last blocker closed). Its label sits under the axis; two or three `vert` lines a few hours apart printed their labels over each other. Use one, and keep the other moments as milestones.
 - Excluded days (`excludes weekends`) lengthen tasks instead of cutting them.
 - Dates come in UTC from GitHub. `dateFormat` carries no offset, so write the wall-clock time of the team's zone (convert before taking the date part) and keep the UTC instant in the comment. `render.mjs` renders in UTC, so a daylight-saving change on the rendering machine cannot move a bar.

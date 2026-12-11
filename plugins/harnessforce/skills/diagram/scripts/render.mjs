@@ -48,6 +48,7 @@ import {
 import {
 	DARK_COLORS,
 	FONT_FAMILY,
+	ganttStageIds,
 	PALETTE,
 	themeCss,
 	themeVariables,
@@ -828,23 +829,23 @@ function diagramType(text) {
 // not: js-yaml refuses a map that names a key twice), or with `keep` leaving that key as the diagram set it, and keeping
 // its other keys, blank lines and comments. Returns the frontmatter body and the lines to add under config: when it has
 // no themeVariables.
-function withThemeVariables(body, variables, { keep = false } = {}) {
-	if (variables.length === 0) return { body, added: [] };
-	const lines = body.split("\n");
+const isBlankOrComment = (line) => /^\s*(#.*)?$/.test(line);
+const keyOf = (line) =>
+	line
+		.trim()
+		.split(":")[0]
+		.replace(/^(["'])(.*)\1$/, "$2");
+
+// The lines of the frontmatter's themeVariables block: where it starts and ends, its entries and their indent.
+function themeVariablesBlock(lines) {
 	const start = lines.findIndex((line) => /^\s+themeVariables:/.test(line));
-	if (start === -1) {
-		return {
-			body,
-			added: ["  themeVariables:", ...variables.map((line) => `    ${line}`)],
-		};
-	}
+	if (start === -1) return undefined;
 	if (/^\s+themeVariables:[ \t]*[^\s#]/.test(lines[start])) {
 		throw new Error(
 			"write the frontmatter themeVariables as a block, one key per line",
 		);
 	}
 	const indentOf = (line) => line.match(/^\s*/)[0].length;
-	const isBlankOrComment = (line) => /^\s*(#.*)?$/.test(line);
 	let end = start + 1;
 	while (
 		end < lines.length &&
@@ -857,14 +858,23 @@ function withThemeVariables(body, variables, { keep = false } = {}) {
 	const inner =
 		entries.find((line) => !isBlankOrComment(line))?.match(/^\s*/)[0] ??
 		`${lines[start].match(/^\s*/)[0]}  `;
-	const keyOf = (line) =>
-		line
-			.trim()
-			.split(":")[0]
-			.replace(/^(["'])(.*)\1$/, "$2");
 	const own = new Set(
 		entries.filter((line) => !isBlankOrComment(line)).map(keyOf),
 	);
+	return { start, end, entries, inner, own };
+}
+
+function withThemeVariables(body, variables, { keep = false } = {}) {
+	if (variables.length === 0) return { body, added: [] };
+	const lines = body.split("\n");
+	const block = themeVariablesBlock(lines);
+	if (!block) {
+		return {
+			body,
+			added: ["  themeVariables:", ...variables.map((line) => `    ${line}`)],
+		};
+	}
+	const { start, end, entries, inner, own } = block;
 	const set = keep
 		? variables.filter((line) => !own.has(keyOf(line)))
 		: variables;
@@ -879,10 +889,37 @@ function withThemeVariables(body, variables, { keep = false } = {}) {
 	return { body: lines.join("\n"), added: [] };
 }
 
-// A diagram is drawn in the Harnessforce theme unless its frontmatter names another of mermaid's themes.
+// A diagram is drawn in the Harnessforce theme unless it names another of mermaid's themes, in an %%{init}%% directive
+// (which wins over the frontmatter) or in its frontmatter.
 function themeOf(text) {
+	const directive = text.match(
+		/%%\{\s*init(?:ialize)?\s*:[\s\S]*?["']?\btheme["']?\s*:\s*["']([\w-]+)["'][\s\S]*?\}%%/,
+	)?.[1];
 	const frontmatter = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-	return frontmatter.match(/^\s+theme:\s*["']?([\w-]+)/m)?.[1];
+	return directive ?? frontmatter.match(/^\s+theme:\s*["']?([\w-]+)/m)?.[1];
+}
+
+// Puts lines, written with a two-space indent, at the top of the frontmatter's config block in the indent the block
+// uses, or adds the block.
+function underConfig(body, lines) {
+	const config = body.match(/^config:[ \t]*(#.*)?$/m);
+	if (!config) {
+		if (/^config:/m.test(body))
+			throw new Error(
+				"write the frontmatter config as a block, one key per line",
+			);
+		return `${body}\nconfig:\n${lines.join("\n")}`;
+	}
+	const next = body
+		.slice(config.index + config[0].length)
+		.split("\n")
+		.slice(1)
+		.find((line) => !isBlankOrComment(line));
+	const indent = next?.match(/^[ \t]+/)?.[0] ?? "  ";
+	const indented = lines.map((line) =>
+		line.replace(/^(?: {2})+/, (spaces) => indent.repeat(spaces.length / 2)),
+	);
+	return body.replace(config[0], () => `${config[0]}\n${indented.join("\n")}`);
 }
 
 const usesHarnessforceTheme = (text) =>
@@ -894,31 +931,37 @@ const usesHarnessforceTheme = (text) =>
 export function withTheme(text, mode) {
 	if (!usesHarnessforceTheme(text)) return text;
 	const frontmatter = text.match(/^---\n([\s\S]*?)\n---/);
-	const variables = Object.entries(themeVariables(mode)).map(
+	const own =
+		themeVariablesBlock((frontmatter?.[1] ?? "").split("\n"))?.own ?? new Set();
+	const variables = Object.entries(themeVariables(mode, own)).map(
 		([key, value]) =>
 			`${key}: ${typeof value === "string" ? `"${value}"` : value}`,
 	);
 	const themed = withThemeVariables(frontmatter?.[1] ?? "", variables, {
 		keep: true,
 	});
-	const added = [
-		...(themeOf(text) ? [] : ["  theme: base"]),
-		...themed.added,
-	].join("\n");
-	if (!frontmatter) return `---\nconfig:\n${added}\n---\n${text}`;
-	if (added === "")
-		return `---\n${themed.body}\n---${text.slice(frontmatter[0].length)}`;
-	const config = /^config:\s*$/m;
-	const merged = config.test(themed.body)
-		? themed.body.replace(config, () => `config:\n${added}`)
-		: `${themed.body}\nconfig:\n${added}`;
+	const added = [...(themeOf(text) ? [] : ["  theme: base"]), ...themed.added];
+	if (!frontmatter) return `---\nconfig:\n${added.join("\n")}\n---\n${text}`;
+	const merged =
+		added.length === 0 ? themed.body : underConfig(themed.body, added);
 	return `---\n${merged}\n---${text.slice(frontmatter[0].length)}`;
 }
 
 // The finish theme.mjs gives the diagram's type, for a diagram in the Harnessforce theme.
 function typeCss(text, mode) {
 	const type = diagramType(text);
-	return type && usesHarnessforceTheme(text) ? themeCss(type, mode) : "";
+	if (!type || !usesHarnessforceTheme(text)) return "";
+	return themeCss(type, mode, {
+		stageIds: type === "gantt" ? ganttStageIds(text) : [],
+	});
+}
+
+// On GitHub's dark page the portable block keeps its light colors, and the halo the theme draws behind a sequence
+// diagram's alt and loop conditions in the light page's color would stand on the dark page as a white patch.
+function darkPageThemeCss(text) {
+	return diagramType(text) === "sequence" && usesHarnessforceTheme(text)
+		? "@media (prefers-color-scheme: dark) { text.loopText, .loopText tspan { stroke: none; } }"
+		: "";
 }
 
 // Puts css on the frontmatter's one-line themeCSS, which replaces any themeCSS the diagram had, the colors of the text
@@ -940,14 +983,9 @@ function withPortableConfig(text, css) {
 	];
 	if (!/^\s+fontFamily:/m.test(frontmatter?.[1] ?? ""))
 		lines.push(`  fontFamily: '${FONT_FAMILY}'`);
-	const added = lines.join("\n");
-	if (!frontmatter) return `---\nconfig:\n${added}\n---\n${text}`;
+	if (!frontmatter) return `---\nconfig:\n${lines.join("\n")}\n---\n${text}`;
 	const body = themed.body.replace(/^\s+themeCSS:.*(\n|$)/m, "");
-	const config = /^config:\s*$/m;
-	const merged = config.test(body)
-		? body.replace(config, () => `config:\n${added}`)
-		: `${body}\nconfig:\n${added}`;
-	return `---\n${merged}\n---${text.slice(frontmatter[0].length)}`;
+	return `---\n${underConfig(body, lines)}\n---${text.slice(frontmatter[0].length)}`;
 }
 
 // GitHub's mermaid drops <small> from labels but keeps <span style>, and a role line at full size wraps past its box.
@@ -970,6 +1008,7 @@ const SOURCE_COMMENT = /<!-- render\.mjs source (.+?): ([A-Za-z0-9+/=]*) -->/g;
 export function portableMarkdown(text, name, titleCss = "", source) {
 	const css = [
 		typeCss(text, "light"),
+		darkPageThemeCss(text),
 		portableCss(text),
 		SVG_TEXT_CSS,
 		titleCss,
@@ -1040,14 +1079,17 @@ export function crossingReport(file, crossings, text) {
 
 // Colors are swapped token by token in one pass, so a light color that is also a dark value is not swapped twice.
 // The Harnessforce theme stays `base` and takes its dark variables from withTheme; another of mermaid's themes named
-// in a block-style `theme:` line (frontmatter `config.theme`) is switched to `dark`; `%%{init}%%` directives are not.
+// in a block-style `theme:` line of the frontmatter (`config.theme`) is switched to `dark`; `%%{init}%%` directives are
+// not.
 export function toDark(text) {
 	return text
 		.replace(
 			/#[0-9a-fA-F]{6}\b/g,
 			(hex) => DARK_COLORS[hex.toLowerCase()] ?? hex,
 		)
-		.replace(/^(\s+theme:\s*)(?!["']?base\b)\S+/m, "$1dark");
+		.replace(/^---\n[\s\S]*?\n---/, (frontmatter) =>
+			frontmatter.replace(/^(\s+theme:\s*)(?!["']?base\b)\S+/m, "$1dark"),
+		);
 }
 
 const OPTIONS = {

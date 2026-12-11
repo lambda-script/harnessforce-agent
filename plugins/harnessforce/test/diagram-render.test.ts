@@ -31,8 +31,10 @@ import {
 } from "../skills/diagram/scripts/render.mjs";
 import {
 	FONT_FAMILY,
+	ganttStageIds,
 	PALETTE,
 	themeCss,
+	themeVariables,
 } from "../skills/diagram/scripts/theme.mjs";
 
 const RENDER = fileURLToPath(
@@ -1112,14 +1114,162 @@ it("portableMarkdown carries the harnessforce theme and the type's finish in the
 	assert.match(markdown, /^ {2}theme: base$/m);
 	const css = themeCssOf(markdown);
 	assert.ok(
-		css.includes(`rect[id*='-ag'] { fill: ${PALETTE.light.chart1}; }`),
+		css.includes(
+			`rect[id$='-ag1'] { fill: ${PALETTE.light.chart1}; stroke: none; }`,
+		),
 		css,
 	);
 	assert.ok(!css.includes("var("), css);
 	const variables = themeVariablesOf(markdown);
-	assert.equal(variables.taskBkgColor, PALETTE.light.chart1);
+	// A bar without a stage id or done, active or crit is planned work, tinted apart from the active bar.
+	assert.equal(variables.taskBkgColor, PALETTE.light.primaryTint);
+	assert.equal(variables.activeTaskBkgColor, PALETTE.light.chart1);
 	// Text straight on the page stays gray, which reads on GitHub's dark page as well.
 	assert.equal(variables.titleColor, PAGE_TEXT);
+});
+
+it("colors and hides only gantt ids of the stage form, not ids that merely contain a prefix", () => {
+	const chart = [
+		"gantt",
+		"  dateFormat YYYY-MM-DD HH:mm",
+		"  section #12",
+		"  20h :ag1, 2026-03-02 09:00, 20h",
+		"  2h :wr1, after ag1, 2h",
+		"  1h :ag2b, after wr1, 1h",
+		"  Merged :milestone, mg1, 2026-03-03 10:00, 0m",
+		"  %% 3h :ci9, 2026-03-02 09:00, 3h",
+		"  section Items",
+		"  Fix CI flake :done, fix-ci, 2026-03-02 09:00, 2h",
+		"  Agent work :active, agent, 2026-03-02 09:00, 2h",
+		"  Before launch :pre-launch, 2026-03-02 09:00, 2h",
+		"  API management :api-mgmt, 2026-03-02 09:00, 2h",
+		"  Issue 12 :i12, 2026-03-02 09:00, 2h",
+		"",
+	].join("\n");
+	const stageIds = ganttStageIds(chart);
+	assert.deepEqual(stageIds, ["ag1", "wr1", "ag2b", "mg1"]);
+	const css = themeCss("gantt", "light", { stageIds });
+	assert.ok(!css.includes("[id*="), css);
+	for (const id of ["fix-ci", "agent", "pre-launch", "api-mgmt", "i12", "ci9"])
+		assert.ok(!css.includes(`-${id}`), id);
+	assert.ok(css.includes("rect[id$='-ag1'], rect[id$='-ag2b'] {"), css);
+	assert.ok(css.includes("text[id$='-wr1-text'].taskTextOutsideRight"), css);
+	// mermaid colors an active bar's name with !important; the white for dark bars has to match it.
+	assert.match(
+		css,
+		/text\.taskText\[class\*=' activeText'\][^{]*\{ fill: #ffffff !important; \}/,
+	);
+	// Without stage ids no stage rule is written.
+	assert.ok(!themeCss("gantt", "light").includes("[id$="));
+});
+
+it("leaves the variables mermaid derives from a seed color the diagram sets to mermaid", () => {
+	const variables = themeVariables("light", new Set(["primaryColor"]));
+	for (const derived of [
+		"primaryColor",
+		"mainBkg",
+		"actorBkg",
+		"stateBkg",
+		"taskBkgColor",
+		"clusterBkg",
+	])
+		assert.ok(!(derived in variables), derived);
+	assert.equal(variables.noteTextColor, PALETTE.light.ink);
+	assert.equal(variables.background, PALETTE.light.page);
+	const themed = withTheme(
+		'---\nconfig:\n  theme: base\n  themeVariables:\n    primaryColor: "#ffe8cc"\n    lineColor: "#c2410c"\n---\nflowchart LR\n  a --> b\n',
+		"light",
+	);
+	assert.ok(
+		!/^ {4}(mainBkg|nodeBorder|transitionColor|sequenceNumberColor):/m.test(
+			themed,
+		),
+		themed,
+	);
+	assert.match(themed, /^ {4}primaryColor: "#ffe8cc"$/m);
+	assert.match(themed, /^ {4}noteBkgColor: /m);
+});
+
+it("leaves a diagram that names a stock theme in an init directive as it is", () => {
+	const diagram =
+		'%%{init: {"theme": "neutral"}}%%\nsequenceDiagram\n  a->>b: hi\n';
+	assert.equal(withTheme(diagram, "light"), diagram);
+	const markdown = portableMarkdown(diagram, "x") ?? "";
+	assert.doesNotMatch(markdown, /theme: base/);
+	assert.ok(!themeCssOf(markdown).includes(".sequenceNumber"), markdown);
+	const single =
+		"%%{ init: { 'theme': 'forest' } }%%\nflowchart LR\n  a --> b\n";
+	assert.equal(withTheme(single, "dark"), single);
+});
+
+it("gives a stock-theme diagram no theme variables or finish in its portable block", () => {
+	const markdown =
+		portableMarkdown(
+			"---\nconfig:\n  theme: neutral\n---\nsequenceDiagram\n  a->>b: hi\n",
+			"x",
+		) ?? "";
+	assert.ok(!themeCssOf(markdown).includes(".sequenceNumber"), markdown);
+	assert.equal(themeVariablesOf(markdown).background, undefined);
+});
+
+it("colors the page text of a sequence and an ER diagram in the default theme gray in the portable block", () => {
+	const sequence = themeVariablesOf(
+		portableMarkdown("sequenceDiagram\n  a->>b: hi\n", "x"),
+	);
+	for (const key of [
+		"textColor",
+		"actorTextColor",
+		"signalTextColor",
+		"loopTextColor",
+	])
+		assert.equal(sequence[key], PAGE_TEXT, key);
+	assert.equal(sequence.background, PALETTE.light.page);
+	const er = themeVariablesOf(
+		portableMarkdown("erDiagram\n  A ||--o{ B : has\n", "x"),
+	);
+	assert.equal(er.textColor, PAGE_TEXT);
+	assert.equal(er.primaryColor, PALETTE.light.panel);
+});
+
+it("drops the sequence condition halo on a dark page in the portable block, which keeps its light colors", () => {
+	const css = themeCssOf(
+		portableMarkdown("sequenceDiagram\n  alt ok\n    a->>b: hi\n  end\n", "x"),
+	);
+	assert.ok(
+		css.includes(
+			"@media (prefers-color-scheme: dark) { text.loopText, .loopText tspan { stroke: none; } }",
+		),
+		css,
+	);
+});
+
+it("writes the theme in the indent the diagram's config uses, after a comment on config:", () => {
+	const themed = withTheme(
+		"---\nconfig: # layout\n    flowchart:\n        curve: linear\n---\nflowchart LR\n  a --> b\n",
+		"light",
+	);
+	assert.match(
+		themed,
+		/^config: # layout\n {4}theme: base\n {4}themeVariables:\n {8}darkMode: false$/m,
+	);
+	assert.match(themed, /^ {4}flowchart:\n {8}curve: linear$/m);
+	assert.equal(themed.match(/^config:/gm)?.length, 1);
+	assert.throws(
+		() =>
+			withTheme(
+				"---\nconfig: { flowchart: { curve: linear } }\n---\nflowchart LR\n",
+				"light",
+			),
+		/config as a block/,
+	);
+});
+
+it("toDark switches only the frontmatter's theme, not a line of the diagram that starts with theme:", () => {
+	const dark = toDark(
+		"---\nconfig:\n  theme: base\n---\nstateDiagram-v2\n  theme: light or dark\n",
+	);
+	assert.match(dark, /^ {2}theme: base$/m);
+	assert.match(dark, /^ {2}theme: light or dark$/m);
 });
 
 it.skipIf(process.platform === "win32")(
@@ -1139,14 +1289,14 @@ it.skipIf(process.platform === "win32")(
 				'const dark = arg("-o").endsWith(".dark.png");',
 				`const page = dark ? "${PALETTE.dark.page}" : "${PALETTE.light.page}";`,
 				'const themed = input.includes("\\n  theme: base\\n") && input.includes("    darkMode: " + dark + "\\n") && input.includes(\'    background: "\' + page + \'"\');',
-				'const finished = themeCSS.includes(".flowchartTitleText { font-size: 20px; font-weight: 600; }");',
+				`const finished = themeCSS.includes("[id$='-sequencenumber'] { fill: " + (dark ? "${PALETTE.dark.primary}" : "${PALETTE.light.primary}") + "; }");`,
 				"process.exit(themed && finished ? 0 : 1);",
 				"",
 			].join("\n"),
 		);
 		chmodSync(stub, 0o755);
 		const diagram = join(dir, "x.mmd");
-		writeFileSync(diagram, "flowchart LR\n  a --> b\n");
+		writeFileSync(diagram, "sequenceDiagram\n  autonumber\n  a->>b: hi\n");
 		const result = spawnSync("node", [RENDER, diagram, "--no-fetch"], {
 			encoding: "utf8",
 			env: { ...process.env, MMDC: stub },

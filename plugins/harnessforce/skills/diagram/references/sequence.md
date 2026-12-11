@@ -59,7 +59,7 @@ sequenceDiagram
 
 ## Colors and finish
 
-`render.mjs` finishes a sequence diagram from the theme: participant boxes rounded with a 1 px frame and no shadow, lifelines and `loop`/`alt` frames 1 px in `--input`, the `alt` label on `--muted`, arrowheads in the tone gray like their lines, step numbers in primary blue circles with white IBM Plex Mono digits, and the title in 600 weight. An `alt` or `loop` condition stands at the middle of its frame, so with three participants under the frame it falls on the middle lifeline; a halo in the page color cuts the line behind the words. The diagram colors only the `box` per platform and the `rect` per outcome, as above.
+`render.mjs` finishes a sequence diagram from the theme: participant boxes rounded with a 1 px frame and no shadow, lifelines and `loop`/`alt` frames 1 px in `--input`, the `alt` label on `--muted`, arrowheads in the tone gray like their lines, step numbers in primary blue circles with white IBM Plex Mono digits, and the title in 600 weight. An `alt` or `loop` condition stands at the middle of its frame, so with three participants under the frame it falls on the middle lifeline; a halo in the page color cuts the line behind the words. The portable block drops the halo on a dark page, where its light page color would show. The diagram colors only the `box` per platform and the `rect` per outcome, as above.
 
 ## Limits (mermaid-cli 12.2.0)
 
