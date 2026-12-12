@@ -20,7 +20,6 @@ Read the migrations even when the ORM schema looks complete. Prisma writes `onDe
 ---
 title: <system> <domain> tables
 config:
-  theme: neutral
   layout: elk
   elk:
     lineHops: false
@@ -44,8 +43,8 @@ erDiagram
     Uuid userId FK, UK
   }
 
-  classDef core fill:#f5f8ff,stroke:#93b4f5,stroke-width:2px
-  classDef other fill:#f8fafc,stroke:#94a3b8,stroke-width:1px
+  classDef core fill:#f2f6fe,stroke:#b4c8f6,stroke-width:1px
+  classDef other fill:#f8fafd,stroke:#9aa9be,stroke-width:1px
   class Tenant,Member core
   class User other
 ```
@@ -62,7 +61,11 @@ erDiagram
 - Declare relations from the root outward (tenant edges first, then each child's edges), like the primary flow of mermaid-layout.md rule 11. Then declare the entities with their attributes.
 - Put an icon in front of each entity's title with an alias: `Workspace["<img src='icon:ws:lucide/building-2' width='32' height='32' style='vertical-align:middle'/> <b>Workspace</b>"]`, declared before the relations; the attribute block still uses the bare name (`Workspace { ... }`). The product's mark for the tables its data fills (the GitHub mark on GitHub tables), a Lucide glyph for the others.
 - Keep a diagram to about ten tables and twelve relations (as SKILL.md step 1 says for every type). An 11-table domain drawn as one diagram ran its tenant edges across the whole picture; drawn as the tenancy (5 tables) and the integration that hangs off it (9 tables, repeating the tenant tables with their keys only), neither has a line across the picture.
-- Color entities by domain with `classDef` and the palette of mermaid-layout.md (Style): the dark render swaps those colors. Gray (`#f8fafc`, `#94a3b8`) for tables from other domains.
+- Color entities by domain with `classDef` and the palette of mermaid-layout.md (Style): the dark render swaps those colors. The domain the diagram is about in the primary tint (`#f2f6fe`, `#b4c8f6`), a second domain in amber (`#fef4dd`, `#f7b828`), gray (`#f8fafd`, `#9aa9be`) for tables from other domains.
+
+## Colors and finish
+
+`render.mjs` finishes each entity as a table: the header in the entity's class fill with its name in 600 weight, the rows alternating between the page and that fill, the frame and the column rules in the class stroke at 1 px. Types are set in IBM Plex Mono in `--muted-foreground`, the key column (`PK`, `FK`, `UK`) in IBM Plex Mono at 600 weight in the primary blue, so the keys read down the right of every table; comments are in `--muted-foreground`. Relation lines and their crow's feet are the tone gray at 1.25 px, and the title is in 600 weight.
 
 ## Layout (mermaid-cli 12.2.0, mermaid 12.3.0)
 
@@ -77,4 +80,4 @@ erDiagram
 - Keys are `PK`, `FK` and `UK` only; indexes and check constraints cannot be drawn. Mention important ones in a comment (`"unique while not revoked"` for a partial unique index).
 - Style values in `classDef` and `style` must be whole numbers: `stroke-width:1.5px` is a lexical error, `2px` works.
 - Do not give entities a dashed stroke: each row of the table is its own box, and the dashes break the borders between the header and the rows.
-- Rows alternate between the class fill and the theme's row color. In the dark render the theme's rows are gray, so the class color shows on every other row only.
+- Rows alternate between the class fill and a color mermaid darkens from the node color, near black in the dark render; the theme paints that row the page color, so the class color shows on every other row in both renders.

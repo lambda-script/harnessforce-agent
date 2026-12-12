@@ -46,13 +46,20 @@ flowchart LR
   cloudflare -->|insert| data
   vercel -->|"Prisma, read"| data
 
-  linkStyle 0 stroke:#64748b,stroke-width:1.4px,color:#64748b
-  linkStyle 1,2,3,4 stroke:#2563eb,stroke-width:2.5px,color:#2563eb
-  classDef tile fill:none,stroke:none,color:#1e293b,font-size:18px
+  linkStyle 0 stroke:#6b7c93,stroke-width:1.25px,color:#6b7c93
+  linkStyle 1,2,3,4 stroke:#2861e6,stroke-width:2px,color:#2861e6
+  classDef tile fill:none,stroke:none,color:#0d1b2e,font-size:18px
   class clients,vercel,cloudflare,data,saas tile
 ```
 
 The secondary line is declared first and the primary flow last (rule 36); a relation that goes both ways is a line without arrowheads (rule 47); when two layers both call the same two layers, one of the four edges is left to a detail diagram (rule 46).
+
+## Colors and finish
+
+`render.mjs` draws the frames, tiles and lines in the Harnessforce theme (mermaid-layout.md, Style): groups with rounded corners and a 1 px frame, white logo tiles with a 1 px frame in both themes, no shadows, the title in 600 weight. The diagram picks which group reads as which layer:
+
+- The platform the diagram is about is the one primary group: `style <id> fill:#f2f6fe,stroke:#b4c8f6,stroke-width:1px` (in the overview there are no groups). Other vendor groups, the data stores and the external services are default groups (`fill:#f8fafd,stroke:#d3dde9,stroke-width:1px`); the clients group has no fill and no frame. One tinted group leads the eye to the layer the diagram is about, and the vendor's mark on each group's title says which layer each frame is before its name is read.
+- Lines in two weights: the primary flow 2 px in the primary blue, every other call 1.25 px in the tone gray, each label in its line's color (rule 45). Frames stay 1 px, thinner than any line, so the lines carry the diagram.
 
 ## Labels
 

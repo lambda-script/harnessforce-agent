@@ -28,6 +28,14 @@ Two diagrams usually answer the questions people ask: the checks on a pull reque
 - For promotion and deploy, draw each promotion pull request as a node and the merge as the edge label (`merge`). Draw the deploy job as a group of its steps in order, each step with the logo of the platform it changes (Neon for the migration, Cloudflare Workers, Vercel, the AWS Systems Manager icon for reading secrets from SSM), instead of separate target nodes, and nest the steps in one group per platform with its mark (mermaid-layout.md rules 50 and 53). When a person must check something before merging, put it on the merge edge.
 - Group jobs by workflow file when one diagram shows several workflows.
 
+## Colors and finish
+
+The groups say which jobs run when and how the gate ends, in the palette of mermaid-layout.md (Style); `render.mjs` adds the theme's frames, tiles and lines:
+
+- The group the primary flow runs through (the jobs every pull request runs) is the primary group (`fill:#f2f6fe,stroke:#b4c8f6`); the triggers and the jobs that run on a label or by hand are default groups (`fill:#f8fafd,stroke:#d3dde9`).
+- The outcome groups take the status colors: `Pass` green (`fill:#e5f8ef,stroke:#48cd8c`), `Fail` red (`fill:#faebeb,stroke:#d03736`), all frames 1 px.
+- The primary flow is 2 px blue, the paths taken on a label 1.25 px gray, and the edge into `Fail` the dashed failure red (`stroke:#b91c1c,stroke-dasharray:6 4`), each label in its edge's color.
+
 ## Pitfalls
 
 - `needs` gives order, not conditions: a job with `if: always()` runs after a failed dependency. Say so on the edge.

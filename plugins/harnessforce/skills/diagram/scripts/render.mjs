@@ -45,6 +45,14 @@ import {
 	diagramCacheDir,
 	fetchIcons,
 } from "./fetch-icons.mjs";
+import {
+	DARK_COLORS,
+	FONT_FAMILY,
+	ganttStageIds,
+	PALETTE,
+	themeCss,
+	themeVariables,
+} from "./theme.mjs";
 
 const MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0";
 // Inlined logos make the source far longer than mermaid's default maxTextSize of 50000 characters.
@@ -58,11 +66,7 @@ const NATURAL_WIDTH = Object.fromEntries(
 	]),
 );
 const RENDER_TIMEOUT_MS = 120_000;
-const BACKGROUND = { light: "#ffffff", dark: "#0f172a" };
-// Arimo, Arial and Liberation Sans (what Chromium on Linux draws for Arial) have the same widths. Labels are measured
-// in whichever of them the renderer has, and Windows, macOS and most Linux desktops draw the SVG in one of them. No
-// font is embedded, so the SVG carries no font license.
-const FONT_FAMILY = 'Arimo, Arial, "Liberation Sans", sans-serif';
+const BACKGROUND = { light: PALETTE.light.page, dark: PALETTE.dark.page };
 // A viewer with none of those fonts draws a wider one (Android draws Roboto), and mermaid's label boxes cut the end of
 // each edge label off ("Prisma, reac"). Letting the text overflow its box shows the whole label, a few pixels over
 // the line on such a viewer and unchanged on the others. A label's box is the only element with a height in it; the
@@ -90,26 +94,6 @@ const DARK_EDGE_LABEL_CSS = [
 ]
 	.map((selector) => `${selector} { background-color: ${BACKGROUND.dark}; }`)
 	.join("\n");
-// The light palette of references/mermaid-layout.md (Style) and its dark counterpart. Logos keep the white tile
-// they were made for; node text turns light to stand on the dark page.
-const DARK_COLORS = {
-	"#f5f8ff": "#16213a",
-	"#93b4f5": "#3b5ea8",
-	"#fff7ed": "#2a1f12",
-	"#f59e0b": "#b45309",
-	"#f0fdf4": "#12261a",
-	"#86efac": "#2f855a",
-	"#fef2f2": "#2a1416",
-	"#f87171": "#b91c1c",
-	"#f8fafc": "#1e293b",
-	"#cbd5e1": "#475569",
-	"#2563eb": "#60a5fa",
-	"#64748b": "#94a3b8",
-	"#94a3b8": "#64748b",
-	"#dc2626": "#f87171",
-	"#d97706": "#fbbf24",
-	"#1e293b": "#e2e8f0",
-};
 const MIME = { svg: "image/svg+xml", png: "image/png", webp: "image/webp" };
 const PLACEHOLDER = /(["'])icon:([^"'\s]+)\1/g;
 // A 60 px square tile, the logo fit into a box 34 px tall and up to 44 px wide: a square mark keeps 13 px above and
@@ -123,7 +107,8 @@ const LOGO_BOX =
 // bare, so a white tile would only frame the square twice.
 const BARE_LOGO_BOX = `x="0" y="0" width="${TILE}" height="${TILE}" preserveAspectRatio="xMidYMid meet"`;
 const BARE_SPEC = /:aws\//;
-const TILE_FRAME = `<rect x="0.6" y="0.6" width="58.8" height="58.8" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>`;
+// Logos keep the white tile they were made for in both themes; its frame is the palette's frame color.
+const TILE_FRAME = `<rect x="0.6" y="0.6" width="58.8" height="58.8" rx="10" fill="#ffffff" stroke="${PALETTE.light.frame}" stroke-width="1.2"/>`;
 // Lucide icons draw inside a 2-unit margin of their 24-unit grid; brand marks fill their viewBox.
 const LINE_ICON_MARGIN = { from: "0 0 24 24", to: "2 2 20 20" };
 const DEFAULT_WRAPPING_WIDTH = 200;
@@ -390,7 +375,7 @@ const DARK_PAGE_LABEL = "filter: invert(0.94) hue-rotate(180deg);";
 // `web-api`, and a group `vpc` also matches `edge-vpc`.
 export function portableCss(text) {
 	const { fills, groupsOf, ancestorsOf } = readGroups(text);
-	const rules = [".flowchartTitleText { fill: #64748b; }"];
+	const rules = [`.flowchartTitleText { fill: ${PAGE_TEXT_COLOR}; }`];
 	for (const [group, ancestors] of ancestorsOf) {
 		if (fills.has(group)) continue;
 		const filled = ancestors.find((ancestor) => fills.has(ancestor));
@@ -793,14 +778,13 @@ export function countCrossings(svg) {
 // The block keeps its light theme on a dark page (GitHub in dark mode), where text the theme draws straight on the
 // page in its dark ink vanishes. CSS cannot recolor all of it: mermaid colors the tspans of names and conditions with
 // "> tspan" rules, which a rule needs ">" to outrank, and it empties a diagram's whole themeCSS that holds one; titles
-// take the diagram's root fill. Theme variables reach each of them, so the text on the page gets the palette's
-// secondary gray through themeVariables, which reads on white and on GitHub's dark page alike (about 4.8:1 and 4.0:1,
-// short of the 4.5:1 WCAG asks of small text on the dark page, which no one color reaches on both). Text on light
-// boxes (notes, alt labels, states, bars) keeps its dark ink. Actor names take the gray, since a stick figure's or a
-// database's name stands on the page, and so do an ER diagram's entities: GitHub's mermaid colors them and the title
-// with the same textColor. On their light boxes the gray still reads 4.5:1. A %%{init}%% directive that sets these
-// variables overrides the frontmatter and brings the dark ink back.
-const PAGE_TEXT_COLOR = "#64748b";
+// take the diagram's root fill. Theme variables reach each of them, so the text on the page gets the palette's tone
+// (--tone) through themeVariables, which reads on white and on GitHub's dark page alike (about 4.3:1 and 4.4:1, short
+// of the 4.5:1 WCAG asks of small text, which no one color reaches on both). Text on light boxes (notes, alt labels,
+// states, bars) keeps its dark ink. Actor names take the tone, since a stick figure's or a database's name stands on
+// the page, and so do an ER diagram's entities: GitHub's mermaid colors them and the title with the same textColor.
+// A %%{init}%% directive that sets these variables overrides the frontmatter and brings the dark ink back.
+const PAGE_TEXT_COLOR = PALETTE.light.tone;
 const PAGE_TEXT_VARIABLES = [
 	[
 		/^sequenceDiagram\b/,
@@ -810,38 +794,58 @@ const PAGE_TEXT_VARIABLES = [
 	[/^gantt\b/, ["textColor", "titleColor", "taskTextOutsideColor"]],
 ];
 
+function declarationOf(text) {
+	return (
+		text
+			.replace(/^---\n[\s\S]*?\n---\n?/, "")
+			.split("\n")
+			.map((line) => line.trim())
+			.find((line) => line && !line.startsWith("%%")) ?? ""
+	);
+}
+
 function pageTextVariables(text) {
-	const declaration = text
-		.replace(/^---\n[\s\S]*?\n---\n?/, "")
-		.split("\n")
-		.map((line) => line.trim())
-		.find((line) => line && !line.startsWith("%%"));
+	const declaration = declarationOf(text);
 	const keys =
-		PAGE_TEXT_VARIABLES.find(([type]) => type.test(declaration ?? ""))?.[1] ??
-		[];
+		PAGE_TEXT_VARIABLES.find(([type]) => type.test(declaration))?.[1] ?? [];
 	return keys.map((key) => `${key}: "${PAGE_TEXT_COLOR}"`);
 }
 
+// The type of a diagram, by the name theme.mjs finishes it under.
+const DIAGRAM_TYPES = [
+	[/^(?:flowchart|graph)\b/, "flowchart"],
+	[/^sequenceDiagram\b/, "sequence"],
+	[/^stateDiagram(?:-v2)?\b/, "state"],
+	[/^erDiagram\b/, "er"],
+	[/^gantt\b/, "gantt"],
+];
+
+function diagramType(text) {
+	const declaration = declarationOf(text);
+	return DIAGRAM_TYPES.find(([type]) => type.test(declaration))?.[1];
+}
+
 // Sets each "key: value" in the frontmatter's themeVariables, replacing the diagram's own value of that key (quoted or
-// not: js-yaml refuses a map that names a key twice) and keeping its other keys, blank lines and comments. Returns the
-// frontmatter body and the lines to add under config: when it has no themeVariables.
-function withThemeVariables(body, variables) {
-	if (variables.length === 0) return { body, added: [] };
-	const lines = body.split("\n");
+// not: js-yaml refuses a map that names a key twice), or with `keep` leaving that key as the diagram set it, and keeping
+// its other keys, blank lines and comments. Returns the frontmatter body and the lines to add under config: when it has
+// no themeVariables.
+const isBlankOrComment = (line) => /^\s*(#.*)?$/.test(line);
+const keyOf = (line) =>
+	line
+		.trim()
+		.split(":")[0]
+		.replace(/^(["'])(.*)\1$/, "$2");
+
+// The lines of the frontmatter's themeVariables block: where it starts and ends, its entries and their indent.
+function themeVariablesBlock(lines) {
 	const start = lines.findIndex((line) => /^\s+themeVariables:/.test(line));
-	if (start === -1) {
-		return {
-			body,
-			added: ["  themeVariables:", ...variables.map((line) => `    ${line}`)],
-		};
-	}
+	if (start === -1) return undefined;
 	if (/^\s+themeVariables:[ \t]*[^\s#]/.test(lines[start])) {
 		throw new Error(
 			"write the frontmatter themeVariables as a block, one key per line",
 		);
 	}
 	const indentOf = (line) => line.match(/^\s*/)[0].length;
-	const isBlankOrComment = (line) => /^\s*(#.*)?$/.test(line);
 	let end = start + 1;
 	while (
 		end < lines.length &&
@@ -854,20 +858,110 @@ function withThemeVariables(body, variables) {
 	const inner =
 		entries.find((line) => !isBlankOrComment(line))?.match(/^\s*/)[0] ??
 		`${lines[start].match(/^\s*/)[0]}  `;
-	const keyOf = (line) =>
-		line
-			.trim()
-			.split(":")[0]
-			.replace(/^(["'])(.*)\1$/, "$2");
-	const keys = new Set(variables.map(keyOf));
+	const own = new Set(
+		entries.filter((line) => !isBlankOrComment(line)).map(keyOf),
+	);
+	return { start, end, entries, inner, own };
+}
+
+function withThemeVariables(body, variables, { keep = false } = {}) {
+	if (variables.length === 0) return { body, added: [] };
+	const lines = body.split("\n");
+	const block = themeVariablesBlock(lines);
+	if (!block) {
+		return {
+			body,
+			added: ["  themeVariables:", ...variables.map((line) => `    ${line}`)],
+		};
+	}
+	const { start, end, entries, inner, own } = block;
+	const set = keep
+		? variables.filter((line) => !own.has(keyOf(line)))
+		: variables;
+	const keys = new Set(set.map(keyOf));
 	const kept = entries.filter((line) => !keys.has(keyOf(line)));
 	lines.splice(
 		start + 1,
 		end - start - 1,
 		...kept,
-		...variables.map((line) => `${inner}${line}`),
+		...set.map((line) => `${inner}${line}`),
 	);
 	return { body: lines.join("\n"), added: [] };
+}
+
+// A diagram is drawn in the Harnessforce theme unless it names another of mermaid's themes, in an %%{init}%% directive
+// (which wins over the frontmatter) or in its frontmatter.
+function themeOf(text) {
+	const directive = text.match(
+		/%%\{\s*init(?:ialize)?\s*:[\s\S]*?["']?\btheme["']?\s*:\s*["']([\w-]+)["'][\s\S]*?\}%%/,
+	)?.[1];
+	const frontmatter = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+	return directive ?? frontmatter.match(/^\s+theme:\s*["']?([\w-]+)/m)?.[1];
+}
+
+// Puts lines, written with a two-space indent, at the top of the frontmatter's config block in the indent the block
+// uses, or adds the block.
+function underConfig(body, lines) {
+	const config = body.match(/^config:[ \t]*(#.*)?$/m);
+	if (!config) {
+		if (/^config:/m.test(body))
+			throw new Error(
+				"write the frontmatter config as a block, one key per line",
+			);
+		return `${body}\nconfig:\n${lines.join("\n")}`;
+	}
+	const next = body
+		.slice(config.index + config[0].length)
+		.split("\n")
+		.slice(1)
+		.find((line) => !isBlankOrComment(line));
+	const indent = next?.match(/^[ \t]+/)?.[0] ?? "  ";
+	const indented = lines.map((line) =>
+		line.replace(/^(?: {2})+/, (spaces) => indent.repeat(spaces.length / 2)),
+	);
+	return body.replace(config[0], () => `${config[0]}\n${indented.join("\n")}`);
+}
+
+const usesHarnessforceTheme = (text) =>
+	[undefined, "base"].includes(themeOf(text));
+
+// Writes the Harnessforce theme (theme.mjs) into the frontmatter: `theme: base` and the palette's variables for the
+// light or dark render, each unless the diagram sets its own, so the Mermaid carries its theme to any page that runs
+// mermaid. A diagram that names another theme (neutral, dark) is left as it is.
+export function withTheme(text, mode) {
+	if (!usesHarnessforceTheme(text)) return text;
+	const frontmatter = text.match(/^---\n([\s\S]*?)\n---/);
+	const own =
+		themeVariablesBlock((frontmatter?.[1] ?? "").split("\n"))?.own ?? new Set();
+	const variables = Object.entries(themeVariables(mode, own)).map(
+		([key, value]) =>
+			`${key}: ${typeof value === "string" ? `"${value}"` : value}`,
+	);
+	const themed = withThemeVariables(frontmatter?.[1] ?? "", variables, {
+		keep: true,
+	});
+	const added = [...(themeOf(text) ? [] : ["  theme: base"]), ...themed.added];
+	if (!frontmatter) return `---\nconfig:\n${added.join("\n")}\n---\n${text}`;
+	const merged =
+		added.length === 0 ? themed.body : underConfig(themed.body, added);
+	return `---\n${merged}\n---${text.slice(frontmatter[0].length)}`;
+}
+
+// The finish theme.mjs gives the diagram's type, for a diagram in the Harnessforce theme.
+function typeCss(text, mode) {
+	const type = diagramType(text);
+	if (!type || !usesHarnessforceTheme(text)) return "";
+	return themeCss(type, mode, {
+		stageIds: type === "gantt" ? ganttStageIds(text) : [],
+	});
+}
+
+// On GitHub's dark page the portable block keeps its light colors, and the halo the theme draws behind a sequence
+// diagram's alt and loop conditions in the light page's color would stand on the dark page as a white patch.
+function darkPageThemeCss(text) {
+	return diagramType(text) === "sequence" && usesHarnessforceTheme(text)
+		? "@media (prefers-color-scheme: dark) { text.loopText, .loopText tspan { stroke: none; } }"
+		: "";
 }
 
 // Puts css on the frontmatter's one-line themeCSS, which replaces any themeCSS the diagram had, the colors of the text
@@ -889,14 +983,9 @@ function withPortableConfig(text, css) {
 	];
 	if (!/^\s+fontFamily:/m.test(frontmatter?.[1] ?? ""))
 		lines.push(`  fontFamily: '${FONT_FAMILY}'`);
-	const added = lines.join("\n");
-	if (!frontmatter) return `---\nconfig:\n${added}\n---\n${text}`;
+	if (!frontmatter) return `---\nconfig:\n${lines.join("\n")}\n---\n${text}`;
 	const body = themed.body.replace(/^\s+themeCSS:.*(\n|$)/m, "");
-	const config = /^config:\s*$/m;
-	const merged = config.test(body)
-		? body.replace(config, () => `config:\n${added}`)
-		: `${body}\nconfig:\n${added}`;
-	return `---\n${merged}\n---${text.slice(frontmatter[0].length)}`;
+	return `---\n${underConfig(body, lines)}\n---${text.slice(frontmatter[0].length)}`;
 }
 
 // GitHub's mermaid drops <small> from labels but keeps <span style>, and a role line at full size wraps past its box.
@@ -918,6 +1007,8 @@ const SOURCE_COMMENT = /<!-- render\.mjs source (.+?): ([A-Za-z0-9+/=]*) -->/g;
 
 export function portableMarkdown(text, name, titleCss = "", source) {
 	const css = [
+		typeCss(text, "light"),
+		darkPageThemeCss(text),
 		portableCss(text),
 		SVG_TEXT_CSS,
 		titleCss,
@@ -926,7 +1017,10 @@ export function portableMarkdown(text, name, titleCss = "", source) {
 	]
 		.filter(Boolean)
 		.join("\n");
-	const block = withPortableConfig(withGithubSafeTags(text), css);
+	const block = withPortableConfig(
+		withGithubSafeTags(withTheme(text, "light")),
+		css,
+	);
 	if (block.length > PORTABLE_MAX_CHARS) return undefined;
 	const note = `<!-- ${name}: drawn by render.mjs --portable, logos inside. To change it, take its Mermaid out with render.mjs --source, edit that and render it again. -->`;
 	const drawn = `${note}\n\n\`\`\`mermaid\n${block.trimEnd()}\n\`\`\`\n`;
@@ -984,15 +1078,18 @@ export function crossingReport(file, crossings, text) {
 }
 
 // Colors are swapped token by token in one pass, so a light color that is also a dark value is not swapped twice.
-// Only a block-style `theme:` line (frontmatter `config.theme`) is switched; `%%{init}%%` directives are not.
+// The Harnessforce theme stays `base` and takes its dark variables from withTheme; another of mermaid's themes named
+// in a block-style `theme:` line of the frontmatter (`config.theme`) is switched to `dark`; `%%{init}%%` directives are
+// not.
 export function toDark(text) {
-	const swapped = text.replace(
-		/#[0-9a-fA-F]{6}\b/g,
-		(hex) => DARK_COLORS[hex.toLowerCase()] ?? hex,
-	);
-	return /^\s+theme:\s*\S+/m.test(swapped)
-		? swapped.replace(/^(\s+theme:\s*)\S+/m, "$1dark")
-		: swapped;
+	return text
+		.replace(
+			/#[0-9a-fA-F]{6}\b/g,
+			(hex) => DARK_COLORS[hex.toLowerCase()] ?? hex,
+		)
+		.replace(/^---\n[\s\S]*?\n---/, (frontmatter) =>
+			frontmatter.replace(/^(\s+theme:\s*)(?!["']?base\b)\S+/m, "$1dark"),
+		);
 }
 
 const OPTIONS = {
@@ -1203,13 +1300,20 @@ async function main() {
 			const outDir = args.out ?? dirname(file);
 			const writeInput = (theme) => {
 				const input = join(work, `${name}.${theme}.mmd`);
-				const themed = theme === "dark" ? toDark(text) : text;
+				const themed = withTheme(theme === "dark" ? toDark(text) : text, theme);
 				writeFileSync(input, themed);
 				return {
 					input,
-					css: `${themeCSS[theme]}\n${groupEdgeLabelCss(themed)}\n${diagramThemeCss(themed)}`,
+					css: `${themeCSS[theme]}\n${typeCss(text, theme)}\n${groupEdgeLabelCss(themed)}\n${diagramThemeCss(themed)}`,
 				};
 			};
+			try {
+				withTheme(text, "light");
+			} catch (error) {
+				console.error(`fail ${file}: ${error.message}`);
+				failures++;
+				continue;
+			}
 			const writeConfig = (theme, css) => {
 				const config = join(work, `${name}.${theme}.json`);
 				writeFileSync(
