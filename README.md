@@ -75,7 +75,8 @@ you to approve each CLI command it runs outside Codex's sandbox. Restart Codex, 
 `npm install -g @harnessforce/cli` and `harnessforce login --preset metadata` or `harnessforce login --preset team`
 (add `--projects <key,...>` when the Workspace has more than one Project) in a terminal, and with the team preset
 `harnessforce import`, then do the same restart, hook trust and, with the team preset, MCP login, and check the
-remaining steps with `harnessforce status`.
+remaining steps with `harnessforce status`. With the metadata preset, nothing is sent from a repository until you
+run `harnessforce link` in it.
 
 If `/plugin marketplace add` fails with `its source doesn't match its extraKnownMarketplaces entry`, the
 environment still registers an earlier local or git `harnessforce-agent` marketplace. Delete that marketplace
