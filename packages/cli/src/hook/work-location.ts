@@ -11,7 +11,7 @@ import {
 	undecidedRepositories,
 } from "@harnessforce/agent-core/work-location";
 import { isToken } from "@harnessforce/semconv";
-import { allowedLocations } from "../allow/engine.js";
+import { allowedLocations, reapplyHeldSilently } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
 import {
 	allowDepsOf,
@@ -55,6 +55,8 @@ async function observe(
 	input: Input,
 	deps: SessionStartDeps,
 ): Promise<void> {
+	// turnの終わりごとに、保留に判定を当て直す。送らないと決めたsessionの`Stop`も、作業位置を記録できない端末の`Stop`もここを通る。
+	if (event === "stop") await reapplyHeldSilently(allowDepsOf(deps));
 	const statePath = await codexLocationStatePath(
 		deps.hookTmpDir,
 		input.sessionId,

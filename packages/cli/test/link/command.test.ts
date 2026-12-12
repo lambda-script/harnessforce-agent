@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { holdSessionStart } from "../../src/allow/attribution.js";
 import {
 	LINK_POLL_MS,
 	LINK_WAIT_LIMIT_MS,
@@ -227,6 +228,61 @@ describe("projectKeyOf", () => {
 });
 
 describe("harnessforce link: an assigned repository", () => {
+	// session-scope.md「端末での保留」: 紐付けの後に保留へ判定を当て直し、保留から送った件数を示す。
+	it("applies the decision again to the work held for the repository and says how much was sent", async () => {
+		const { run, home } = await oneWorkspace({
+			repositories: [repo(WEB, { projectId: ENG.id })],
+		});
+		await holdSessionStart(
+			home,
+			{ agent: "codex", sessionId: "s-1" },
+			{
+				result: "not_consented",
+				workspaceId: "ws1",
+				project: { id: ENG.id },
+				repository: WEB,
+			},
+			Date.parse("2026-12-09T00:00:00.000Z"),
+		);
+		const result = await run(["link"]);
+		expect(result.code).toBe(0);
+		expect(result.out.split("\n").slice(-3)).toEqual([
+			"Sent 0 items of work held on this machine for acme/web; 1 item still held",
+			"Run `harnessforce import` to bring in work of acme/web whose records remain on this machine, including the cost of sessions sent from holds",
+			"",
+		]);
+	});
+
+	it("says how much held work was sent in Japanese where the locale is Japanese", async () => {
+		const { server, run, home } = await oneWorkspace({
+			repositories: [repo(WEB, { projectId: ENG.id })],
+		});
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-1" },
+			{
+				result: "not_consented",
+				workspaceId: "ws1",
+				project: { id: ENG.id },
+				repository: WEB,
+			},
+			Date.parse("2026-12-09T00:00:00.000Z"),
+		);
+		const result = await run(["link"], {
+			env: {
+				HARNESSFORCE_URL: server.base,
+				HARNESSFORCE_ENDPOINT: "https://ingest.example.test",
+				LANG: "ja_JP.UTF-8",
+			},
+		});
+		expect(result.code).toBe(0);
+		expect(result.out.split("\n").slice(-3)).toEqual([
+			"この端末で保留していたacme/webの作業を0件送りました。1件はまだ保留しています",
+			"`harnessforce import`を実行すると、記録が端末に残る期間のacme/webの作業を、保留から送ったsessionの費用も含めて取り込めます",
+			"",
+		]);
+	});
+
 	it("records the link and the consent, then sends", async () => {
 		const { server, run, check, config } = await oneWorkspace({
 			repositories: [repo(WEB, { projectId: ENG.id })],
@@ -238,6 +294,7 @@ describe("harnessforce link: an assigned repository", () => {
 			[
 				"acme/web is assigned to Project ENG (Engineering)",
 				"harnessforce check: send: sending to Project ENG.",
+				"Run `harnessforce import` to bring in work of acme/web whose records remain on this machine, including the cost of sessions sent from holds",
 				"",
 			].join("\n"),
 		);

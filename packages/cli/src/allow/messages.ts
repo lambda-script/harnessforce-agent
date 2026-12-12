@@ -1,4 +1,6 @@
+import type { Locale } from "../shared/locale.js";
 import { printable } from "../shared/terminal.js";
+import { type HoldReason, isHoldReason } from "./attribution.js";
 import type { Decision, DecisionResult } from "./decide.js";
 
 // client-collection-control.md「判定の結果」の「利用者に示すこと」。理由の文と、次に打つcommandを結果ごとに1つ持つ。
@@ -117,6 +119,61 @@ export function notSendingLine(decision: Decision): string {
 	const { reason, nextCommand } = explain(decision);
 	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
 	return `Harnessforce is not sending this session: ${reason}${next}`;
+}
+
+// 保留する結果の理由の日本語。session-scope.md「端末での保留」が表示をja、enで持つ範囲（SessionStartの1行と`harnessforce status`）だけを訳す。
+const JA_HOLD_REASONS: Record<HoldReason | "unidentified", string> = {
+	workspace_ambiguous:
+		"このrepositoryを複数のWorkspaceが割り当てていて、この端末ではどれもlinkされていません",
+	not_assigned: "このrepositoryはProjectに割り当てられていません",
+	assignment_requested:
+		"このrepositoryをProjectへ割り当てる依頼が、OwnerかAdminの承認を待っています",
+	not_consented:
+		"このrepositoryが割り当てられたProjectへ送ることに、この端末は同意していません",
+	not_linked:
+		"この端末はlinkしたrepositoryだけを送る設定（require-link）で、このrepositoryはlinkされていません",
+	fork_of_assigned:
+		"このrepositoryはProjectに割り当てられていないforkです（fork元は割り当てられています）",
+	copy_stale:
+		"Projectに割り当てられたrepositoryの一覧が無いか、7日より古くなっています",
+	unidentified:
+		"このdirectoryはGitHubのremoteを持つGit repositoryではないため、Projectと結び付けられません",
+};
+
+/** 保留する結果の理由の文。`ja`では日本語の文を返す。 */
+function holdReasonText(
+	reason: HoldReason | "unidentified",
+	locale: Locale,
+): string {
+	if (locale === "ja") return JA_HOLD_REASONS[reason];
+	return explain({
+		result: reason,
+		workspaceId: undefined,
+		project: undefined,
+		repository: undefined,
+	}).reason;
+}
+
+/**
+ * SessionStartの、送らない理由の1行（client-collection-control.md「hookの送信」）。判定が後から`send`になりうるsessionは、
+ * 端末で保留していることを示す（session-scope.md「端末での保留」）。保留の1行だけを`locale`の言語で示す。
+ */
+export function sessionStartLine(decision: Decision, locale: Locale): string {
+	const result = decision.result;
+	if (!isHoldReason(result) && result !== "unidentified")
+		return notSendingLine(decision);
+	const { nextCommand } = explain(decision);
+	const reason = holdReasonText(result, locale);
+	if (locale === "ja") {
+		const next = nextCommand ? `。\`${nextCommand}\`を実行してください` : "";
+		return result === "unidentified"
+			? `Harnessforceはこのsessionをまだ送っていません: ${reason}。この端末はsessionの開始を7日間保留し、送るrepositoryでsessionが作業したら送ります。費用は\`harnessforce import\`で取り込めます`
+			: `Harnessforceはこのsessionをまだ送っていません: ${reason}。この端末はsessionの開始と作業の記録を7日間保留し、このrepositoryを送れるようになったら送ります。費用は\`harnessforce import\`で取り込めます${next}`;
+	}
+	const next = nextCommand ? `. Run \`${nextCommand}\`` : "";
+	return result === "unidentified"
+		? `Harnessforce is not sending this session yet: ${reason}. This machine holds the start of the session for 7 days and sends it once the session works in a repository that is sent; \`harnessforce import\` brings in its cost`
+		: `Harnessforce is not sending this session yet: ${reason}. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; \`harnessforce import\` brings in its cost${next}`;
 }
 
 /**
