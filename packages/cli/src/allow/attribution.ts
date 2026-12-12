@@ -44,8 +44,8 @@ export type Attribution = {
 	repository: string;
 };
 
-/** 保留した作業の証拠。中身（作業位置とcommit）はhookがA2で足す。 */
-type HeldEvidence =
+/** 保留した作業の証拠。作業位置のbranchと、commitのSHA。 */
+export type HeldEvidence =
 	| { kind: "location"; branch: string; observedAt: string }
 	| { kind: "commit"; sha: string; observedAt: string };
 
@@ -67,6 +67,9 @@ export type SessionAttribution = SessionKey & {
 	// 最初に保留した時刻。期限はここから数える。保留が無ければundefined。
 	heldSince: string | undefined;
 	held: HeldRepository[];
+	// この端末が、開始の登録とは別にこのsessionの登録を送った、または`harnessforce session start`で登録したWorkspace
+	// （session-scope.md「別のWorkspace」）。同じWorkspaceへ登録を重ねて送らない。後の登録がIssueを上書きするためである。
+	registered: string[];
 };
 
 const FORMAT_VERSION = 1;
@@ -148,6 +151,11 @@ function parseRecord(value: unknown): SessionAttribution | undefined {
 		? value.held.flatMap((item) => parseHeld(item) ?? [])
 		: [];
 	const heldSince = optionalString(value.held_since);
+	const registered = Array.isArray(value.registered_workspaces)
+		? value.registered_workspaces.filter(
+				(item): item is string => typeof item === "string",
+			)
+		: [];
 	// 保留は、期限を数える時刻を持たなければ使えない。
 	if (
 		held.length > 0 &&
@@ -161,6 +169,7 @@ function parseRecord(value: unknown): SessionAttribution | undefined {
 		attribution: parseAttribution(value.attribution),
 		heldSince: held.length > 0 ? heldSince : undefined,
 		held,
+		registered,
 	};
 }
 
@@ -199,6 +208,9 @@ const serialize = (record: SessionAttribution) => ({
 		includes_start: held.includesStart,
 		evidence: held.evidence.map(serializeEvidence),
 	})),
+	...(record.registered.length === 0
+		? {}
+		: { registered_workspaces: record.registered }),
 });
 
 /** 記録が無い、形が違う、形の版を知らない場合はundefined。 */
@@ -266,7 +278,9 @@ async function updateRecord(
 		const next = update(current);
 		const isEmpty =
 			next === undefined ||
-			(next.attribution === undefined && next.held.length === 0);
+			(next.attribution === undefined &&
+				next.held.length === 0 &&
+				next.registered.length === 0);
 		const path = attributionPath(homeDir, key);
 		if (isEmpty) {
 			if (current !== undefined) await rm(path, { force: true });
@@ -320,6 +334,7 @@ export async function holdSessionStart(
 							evidence: [],
 						},
 					],
+					registered: [],
 				},
 	);
 }
@@ -341,9 +356,115 @@ export async function recordAttribution(
 					startedAt: current?.startedAt ?? new Date(nowMs).toISOString(),
 					heldSince: current?.heldSince,
 					held: current?.held ?? [],
+					registered: current?.registered ?? [],
 					attribution,
 				},
 	);
+}
+
+const newRecord = (key: SessionKey, startedAt: string): SessionAttribution => ({
+	...key,
+	startedAt,
+	attribution: undefined,
+	heldSince: undefined,
+	held: [],
+	registered: [],
+});
+
+/**
+ * 作業の証拠から決めた帰属先を記録する（session-scope.md「帰属先」の2）。帰属先がすでにあれば変えない。gitの外で始めたsessionの
+ * 開始の情報の保留は、帰属先のrepositoryで登録を送るため外す（同「端末での保留」）。
+ */
+export async function recordAttributionFromWork(
+	homeDir: string,
+	key: SessionKey,
+	attribution: Attribution,
+	startedAt: string,
+): Promise<void> {
+	await updateRecord(homeDir, key, (current) => {
+		const base = current ?? newRecord(key, startedAt);
+		if (base.attribution) return base;
+		const held = base.held.filter((entry) => entry.repository !== undefined);
+		return {
+			...base,
+			attribution,
+			held,
+			heldSince: held.length === 0 ? undefined : base.heldSince,
+		};
+	});
+}
+
+/** このsessionの登録をWorkspaceへ送ったことを記録する。 */
+export async function recordRegisteredWorkspace(
+	homeDir: string,
+	key: SessionKey,
+	workspaceId: string,
+	nowMs: number,
+): Promise<void> {
+	await updateRecord(homeDir, key, (current) => {
+		const base = current ?? newRecord(key, new Date(nowMs).toISOString());
+		return base.registered.includes(workspaceId)
+			? base
+			: { ...base, registered: [...base.registered, workspaceId] };
+	});
+}
+
+const evidenceKey = (evidence: HeldEvidence) =>
+	evidence.kind === "location"
+		? JSON.stringify(["location", evidence.branch])
+		: JSON.stringify(["commit", evidence.sha]);
+
+/**
+ * 判定が保留の理由のrepositoryの作業の証拠を保留する（session-scope.md「端末での保留」）。同じ証拠は重ねない。期限は最初に保留した
+ * 時点から数えるため、すでに保留があれば変えない。
+ */
+export async function holdWork(
+	homeDir: string,
+	key: SessionKey,
+	work: { repository: string; reason: HoldReason; evidence: HeldEvidence[] },
+	startedAt: string,
+	nowMs: number,
+): Promise<void> {
+	if (work.evidence.length === 0) return;
+	await updateRecord(homeDir, key, (current) => {
+		const base = current ?? newRecord(key, startedAt);
+		const existing = base.held.find(
+			(entry) => entry.repository === work.repository,
+		);
+		const known = new Set(existing?.evidence.map(evidenceKey) ?? []);
+		// forkは、当て直しでupstreamを読まないため、割り当ての無い結果になる。理由はforkのまま示す（outcomeOfと同じ）。
+		const reason =
+			existing?.reason === "fork_of_assigned" && work.reason === "not_assigned"
+				? existing.reason
+				: work.reason;
+		const added = work.evidence.filter((evidence) => {
+			const evidenceId = evidenceKey(evidence);
+			if (known.has(evidenceId)) return false;
+			known.add(evidenceId);
+			return true;
+		});
+		if (added.length === 0) return base;
+		const held = existing
+			? base.held.map((entry) =>
+					entry === existing
+						? { ...entry, reason, evidence: [...entry.evidence, ...added] }
+						: entry,
+				)
+			: [
+					...base.held,
+					{
+						repository: work.repository,
+						reason: work.reason,
+						includesStart: false,
+						evidence: added,
+					},
+				];
+		return {
+			...base,
+			held,
+			heldSince: base.heldSince ?? new Date(nowMs).toISOString(),
+		};
+	});
 }
 
 async function listSessionAttributions(
@@ -386,8 +507,7 @@ export type ReleasedHold = SessionKey & {
  * 送る中身（登録、作業位置、commit）は、作業の証拠を観測するhookと同じ関数で作る。
  * 口はlockの外で、lockの外で読んだ記録に対して呼ばれる。並ぶ当て直しが同じ保留を2回渡すこと、送った後に保留から外す書き込みが
  * lockを取れず次の当て直しで同じものを渡すことがある。実装は送り先で`session_id`とcommitのSHAに対して冪等に送ること。
- * 外す書き込みは保留のentryを丸ごと外すため、口を呼んだ後に同じentryへ足されたevidenceは送らずに消えうる。送る口を実装するときに
- * lockの中で読み直したentryから送ったevidenceだけを外す形へ変える。
+ * 外す書き込みは、lockの中で読み直したentryから送ったevidenceだけを外す。口を呼んだ後に同じentryへ足されたevidenceは保留に残る。
  */
 export type ReleaseHeld = (released: ReleasedHold) => Promise<boolean>;
 
@@ -411,7 +531,12 @@ const isSendDecision = (
 	decision.result === "send" && decision.workspaceId !== undefined;
 
 type Outcome =
-	| { kind: "released"; attribution: Attribution | undefined }
+	| {
+			kind: "released";
+			attribution: Attribution | undefined;
+			// 送った証拠。送った後に同じentryへ足された証拠は、保留に残す。
+			evidence: HeldEvidence[];
+	  }
 	| { kind: "reason"; reason: HoldReason }
 	| { kind: "discard" }
 	| { kind: "keep" };
@@ -442,7 +567,11 @@ async function outcomeOf(
 			.catch(() => false);
 		if (!isSent) return { kind: "keep" };
 		sent.push({ repository, items: heldItemCount(entry) });
-		return { kind: "released", attribution: attributionOf(decision) };
+		return {
+			kind: "released",
+			attribution: attributionOf(decision),
+			evidence: entry.evidence,
+		};
 	}
 	// 利用者がこの端末で外したrepositoryの作業は、送らないと選んだものとして捨てる。
 	if (decision.result === "excluded") return { kind: "discard" };
@@ -478,7 +607,14 @@ async function reapplySession(
 			if (outcome === undefined || outcome.kind === "keep") return [entry];
 			if (outcome.kind === "reason")
 				return [{ ...entry, reason: outcome.reason }];
-			return [];
+			if (outcome.kind === "discard") return [];
+			const sent = new Set(outcome.evidence.map(evidenceKey));
+			const rest = entry.evidence.filter(
+				(evidence) => !sent.has(evidenceKey(evidence)),
+			);
+			return rest.length === 0
+				? []
+				: [{ ...entry, includesStart: false, evidence: rest }];
 		});
 		return {
 			...current,

@@ -97,6 +97,7 @@ describe("holding the start of a session", () => {
 						evidence: [],
 					},
 				],
+				registered: [],
 			});
 		},
 	);
@@ -207,6 +208,7 @@ describe("applying the decision again", () => {
 			},
 			heldSince: undefined,
 			held: [],
+			registered: [],
 		});
 	});
 
@@ -477,7 +479,8 @@ describe("the limits of the holds", () => {
 				sessionId: `s-${over}`,
 			}),
 		).toBeDefined();
-	});
+		// 1000件を超えるfileを読み書きする。全packageのtestを並べて動かすと、既定の5秒を超えることがある。
+	}, 30_000);
 });
 
 describe("the summary of the holds", () => {

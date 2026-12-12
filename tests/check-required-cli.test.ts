@@ -111,6 +111,7 @@ describe("the plugin's CLI invocations", () => {
 					"--session-id",
 					"--session-start",
 					"--unauthorized",
+					"--work-state",
 				],
 			},
 			{ command: ["config", "set", "send-content", "off"], options: [] },

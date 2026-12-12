@@ -297,6 +297,65 @@ export function createUnauthorizedReporter(
 	};
 }
 
+// pluginの`Stop`の送信を待つ上限。repositoryごとのWorkspaceへ、登録と作業位置をそれぞれ2秒の上限で送るため、開始の判定より
+// 長くする。`Stop`のhookはasyncで、turnの終わりを待たせない。
+const WORK_DELIVERY_TIMEOUT_MS = 15_000;
+
+export type WorkDelivery = {
+	cwd: string;
+	sessionId: string;
+	statePath: string;
+};
+// CLIが送った結果。`missing`はCLIを起動できない、`unreadable`は答えを読めない（`--work-state`を知らない版のCLIを含む）。
+export type WorkDelivered =
+	| "sent"
+	| "unchanged"
+	| "failed"
+	| "unauthorized"
+	| "missing"
+	| "unreadable";
+
+const WORK_RESULTS: readonly WorkDelivered[] = [
+	"sent",
+	"unchanged",
+	"failed",
+	"unauthorized",
+];
+const isWorkResult = (value: unknown): value is WorkDelivered =>
+	WORK_RESULTS.some((result) => result === value);
+
+// session-scope.md「作業の証拠」: 作業位置とcommitの記録のfileをCLIへ渡し、repositoryごとの判定のWorkspaceへ、そのWorkspaceの
+// keyで送らせる。keyはCLIの外へ出さない。
+export function createWorkDeliverer(
+	options: ReaderOptions,
+): (delivery: WorkDelivery) => Promise<WorkDelivered> {
+	const run = createHfRunner(options);
+	return async ({ cwd, sessionId, statePath }) => {
+		const result = await run(
+			cwd,
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				sessionId,
+				"--work-state",
+				statePath,
+			],
+			WORK_DELIVERY_TIMEOUT_MS,
+		);
+		if (!result) return "missing";
+		if (!result.ok) return "unreadable";
+		try {
+			const value: unknown = JSON.parse(result.stdout);
+			const answer = isObject(value) ? value.result : undefined;
+			return isWorkResult(answer) ? answer : "unreadable";
+		} catch {
+			return "unreadable";
+		}
+	};
+}
+
 // client-collection-control.md「既存の端末の更新」: sessionの開始で返された選び直す手順を、利用者へ示したことをCLIへ渡す。
 export function createNoticeShownReporter(
 	options: ReaderOptions,

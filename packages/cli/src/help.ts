@@ -565,6 +565,7 @@ Examples:
        harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
        harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
        harnessforce allow --agent <claude_code|codex> --session-id <id> --notice-shown
+       harnessforce allow --agent <claude_code|codex> --session-id <id> --work-state <file>
        harnessforce allow --refresh
 
 When to use:
@@ -584,11 +585,18 @@ What it does:
   Workspace of the session and sends nothing to it until the next
   "harnessforce login". --notice-shown tells the CLI that the hook showed the
   one-time line for a machine from before you could choose what it sends, so
-  the next session start does not return it again. --refresh fetches the list of repositories
+  the next session start does not return it again. --work-state reads the
+  file where the hook keeps the working trees and commits of the session, and
+  sends the ones not sent yet to the Workspace each repository is decided for,
+  with the key of that Workspace; it prints one JSON object with the result.
+  --refresh fetches the list of repositories
   assigned to Projects for every Workspace this machine is logged in to.
 
 Sends:
-  Nothing, except --refresh, which reads the list from each Workspace.
+  Nothing, except --refresh, which reads the list from each Workspace, and
+  --work-state, which sends the repositories, branches and commit SHAs of the
+  session's work, and the start of the session to a Workspace that has not
+  received it yet. Never paths or commit messages.
 
 Does not send:
   Anything else. Do not paste its output into chats or logs: it contains the

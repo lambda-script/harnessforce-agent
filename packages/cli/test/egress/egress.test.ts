@@ -121,21 +121,38 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 		const paths = device.hf
 			.ingestRequests(CONTEXT.workspaceId)
 			.map((request) => request.path);
-		if (!isSessionSent) {
-			expect(device.hf.allIngestRequests()).toEqual([]);
-			return;
-		}
-		expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
-		expect(paths).toContain("/v1/sessions");
-		expect(paths).toContain("/v1/sessions/locations");
-		expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
-		const locations = device.hf
-			.ingestRequests(CONTEXT.workspaceId)
+		const ingest = device.hf.ingestRequests(CONTEXT.workspaceId);
+		const locations = ingest
 			.filter((request) => request.path === "/v1/sessions/locations")
 			.flatMap(
 				(request) => JSON.parse(request.body) as { locations: unknown }[],
 			)
 			.flatMap((item) => item.locations);
+		if (!isSessionSent && scenario.location === "allowed") {
+			expect(device.hf.allIngestRequests()).toEqual([]);
+			return;
+		}
+		expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+		if (!isSessionSent) {
+			// session-scope.md M7: 開始の判定が`send`でないsessionも、同意済みのrepositoryで作業した時点で、そのrepositoryで
+			// 登録と作業位置を送る。開始のrepositoryの名前、config snapshotは送らない。
+			expect(paths).toEqual(["/v1/sessions", "/v1/sessions/locations"]);
+			expect(
+				ingest
+					.filter((request) => request.path === "/v1/sessions")
+					.flatMap(
+						(request) => JSON.parse(request.body) as { repository?: string }[],
+					)
+					.map((item) => item.repository),
+			).toEqual([CONTEXT.repository]);
+			expect(locations).toEqual([
+				{ repository: CONTEXT.repository, branch: "main" },
+			]);
+			return;
+		}
+		expect(paths).toContain("/v1/sessions");
+		expect(paths).toContain("/v1/sessions/locations");
+		expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
 		expect(locations).toEqual([
 			{ repository: CONTEXT.repository, branch: "main" },
 		]);

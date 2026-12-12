@@ -49,13 +49,12 @@ import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveProjectRoot, resolveVcs } from "@harnessforce/agent-core/vcs";
 import {
 	claudeLocationStatePath,
+	hasPendingWork,
 	type LocationEvent,
-	locationsToSend,
 	observedDirectories,
-	recordDecidedRepositories,
-	recordObservedPairs,
-	sendLocations,
-	undecidedRepositories,
+	recordObservedWork,
+	recordSessionStart,
+	sendAllWork,
 } from "@harnessforce/agent-core/work-location";
 import type {
 	ConfigSnapshot,
@@ -69,7 +68,6 @@ import {
 	isMarkedUnauthorized,
 	loadRegistration,
 	markUnauthorized,
-	type Scratchpad,
 	saveRegistration,
 } from "./scratchpad.js";
 import { COUNTING_EVENTS, countedOf } from "./usage/count.js";
@@ -89,6 +87,8 @@ import type {
 	AllowRequest,
 	ContextChoice,
 	UnauthorizedReport,
+	WorkDelivered,
+	WorkDelivery,
 } from "./user-key.js";
 
 export type HookDeps = {
@@ -107,6 +107,8 @@ export type HookDeps = {
 	// 利用者用のkeyの401をCLIへ渡す。CLIがそのWorkspaceの許可の写しを消し、以後のsessionを送らない。
 	reportUnauthorized: (report: UnauthorizedReport) => Promise<void>;
 	reportNoticeShown: (report: UnauthorizedReport) => Promise<void>;
+	// 作業位置とcommitの記録のfileを`harnessforce allow --work-state`へ渡し、repositoryごとの判定のWorkspaceへ送らせる。
+	deliverWork: (delivery: WorkDelivery) => Promise<WorkDelivered>;
 	// `harnessforce login`が書いたClaude Codeのテレメトリの設定があるか（correlation.md「送信の健全性」）。
 	isTelemetryConfigured: () => Promise<boolean>;
 	// user settingsの`otelHeadersHelper`をClaude Codeが起動できるか（correlation.md「送信の健全性」）。
@@ -692,6 +694,12 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
+	// 最初に観測したworking treeのreflogを、sessionの開始から読む（session-scope.md「commit」）。再開では変えない。
+	const locationStatePath = locationStatePathOf(input);
+	if (locationStatePath)
+		await recordSessionStart(locationStatePath, startedAt).catch(
+			logError(deps),
+		);
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
 	// `harnessforce allow`を起動するかによらず、登録を送るsourceで並行して起動する。
@@ -822,8 +830,10 @@ const locationStatePathOf = (input: HookInput) =>
 		: undefined;
 
 /**
- * correlation.md「sessionの作業位置」: 観測した時点のworking treeのrepositoryとbranchを記録する。`Stop`は加えて、記録した組の
- * 集合が最後に送った集合と異なれば送る。stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
+ * correlation.md「sessionの作業位置」、session-scope.md「commit」: 観測した時点のworking treeのrepositoryとbranchと、そのworking tree
+ * でsessionが作ったcommitを記録する。`Stop`は、観測したすべてのworking treeのcommitも読み、送っていないものがあれば送る。
+ * Workspace用のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
+ * stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
  */
 const onLocationEvent =
 	(event: LocationEvent) =>
@@ -836,47 +846,63 @@ const onLocationEvent =
 			input.fields,
 			input.cwd,
 		);
-		const state = await recordObservedPairs(statePath, directories, deps);
+		const state = await recordObservedWork(statePath, directories, deps, {
+			includeAllTrees: event === "stop",
+		});
 		if (event !== "stop" || !input.scratchpad) return;
-		// 送る組が無いturnでは、`harnessforce allow`の起動を伴う送信先の解決をしない。
-		if (!locationsToSend(state)) return;
-		if (await isMarkedUnauthorized(input.scratchpad)) return;
+		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
+		if (!hasPendingWork(state)) return;
 		if (await isPluginBlocked(deps, false)) return;
-		// 開始時に許可したsessionの、許可したrepositoryの分だけ送る。判定の結果は記録し、同じrepositoryを判定し直さない。
-		const undecided = undecidedRepositories(state);
-		const { destination, allowedRepositories, isNotAllowed } =
-			await resolveDestination(deps, {
-				cwd: input.cwd,
-				sessionId: input.sessionId,
-				starts: false,
-				repositories: undecided,
-			});
-		const decided =
-			allowedRepositories || isNotAllowed
-				? await recordDecidedRepositories(
-						statePath,
-						state,
-						undecided,
-						allowedRepositories ?? new Set(),
-					)
-				: state;
-		if (!destination) return;
-		const sent = await sendLocations(
+		const managed = await readManagedEnv(deps.managedDir, [
+			"HARNESSFORCE_INGEST_KEY",
+		]);
+		if (managed.HARNESSFORCE_INGEST_KEY) {
+			const workspace = await resolveDestination(
+				deps,
+				{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
+				false,
+			);
+			// Workspace用のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、組織が意図しないWorkspaceへ送らないためである。
+			if (!workspace.destination) return;
+			if (await isMarkedUnauthorized(input.scratchpad)) return;
+			const sent = await sendAllWork(
+				statePath,
+				state,
+				{ agent: "claude_code", sessionId: input.sessionId },
+				workspace.destination,
+				deps.fetch,
+			);
+			if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
+			if (sent.outcome.kind === "unauthorized") {
+				await markUnauthorized(input.scratchpad).catch(logError(deps));
+				deps.stderr("harnessforce: session location failed (unauthorized)\n");
+				return;
+			}
+			deps.stderr(
+				`harnessforce: session location failed (${sent.outcome.reason})\n`,
+			);
+			return;
+		}
+		const delivered = await deps.deliverWork({
+			cwd: input.cwd,
+			sessionId: input.sessionId,
 			statePath,
-			decided,
-			{ agent: "claude_code", sessionId: input.sessionId },
-			destination,
-			deps.fetch,
-		);
-		if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
-		if (sent.outcome.kind === "unauthorized") {
+		});
+		if (delivered === "unauthorized") {
+			// 帰属先のWorkspaceの401。CLIがそのWorkspaceの許可の写しを消し、以後そのrepositoryは保留になる。利用の要約もその
+			// Workspaceへ送れないため、sessionに印を付ける。他のWorkspaceへの作業位置の送信は続ける。
 			await markUnauthorized(input.scratchpad).catch(logError(deps));
-			await forgetRevokedUserKey(destination, input, deps);
 			deps.stderr("harnessforce: session location failed (unauthorized)\n");
 			return;
 		}
+		if (delivered === "sent" || delivered === "unchanged") return;
+		// `--work-state`を持たない古いCLIは、引数を拒んで読める答えを返さない。記録はfileに残り、CLIを上げた後の`Stop`が送る。
+		const cliLine =
+			delivered === "unreadable"
+				? await cliVersionLine(input, deps)
+				: undefined;
 		deps.stderr(
-			`harnessforce: session location failed (${sent.outcome.reason})\n`,
+			`harnessforce: session location failed (${delivered})${cliLine ? `. ${cliLine}` : ""}\n`,
 		);
 	};
 

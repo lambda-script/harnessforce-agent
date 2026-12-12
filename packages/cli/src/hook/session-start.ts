@@ -30,6 +30,10 @@ import {
 } from "@harnessforce/agent-core/session-context";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveVcs } from "@harnessforce/agent-core/vcs";
+import {
+	codexLocationStatePath,
+	recordSessionStart,
+} from "@harnessforce/agent-core/work-location";
 import { isToken, type SessionRegistration } from "@harnessforce/semconv";
 import type { AgentProcess } from "../allow/agent-process.js";
 import { parseDeviceChoices } from "../allow/choices.js";
@@ -212,7 +216,7 @@ function resolveWithinLimit(
 
 // correlation.md「hook」の共通の規則: Workspace用のkeyとその送信先は、managed settingsのfileからだけ読む。
 // processの環境変数はrepositoryのsettingsが書けるためである。fileにkeyが無ければundefinedを返し、利用者用のkeyへ進む。
-async function resolveWorkspaceDestination(
+export async function resolveWorkspaceDestination(
 	deps: SessionStartDeps,
 ): Promise<Resolved | undefined> {
 	const managed = await readManagedEnv(deps.managedDir, [
@@ -565,6 +569,14 @@ async function contextChoice(
 	return { level, ...(statusLine === undefined ? {} : { statusLine }) };
 }
 
+async function recordCodexSessionStart(
+	deps: SessionStartDeps,
+	sessionId: string,
+): Promise<void> {
+	const statePath = await codexLocationStatePath(deps.hookTmpDir, sessionId);
+	if (statePath) await recordSessionStart(statePath, deps.now());
+}
+
 // correlation.md「Codexのhook」。CodexのSessionStartのhookが起動する。どの失敗でもsessionを止めず、常にexit 0で終える。
 export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	const raw = await deps
@@ -573,6 +585,8 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 		.catch(() => "");
 	const input = parseInput(raw);
 	if (!input) return 0;
+	// 最初に観測したworking treeのreflogを、sessionの開始から読む（session-scope.md「commit」）。
+	await recordCodexSessionStart(deps, input.sessionId).catch(() => undefined);
 	await recordSessionDecision(deps, input);
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
