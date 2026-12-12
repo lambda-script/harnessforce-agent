@@ -1,0 +1,47 @@
+name: Egress (real agents)
+
+# 実物のClaude CodeとCodexを起動し、端末から出る送信を確かめる（`pnpm egress:real`）。agentは手元の受け口と、modelの代わりの受け口へだけ
+# つなぐため、どちらのloginも秘密値も要らない。
+# - Release workflowは、publishの前にこれを呼ぶ。失敗すればreleaseは止まる。
+# - 週に1回は、agentの最新版で回す。agentの更新で送信が変わったら、releaseの前に気づく。
+# - このworkflowかtestを変えるpull requestでも回す。
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  pull_request:
+    paths:
+      - .github/workflows/egress-real.yml
+      - packages/cli/test/egress/**
+      - packages/cli/vitest.egress.config.ts
+      - packages/test-support/src/egress/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: egress-real-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  egress-real:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+      # releaseの前の判定は、同じ版で繰り返せるよう版を固定する。定期の実行だけ最新版で、agentの更新による変化を見つける。
+      AGENT_VERSION_CLAUDE: ${{ github.event_name == 'schedule' && 'latest' || '2.1.345' }}
+      AGENT_VERSION_CODEX: ${{ github.event_name == 'schedule' && 'latest' || '0.177.1' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm install -g "@anthropic-ai/claude-code@${AGENT_VERSION_CLAUDE}" "@openai/codex@${AGENT_VERSION_CODEX}"
+      - run: pnpm egress:real

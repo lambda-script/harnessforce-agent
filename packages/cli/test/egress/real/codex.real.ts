@@ -10,7 +10,7 @@ import {
 } from "@harnessforce/test-support/egress/sensitive";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CONTEXT } from "../fixture.js";
-import { startModelStub } from "./model-stub.js";
+import { codexSession } from "./codex-session.js";
 import { realDevice } from "./real-device.js";
 
 // client-collection-control.md「送信の実物の回帰test」: 実物のCodex（`codex exec`）を組み合わせごとに1 session動かし、
@@ -28,36 +28,7 @@ describe.each(EGRESS_SCENARIOS)("real Codex: $name", (scenario) => {
 
 	it("lets out from the hooks only what the decision allows", async () => {
 		const device = await realDevice(scenario);
-		const model = await startModelStub({
-			command: `cd ${device.otherCwd} && printf '%s\\n' ${CONTENT_MARKERS.toolOutput} # ${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
-			reply: `${CONTENT_MARKERS.response} ${SECRET_SHAPED.password}`,
-		});
-		onTestFinished(() => model.close());
-
-		const session = await device.spawn(
-			"codex",
-			[
-				"exec",
-				"--skip-git-repo-check",
-				// `harnessforce login`が`config.toml`へ書いたhookを、対話での承認なしに動かす。
-				"--dangerously-bypass-hook-trust",
-				// 既定のmodelではtoolが送られず、tool_resultなどのOTLPのeventが出ない。
-				"-m",
-				"gpt-5.1-codex",
-				"-c",
-				'model_provider="egress"',
-				"-c",
-				'model_providers.egress.name="egress"',
-				"-c",
-				`model_providers.egress.base_url="${model.url}/v1"`,
-				"-c",
-				'model_providers.egress.wire_api="responses"',
-				"-c",
-				'model_providers.egress.env_key="EGRESS_MODEL_KEY"',
-				`${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
-			],
-			{ env: { EGRESS_MODEL_KEY: "egress-stub" } },
-		);
+		const { session, model } = await codexSession(device);
 		// sessionがmodelの応答まで進んだこと。進んでいなければ、何も出ないことは証拠にならない。
 		expect(`${session.stdout}${session.stderr}`).toContain(
 			CONTENT_MARKERS.response,
