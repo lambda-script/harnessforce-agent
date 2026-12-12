@@ -1,8 +1,9 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { countHeldItems } from "../allow/attribution.js";
 import { repositoryNameOf } from "../allow/choices.js";
 import { EXIT_NOT_ALLOWED } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
-import type { AllowDeps } from "../allow/engine.js";
+import { type AllowDeps, reapplyHeld } from "../allow/engine.js";
 import { explain } from "../allow/messages.js";
 import { refreshCopies } from "../allow/refresh.js";
 import {
@@ -15,6 +16,7 @@ import {
 import { pinnedWorkspaceOf, readManagedFile } from "../config/managed-file.js";
 import { fetchOnboarding, type Onboarding } from "../import/read-api.js";
 import type { Ask } from "../login/choices.js";
+import { localeOf } from "../shared/locale.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import { workspaceCall } from "./api-session.js";
@@ -663,7 +665,43 @@ async function linkRepository(
 	// `require_link`の端末で、写しの次の更新を待たずに送れるよう、許可の写しを取り直す。
 	await refreshCopies([api.workspaceId], deps);
 	deps.stdout(`${await checkLine(target, deps)}\n`);
+	deps.stdout(`${(await heldLines(target, deps)).join("\n")}\n`);
 	return 0;
+}
+
+const items = (count: number) => `${count} item${count === 1 ? "" : "s"}`;
+
+/**
+ * session-scope.md「端末での保留」: 取り直した写しで保留に判定を当て直し、このrepositoryの保留から送った件数を示す。
+ * 保留の期限より前の作業は、`harnessforce import`で取り込めることも示す。
+ */
+async function heldLines(target: Target, deps: LinkDeps): Promise<string[]> {
+	const reapplied = await reapplyHeld(deps).catch(() => undefined);
+	const sent = (reapplied?.sent ?? [])
+		.filter((entry) => entry.repository === target.repository)
+		.reduce((sum, entry) => sum + entry.items, 0);
+	const stillHeld = await countHeldItems(deps.homeDir, target.repository).catch(
+		() => 0,
+	);
+	const name = shortName(target.repository);
+	const hasHeld = sent + stillHeld > 0;
+	if (localeOf(deps.env) === "ja")
+		return [
+			...(hasHeld
+				? [
+						`この端末で保留していた${name}の作業を${sent}件送りました${stillHeld > 0 ? `。${stillHeld}件はまだ保留しています` : ""}`,
+					]
+				: []),
+			`\`harnessforce import\`を実行すると、記録が端末に残る期間の${name}の作業を、保留から送ったsessionの費用も含めて取り込めます`,
+		];
+	return [
+		...(hasHeld
+			? [
+					`Sent ${items(sent)} of work held on this machine for ${name}${stillHeld > 0 ? `; ${items(stillHeld)} still held` : ""}`,
+				]
+			: []),
+		`Run \`harnessforce import\` to bring in work of ${name} whose records remain on this machine, including the cost of sessions sent from holds`,
+	];
 }
 
 // Workspace用のkeyはmanaged settingsのfileからだけ読む（hookと同じ）。

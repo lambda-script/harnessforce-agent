@@ -6,6 +6,7 @@ import {
 } from "@harnessforce/agent-core/cli-location";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { describe, expect, it } from "vitest";
+import { holdSessionStart } from "../../src/allow/attribution.js";
 import { createImportGit } from "../../src/import/repository.js";
 import type { CliDeps } from "../../src/main.js";
 import {
@@ -130,6 +131,74 @@ describe("harnessforce status", () => {
 		);
 	});
 
+	// session-scope.md「端末での保留」: 保留している件数を、理由ごとに次に打つcommandと期限とともに示す。
+	it("shows the work held on this machine per reason with the next command and when it is discarded", async () => {
+		const { run, home } = await setup();
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-1" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: "github.com/acme/held",
+			},
+			NOW,
+		);
+		const result = await run();
+		expect(result.out).toContain(
+			[
+				"Held on this machine and not sent yet (sent once the repository can be sent, discarded after 7 days):",
+				"  not_assigned: 1 item of 1 session, the oldest discarded at 2026-10-04T00:00:00.000Z. Run `harnessforce link` in the repository",
+				"After assigning or linking a repository, run `harnessforce import` to bring in its work that is no longer held",
+			].join("\n"),
+		);
+		expect(JSON.parse((await run(["--json"])).out).held).toEqual([
+			{
+				reason: "not_assigned",
+				items: 1,
+				sessions: 1,
+				expires_at: "2026-10-04T00:00:00.000Z",
+				next_command: "harnessforce link",
+			},
+		]);
+	});
+
+	it("shows the held work in Japanese where the locale is Japanese", async () => {
+		const { run, home } = await setup();
+		await holdSessionStart(
+			home,
+			{ agent: "codex", sessionId: "s-1" },
+			{
+				result: "unidentified",
+				workspaceId: undefined,
+				project: undefined,
+				repository: undefined,
+			},
+			NOW,
+		);
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-2" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: "github.com/acme/held",
+			},
+			NOW,
+		);
+		const result = await run([], { env: { LANG: "ja_JP.UTF-8" } });
+		expect(result.out).toContain(
+			[
+				"この端末で保留していて、まだ送っていない作業（repositoryを送れるようになったら送り、7日で捨てます）:",
+				"  not_assigned: 1個のsessionの1件。最も古いものを2026/10/04 9:00（日本時間）に捨てます。repositoryの中で`harnessforce link`を実行してください",
+				"  unidentified: 1個のsessionの1件（GitHubのremoteを持つrepositoryの外で始めたもの）。最も古いものを2026/10/04 9:00（日本時間）に捨てます",
+				"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
+			].join("\n"),
+		);
+	});
+
 	it("says the repository is not assigned to a project when the repository list does not have it", async () => {
 		const { run } = await setup({
 			repositories: () => ({
@@ -166,6 +235,7 @@ describe("harnessforce status", () => {
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
 			otel_headers_helper: null,
 			repository_status: null,
+			held: [],
 			collection: expect.objectContaining({
 				decision: expect.objectContaining({
 					result: "not_assigned",

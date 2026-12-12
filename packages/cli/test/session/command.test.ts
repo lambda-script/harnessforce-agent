@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { readSessionAttribution } from "../../src/allow/attribution.js";
+import { writeSessionDecision } from "../../src/allow/records.js";
 import type { CliDeps } from "../../src/main.js";
 import {
 	issueBody,
@@ -28,6 +30,26 @@ const ENG_ISSUE = (id: string): Reply => ({
 });
 
 type ApiOptions = Parameters<typeof startReadApi>[0];
+
+// sessionを、そのWorkspaceとProjectのrepositoryで始めて送ったことを記録する（帰属先）。
+const countedIn = (
+	home: string,
+	agent: "claude_code" | "codex",
+	workspaceId: string,
+	project: { id: string; key: string },
+) =>
+	writeSessionDecision(
+		home,
+		agent,
+		AGENT_SESSION_ID,
+		{
+			result: "send",
+			workspaceId,
+			project,
+			repository: "github.com/acme/elsewhere",
+		},
+		Date.now(),
+	);
 
 async function setup(options: ApiOptions = {}, deps: Partial<CliDeps> = {}) {
 	const api = await startReadApi({ issue: ENG_ISSUE, ...options });
@@ -135,6 +157,49 @@ describe("harnessforce session start", () => {
 		expect(result.code).toBe(6);
 		expect(JSON.parse(result.out).result).toBe("issue_project_mismatch");
 		expect(posts()).toEqual([]);
+	});
+
+	// session-scope.md「Issueを名指す入口」: 帰属先と同じWorkspaceの別のProjectでは名指さず、別のWorkspaceでは止めない。
+	it("answers outside_session_scope in another Project of the Workspace the session is counted in", async () => {
+		const { run, posts, home } = await setup(registered);
+		await countedIn(home, "claude_code", "ws1", { id: "p2", key: "OPS" });
+		const result = await run(startArgs());
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toMatchObject({
+			result: "outside_session_scope",
+		});
+		expect(posts()).toEqual([]);
+	});
+
+	it("registers in the Workspace of the repository when the session is counted in another Workspace", async () => {
+		const { run, posts, home } = await setup(registered);
+		await countedIn(home, "claude_code", "ws2", { id: "p9", key: "ACME" });
+		const result = await run(startArgs());
+		expect(result.code).toBe(0);
+		expect(posts()).toHaveLength(1);
+	});
+
+	it("registers in the Project the session is counted in", async () => {
+		const { run, home } = await setup(registered);
+		await countedIn(home, "claude_code", "ws1", { id: "p1", key: "ENG" });
+		expect((await run(startArgs())).code).toBe(0);
+	});
+
+	it("counts a session that has no attribution yet in the repository it names the Issue from", async () => {
+		const { run, home } = await setup(registered);
+		expect((await run(startArgs())).code).toBe(0);
+		expect(
+			(
+				await readSessionAttribution(home, {
+					agent: "claude_code",
+					sessionId: AGENT_SESSION_ID,
+				})
+			)?.attribution,
+		).toEqual({
+			workspaceId: "ws1",
+			project: { id: "p1", key: "ENG" },
+			repository: WEB,
+		});
 	});
 
 	it("answers issue_not_found for an Issue the Workspace does not have", async () => {
@@ -277,6 +342,23 @@ describe("harnessforce session candidates", () => {
 				sort: "updated",
 			},
 		]);
+	});
+
+	it("does not search in another Project of the Workspace the session is counted in, whichever agent started it", async () => {
+		const seen: URLSearchParams[] = [];
+		const { run, home } = await setup(listed({ login: ["ENG-1"] }, seen));
+		await countedIn(home, "codex", "ws1", { id: "p2", key: "OPS" });
+		const result = await run([
+			"candidates",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"login",
+			"--json",
+		]);
+		expect(JSON.parse(result.out)).toMatchObject({
+			result: "outside_session_scope",
+		});
+		expect(seen).toEqual([]);
 	});
 
 	it("tells the agent to ask once and the command to run after the user chooses", async () => {
