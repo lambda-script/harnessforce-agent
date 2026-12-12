@@ -1,6 +1,6 @@
 {
 	"name": "@harnessforce/claude-code-mcp-plugin",
-	"version": "0.10.0",
+	"version": "0.10.1",
 	"description": "The Harnessforce MCP server as its own plugin for Claude Code and Codex",
 	"keywords": [
 		"harnessforce",

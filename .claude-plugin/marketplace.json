@@ -10,7 +10,7 @@
 			"source": {
 				"source": "npm",
 				"package": "@harnessforce/claude-code-plugin",
-				"version": "0.10.0"
+				"version": "0.10.1"
 			},
 			"description": "Link Claude Code and Codex sessions to your Harnessforce issues, and send Claude Code sessions to Harnessforce"
 		},
@@ -19,7 +19,7 @@
 			"source": {
 				"source": "npm",
 				"package": "@harnessforce/claude-code-mcp-plugin",
-				"version": "0.10.0"
+				"version": "0.10.1"
 			},
 			"description": "The Harnessforce MCP server for Claude Code, apart from the harnessforce plugin so that it can be turned off on its own"
 		}
