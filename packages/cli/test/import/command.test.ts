@@ -311,7 +311,7 @@ describe("harnessforce import", () => {
 				code: 0,
 				out:
 					"Sessions imported: 0\n" +
-					"Sessions not imported: in a repository not assigned to a project 2\n" +
+					"Sessions not imported: only in repositories that are not sent 2\n" +
 					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 2\n",
 				err: "",
 			});
@@ -461,7 +461,7 @@ describe("harnessforce import", () => {
 				code: 0,
 				out:
 					"Sessions imported: 0\n" +
-					"Sessions not imported: in a repository not assigned to a project 1\n" +
+					"Sessions not imported: only in repositories that are not sent 1\n" +
 					"No GitHub repository is assigned to a project. Connect the GitHub App and assign repositories to a project in Harnessforce to import sessions with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n",
 				err: "",
 			});
@@ -482,7 +482,7 @@ describe("harnessforce import", () => {
 				code: 0,
 				out:
 					"Sessions imported: 0\n" +
-					"Sessions not imported: in a repository not assigned to a project 1\n" +
+					"Sessions not imported: only in repositories that are not sent 1\n" +
 					"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n",
 				err: "",
 			});
@@ -914,17 +914,22 @@ describe("harnessforce import", () => {
 
 // client-collection-control.md「CLI」: importは、hookと同じ判定の関数で対象のsessionを選ぶ。
 describe("harnessforce import and the decision of this machine", () => {
-	const NOT_ASSIGNED =
+	// 割り当てはあるが、この端末の判断で送らないrepository。割り当てを促す案内は示さない。
+	const NOT_SENT = (reason: string) =>
 		"Sessions imported: 0\n" +
-		"Sessions not imported: in a repository not assigned to a project 1\n" +
-		"The session's repository is not assigned to a project. Connect it to the GitHub App and assign it to a project in Harnessforce to import it with `harnessforce import`\nRepositories:\n  github.com/acme/web: not sent: not assigned to a project 1\n";
+		"Sessions not imported: only in repositories that are not sent 1\n" +
+		`Repositories:\n  github.com/acme/web: not sent: ${reason} 1\n`;
 
 	it("does not import the sessions of a repository this machine excluded", async () => {
 		const { hf, home, run } = await setup();
 		mergeDeviceConfig(home.home, {
 			exclude_repositories: { ws1: ["github.com/acme/web"] },
 		});
-		expect(await run()).toEqual({ code: 0, out: NOT_ASSIGNED, err: "" });
+		expect(await run()).toEqual({
+			code: 0,
+			out: NOT_SENT("excluded on this machine"),
+			err: "",
+		});
 		expect(hf.sessionBodies()).toEqual([]);
 	});
 
@@ -954,7 +959,9 @@ describe("harnessforce import and the decision of this machine", () => {
 				include_projects: { ws1: ["p-other"] },
 			}),
 		);
-		expect((await run()).out).toBe(NOT_ASSIGNED);
+		expect((await run()).out).toBe(
+			NOT_SENT("project not agreed to on this machine"),
+		);
 		expect(hf.sessionBodies()).toEqual([]);
 	});
 
@@ -1096,8 +1103,8 @@ describe("harnessforce import work locations", () => {
 		expect(JSON.stringify(hf.requests)).not.toContain("SECRET");
 	});
 
-	it("sends no work locations when the session moved outside its starting cwd before the branch", async () => {
-		// mainで始め、許可していないrepositoryでother-featureを切り、開始時点のcwdへ戻ってeng-7で作業したsession。
+	it("sends the branches of the repository the session came back to and nothing of a directory outside git", async () => {
+		// mainで始め、gitの外のdirectoryでother-featureの行を残し、開始時点のcwdへ戻ってeng-7で作業したsession。
 		const movedOut = (cwd: string) =>
 			row({
 				type: "user",
@@ -1136,7 +1143,18 @@ describe("harnessforce import work locations", () => {
 			out: "Sessions imported: 1\nRepositories:\n  github.com/acme/web: workspace ws1: imported 1\n",
 			err: "",
 		});
-		expect(locationRequests()).toEqual([]);
+		expect(locationRequests().map((r) => r.body)).toEqual([
+			[
+				{
+					agent: "claude_code",
+					agent_session_id: "s1",
+					locations: [
+						{ repository: "github.com/acme/web", branch: "main" },
+						{ repository: "github.com/acme/web", branch: "eng-7" },
+					],
+				},
+			],
+		]);
 		expect(JSON.stringify(hf.requests)).not.toContain("other-feature");
 	});
 

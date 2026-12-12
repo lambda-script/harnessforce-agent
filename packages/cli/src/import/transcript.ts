@@ -1,13 +1,22 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { isObject } from "@harnessforce/agent-core/object";
-import { MAX_WORK_LOCATIONS } from "@harnessforce/semconv";
+import { commitSummaries, type EvidenceRow, EvidenceRows } from "./evidence.js";
 
 // Claude Codeのtranscript（~/.claude/projects/<project>/<session>.jsonl）の形式は公式に文書化されていない
 // （claude-code.md）。解釈を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
-export const PARSER_VERSION = "1.1.0";
+export const PARSER_VERSION = "1.2.0";
 
 type ToolCallSummary = { tool: string; calls: number; failures: number };
+
+// 1つのmodelの応答のtoken数の合計。
+type ModelUsage = {
+	model: string;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheCreationTokens: number;
+};
 
 // 取り出すのはsemantic-conventions.md「Session import」の項目の元になる値だけで、本文を持たない。
 export type TranscriptSession = {
@@ -15,8 +24,8 @@ export type TranscriptSession = {
 	firstPromptId?: string;
 	cwd?: string;
 	branch?: string;
-	// `cwd`が開始時点の`cwd`の外へ出る前の`user`と`assistant`の行の`gitBranch`の異なる値。現れた順に並べ、再び現れたbranchは後ろへ移す。最後が最も新しい。最も新しい10件まで。
-	branches: string[];
+	// 行の順の作業の証拠（行のcwdとbranch、Bashの結果の`git commit`の要約の行）。repositoryは取り込む時点で求める。
+	evidence: EvidenceRow[];
 	startedAt: string;
 	endedAt: string;
 	model: string;
@@ -24,6 +33,8 @@ export type TranscriptSession = {
 	outputTokens: number;
 	cacheReadTokens: number;
 	cacheCreationTokens: number;
+	// modelごとのtoken数。最初に現れた順。
+	models: ModelUsage[];
 	toolCalls: ToolCallSummary[];
 };
 
@@ -116,19 +127,6 @@ const DETACHED = "HEAD";
 
 type Row = Record<string, unknown>;
 
-// directoryの有無を調べず、pathの文字列として比べる。`/work/acme-web-2`は`/work/acme-web`の下ではない。
-function isSameOrUnder(path: string, base: string): boolean {
-	if (!path.startsWith(base)) return false;
-	// baseが区切りで終わる（`/`など）場合は、続く文字によらず下にある。
-	const next = path[base.length];
-	return (
-		next === undefined ||
-		/[\\/]/.test(base.at(-1) ?? "") ||
-		next === "/" ||
-		next === "\\"
-	);
-}
-
 const tokens = (value: unknown) =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 		? value
@@ -167,8 +165,8 @@ function humanPromptText(row: Row, message: Row): string | undefined {
 	return text;
 }
 
-const outputOf = (content: unknown): string =>
-	(typeof content === "string"
+const outputText = (content: unknown): string =>
+	typeof content === "string"
 		? content
 		: Array.isArray(content)
 			? content
@@ -176,23 +174,27 @@ const outputOf = (content: unknown): string =>
 						isObject(block) && typeof block.text === "string" ? block.text : "",
 					)
 					.join("\n")
-			: ""
-	).slice(0, MAX_OUTPUT_LENGTH);
+			: "";
+
+const outputOf = (content: unknown): string =>
+	outputText(content).slice(0, MAX_OUTPUT_LENGTH);
+
+// `git commit`を実行しうるtool。他のtoolの結果（fileの中身など）は要約の行の形でも読まない。
+const SHELL_TOOL = "Bash";
 
 class Accumulator {
 	sessionId: string | undefined;
 	firstPromptId: string | undefined;
 	cwd: string | undefined;
 	branch: string | undefined;
-	// 挿入の順を、最後に現れた順として使う。
-	readonly branches = new Set<string>();
-	hasLeftStartCwd = false;
+	readonly evidence = new EvidenceRows();
 	firstMs = Number.POSITIVE_INFINITY;
 	lastMs = Number.NEGATIVE_INFINITY;
 	inputTokens = 0;
 	outputTokens = 0;
 	cacheReadTokens = 0;
 	cacheCreationTokens = 0;
+	readonly modelUsages = new Map<string, ModelUsage>();
 	// 応答ごとのmodel。同じmessage.idの行（content blockごとに分かれる）は1つの応答とする。
 	readonly responses = new Map<string, string>();
 	readonly toolNames = new Map<string, string>();
@@ -221,37 +223,36 @@ class Accumulator {
 			this.cwd = row.cwd;
 		if (this.branch === undefined && isToken(row.gitBranch))
 			this.branch = row.gitBranch;
-		this.addWorkBranch(row);
 		const message = isObject(row.message) ? row.message : {};
 		if (row.type === "user") this.addUser(row, message);
 		else this.addResponse(message);
+		if (ms !== undefined) this.addEvidence(row, message, ms);
 		if (ms !== undefined && row.isSidechain !== true)
 			this.addEvents(row, message, ms);
 	}
 
-	// correlation.md「session importの作業位置」: 行のcwdが開始時点のcwdの外へ一度でも出たら、以後の行のbranchを使わない。
-	// gitBranchはcwdの移動より遅れて変わるため、開始時点のcwdの下へ戻った行にも外のbranchが残りうる。
-	private addWorkBranch(row: Row): void {
-		if (this.hasLeftStartCwd) return;
-		if (
-			this.cwd === undefined ||
-			typeof row.cwd !== "string" ||
-			!isSameOrUnder(row.cwd, this.cwd)
-		) {
-			this.hasLeftStartCwd = true;
-			return;
+	// session-scope.md「import」: 行のcwdとbranch、Bashの結果の`git commit`の要約の行を、行の順に集める。
+	private addEvidence(row: Row, message: Row, ms: number): void {
+		if (typeof row.cwd !== "string") return;
+		const branch =
+			isToken(row.gitBranch) && row.gitBranch !== DETACHED
+				? row.gitBranch
+				: undefined;
+		this.evidence.addLocation(row.cwd, ms, branch);
+		if (row.type !== "user" || !Array.isArray(message.content)) return;
+		for (const block of message.content) {
+			if (
+				!isObject(block) ||
+				block.type !== "tool_result" ||
+				block.is_error === true ||
+				typeof block.tool_use_id !== "string" ||
+				this.toolNames.get(block.tool_use_id) !== SHELL_TOOL
+			)
+				continue;
+			// pre-commitのhookの出力が長くても要約の行を読むため、先頭で切らない。
+			for (const commit of commitSummaries(outputText(block.content)))
+				this.evidence.addCommit(row.cwd, ms, commit);
 		}
-		if (isToken(row.gitBranch) && row.gitBranch !== DETACHED)
-			this.addBranch(row.gitBranch);
-	}
-
-	// 再び現れたbranchは最も新しいものとし、10件を超えたら最も前に現れたものを除く（correlation.md「sessionの作業位置」）。
-	private addBranch(branch: string): void {
-		this.branches.delete(branch);
-		this.branches.add(branch);
-		if (this.branches.size <= MAX_WORK_LOCATIONS) return;
-		const [oldest] = this.branches;
-		if (oldest !== undefined) this.branches.delete(oldest);
 	}
 
 	private addEvents(row: Row, message: Row, ms: number): void {
@@ -376,6 +377,22 @@ class Accumulator {
 		this.outputTokens += count(usage.output_tokens);
 		this.cacheReadTokens += count(usage.cache_read_input_tokens);
 		this.cacheCreationTokens += count(usage.cache_creation_input_tokens);
+		const known = this.modelUsages.get(message.model) ?? {
+			model: message.model,
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheReadTokens: 0,
+			cacheCreationTokens: 0,
+		};
+		this.modelUsages.set(message.model, {
+			model: message.model,
+			inputTokens: known.inputTokens + count(usage.input_tokens),
+			outputTokens: known.outputTokens + count(usage.output_tokens),
+			cacheReadTokens:
+				known.cacheReadTokens + count(usage.cache_read_input_tokens),
+			cacheCreationTokens:
+				known.cacheCreationTokens + count(usage.cache_creation_input_tokens),
+		});
 	}
 
 	// semantic-conventions.md「Session import」: 応答の数が最も多いmodel。同数なら最後に使ったmodel。
@@ -416,7 +433,7 @@ class Accumulator {
 			...(this.branch && this.branch !== DETACHED
 				? { branch: this.branch }
 				: {}),
-			branches: [...this.branches],
+			evidence: this.evidence.rows,
 			startedAt: new Date(this.firstMs).toISOString(),
 			endedAt: new Date(this.lastMs).toISOString(),
 			model,
@@ -424,6 +441,7 @@ class Accumulator {
 			outputTokens: this.outputTokens,
 			cacheReadTokens: this.cacheReadTokens,
 			cacheCreationTokens: this.cacheCreationTokens,
+			models: [...this.modelUsages.values()],
 			toolCalls: this.summarizeTools(),
 		};
 	}
