@@ -46,6 +46,9 @@ const git = (dir: string, ...args: string[]) =>
 		},
 	});
 
+// gitが返すworking treeのpath。Windowsでは長い名前と`/`で返り、realpathSyncの8.3形式の短い名前と`\`に一致しない。
+const gitPath = (dir: string) => realpathSync.native(dir).replaceAll("\\", "/");
+
 /** origin を持ち、`main`を checkout した root と、`eng-42-login`の worktree。 */
 function checkoutWithWorktree() {
 	const root = tempDir("hf-root-");
@@ -436,9 +439,7 @@ describe("recordObservedWork", () => {
 		).toBe(true);
 		expect(JSON.stringify(state)).not.toContain("secret message");
 		// init（sessionの開始より前）のcommitも、rootの作業も記録しない。
-		expect(state.trees.map((tree) => tree.path)).toEqual([
-			realpathSync(worktree),
-		]);
+		expect(state.trees.map((tree) => tree.path)).toEqual([gitPath(worktree)]);
 		expect(state.firstObservations).toEqual([
 			{
 				repository: "github.com/acme/web",
@@ -503,7 +504,7 @@ describe("recordObservedWork", () => {
 		});
 		expect(stopped.commits.map((c) => c.sha)).toEqual([scripted]);
 		expect(stopped.trees.map((tree) => tree.path)).toEqual(
-			expect.arrayContaining([realpathSync(worktree), realpathSync(root)]),
+			expect.arrayContaining([gitPath(worktree), gitPath(root)]),
 		);
 		// 同じ秒の操作を読み直しても重ねない。
 		const again = await recordObservedWork(path, [], deps, {
