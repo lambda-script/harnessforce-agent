@@ -1,5 +1,26 @@
 # @harnessforce/cli
 
+## 0.12.0
+
+### Minor Changes
+
+- 33eaf71: A session that starts in a repository this machine cannot send yet (not assigned to a Project, assigned by more than one Workspace without `harnessforce link`, a Project you have not agreed to send, a list of repositories older than 7 days) or outside a repository with a GitHub remote is now held on this machine for 7 days instead of being dropped, in a file only you can read under `~/.harnessforce/`. The SessionStart line says the session is held and that `harnessforce import` brings in its cost. The decision is applied again at every hook, `harnessforce status`, `harnessforce link` and refresh of the repository list. `harnessforce status` (and `--json`) shows the held items per reason, with the command to run and when the oldest is discarded, and `harnessforce link` ends with how much held work of the repository was sent and a reminder that `harnessforce import` brings in the work whose records remain on this machine, including the cost of sessions sent from holds. These lines are in Japanese where the locale (`LC_ALL`, `LC_MESSAGES` or `LANG`) is Japanese.
+  
+  `harnessforce session start` and `harnessforce session candidates` now answer `outside_session_scope` only in a repository of another Project of the Workspace the session is counted in. From a repository another Workspace assigned, `session start` registers the session in that Workspace.
+- d8e9e51: `harnessforce import` now lists each repository it read, with the Workspace and project its sessions were sent to and how many sessions were imported, already sent, rejected for an invalid format, unreadable (Codex model or token count) or not assigned to a project. `--json` prints the same breakdown, with the totals by reason, as one JSON object. A repository this machine does not send shows `not sent`. Sessions that were dropped before their repository was known (outside the import window, outside a git repository) stay in the totals only.
+  
+  `--claude-config-dir <dir>` and `--codex-home <dir>` read the records of Claude Code and Codex from an absolute path you give on the command line, for machines that keep them away from `~/.claude` and `~/.codex`. The `CODEX_HOME` and `CLAUDE_CONFIG_DIR` of the process environment are still not read, because a repository's settings can change them.
+
+### Patch Changes
+
+- 7431dae: Keep Claude Code content on the machine after `send-content off` even when a repository's `.claude/settings.json` turns an `OTEL_LOG_*` content variable on: `harnessforce otel-headers` then gives Claude Code no key.
+- 498a29e: Say what the implementation does after `send-content off`: Codex still emits tool arguments and output, and the local forwarder removes them before sending. Setup now also shows how to install a chosen CLI version instead of `@latest`.
+- 32dfbb0: Point every way to turn the MCP server on or off at `harnessforce config set mcp on|off` (and `harnessforce login --mcp`): the help, the READMEs and the message shown when the plugin cannot be installed, which names `claude plugin install` only as a last resort.
+  
+  `harnessforce status` now shows the `mcp` choice, and says when the harnessforce-mcp plugin was disabled in `/plugin` while `mcp` is on, or enabled while `mcp` is off and the next login would remove it (a plain `harnessforce login` no longer turns it back on, and removes the entry instead of writing `false` when `mcp` is off). `harnessforce login --mcp on` or `--preset` turns a disabled entry back on, which also repairs the `false` that `@harnessforce/cli` 0.10.0 and 0.11.0 wrote when `mcp` was off.
+- Updated dependencies [b16b88d]
+  - @harnessforce/semconv@0.7.1
+
 ## 0.11.0
 
 ### Minor Changes
