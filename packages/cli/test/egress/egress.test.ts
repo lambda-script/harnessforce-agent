@@ -186,4 +186,22 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 		// 判定は端末の記録だけで行い、serverへ問い合わせない。
 		expect(device.sessionRequests()).toEqual([]);
 	});
+
+	// client-collection-control.md「本文の送信の設定」: 本文を送らない構成では、repositoryのsettingsかshellの環境変数が
+	// Claude Codeの本文の変数を有効にしたsessionへ、helperはkeyを渡さない（Claude CodeはOTLPを送れない）。
+	it.runIf(isSessionSent && config.send_content === false)(
+		"gives the Claude Code helper no key while a content variable is on",
+		async () => {
+			const device = await egressDevice(scenario);
+			const key = device.hf.ingestKey(CONTEXT.workspaceId);
+			const helper = await device.run(["otel-headers"], {
+				env: { OTEL_LOG_TOOL_DETAILS: "1" },
+			});
+			expect(helper.code).toBe(4);
+			expect(helper.out).not.toContain(key);
+			expect(helper.err).toBe(
+				"harnessforce: user key withheld (OTEL_LOG_* turns on content that send-content off does not send)\n",
+			);
+		},
+	);
 });
