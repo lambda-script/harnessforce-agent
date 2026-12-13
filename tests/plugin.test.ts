@@ -342,7 +342,7 @@ describe("session recording skill", () => {
 });
 
 const OTHER_HOOK_ERRORS =
-	"Errors that other plugins' hooks show do not affect setup, so do not stop because of them. Tell the user in one sentence that the error comes from another plugin's hook and not from Harnessforce, and name that plugin when the error shows which one.";
+	"Errors that other plugins' hooks show do not affect setup, so do not stop because of them, and do not hide them. Show the user each such error as it appeared, name the plugin and the hook that raised it when the error shows which one, and say in one sentence that it is not a failure of Harnessforce setup.";
 
 // onboarding.md「チェックリスト」の手順4「自分の端末で設定する」。
 describe("setup command", () => {

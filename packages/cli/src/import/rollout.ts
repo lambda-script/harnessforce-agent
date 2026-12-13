@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { pipeline, type Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
 	isToken,
@@ -66,6 +67,17 @@ export type RolloutResult =
 	| { kind: "unreadable"; skippedLines: number };
 
 export type Row = Record<string, unknown>;
+
+// codex-rollout.md「shellの実行の結果と`git commit`の要約の行」: CommandExecutionのcwdは`file:///<path>`のURLで書かれる。
+// pathで書かれたものはそのまま使い、pathにできないURLの行は読まない。
+function commandCwd(value: string): string | undefined {
+	if (!value.startsWith("file:")) return value;
+	try {
+		return fileURLToPath(value);
+	} catch {
+		return undefined;
+	}
+}
 
 class Accumulator {
 	sessionId: string | undefined;
@@ -145,8 +157,10 @@ class Accumulator {
 			typeof item.aggregated_output !== "string"
 		)
 			return;
+		const cwd = commandCwd(item.cwd);
+		if (cwd === undefined) return;
 		for (const commit of commitSummaries(item.aggregated_output))
-			this.evidence.addCommit(item.cwd, ms, commit);
+			this.evidence.addCommit(cwd, ms, commit);
 	}
 
 	private addTurn(payload: Row): void {

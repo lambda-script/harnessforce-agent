@@ -182,6 +182,8 @@ type Notes = {
 	connectedCount: number;
 	// 送らない理由がProjectに割り当てていないrepositoryを含むか。割り当てを促す案内はこのときだけ示す。
 	hasUnassigned: boolean;
+	// 費用は別のWorkspaceで数え、このWorkspaceへ作業の証拠を送ったsessionがあるか。あれば割り当てを促す案内を示さない。
+	hasLinked: boolean;
 	// 取り込む範囲の記録が1件でもあるか。別のWorkspaceへ帰属したsessionだけの場合も、記録は見つかっている。
 	hasRecords: boolean;
 	locale: Locale;
@@ -201,7 +203,7 @@ function reportNotImported(
 ): void {
 	const line = breakdownLine(notes.breakdown, notes.locale);
 	if (line) deps.stdout(`${line}\n`);
-	if (imported > 0) return;
+	if (imported > 0 || notes.hasLinked) return;
 	if (notes.hasUnassigned) {
 		const hints = notes.locale === "ja" ? CONNECT_JA : MESSAGES;
 		deps.stdout(
@@ -484,6 +486,7 @@ async function importInto(
 			hasUnassigned: repositories.some(
 				(row) => (row.notSent.not_assigned ?? 0) > 0,
 			),
+			hasLinked: repositories.some((row) => row.linked > 0),
 			locale,
 		},
 		deps,
