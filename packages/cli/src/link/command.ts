@@ -226,7 +226,16 @@ async function targetOf(
 }
 
 // 判定の表のとおりの1行（`harnessforce check`と同じ関数）。
-async function checkLine(target: Target, deps: LinkDeps): Promise<string> {
+// client-collection-control.md「sessionの単位」「Claude Code」: 判定はsessionとagentのprocessの開始時に1回だけ行う。
+// 紐付けたrepositoryだけを送る端末では、紐付けの前に始めたsessionとagentのprocessは紐付けた後も送らない。
+const RESTART_LINE =
+	"Sessions and agent processes that started before this link are not sent. Restart Claude Code and Codex in this repository to send from it";
+
+async function checkLines(
+	target: Target,
+	deps: LinkDeps,
+	isLinked: boolean,
+): Promise<string[]> {
 	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const decision = decideRepository(state, target.identified, {
 		agent: undefined,
@@ -235,7 +244,12 @@ async function checkLine(target: Target, deps: LinkDeps): Promise<string> {
 	});
 	const { reason, nextCommand } = explain(decision);
 	const next = nextCommand ? ` Run \`${nextCommand}\`` : "";
-	return `harnessforce check: ${decision.result}: ${reason}.${next}`;
+	return [
+		`harnessforce check: ${decision.result}: ${reason}.${next}`,
+		...(isLinked && decision.result === "send" && state.choices.requireLink
+			? [RESTART_LINE]
+			: []),
+	];
 }
 
 function writeFailure(write: LinkWrite): never {
@@ -250,7 +264,7 @@ async function remove(target: Target, deps: LinkDeps): Promise<number> {
 		deps.stdout(`${shortName(target.repository)} was not linked\n`);
 	else if (removed !== "ok") writeFailure(removed);
 	else deps.stdout(`Removed the link of ${shortName(target.repository)}\n`);
-	deps.stdout(`${await checkLine(target, deps)}\n`);
+	deps.stdout(`${(await checkLines(target, deps, false)).join("\n")}\n`);
 	return 0;
 }
 
@@ -664,7 +678,7 @@ async function linkRepository(
 		);
 	// `require_link`の端末で、写しの次の更新を待たずに送れるよう、許可の写しを取り直す。
 	await refreshCopies([api.workspaceId], deps);
-	deps.stdout(`${await checkLine(target, deps)}\n`);
+	deps.stdout(`${(await checkLines(target, deps, true)).join("\n")}\n`);
 	deps.stdout(`${(await heldLines(target, deps)).join("\n")}\n`);
 	return 0;
 }
