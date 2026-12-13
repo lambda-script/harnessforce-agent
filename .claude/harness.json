@@ -3,6 +3,9 @@
   "observe": {
     "workflows": ["CI", "Release"]
   },
+  "merge": {
+    "admin": true
+  },
   "boundaries": {
     "F": [
       ".github/*",
