@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
@@ -302,5 +303,27 @@ describe("parseRollout", () => {
 			},
 		]);
 		expect(JSON.stringify(result)).not.toContain("SECRET");
+	});
+
+	// codex-rollout.md「shellの実行の結果と`git commit`の要約の行」: CommandExecutionのcwdはpathではなく`file:///<path>`のURL。
+	it("reads the commit summaries of a rollout recorded by codex 0.172.0, whose command cwd is a file URL", async () => {
+		const result = await parseRollout(
+			join(import.meta.dirname, "fixtures", "codex-commit.jsonl"),
+		);
+		if (result.kind !== "session") throw new Error("expected a session");
+		const cwd = fileURLToPath("file:///work/example");
+		expect(result.session.evidence.filter((row) => row.commit)).toEqual([
+			{
+				cwd,
+				ms: Date.parse("2026-12-11T06:43:50.000Z"),
+				commit: { shortSha: "bcaaba8", branch: "main" },
+			},
+			{
+				cwd,
+				ms: Date.parse("2026-12-11T06:43:56.000Z"),
+				commit: { shortSha: "414ab32" },
+			},
+		]);
+		expect(JSON.stringify(result)).not.toContain("codex normal");
 	});
 });
