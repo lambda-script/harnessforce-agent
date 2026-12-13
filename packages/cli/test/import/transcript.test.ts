@@ -32,124 +32,205 @@ function transcript(content: string): string {
 	return file;
 }
 
-describe("parseTranscript branches", () => {
+// R1で記録した、Claude Code 2.1.345の`git commit`のBashの結果の行の形（claude-code.md）。
+const COMMIT_FIXTURE = join(
+	import.meta.dirname,
+	"fixtures",
+	"claude-commit.jsonl",
+);
+
+describe("parseTranscript evidence", () => {
 	const onBranch = (
 		gitBranch: string,
 		minute: number,
 		cwd = "/work/acme-web",
+		type = "user",
 	) =>
 		line({
-			type: "user",
+			type,
 			sessionId: SESSION,
 			cwd,
 			gitBranch,
 			timestamp: `2026-09-20T01:${String(minute).padStart(2, "0")}:00Z`,
 			message: { role: "user", content: "x" },
 		});
-	const branchesOf = async (content: string) => {
+	const evidenceOf = async (content: string) => {
 		const result = await parseTranscript(
 			transcript(content + response("m1", "claude-a", "2026-09-20T02:00:00Z")),
 		);
-		return result.kind === "session" ? result.session.branches : undefined;
+		return result.kind === "session"
+			? result.session.evidence.map(({ ms, ...row }) => row)
+			: undefined;
 	};
 
-	it("keeps each branch a row worked on, without detached HEAD, the newest last", async () => {
+	it("keeps the cwd and branch of each row in order, without detached HEAD, merging repeats", async () => {
 		expect(
-			await branchesOf(
+			await evidenceOf(
 				onBranch("main", 0) +
-					onBranch("HEAD", 1) +
-					onBranch("eng-42-login", 2) +
-					onBranch("main", 3),
+					onBranch("main", 1) +
+					onBranch("HEAD", 2) +
+					onBranch("eng-42-login", 3) +
+					onBranch("eng-7", 4, "/work/acme-web/.worktrees/eng-7"),
 			),
-		).toEqual(["eng-42-login", "main"]);
+		).toEqual([
+			{ cwd: "/work/acme-web", branch: "main" },
+			{ cwd: "/work/acme-web" },
+			{ cwd: "/work/acme-web", branch: "eng-42-login" },
+			{ cwd: "/work/acme-web/.worktrees/eng-7", branch: "eng-7" },
+			// 応答の行は、移った先のcwdでbranchを持たない。
+			{ cwd: "/work/acme-web" },
+		]);
 	});
 
-	it("reads the branch of user and assistant lines only", async () => {
+	it("reads the rows of user and assistant lines only", async () => {
 		expect(
-			await branchesOf(
+			await evidenceOf(
 				onBranch("main", 0) +
-					line({
-						type: "attachment",
-						sessionId: SESSION,
-						cwd: "/work/acme-web",
-						gitBranch: "eng-42-login",
-						timestamp: "2026-09-20T01:05:00Z",
+					onBranch("eng-42-login", 5, "/work/other", "attachment"),
+			),
+		).toEqual([
+			{ cwd: "/work/acme-web", branch: "main" },
+			{ cwd: "/work/acme-web" },
+		]);
+	});
+
+	// claude-code.md「各行のbranch」: cwdが別のworktreeへ移った直後の行は、前のworktreeのbranchを持つ。
+	it("does not pair the branch left from the previous worktree with the new cwd until it changes", async () => {
+		expect(
+			await evidenceOf(
+				onBranch("main", 0) +
+					onBranch("main", 1, "/work/acme-web-eng-42") +
+					onBranch("eng-42", 2, "/work/acme-web-eng-42"),
+			),
+		).toEqual([
+			{ cwd: "/work/acme-web", branch: "main" },
+			{ cwd: "/work/acme-web-eng-42" },
+			{ cwd: "/work/acme-web-eng-42", branch: "eng-42" },
+			{ cwd: "/work/acme-web" },
+		]);
+	});
+
+	it("reads only the commit summary lines of Bash results in the R1 record", async () => {
+		const result = await parseTranscript(COMMIT_FIXTURE);
+		expect(result.kind).toBe("session");
+		if (result.kind !== "session") return;
+		const commits = result.session.evidence.flatMap((row) =>
+			row.commit ? [{ cwd: row.cwd, ms: row.ms, ...row.commit }] : [],
+		);
+		// `git commit -q`は要約の行を残さないため、取り出せない。
+		expect(commits).toEqual([
+			{
+				cwd: "/work/example",
+				ms: Date.parse("2026-12-11T06:36:49.221Z"),
+				shortSha: "b401e46",
+				branch: "main",
+			},
+			{
+				cwd: "/work/example",
+				ms: Date.parse("2026-12-11T06:36:55.000Z"),
+				shortSha: "32315aa",
+			},
+		]);
+		const json = JSON.stringify(result);
+		for (const body of ["first commit", "a.txt", "SECRET"])
+			expect(json).not.toContain(body);
+	});
+
+	it("ignores summary-shaped lines in other tools, failed calls and the middle of a line", async () => {
+		const use = (id: string, name: string) =>
+			line({
+				type: "assistant",
+				sessionId: SESSION,
+				cwd: "/work/acme-web",
+				timestamp: "2026-09-20T01:00:00Z",
+				message: {
+					id: `u-${id}`,
+					model: "claude-a",
+					content: [{ type: "tool_use", id, name, input: {} }],
+					usage: { input_tokens: 1, output_tokens: 1 },
+				},
+			});
+		const result = (id: string, content: unknown, isError = false) =>
+			line({
+				type: "user",
+				sessionId: SESSION,
+				cwd: "/work/acme-web",
+				timestamp: "2026-09-20T01:01:00Z",
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: id,
+							content,
+							is_error: isError,
+						},
+					],
+				},
+			});
+		const rows = await evidenceOf(
+			use("read", "Read") +
+				result("read", "[main abc1234] a line in a file") +
+				use("failed", "Bash") +
+				result("failed", "[main abc1234] denied", true) +
+				use("echo", "Bash") +
+				result("echo", "said [main abc1234] here") +
+				use("hook", "Bash") +
+				// pre-commitのhookの出力の後の要約の行と、textのblockに分かれた結果も読む。
+				result("hook", [
+					{
+						type: "text",
+						text: `${"lint ok\n".repeat(2000)}[topic/x 4f172d5] on topic`,
+					},
+				]),
+		);
+		expect(rows?.filter((row) => row.commit)).toEqual([
+			{
+				cwd: "/work/acme-web",
+				commit: { shortSha: "4f172d5", branch: "topic/x" },
+			},
+		]);
+	});
+});
+
+describe("parseTranscript models", () => {
+	it("adds up the tokens of each model once per response", async () => {
+		const result = await parseTranscript(
+			transcript(
+				response("m1", "claude-a", "2026-09-20T01:00:00Z", {
+					input_tokens: 1,
+					output_tokens: 2,
+				}) +
+					response("m1", "claude-a", "2026-09-20T01:00:01Z", {
+						input_tokens: 1,
+						output_tokens: 2,
+					}) +
+					response("m2", "gateway/unknown", "2026-09-20T01:01:00Z", {
+						input_tokens: 3,
+						output_tokens: 4,
+					}) +
+					response("m3", "claude-a", "2026-09-20T01:02:00Z", {
+						input_tokens: 5,
+						output_tokens: 6,
 					}),
 			),
-		).toEqual(["main"]);
-	});
-
-	it("keeps the branches of lines under the starting cwd", async () => {
-		expect(
-			await branchesOf(
-				onBranch("main", 0) +
-					onBranch("eng-7", 1, "/work/acme-web/.worktrees/eng-7") +
-					onBranch("eng-8", 2, "/work/acme-web"),
-			),
-		).toEqual(["main", "eng-7", "eng-8"]);
-	});
-
-	it("drops the branches from the first line outside the starting cwd, even after it comes back", async () => {
-		expect(
-			await branchesOf(
-				onBranch("main", 0) +
-					onBranch("eng-6", 1) +
-					onBranch("other-feature", 2, "/other/repo") +
-					onBranch("eng-7", 3),
-			),
-		).toEqual(["main", "eng-6"]);
-	});
-
-	it("treats a line without a cwd as outside the starting cwd", async () => {
-		expect(
-			await branchesOf(
-				onBranch("main", 0) +
-					line({
-						type: "user",
-						sessionId: SESSION,
-						gitBranch: "eng-6",
-						timestamp: "2026-09-20T01:01:00Z",
-						message: { role: "user", content: "x" },
-					}) +
-					onBranch("eng-7", 2),
-			),
-		).toEqual(["main"]);
-	});
-
-	it.each([
-		[
-			"C:\\work\\acme-web",
-			"C:\\work\\acme-web\\.worktrees\\eng-7",
-			["main", "eng-7"],
-		],
-		["C:\\work\\acme-web", "C:\\work\\acme-web-2", ["main"]],
-		["/", "/work/acme-web", ["main", "eng-7"]],
-	])(
-		"compares %s with %s by its separators",
-		async (start, moved, expected) => {
-			expect(
-				await branchesOf(
-					onBranch("main", 0, start) + onBranch("eng-7", 1, moved),
-				),
-			).toEqual(expected);
-		},
-	);
-
-	it("compares the cwd as a path, not as a string prefix", async () => {
-		expect(
-			await branchesOf(
-				onBranch("main", 0) +
-					onBranch("other-feature", 1, "/work/acme-web-eng-42") +
-					onBranch("eng-7", 2),
-			),
-		).toEqual(["main"]);
-	});
-
-	it("keeps the ten newest branches", async () => {
-		const rows = Array.from({ length: 12 }, (_, i) => onBranch(`b${i}`, i));
-		expect(await branchesOf(rows.join(""))).toEqual(
-			Array.from({ length: 10 }, (_, i) => `b${i + 2}`),
 		);
+		expect(result.kind === "session" ? result.session.models : []).toEqual([
+			{
+				model: "claude-a",
+				inputTokens: 6,
+				outputTokens: 8,
+				cacheReadTokens: 0,
+				cacheCreationTokens: 0,
+			},
+			{
+				model: "gateway/unknown",
+				inputTokens: 3,
+				outputTokens: 4,
+				cacheReadTokens: 0,
+				cacheCreationTokens: 0,
+			},
+		]);
 	});
 });
 
@@ -163,8 +244,24 @@ describe("parseTranscript", () => {
 				firstPromptId: "prompt-1",
 				cwd: "/work/acme-web",
 				branch: "eng-42-login",
-				// 最後に現れたbranchが最後に並ぶ。
-				branches: ["other-branch", "eng-42-login"],
+				// 行の順の作業の証拠。同じcwdとbranchが続く行は1つにまとめる。
+				evidence: [
+					{
+						cwd: "/work/acme-web",
+						ms: Date.parse("2026-09-20T01:00:01Z"),
+						branch: "eng-42-login",
+					},
+					{
+						cwd: "/work/acme-web",
+						ms: Date.parse("2026-09-20T01:10:00Z"),
+						branch: "other-branch",
+					},
+					{
+						cwd: "/work/acme-web",
+						ms: Date.parse("2026-09-20T01:10:01Z"),
+						branch: "eng-42-login",
+					},
+				],
 				startedAt: "2026-09-20T01:00:00.000Z",
 				endedAt: "2026-09-20T01:12:00.000Z",
 				model: "claude-opus-5-5",
@@ -173,6 +270,23 @@ describe("parseTranscript", () => {
 				outputTokens: 31,
 				cacheReadTokens: 8000,
 				cacheCreationTokens: 4000,
+				// modelごとの合計は、sessionの合計と一致する。
+				models: [
+					{
+						model: "claude-opus-5-5",
+						inputTokens: 135,
+						outputTokens: 30,
+						cacheReadTokens: 6000,
+						cacheCreationTokens: 3000,
+					},
+					{
+						model: "claude-sonnet-5",
+						inputTokens: 1,
+						outputTokens: 1,
+						cacheReadTokens: 2000,
+						cacheCreationTokens: 1000,
+					},
+				],
 				toolCalls: [
 					{ tool: "Bash", calls: 2, failures: 1 },
 					{ tool: "mcp__harnessforce__start_session", calls: 1, failures: 0 },

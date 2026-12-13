@@ -47,6 +47,53 @@ describe("session import", () => {
 			}),
 		).toBe(true));
 
+	it("accepts the tokens of each model", () =>
+		expect(
+			check({
+				...sessionImport,
+				models: [
+					{
+						model: "claude-opus-4-1",
+						input_tokens: 100000,
+						output_tokens: 7000,
+						cache_read_tokens: 5,
+						cache_write_tokens: 6,
+					},
+					{
+						model: "gateway/unknown",
+						input_tokens: 20000,
+						output_tokens: 1000,
+					},
+				],
+			}),
+		).toBe(true));
+
+	it.each([
+		["an empty list", []],
+		["a model without tokens", [{ model: "claude-opus-4-1" }]],
+		[
+			"a body",
+			[
+				{
+					model: "claude-opus-4-1",
+					input_tokens: 1,
+					output_tokens: 1,
+					prompt: "fix",
+				},
+			],
+		],
+		[
+			"thirty-three models",
+			Array.from({ length: 33 }, (_, i) => ({
+				model: `m${i}`,
+				input_tokens: 1,
+				output_tokens: 1,
+			})),
+		],
+	])("rejects models with %s", (_, models) =>
+		expect(check({ ...sessionImport, models })).toBe(false),
+	);
+
 	it("requires parser_version", () => {
 		const { parser_version, ...rest } = sessionImport;
 		expect(check(rest)).toBe(false);

@@ -6,6 +6,9 @@ import { SessionImportSchema } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
+import type { Decision } from "../../src/allow/decide.js";
+import type { Identified } from "../../src/allow/state.js";
+import { createLocator } from "../../src/import/attribution.js";
 import { CODEX_PARSER_VERSION } from "../../src/import/rollout.js";
 import { scanCodexSessions } from "../../src/import/sessions.js";
 import type { ZstdRuntime } from "../../src/import/zstd.js";
@@ -73,14 +76,25 @@ function fakeGit(remotes: Record<string, string>) {
 }
 
 const connected = new Set(["github.com/acme/web"]);
+const decide = ({ repository }: Identified): Decision =>
+	repository !== undefined && connected.has(repository)
+		? { result: "send", workspaceId: "ws1", project: {}, repository }
+		: {
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository,
+			};
 const scan = (codexDir: string, git: RunGit, days = 30, zstd?: ZstdRuntime) =>
 	scanCodexSessions({
 		codexDir,
 		sinceMs: NOW - days * DAY,
-		connected,
-		git,
+		locator: createLocator(git),
+		decide,
 		...(zstd ? { zstd } : {}),
 	});
+const ids = (result: Awaited<ReturnType<typeof scan>>) =>
+	result.sessions.flatMap((s) => (s.item ? [s.item.agent_session_id] : []));
 const noZstd: ZstdRuntime = { decompress: undefined, version: "v18.20.8" };
 const webGit = () => fakeGit({ "/work/web": "git@github.com:Acme/Web.git" });
 
@@ -94,35 +108,42 @@ describe("scanCodexSessions", () => {
 			),
 		});
 		const result = await scan(dir, webGit());
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			skippedLines: 0,
 			skippedFiles: 0,
-			unextractable: 0,
+			unextractable: [],
 			compressed: 0,
-			notImported: { outOfRange: 0, outsideGit: 0, notConnected: 0 },
-			byRepository: new Map(),
-			locations: [],
-			sessions: [
-				{
-					agent: "codex",
-					source: "import",
-					agent_session_id: "c1",
-					repository: "github.com/acme/web",
-					branch: "main",
-					started_at: "2026-01-01T00:00:00.000Z",
-					ended_at: "2026-09-20T00:00:00.000Z",
-					model: "gpt-a",
-					input_tokens: 6,
-					output_tokens: 5,
-					cache_read_tokens: 4,
-					tool_calls: [{ tool: "shell_x", calls: 1 }],
-					parser_version: CODEX_PARSER_VERSION,
-				},
-			],
+			notImported: { outOfRange: 0, outsideGit: 0, notSent: 0 },
 		});
-		for (const session of result.sessions)
-			expect(isSessionImport(session)).toBe(true);
-		expect(JSON.stringify(result)).not.toContain("SECRET");
+		const items = result.sessions.map((s) => s.item);
+		expect(items).toEqual([
+			{
+				agent: "codex",
+				source: "import",
+				agent_session_id: "c1",
+				repository: "github.com/acme/web",
+				branch: "main",
+				started_at: "2026-01-01T00:00:00.000Z",
+				ended_at: "2026-09-20T00:00:00.000Z",
+				model: "gpt-a",
+				input_tokens: 6,
+				output_tokens: 5,
+				cache_read_tokens: 4,
+				// 応答ごとのtoken数を持たないrolloutでも、modelが1つならsessionの合計をそのmodelのものとする。
+				models: [
+					{
+						model: "gpt-a",
+						input_tokens: 6,
+						output_tokens: 5,
+						cache_read_tokens: 4,
+					},
+				],
+				tool_calls: [{ tool: "shell_x", calls: 1 }],
+				parser_version: CODEX_PARSER_VERSION,
+			},
+		]);
+		for (const item of items) expect(isSessionImport(item)).toBe(true);
+		expect(JSON.stringify(items)).not.toContain("SECRET");
 	});
 
 	it("treats a missing sessions directory as no sessions", async () => {
@@ -155,7 +176,7 @@ describe("scanCodexSessions", () => {
 				"/work/other": "git@github.com:Acme/Other.git",
 			}),
 		);
-		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["in"]);
+		expect(ids(result)).toEqual(["in"]);
 	});
 
 	it("counts the sessions whose model or token usage cannot be read, only after the range and repository checks", async () => {
@@ -186,7 +207,18 @@ describe("scanCodexSessions", () => {
 				"/work/other": "git@github.com:Acme/Other.git",
 			}),
 		);
-		expect(result).toMatchObject({ sessions: [], unextractable: 1 });
+		expect(ids(result)).toEqual([]);
+		expect(
+			result.unextractable.map((u) => [u.repository, u.decision.result]).sort(),
+		).toEqual([
+			["github.com/acme/other", "not_assigned"],
+			["github.com/acme/web", "send"],
+		]);
+		expect(result.notImported).toEqual({
+			outOfRange: 1,
+			outsideGit: 0,
+			notSent: 1,
+		});
 	});
 
 	it("counts each unimported rollout once under its first reason, including unreadable-model ones", async () => {
@@ -206,7 +238,6 @@ describe("scanCodexSessions", () => {
 				"/work/other",
 				"2026-09-20T00:00:00.000Z",
 			),
-			// 読めないsessionでも、接続済みでなければ未接続に数え、読めない件数には入れない。
 			"2026/09/20/rollout-bad-other.jsonl": rollout(
 				"bad",
 				"/work/other",
@@ -218,11 +249,12 @@ describe("scanCodexSessions", () => {
 			dir,
 			fakeGit({ "/work/other": "git@github.com:Acme/Other.git" }),
 		);
-		expect(result).toMatchObject({ sessions: [], unextractable: 0 });
+		expect(ids(result)).toEqual([]);
+		// 読めないsessionでも、送らないrepositoryなら送らない数に数える。
 		expect(result.notImported).toEqual({
 			outOfRange: 1,
 			outsideGit: 1,
-			notConnected: 2,
+			notSent: 2,
 		});
 	});
 
@@ -244,7 +276,7 @@ describe("scanCodexSessions", () => {
 			skippedLines: 1,
 			compressed: 2,
 		});
-		expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["c2"]);
+		expect(ids(result)).toEqual(["c2"]);
 	});
 
 	// correlation.md「Codexのrollout」: zlibがzstdを展開できれば`.jsonl.zst`も同じ規則で読む。
@@ -262,7 +294,7 @@ describe("scanCodexSessions", () => {
 				webGit(),
 			);
 			expect(result.sessions).toEqual(plain.sessions);
-			expect(result.sessions.map((s) => s.agent_session_id)).toEqual(["cz"]);
+			expect(ids(result)).toEqual(["cz"]);
 			expect(result.compressed).toBe(0);
 		});
 

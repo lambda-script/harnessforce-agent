@@ -323,7 +323,7 @@ describe("harnessforce insights", () => {
 		const output = JSON.parse(result.out);
 		expect(output).toMatchObject({
 			analyzer_version: "1.2.0",
-			parser_version: "1.1.0",
+			parser_version: "1.2.0",
 			session_count: 10,
 			sufficient: { claude_code: true, codex: false },
 		});
@@ -381,10 +381,25 @@ describe("harnessforce insights", () => {
 				'"usage"',
 				'"compactions_auto"',
 				'"cache_reuse_ratio"',
-				'"models"',
+				'"responses"',
 				"frequent_compaction",
 			])
 				expect(JSON.stringify(request.body)).not.toContain(word);
+		// session importの`models`はmodelごとのtoken数だけで、端末だけの値（応答の数、output_tokensの割合）を持たない。
+		expect(JSON.stringify(sent[1]?.body)).not.toContain('"models"');
+		expect(sent[0]?.body).toContainEqual(
+			expect.objectContaining({
+				models: [
+					{
+						model: "claude-opus-5-5",
+						input_tokens: 2,
+						output_tokens: 2,
+						cache_read_tokens: 0,
+						cache_write_tokens: 0,
+					},
+				],
+			}),
+		);
 	});
 
 	it("shows the sessions of each usage kind and the model shares of output tokens", async () => {
