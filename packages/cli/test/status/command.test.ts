@@ -6,6 +6,7 @@ import {
 } from "@harnessforce/agent-core/cli-location";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { describe, expect, it } from "vitest";
+import { holdSessionStart } from "../../src/allow/attribution.js";
 import { createImportGit } from "../../src/import/repository.js";
 import type { CliDeps } from "../../src/main.js";
 import {
@@ -80,10 +81,12 @@ const COLLECTION_LINES = [
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"preset: team (version 1)",
+	"Preset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on",
 	"Agents: Claude Code, Codex (this machine's choice)",
 	"send-content: on (not chosen)",
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
+	"plugin-auto-update: on (not chosen)",
 	"session-context: none (not chosen)",
 	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.",
 	"mcp: off (not chosen)",
@@ -118,6 +121,89 @@ describe("harnessforce status", () => {
 		);
 	});
 
+	// client-collection-control.md「構成によらない選択」: metadataを最初に選んだ端末は、紐付けたrepositoryだけを送り、pluginを固定する。
+	it("shows require-link on and plugin-auto-update off on a new machine that chose the metadata preset", async () => {
+		const { run, home } = await setup();
+		const path = join(home, ".harnessforce", "config.json");
+		const {
+			preset: _preset,
+			preset_version: _version,
+			require_link: _requireLink,
+			omit_config_and_usage: _omit,
+			plugin_auto_update: _autoUpdate,
+			...rest
+		} = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		writeFileSync(path, JSON.stringify(rest));
+		const chosen = await runCli(["config", "preset", "metadata"], {
+			homeDir: home,
+		});
+		expect(chosen.code).toBe(0);
+
+		const lines = (await run()).out.split("\n");
+		expect(lines).toEqual(
+			expect.arrayContaining([
+				"Collection here: not sending: this machine sends linked repositories only (require-link is on) and this repository is not linked. Run `harnessforce link`",
+				"preset: metadata (version 1)",
+				"Preset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off",
+				"require-link: on (this machine's choice)",
+				"plugin-auto-update: off (this machine's choice)",
+			]),
+		);
+		const json = JSON.parse((await run(["--json"])).out);
+		expect(json.collection.choices).toMatchObject({
+			require_link: { value: true, source: "device" },
+			plugin_auto_update: { value: false, source: "device" },
+		});
+		expect(json.collection.preset).toMatchObject({
+			name: "metadata",
+			first_choice: { "require-link": true, "plugin-auto-update": false },
+			first_choice_differences: [],
+		});
+	});
+
+	// loginは既にある真偽値の`autoUpdate`を変えない。`plugin-auto-update`がoffでもClaude Codeが更新し続ける端末を示す。
+	it("says when Claude Code still updates the plugin while plugin-auto-update is off", async () => {
+		const { run, home } = await setup();
+		mergeDeviceConfig(home, {});
+		const path = join(home, ".harnessforce", "config.json");
+		writeFileSync(
+			path,
+			JSON.stringify({
+				...JSON.parse(readFileSync(path, "utf8")),
+				plugin_auto_update: false,
+			}),
+		);
+		const settingsPath = join(home, ".claude", "settings.json");
+		writeFileSync(
+			settingsPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(settingsPath, "utf8")),
+				extraKnownMarketplaces: {
+					"harnessforce-agent": {
+						source: {
+							source: "github",
+							repo: "lambda-script/harnessforce-agent",
+						},
+						autoUpdate: true,
+					},
+				},
+			}),
+		);
+		const out = (await run()).out;
+		expect(out).toContain("plugin-auto-update: off (this machine's choice)\n");
+		expect(out).toContain(
+			"Claude Code still updates the Harnessforce plugin automatically, because `harnessforce login` keeps the autoUpdate already in its settings. Run `harnessforce config set plugin-auto-update off` to pin it\n",
+		);
+		expect(
+			JSON.parse((await run(["--json"])).out).collection.choices
+				.plugin_auto_update,
+		).toEqual({
+			value: false,
+			source: "device",
+			claude_code_auto_update: true,
+		});
+	});
+
 	// client-collection-control.md「非対話の導入と、組織が配る構成」: 読めないmanaged.jsonは判定に効かせず、読めないことを示す。
 	it("says an unreadable managed.json is not applied, and keeps sending as this machine chose", async () => {
 		const { run, home } = await setup();
@@ -127,7 +213,75 @@ describe("harnessforce status", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toContain("Collection here: sending (Workspace ws1)\n");
 		expect(result.out).toContain(
-			"preset: team (version 1)\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
+			"preset: team (version 1)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
+		);
+	});
+
+	// session-scope.md「端末での保留」: 保留している件数を、理由ごとに次に打つcommandと期限とともに示す。
+	it("shows the work held on this machine per reason with the next command and when it is discarded", async () => {
+		const { run, home } = await setup();
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-1" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: "github.com/acme/held",
+			},
+			NOW,
+		);
+		const result = await run();
+		expect(result.out).toContain(
+			[
+				"Held on this machine and not sent yet (sent once the repository can be sent, discarded after 7 days):",
+				"  not_assigned: 1 item of 1 session, the oldest discarded at 2026-10-04T00:00:00.000Z. Run `harnessforce link` in the repository",
+				"After assigning or linking a repository, run `harnessforce import` to bring in its work that is no longer held",
+			].join("\n"),
+		);
+		expect(JSON.parse((await run(["--json"])).out).held).toEqual([
+			{
+				reason: "not_assigned",
+				items: 1,
+				sessions: 1,
+				expires_at: "2026-10-04T00:00:00.000Z",
+				next_command: "harnessforce link",
+			},
+		]);
+	});
+
+	it("shows the held work in Japanese where the locale is Japanese", async () => {
+		const { run, home } = await setup();
+		await holdSessionStart(
+			home,
+			{ agent: "codex", sessionId: "s-1" },
+			{
+				result: "unidentified",
+				workspaceId: undefined,
+				project: undefined,
+				repository: undefined,
+			},
+			NOW,
+		);
+		await holdSessionStart(
+			home,
+			{ agent: "claude_code", sessionId: "s-2" },
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: "github.com/acme/held",
+			},
+			NOW,
+		);
+		const result = await run([], { env: { LANG: "ja_JP.UTF-8" } });
+		expect(result.out).toContain(
+			[
+				"この端末で保留していて、まだ送っていない作業（repositoryを送れるようになったら送り、7日で捨てます）:",
+				"  not_assigned: 1個のsessionの1件。最も古いものを2026/10/04 9:00（日本時間）に捨てます。repositoryの中で`harnessforce link`を実行してください",
+				"  unidentified: 1個のsessionの1件（GitHubのremoteを持つrepositoryの外で始めたもの）。最も古いものを2026/10/04 9:00（日本時間）に捨てます",
+				"repositoryを割り当てるかlinkした後、`harnessforce import`を実行すると、保留から外れたそのrepositoryの作業を取り込めます",
+			].join("\n"),
 		);
 	});
 
@@ -167,6 +321,7 @@ describe("harnessforce status", () => {
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
 			otel_headers_helper: null,
 			repository_status: null,
+			held: [],
 			collection: expect.objectContaining({
 				decision: expect.objectContaining({
 					result: "not_assigned",

@@ -1,4 +1,9 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import {
+	type Attribution,
+	attributionOf,
+	recordAttribution,
+} from "../allow/attribution.js";
 import { AGENTS, type Agent } from "../allow/choices.js";
 import {
 	type AllowCommandDeps,
@@ -7,7 +12,7 @@ import {
 	ISSUE_MESSAGES,
 } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
-import { decideHere } from "../allow/engine.js";
+import { decideHere, readAttribution } from "../allow/engine.js";
 import { explain } from "../allow/messages.js";
 import { readBaseOf } from "../allow/refresh.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
@@ -161,7 +166,8 @@ type Refusal =
 	| { kind: "forbidden" }
 	| { kind: "conflict" }
 	| { kind: "already_asked" }
-	| { kind: "organization_managed" };
+	| { kind: "organization_managed" }
+	| { kind: "outside_session_scope" };
 
 type Outcome =
 	| { kind: "started"; sessionId: string; issue: string }
@@ -185,6 +191,11 @@ const REFUSALS = {
 	already_asked: {
 		reason:
 			"the user was already asked about an Issue in this session; do not ask again",
+		next: undefined,
+	},
+	outside_session_scope: {
+		reason:
+			"this repository belongs to another Project of the Workspace this session is counted in, so the session is not linked to its Issue; the session reaches that Issue through the pull request it works on",
 		next: undefined,
 	},
 	organization_managed: {
@@ -254,6 +265,29 @@ const isFailed = (value: unknown): value is { failed: string } =>
 const isUnauthorizedWrite = (outcome: WriteOutcome<unknown>) =>
 	outcome.kind === "unauthorized";
 
+// Projectのidが両方にあればidで、無ければkeyで比べる。どちらでも比べられなければ、別のProjectとみなす。
+// 同じWorkspaceの登録は`session_id`ごとに1行で、誤って登録すると帰属先のIssueへの紐付けを上書きするためである。
+function isSameProject(
+	a: Attribution["project"],
+	b: Attribution["project"],
+): boolean {
+	if (a.id !== undefined && b.id !== undefined) return a.id === b.id;
+	if (a.key !== undefined && b.key !== undefined) return a.key === b.key;
+	return false;
+}
+
+/**
+ * session-scope.md「Issueを名指す入口」: sessionの帰属先と同じWorkspaceの、別のProjectのrepositoryでは名指さない。
+ * そのWorkspaceでは`session_id`ごとに登録が1行で、後の登録がIssueを上書きするためである。別のWorkspaceでは止めない。
+ */
+const isOutsideSessionScope = (
+	attribution: Attribution | undefined,
+	decision: Decision,
+) =>
+	attribution !== undefined &&
+	decision.workspaceId === attribution.workspaceId &&
+	!isSameProject(decision.project ?? {}, attribution.project);
+
 async function start(
 	args: Extract<SessionArgs, { kind: "start" }>,
 	deps: SessionDeps,
@@ -269,6 +303,13 @@ async function start(
 	const { decision } = checked;
 	if (decision.result !== "send" || decision.workspaceId === undefined)
 		return { kind: "decision", decision };
+	const attribution = await readAttribution(
+		deps,
+		args.agent,
+		args.agentSessionId,
+	);
+	if (isOutsideSessionScope(attribution, decision))
+		return { kind: "outside_session_scope" };
 	const session = await apiTokenSession(decision.workspaceId, deps);
 	if (isFailed(session)) return { kind: "failed", message: session.failed };
 	const written = await session.withToken(
@@ -287,6 +328,15 @@ async function start(
 	);
 	if (isFailed(written)) return { kind: "failed", message: written.failed };
 	if (written.kind === "ok") {
+		// 帰属先の無いsession（保留の間、記録の消えた端末）は、名指したrepositoryが帰属先になる。
+		const decided = attributionOf(decision);
+		if (attribution === undefined && decided)
+			await recordAttribution(
+				deps.homeDir,
+				{ agent: args.agent, sessionId: args.agentSessionId },
+				decided,
+				deps.now(),
+			).catch(() => undefined);
 		await recordStartedWorkspace(
 			deps.homeDir,
 			written.value.sessionId,
@@ -335,6 +385,13 @@ async function candidates(
 	const decision = await decideHere(deps, deps.cwd);
 	if (decision.result !== "send" || decision.workspaceId === undefined)
 		return { kind: "decision", decision };
+	if (
+		isOutsideSessionScope(
+			await readAttribution(deps, undefined, args.agentSessionId),
+			decision,
+		)
+	)
+		return { kind: "outside_session_scope" };
 	const projectKey = decision.project?.key;
 	if (projectKey === undefined)
 		return { kind: "failed", message: FAILURES.unknownProject };

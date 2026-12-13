@@ -275,12 +275,18 @@ describe("harnessforce login and the choices of this machine", () => {
 			send_content: false,
 			mcp: false,
 			session_context: "minimal",
-			require_link: false,
+			require_link: true,
 			omit_config_and_usage: false,
-			plugin_auto_update: true,
+			plugin_auto_update: false,
 			include_projects: { ws1: ["id-WEB"] },
 		});
 		expect(home.read()).toContain("HARNESSFORCE_WORKSPACE_ID");
+		// client-collection-control.md「端末の選択」: entryの無い端末では、loginが`plugin_auto_update`の値で自動更新を書く。
+		expect(
+			JSON.parse(home.read() ?? "{}").extraKnownMarketplaces[
+				"harnessforce-agent"
+			],
+		).toMatchObject({ autoUpdate: false, source: { ref: expect.any(String) } });
 		// Codexを使わない端末に`config.toml`を作らない。
 		expect(existsSync(codexPath(home.home))).toBe(false);
 	});

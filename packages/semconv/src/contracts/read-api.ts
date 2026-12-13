@@ -36,19 +36,39 @@ export type WorkspaceResponse = Static<typeof WorkspaceResponseSchema>;
 // 要求（query、body）は閉じたobjectとし、本体が受け付ける形と一致させる。応答はCLIが読む項目だけを持ち、本体の検査では
 // `openResult`で開いたobjectとして当てる。errorの`code`は、各要求で本体が返しうるもの（認証、rate limit、依存の停止を除く）。
 
+// 応答のid。本体は小文字にそろえて返す。
 const Uuid = Type.String({
 	pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
 });
+// 要求のid。本体は`z.uuid()`で、大文字と小文字を区別せず、versionが1〜8でvariantがRFC 9562のもの（とnilとmax）を受け、
+// 小文字にそろえて使う。
+const RequestUuid = Type.String({
+	pattern:
+		"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+});
+// 本体は名前を`String.prototype.trim`で整えてから判定する。その空白の集合（White_SpaceにU+FEFFを足し、U+0085を除く）。
+const TRIMMED_SPACE =
+	"\\t-\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff";
+const CODE_POINT = "(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^\\uD800-\\uDFFF])";
+const NON_SPACE_CODE_POINT = `(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^${TRIMMED_SPACE}\\uD800-\\uDFFF])`;
+// 前後の空白を除いて1〜100 code pointの名前。途中の空白は数える。
+const PROJECT_NAME_PATTERN = `^[${TRIMMED_SPACE}]*(?:${NON_SPACE_CODE_POINT}|${NON_SPACE_CODE_POINT}${CODE_POINT}{0,98}${NON_SPACE_CODE_POINT})[${TRIMMED_SPACE}]*$`;
+// `<owner>/<name>`か`github.com/<owner>/<name>`。前後の空白は本体が除く。`.`だけの段は本体が拒否する。
+const REPOSITORY_QUERY_PATTERN = `^[${TRIMMED_SPACE}]*(?:[Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)?(?!\\.+/)[A-Za-z0-9._-]+/(?!\\.+[${TRIMMED_SPACE}]*$)[A-Za-z0-9._-]+[${TRIMMED_SPACE}]*$`;
 const Instant = Type.String({ format: "date-time" });
 const ProjectRef = Type.Object(
 	{ id: Uuid, key: Type.String(), name: Type.String() },
 	closed,
 );
 
-/** すべての要求が返しうる`code`（read-api.md エラー）。 */
+/**
+ * すべての要求が返しうる`code`（read-api.md エラー）。`internal`は本体が想定しない失敗に返す。Workspaceが無い場合の
+ * `tenancy.workspaceNotFound`は404の`not_found`に対応し、どの要求でも返しうるため各要求の`errorCodes`に持つ。
+ */
 export const REPOSITORY_LINK_COMMON_ERROR_CODES = [
 	"unauthorized",
 	"rate_limited",
+	"internal",
 	"unavailable",
 ] as const;
 
@@ -100,17 +120,14 @@ export const REPOSITORY_LINK_REQUESTS = {
 		path: "/api/v1/cli/repository-status",
 		query: Type.Object(
 			{
-				repository: Type.String({
-					pattern:
-						"^(?:[Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/)?[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
-				}),
+				repository: Type.String({ pattern: REPOSITORY_QUERY_PATTERN }),
 			},
 			closed,
 		),
 		body: null,
 		statuses: [200],
 		response: RepositoryStatusResponseSchema,
-		errorCodes: ["invalid_request", "forbidden"],
+		errorCodes: ["invalid_request", "forbidden", "not_found"],
 	},
 	create_project: {
 		method: "POST",
@@ -119,19 +136,19 @@ export const REPOSITORY_LINK_REQUESTS = {
 		body: Type.Object(
 			{
 				key: Type.String({ pattern: "^[A-Z][A-Z0-9]{1,9}$" }),
-				name: Type.String({ minLength: 1, maxLength: 100 }),
+				name: Type.String({ pattern: PROJECT_NAME_PATTERN }),
 			},
 			closed,
 		),
 		statuses: [201],
 		response: ProjectRef,
-		errorCodes: ["invalid_request", "forbidden", "conflict"],
+		errorCodes: ["invalid_request", "forbidden", "not_found", "conflict"],
 	},
 	set_repository_project: {
 		method: "PUT",
 		path: "/api/v1/repositories/{id}/project",
 		query: null,
-		body: Type.Object({ project_id: Uuid }, closed),
+		body: Type.Object({ project_id: RequestUuid }, closed),
 		statuses: [200],
 		response: Type.Object({ repository_id: Uuid, project_id: Uuid }, closed),
 		errorCodes: ["invalid_request", "forbidden", "not_found"],
@@ -140,7 +157,7 @@ export const REPOSITORY_LINK_REQUESTS = {
 		method: "POST",
 		path: "/api/v1/repositories/{id}/assignment-requests",
 		query: null,
-		body: Type.Object({ project_id: Uuid }, closed),
+		body: Type.Object({ project_id: RequestUuid }, closed),
 		/** 201は作った依頼、200は同じrepositoryで既に待っている依頼。 */
 		statuses: [201, 200],
 		response: Type.Object(

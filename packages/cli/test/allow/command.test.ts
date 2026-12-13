@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { readSessionAttribution } from "../../src/allow/attribution.js";
 import { REFRESH_ARGS } from "../../src/allow/engine.js";
 import type { CliDeps } from "../../src/main.js";
 import {
@@ -33,6 +34,9 @@ const DIRS = {
 const ENV = { HARNESSFORCE_ENDPOINT: "https://ingest.example.test/base" };
 const NOT_ASSIGNED_LINE =
 	"Harnessforce is not sending this session: this repository is not assigned to a Project. Run `harnessforce link`";
+// SessionStartの1行は、判定が後から`send`になりうるsessionを端末で保留していることを示す。
+const HELD_NOT_ASSIGNED_LINE =
+	"Harnessforce is not sending this session yet: this repository is not assigned to a Project. This machine holds the start, work locations and commits of the session for 7 days and sends them once this repository can be sent; `harnessforce import` brings in its cost. Run `harnessforce link`";
 
 const keychain = () =>
 	fakeKeychain({
@@ -394,6 +398,63 @@ describe("harnessforce allow", () => {
 		).toBe(true);
 	});
 
+	// session-scope.md「端末での保留」: Claude CodeのsessionもCodexと同じ関数（decideSessionStart）で保留する。
+	it("holds the start of a session in a repository that is not assigned", async () => {
+		const home = allowedHome();
+		await start(home, "/work/other");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toMatchObject({
+			attribution: undefined,
+			held: [
+				{ repository: OTHER, reason: "not_assigned", includesStart: true },
+			],
+		});
+	});
+
+	it("applies the decision again to the holds at a later hook of a session it does not send", async () => {
+		const home = allowedHome();
+		await start(home, "/work/other");
+		// 別のWorkspaceが割り当てたが、この端末はそのProjectへ同意していない。
+		writeAllowCopy(home, "ws2", [{ repository: OTHER, project_id: "p2" }]);
+		await run(
+			[
+				"allow",
+				"--agent",
+				"claude_code",
+				"--session-id",
+				"s-1",
+				"--repository",
+				OTHER,
+			],
+			{ homeDir: home },
+		);
+		expect(
+			(
+				await readSessionAttribution(home, {
+					agent: "claude_code",
+					sessionId: "s-1",
+				})
+			)?.held,
+		).toEqual([
+			expect.objectContaining({ repository: OTHER, reason: "not_consented" }),
+		]);
+	});
+
+	it("holds nothing for a session it sends", async () => {
+		const home = allowedHome();
+		await start(home, "/work/web");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toBeUndefined();
+	});
+
 	it("exits with 6 and the line to show, without reading the keychain", async () => {
 		const result = await start(allowedHome(), "/work/other", {
 			keychain: undefined as never,
@@ -401,9 +462,19 @@ describe("harnessforce allow", () => {
 		expect(result.code).toBe(6);
 		expect(JSON.parse(result.out)).toEqual({
 			result: "not_assigned",
-			message: NOT_ASSIGNED_LINE,
+			message: HELD_NOT_ASSIGNED_LINE,
 			session_context: "none",
 		});
+	});
+
+	// session-scope.md「端末での保留」: 保留の1行は、日本語の環境では日本語で示す。
+	it("shows the held line in Japanese where the locale is Japanese", async () => {
+		const result = await start(allowedHome(), "/work/other", {
+			env: { ...ENV, LANG: "ja_JP.UTF-8" },
+		});
+		expect(JSON.parse(result.out).message).toBe(
+			"Harnessforceはこのsessionをまだ送っていません: このrepositoryはProjectに割り当てられていません。この端末はsessionの開始と作業の記録を7日間保留し、このrepositoryを送れるようになったら送ります。費用は`harnessforce import`で取り込めます。`harnessforce link`を実行してください",
+		);
 	});
 
 	it("shows nothing for an agent this machine did not select", async () => {
@@ -535,6 +606,65 @@ describe("harnessforce allow", () => {
 		});
 	});
 
+	// client-collection-control.md「sessionの単位」「止められないもの」: 紐付けたrepositoryだけを送る端末（metadataの既定）で、
+	// agentのprocessが始まった後にsessionが別のrepositoryへ移った場合。agentのOTLPはprocessの開始時の判定のまま送り、
+	// 作業位置は今の判定が開始時と同じWorkspaceへ送ると決めたrepositoryだけを送る。紐付けを足しても、動いているprocessの
+	// 判定は変えず、次に起動したprocessとsessionから送る。
+	describe("with require-link on, a session that moves after its agent process started", () => {
+		const helper = (home: string, cwd: string, pid: number) =>
+			run(["otel-headers"], {
+				homeDir: home,
+				cwd,
+				agentProcess: async () => ({ pid, startedAt: String(pid) }),
+			});
+		const link = (home: string, repository: string) => {
+			const path = join(home, ".harnessforce", "config.json");
+			const config = JSON.parse(readFileSync(path, "utf8"));
+			config.links = { ...config.links, [repository]: { workspace_id: "ws1" } };
+			writeFileSync(path, JSON.stringify(config));
+		};
+		const linkedHome = () => {
+			const home = tempDir("hf-allow-home-");
+			mergeDeviceConfig(home, { require_link: true });
+			allowRepositories(home, "ws1", [WEB, OTHER]);
+			link(home, WEB);
+			return home;
+		};
+
+		it("keeps the agent process decision of the repository it started in", async () => {
+			const home = linkedHome();
+			expect((await helper(home, "/work/web", 100)).code).toBe(0);
+			// 同じprocessが紐付けの無いrepositoryで再実行しても、開始時の判定を返す（止められないもの）。
+			expect((await helper(home, "/work/other", 100)).code).toBe(0);
+
+			const unlinked = await helper(home, "/work/other", 200);
+			expect(unlinked.code).toBe(6);
+			expect(unlinked.err).toContain("harnessforce link");
+			link(home, OTHER);
+			// 紐付けの前に始まったprocessは、紐付けた後も送らない。
+			expect((await helper(home, "/work/other", 200)).code).toBe(6);
+			expect((await helper(home, "/work/other", 300)).code).toBe(0);
+		});
+
+		it("sends the work locations of the moved-to repository only once it is linked", async () => {
+			const home = linkedHome();
+			expect((await start(home, "/work/web")).code).toBe(0);
+			const moved = await later(home, [OTHER, WEB]);
+			expect(moved.code).toBe(0);
+			expect(JSON.parse(moved.out).repositories).toEqual([WEB]);
+			link(home, OTHER);
+			expect(
+				JSON.parse((await later(home, [OTHER, WEB])).out).repositories,
+			).toEqual([OTHER, WEB]);
+		});
+
+		it("does not send a session that started in an unlinked repository after it moves to a linked one", async () => {
+			const home = linkedHome();
+			expect((await start(home, "/work/other")).code).toBe(6);
+			expect((await later(home, [WEB])).code).toBe(6);
+		});
+	});
+
 	// 写しをまだ取得していない端末の最初の判定は、背景の取得が終われば変わるため記録しない。
 	it("does not record the decision while the first copy is still missing", async () => {
 		const home = tempDir("hf-allow-home-");
@@ -555,6 +685,31 @@ describe("harnessforce allow", () => {
 		expect(spawned).toEqual([REFRESH_ARGS]);
 		writeAllowCopy(home, "ws1", [WEB]);
 		expect((await start(home, "/work/web")).code).toBe(0);
+	});
+
+	// session-scope.md「端末での保留」: 判定は記録しないが、初めての写しを待つ間の`copy_stale`も保留する。
+	it("holds the session that started while the first copy is still missing", async () => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, {
+			preset: "team",
+			agents: ["claude_code"],
+			require_link: false,
+			include_projects: { ws1: "all" },
+			workspace_id: "ws1",
+		});
+		const first = await start(home, "/work/web", {
+			spawnBackground: () => undefined,
+			sleep: async () => undefined,
+		});
+		expect(JSON.parse(first.out).result).toBe("copy_stale");
+		expect(
+			await readSessionAttribution(home, {
+				agent: "claude_code",
+				sessionId: "s-1",
+			}),
+		).toMatchObject({
+			held: [{ repository: WEB, reason: "copy_stale", includesStart: true }],
+		});
 	});
 
 	// client-collection-control.md「既存の端末の更新」「写しの鮮度」: この仕様より前の端末を更新した直後の最初のsessionも、
