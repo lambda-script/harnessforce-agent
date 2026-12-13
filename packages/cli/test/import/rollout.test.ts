@@ -311,8 +311,14 @@ describe("parseRollout", () => {
 			join(import.meta.dirname, "fixtures", "codex-commit.jsonl"),
 		);
 		if (result.kind !== "session") throw new Error("expected a session");
+		const commits = result.session.evidence.filter((row) => row.commit);
+		// fixtureはPOSIXの機械で記録した。drive文字の無いfile URLはWindowsではpathにできず、その行は読まない。
+		if (process.platform === "win32") {
+			expect(commits).toEqual([]);
+			return;
+		}
 		const cwd = fileURLToPath("file:///work/example");
-		expect(result.session.evidence.filter((row) => row.commit)).toEqual([
+		expect(commits).toEqual([
 			{
 				cwd,
 				ms: Date.parse("2026-12-11T06:43:50.000Z"),
