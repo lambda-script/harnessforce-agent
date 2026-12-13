@@ -85,12 +85,12 @@ const FORWARD_HOST = "127.0.0.1";
 // 前の版のloginがkeyを平文で書いたfileを置き換え、hookとMCPの設定を他の利用者に読ませないため、利用者のumaskに任せない（correlation.md「Codex」）。
 const FILE_MODE = 0o600;
 
-// correlation.md「Codex」: CODEX_HOMEが絶対pathならその下、無ければhome directoryの.codexの下。
+// correlation.md「Codex」: CODEX_HOMEが絶対pathならそこ、無ければhome directoryの.codex。
+export const codexHomeOf = (env: Env, homeDir: string): string =>
+	absoluteEnv(env.CODEX_HOME) ?? join(homeDir, ".codex");
+
 export function codexConfigPath(env: Env, homeDir: string): string {
-	return join(
-		absoluteEnv(env.CODEX_HOME) ?? join(homeDir, ".codex"),
-		"config.toml",
-	);
+	return join(codexHomeOf(env, homeDir), "config.toml");
 }
 
 export async function readCodexConfig(path: string): Promise<string> {

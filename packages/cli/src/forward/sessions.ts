@@ -3,7 +3,10 @@ import { readSessionRecord } from "../allow/records.js";
 
 // client-collection-control.md「sessionへの振り分け」: hookが記録したsessionの判定を読み、recordのsessionを送るかを決める。
 
-export type Verdict = { kind: "send"; workspaceId: string } | { kind: "drop" };
+// codexHome: hookが記録したsessionの`CODEX_HOME`。この記録を持たない前の版のhookの記録はundefinedで、転送口の環境変数のものを使う。
+export type Verdict =
+	| { kind: "send"; workspaceId: string; codexHome: string | undefined }
+	| { kind: "drop" };
 
 const projectOf = (decision: Decision) =>
 	decision.project?.id ?? decision.project?.key;
@@ -23,12 +26,13 @@ export async function verdictOf(
 	if (!record) return undefined;
 	const workspaceId = sendTo(record.decision);
 	if (workspaceId === undefined) return { kind: "drop" };
-	const { parentSessionId } = record.link;
-	if (parentSessionId === undefined) return { kind: "send", workspaceId };
+	const { parentSessionId, codexHome } = record.link;
+	const send: Verdict = { kind: "send", workspaceId, codexHome };
+	if (parentSessionId === undefined) return send;
 	const parent = await readSessionRecord(homeDir, "codex", parentSessionId);
 	const isSameScope =
 		parent !== undefined &&
 		sendTo(parent.decision) === workspaceId &&
 		projectOf(parent.decision) === projectOf(record.decision);
-	return isSameScope ? { kind: "send", workspaceId } : { kind: "drop" };
+	return isSameScope ? send : { kind: "drop" };
 }

@@ -453,6 +453,50 @@ describe("the amount of session context", () => {
 		},
 	);
 
+	// client-collection-control.md「config directoryごとの設定」: `CLAUDE_CONFIG_DIR`のscopeが量を狭め、広げない。
+	it("narrows the level by the scope of CLAUDE_CONFIG_DIR, and never widens it", async () => {
+		const scopedHome = (device: string, scope: string) => {
+			const home = mkdtempSync(
+				join(process.env.TMPDIR ?? tmpdir(), "hf-home-"),
+			);
+			mkdirSync(join(home, ".harnessforce"));
+			writeFileSync(
+				join(home, ".harnessforce", "config.json"),
+				JSON.stringify({
+					session_context: device,
+					scopes: { [join(home, "work-claude")]: { session_context: scope } },
+				}),
+			);
+			return home;
+		};
+		for (const [device, scope, expected] of [
+			["full", "none", undefined],
+			["none", "full", undefined],
+		] as const) {
+			const homeDir = scopedHome(device, scope);
+			const h = harness({
+				...noManaged,
+				env: { ...userEnv, CLAUDE_CONFIG_DIR: join(homeDir, "work-claude") },
+				userKey: { kind: "missing" },
+				homeDir,
+			});
+			await start(h);
+			expect(contextOf(h)).toBe(expected);
+		}
+		// scopeの無いdirectoryは、端末の量のまま。
+		const homeDir = scopedHome("full", "none");
+		const h = harness({
+			...noManaged,
+			env: userEnv,
+			userKey: { kind: "missing" },
+			homeDir,
+		});
+		await start(h);
+		expect(contextOf(h)).toBe(
+			`harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
+		);
+	});
+
 	it("injects the full text with the Workspace key whatever config.json says", async () => {
 		const h = harness({ env: {}, homeDir: homeChoosing("none") });
 		await start(h);

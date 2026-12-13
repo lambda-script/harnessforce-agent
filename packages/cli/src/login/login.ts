@@ -2,7 +2,7 @@ import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
-import type { Agent } from "../allow/choices.js";
+import { type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { acceptCopies, writeCopy } from "../allow/copy.js";
 import { readBaseOf } from "../allow/refresh.js";
 import { loggedInWorkspaceIds } from "../allow/state.js";
@@ -13,6 +13,11 @@ import {
 } from "../config/device-settings.js";
 import { managedLines, readManagedFile } from "../config/managed-file.js";
 import { isPresetName, PRESETS, type PresetName } from "../config/presets.js";
+import {
+	SCOPES_KEY,
+	scopedDeviceSettings,
+	scopeOfPreset,
+} from "../config/scopes.js";
 import {
 	parseStoredApiToken,
 	serializeApiToken,
@@ -182,7 +187,20 @@ export type LoginArgs = {
 	projects: string[] | undefined;
 	// `--connect-only`。認証、keyの保存、許可の写しの取得だけを行い、agentの設定を書かない。
 	isConnectOnly: boolean;
+	// `--agent`と`--config-dir`。無ければ、端末で見つかったagentの既定の場所へ書く。
+	target: LoginTarget | undefined;
 };
+
+/**
+ * `--agent`はloginが書くagentを1つに絞る。`--config-dir`はそのagentの設定をそのdirectoryへ書き、directoryのscopeを記録する
+ * （client-collection-control.md「config directoryごとの設定」）。scopeは`--preset`の構成で端末の設定を狭め、広げない。
+ */
+type LoginTarget = { agent: Agent; configDir: string | undefined };
+
+const CONFIG_DIR_VARIABLES = {
+	claude_code: "CLAUDE_CONFIG_DIR",
+	codex: "CODEX_HOME",
+} as const satisfies Record<Agent, string>;
 
 // apps/webがあらかじめ登録した固定のpublic client。
 const CLIENT_ID = "harnessforce-cli";
@@ -194,7 +212,19 @@ const MAX_REVOKE_HASHES = 100;
 const stop = (message: LoginMessage): never =>
 	stopWith(LOGIN_MESSAGES[message]);
 
-export function login(args: LoginArgs, deps: LoginDeps): Promise<number> {
+export function login(args: LoginArgs, loginDeps: LoginDeps): Promise<number> {
+	const configDir = args.target?.configDir;
+	// config directoryを渡したloginは、agentがそのdirectoryで動くときと同じ場所へ書く。
+	const deps =
+		args.target === undefined || configDir === undefined
+			? loginDeps
+			: {
+					...loginDeps,
+					env: {
+						...loginDeps.env,
+						[CONFIG_DIR_VARIABLES[args.target.agent]]: configDir,
+					},
+				};
 	return runUntilStop(async () => {
 		const outcome = await runLogin(args, deps);
 		if (outcome.kind === "dry-run") return 0;
@@ -298,6 +328,11 @@ type Choice =
 async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 	if (args.isConnectOnly) return { kind: "chosen", chosen: CONNECT_ONLY };
 	const managedPreset = await managedPresetOrStop(args.choices.preset, deps);
+	if (args.target !== undefined)
+		return {
+			kind: "chosen",
+			chosen: await targetChoice(args, args.target, deps, managedPreset),
+		};
 	const resolved = await resolveLoginChoices(
 		await readDeviceSettings(deps.homeDir),
 		args.choices,
@@ -316,6 +351,64 @@ async function chooseOrStop(args: LoginArgs, deps: LoginDeps): Promise<Choice> {
 	return stop(
 		managedPreset === undefined ? "presetMissing" : "presetNotManaged",
 	);
+}
+
+/**
+ * `--agent`を渡したloginの選択。端末の構成を選び直さず、端末で構成を選んでいなければ止める。`--config-dir`を渡せば、
+ * `--preset`の構成をそのdirectoryのscopeとして記録し、scopeで狭めた本文の送信の設定でagentの設定を書く。
+ */
+async function targetChoice(
+	args: LoginArgs,
+	target: LoginTarget,
+	deps: LoginDeps,
+	managedPreset: PresetName | undefined,
+): Promise<Chosen> {
+	const device = await readDeviceSettings(deps.homeDir);
+	if (device.kind === "unreadable") return stop("deviceSettingsUnwritable");
+	const { agent, configDir } = target;
+	const scopes = device.value[SCOPES_KEY] ?? {};
+	if (!isObject(scopes)) return stop("deviceSettingsUnwritable");
+	const additions: Record<string, unknown> =
+		configDir === undefined
+			? {}
+			: {
+					[SCOPES_KEY]: {
+						...scopes,
+						// 構成を渡さなければ、前に記録したscopeを保つ。消すと、そのdirectoryは端末の設定まで広がる。
+						[configDir]:
+							args.choices.preset === undefined
+								? (scopes[configDir] ?? {})
+								: scopeOfPreset(args.choices.preset),
+					},
+				};
+	const settings =
+		configDir === undefined
+			? device
+			: scopedDeviceSettings(
+					{ kind: "ok", value: { ...device.value, ...additions } },
+					configDir,
+				);
+	const resolved = await resolveLoginChoices(
+		settings,
+		{},
+		{ env: deps.env, homeDir: deps.homeDir },
+		managedPreset,
+	);
+	if (resolved.kind === "unreadable") return stop("deviceSettingsUnwritable");
+	if (resolved.kind === "needsPreset") return stop("targetNeedsPreset");
+	// 端末が選んだagentの中から絞る。`agents`の無い端末は、渡されたagentを対象にする。
+	const isSelected =
+		device.value.agents === undefined ||
+		parseDeviceChoices(device).agents.has(agent);
+	if (!isSelected) return stop("targetAgentNotSelected");
+	return {
+		choices: {
+			agents: new Set([agent]),
+			sendContent: resolved.choices.sendContent,
+			mcp: resolved.choices.mcp,
+		},
+		additions: withFlags(additions, args),
+	};
 }
 
 // `--no-plugin-auto-update`と`--plugin-version`（どちらも版の固定を求める操作）を、構成が展開する既定より優先し、user settingsと
@@ -400,6 +493,7 @@ async function plan(
 				decidePluginPin: pluginPinDecider(args, deps),
 				isMcpRequested:
 					chosen.choices.mcp &&
+					args.target === undefined &&
 					(args.choices.mcp === true || args.choices.preset !== undefined),
 				isDryRun: args.isDryRun || isRehearsal,
 			},
@@ -671,7 +765,9 @@ async function apply(
 				]);
 
 	let chosen: Chosen;
-	let presetChosenNow = args.choices.preset !== undefined;
+	// `--agent`を渡したloginの`--preset`は、端末ではなくconfig directoryの構成である。
+	let presetChosenNow =
+		args.choices.preset !== undefined && args.target === undefined;
 	if (choice.kind === "chosen") chosen = choice.chosen;
 	else {
 		if (repositories === undefined) return unreadable();

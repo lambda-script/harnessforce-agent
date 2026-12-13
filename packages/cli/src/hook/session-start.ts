@@ -56,15 +56,13 @@ import {
 	readCliUpdateState,
 	updateStatePath,
 } from "../client-update.js";
-import {
-	readDeviceSettings,
-	readSendContent,
-} from "../config/device-settings.js";
+import { readScopedSettings, sendContentOf } from "../config/scopes.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
 	resolveUserDestination,
 	type UserDestination,
 } from "../credentials/user-destination.js";
+import { codexHomeOf } from "../shared/codex-config.js";
 import { localeOf } from "../shared/locale.js";
 import { sendCodexConfigSnapshot } from "./codex-config-snapshot.js";
 import {
@@ -234,7 +232,8 @@ async function resolveWorkspaceDestination(
 }
 
 // 記録に残す結び付き。agentのprocessは、転送口が`conversation.id`を持たないrecordを振り分けるのに使う
-// （client-collection-control.md「sessionへの振り分け」）。
+// （client-collection-control.md「sessionへの振り分け」）。`CODEX_HOME`は、転送口がそのsessionのrecordに当てる本文の区分を
+// 読むdirectoryである。転送口は1つのprocessで複数の`CODEX_HOME`のCodexから受けるため、起動した時の環境変数では決められない。
 const linkOf = async (
 	deps: SessionStartDeps,
 	parentSessionId: string | undefined,
@@ -243,6 +242,7 @@ const linkOf = async (
 	return {
 		...(agentProcess === undefined ? {} : { agentProcess }),
 		...(parentSessionId === undefined ? {} : { parentSessionId }),
+		codexHome: codexHomeOf(deps.env, deps.homeDir),
 	};
 };
 
@@ -295,7 +295,9 @@ export async function resolveDestination(
 			: { notice: sessionStartLine(decision, localeOf(deps.env)) };
 	const resolved = await resolveWithinLimit(deps, workspaceId);
 	if (resolved.kind === "ok") {
-		const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+		const choices = parseDeviceChoices(
+			await readScopedSettings(deps.homeDir, "codex", deps.env),
+		);
 		return {
 			destination: resolved.destination,
 			workspaceId,
@@ -385,7 +387,9 @@ export async function buildRegistration(
 	// Workspace用のkeyの端末は端末の選択の対象外で、送信の構成を名乗らない。
 	const sendConfiguration =
 		destination.keyKind === "user"
-			? await readSendConfiguration(deps.homeDir).catch(() => undefined)
+			? await readSendConfiguration(deps.homeDir, "codex", deps.env).catch(
+					() => undefined,
+				)
 			: undefined;
 	return {
 		agent: "codex",
@@ -545,9 +549,8 @@ async function contextChoice(
 		"HARNESSFORCE_INGEST_KEY",
 	]);
 	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
-	const level = parseDeviceChoices(
-		await readDeviceSettings(deps.homeDir),
-	).sessionContext;
+	const settings = await readScopedSettings(deps.homeDir, "codex", deps.env);
+	const level = parseDeviceChoices(settings).sessionContext;
 	if (level !== "minimal" || isUnsent) return { level };
 	const decision = await readSessionStartDecision(deps, {
 		agent: "codex",
@@ -556,12 +559,7 @@ async function contextChoice(
 	const statusLine =
 		decision === undefined
 			? undefined
-			: contextStatusLine(
-					decision,
-					await readSendContent(deps.homeDir).catch(
-						() => "unreadable" as const,
-					),
-				);
+			: contextStatusLine(decision, sendContentOf(settings));
 	return { level, ...(statusLine === undefined ? {} : { statusLine }) };
 }
 

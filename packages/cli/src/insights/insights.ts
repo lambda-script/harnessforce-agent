@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { clearInsightsFiles } from "./clear.js";
 import {
@@ -55,6 +56,18 @@ function parseArgs(args: readonly string[]): Parsed | undefined {
 			const agent = AGENTS.find((a) => a === args[i + 1]);
 			if (agent === undefined || options.agent !== undefined) return undefined;
 			options.agent = agent;
+			i += 1;
+			continue;
+		}
+		if (args[i] === "--codex-home") {
+			const home = args[i + 1];
+			if (
+				home === undefined ||
+				!isAbsolute(home) ||
+				options.codexHome !== undefined
+			)
+				return undefined;
+			options.codexHome = home;
 			i += 1;
 			continue;
 		}

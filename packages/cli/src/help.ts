@@ -16,6 +16,8 @@ const COMMANDS = {
                           [--send-content on|off] [--mcp on|off] [--dry-run]
                           [--port <port>] [--plugin-version <version>]
                           [--no-plugin-auto-update]
+       harnessforce login --agent claude_code|codex [--config-dir <path>]
+                          [--preset metadata|team]
        harnessforce login --connect-only [--port <port>]
 
 When to use:
@@ -65,6 +67,20 @@ Options:
   --no-plugin-auto-update
                     The same as "harnessforce config set plugin-auto-update
                     off" before logging in.
+  --agent claude_code|codex
+                    Configure only this agent. This machine must have chosen
+                    its preset already. It cannot be used with --projects,
+                    --send-content, --mcp or --connect-only, which change
+                    this machine's choices.
+  --config-dir <path>
+                    With --agent: write that agent's settings into this
+                    directory (the agent's CLAUDE_CONFIG_DIR or CODEX_HOME),
+                    and give the directory its own --preset (kept when
+                    omitted later). The preset of a
+                    directory only narrows this machine's choices: it can turn
+                    content off or require harnessforce link, never the other
+                    way. Sessions whose CLAUDE_CONFIG_DIR or CODEX_HOME is that
+                    directory follow it.
 
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
@@ -90,6 +106,7 @@ Examples:
   harnessforce login --preset metadata
   harnessforce login --preset team --projects WEB,API
   harnessforce login --connect-only
+  harnessforce login --agent codex --config-dir ~/work/.codex --preset metadata
   harnessforce login --dry-run
   harnessforce login --port 8081
 `,
@@ -650,6 +667,7 @@ Examples:
 		summary: "Analyze your past sessions and report counts",
 		text: `Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json]
                              [--agent claude_code|codex]
+                             [--codex-home <absolute path>]
        harnessforce insights --quiet [--all]
        harnessforce insights schedule
        harnessforce insights record
@@ -675,6 +693,10 @@ Options:
   --agent <name>  Limit the not-enough-data lines and the before and after of
                   previous suggestions to claude_code or codex. Analysis and
                   sending stay the same.
+  --codex-home <absolute path>
+                  Read the Codex rollouts of this CODEX_HOME only. Without it,
+                  insights reads ~/.codex and every CODEX_HOME that the Codex
+                  hooks of this machine recorded.
   --quiet         Analyze and send, writing nothing to stdout (for your OS
                   scheduler). Combines with --all only.
 

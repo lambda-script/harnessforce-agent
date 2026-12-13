@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import type { AgentProcess } from "./agent-process.js";
@@ -80,12 +80,15 @@ export type SessionLink = {
 	agentProcess?: AgentProcess;
 	// subagentの親のsession。
 	parentSessionId?: string;
+	// hookが動いたCodexの`CODEX_HOME`（絶対path）。転送口は、このdirectoryの`config.toml`から本文の区分を読む。
+	codexHome?: string;
 };
 
 function parseLink(value: unknown): SessionLink {
 	if (!isObject(value)) return {};
 	const { agent_process: process } = value;
 	const parentSessionId = optionalString(value.parent_session_id);
+	const codexHome = optionalString(value.codex_home);
 	const agentProcess =
 		isObject(process) &&
 		typeof process.pid === "number" &&
@@ -95,10 +98,15 @@ function parseLink(value: unknown): SessionLink {
 	return {
 		...(agentProcess === undefined ? {} : { agentProcess }),
 		...(parentSessionId === undefined ? {} : { parentSessionId }),
+		...(codexHome === undefined || !isAbsolute(codexHome) ? {} : { codexHome }),
 	};
 }
 
-const serializeLink = ({ agentProcess, parentSessionId }: SessionLink) => ({
+const serializeLink = ({
+	agentProcess,
+	parentSessionId,
+	codexHome,
+}: SessionLink) => ({
 	...(agentProcess === undefined
 		? {}
 		: {
@@ -110,6 +118,7 @@ const serializeLink = ({ agentProcess, parentSessionId }: SessionLink) => ({
 	...(parentSessionId === undefined
 		? {}
 		: { parent_session_id: parentSessionId }),
+	...(codexHome === undefined ? {} : { codex_home: codexHome }),
 });
 
 const serialize = (decision: Decision, decidedAtMs: number) => ({
@@ -223,6 +232,23 @@ export const writeProcessDecision = (
 		processPath(homeDir, process),
 		serialize(decision, nowMs),
 	);
+
+/**
+ * Codexのhookがsessionの記録に残した`CODEX_HOME`の一覧（improvement-loop.md「Codexのsession」）。記録の残る間に動いたCodexの
+ * 記録の基点である。重なりを除き、並びは決まった順にする。
+ */
+export async function recordedCodexHomes(homeDir: string): Promise<string[]> {
+	const dir = sessionsDir(homeDir);
+	const names = await readdir(dir).catch(() => []);
+	const homes = await Promise.all(
+		names.map(
+			async (name) => parseLink(await readJsonFile(join(dir, name))).codexHome,
+		),
+	);
+	return [
+		...new Set(homes.filter((home): home is string => home !== undefined)),
+	].sort();
+}
 
 // 古い記録を消す。失敗しても判定を変えないため、呼び出し側は結果を待たなくてよい。
 export async function pruneRecords(

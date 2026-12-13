@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { SCHEMAS } from "@harnessforce/semconv";
 import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
+import { writeSessionDecision } from "../../src/allow/records.js";
 import { codexRollout, writeRollout } from "./codex-rollout.js";
 import {
 	insightsTranscript,
@@ -491,7 +492,7 @@ describe("harnessforce insights", () => {
 		expect(await t.run(["--bogus"])).toEqual({
 			code: 2,
 			out: "",
-			err: "Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear\n",
+			err: "Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex] [--codex-home <absolute path>], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear\n",
 		});
 		expect((await t.run(["record", "--all"])).code).toBe(2);
 		for (const args of [
@@ -500,6 +501,9 @@ describe("harnessforce insights", () => {
 			["--agent", "codex", "--agent", "codex"],
 			["--quiet", "--agent", "codex"],
 			["record", "--agent", "codex"],
+			["--codex-home"],
+			["--codex-home", "relative/.codex"],
+			["--codex-home", "/a", "--codex-home", "/b"],
 		])
 			expect((await t.run(args)).code).toBe(2);
 	});
@@ -1083,6 +1087,58 @@ describe("harnessforce insights with Codex rollouts", () => {
 		expect(output.sessions[0].report.mcp_servers).toEqual([
 			expect.objectContaining({ server: "github", configured: true }),
 		]);
+	});
+
+	// improvement-loop.md「Codexのsession」: Codexのhookが記録した`CODEX_HOME`のrolloutも読む。`--codex-home`はその基点だけを読む。
+	describe("the CODEX_HOMEs recorded by the Codex hooks", () => {
+		async function setupTwoHomes() {
+			const t = await setupInsights({ sessions: 0 });
+			writeCodexSession(t.home.home, t.cwd, codexId(1));
+			const otherHome = join(t.home.home, "work-codex-home");
+			const r = codexRollout(NOW - 2 * DAY_MS);
+			writeRollout(otherHome, codexId(2), [
+				r.meta(codexId(2), t.cwd),
+				r.turn(0),
+				r.tokenCount(60),
+			]);
+			await writeSessionDecision(
+				t.home.home,
+				"codex",
+				codexId(2),
+				{
+					result: "send",
+					workspaceId: undefined,
+					project: undefined,
+					repository: undefined,
+				},
+				NOW,
+				{ codexHome: otherHome },
+			);
+			return { t, otherHome };
+		}
+		const sessionIds = (out: string): string[] =>
+			JSON.parse(out)
+				.sessions.map((s: { agent_session_id: string }) => s.agent_session_id)
+				.sort();
+
+		it("reads ~/.codex and every recorded CODEX_HOME", async () => {
+			const { t } = await setupTwoHomes();
+			const result = await t.run(["--json", "--no-send"]);
+			expect(result.code).toBe(0);
+			expect(sessionIds(result.out)).toEqual([codexId(1), codexId(2)]);
+		});
+
+		it("reads only the CODEX_HOME given with --codex-home", async () => {
+			const { t, otherHome } = await setupTwoHomes();
+			const result = await t.run([
+				"--json",
+				"--no-send",
+				"--codex-home",
+				otherHome,
+			]);
+			expect(result.code).toBe(0);
+			expect(sessionIds(result.out)).toEqual([codexId(2)]);
+		});
 	});
 
 	// improvement-loop.md「前回の提案の前後」: 比べるのは分析した範囲のClaude Codeのsessionだけである。

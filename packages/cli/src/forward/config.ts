@@ -1,14 +1,14 @@
 import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import { isObject } from "@harnessforce/agent-core/object";
-import type { Env } from "@harnessforce/agent-core/types";
 import { parseDeviceChoices } from "../allow/choices.js";
 import {
 	type DeviceSettings,
 	readDeviceSettings,
 } from "../config/device-settings.js";
+import { scopedDeviceSettings, sendContentOf } from "../config/scopes.js";
 import { DEVICE_DESTINATION_KEYS } from "../destinations.js";
-import { codexConfigPath } from "../shared/codex-config.js";
 import type { ContentChoice } from "./attributes.js";
 
 // client-collection-control.md「転送口へ向ける設定」: 受け口の番号と、転送口を動かしてよい端末かの読み取り。
@@ -59,28 +59,40 @@ export function forwardEligibility(
 
 const NO_CONTENT: ContentChoice = { prompts: false, modelAndTools: false };
 
+// sessionの本文の区分と、`Harnessforce-Send-Content`に示す、scopeで狭めた端末の本文の送信の設定。
+export type SessionContent = { choice: ContentChoice; isContentOn: boolean };
+
 /**
  * この端末が送る本文の区分（「転送口が送る属性」）。`harnessforce login`と`harnessforce config`が`[otel]`の
  * `log_user_prompt`と`log_agent_responses`を書く規則と同じであり、その2つと端末の本文の送信の設定から読む。
- * 読めない設定は送らない側で読む。
+ * 読めない設定は送らない側で読む。codexHomeは、recordを送るsessionの`CODEX_HOME`である。
  */
 export async function readContentChoice(
-	env: Env,
 	homeDir: string,
-): Promise<ContentChoice> {
-	const settings = await readDeviceSettings(homeDir);
+	codexHome: string,
+): Promise<SessionContent> {
+	// そのsessionの`CODEX_HOME`のscopeが端末の本文の送信を狭める（client-collection-control.md「config directoryごとの設定」）。
+	const settings = scopedDeviceSettings(
+		await readDeviceSettings(homeDir),
+		resolve(codexHome),
+	);
+	const isContentOn = sendContentOf(settings) === true;
+	const none = { choice: NO_CONTENT, isContentOn };
 	if (settings.kind !== "ok" || settings.value.send_content !== true)
-		return NO_CONTENT;
+		return none;
 	try {
 		const config: unknown = parse(
-			await readFile(codexConfigPath(env, homeDir), "utf8"),
+			await readFile(join(codexHome, "config.toml"), "utf8"),
 		);
 		const otel = isObject(config) && isObject(config.otel) ? config.otel : {};
 		return {
-			prompts: otel.log_user_prompt === true,
-			modelAndTools: otel.log_agent_responses === true,
+			choice: {
+				prompts: otel.log_user_prompt === true,
+				modelAndTools: otel.log_agent_responses === true,
+			},
+			isContentOn,
 		};
 	} catch {
-		return NO_CONTENT;
+		return none;
 	}
 }

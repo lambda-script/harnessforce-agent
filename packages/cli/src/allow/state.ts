@@ -4,6 +4,7 @@ import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import { normalizeRepository } from "@harnessforce/semconv";
 import { readDeviceSettings } from "../config/device-settings.js";
 import { type ManagedFile, readManagedFile } from "../config/managed-file.js";
+import { configDirOf, scopedDeviceSettings } from "../config/scopes.js";
 import {
 	DEVICE_DESTINATION_KEYS,
 	parseLoggedInWorkspaces,
@@ -26,7 +27,12 @@ import { type CandidateWorkspace, type Decision, decide } from "./decide.js";
 // 判定の入力（client-collection-control.md「CLI」: 許可の写しと端末の記録だけ）を端末から読む。serverへ問い合わせない。
 
 export type AllowState = {
+	// 端末の選択。agentを問わない判定（`harnessforce check`）が使う。
 	choices: DeviceChoices;
+	// config directoryのscopeで狭めた端末の選択（client-collection-control.md「config directoryごとの設定」）。
+	choicesIn(configDir: string): DeviceChoices;
+	// agentのprocessの環境変数が選ぶconfig directory。
+	configDirOf(agent: Agent): string;
 	// login済みのWorkspaceと、その写し。
 	workspaces: readonly CandidateWorkspace[];
 	// ingestがkeyを拒否し、次の`harnessforce login`まで写しを取得し直さないWorkspace。
@@ -84,6 +90,9 @@ export async function readAllowState(
 	);
 	return {
 		choices: parseDeviceChoices(settings),
+		choicesIn: (configDir) =>
+			parseDeviceChoices(scopedDeviceSettings(settings, configDir)),
+		configDirOf: (agent) => configDirOf(agent, env, homeDir),
 		workspaces: read.map(({ workspaceId, copy }) => ({ workspaceId, copy })),
 		rejectedWorkspaceIds: new Set(
 			read.filter((w) => w.isRejected).map((w) => w.workspaceId),
@@ -116,6 +125,8 @@ export async function identifyRepository(
 
 export type DecideOptions = {
 	agent: Agent | undefined;
+	// sessionの記録の基点（`harnessforce insights`）。無ければ、agentのprocessの環境変数が選ぶconfig directory。
+	configDir?: string;
 	isClientUnsupported: boolean;
 	nowMs: number;
 };
@@ -128,7 +139,12 @@ export const decideRepository = (
 	decide({
 		...options,
 		...identified,
-		choices: state.choices,
+		choices:
+			options.agent === undefined
+				? state.choices
+				: state.choicesIn(
+						options.configDir ?? state.configDirOf(options.agent),
+					),
 		workspaces: state.workspaces,
 		managed: state.managed,
 	});
