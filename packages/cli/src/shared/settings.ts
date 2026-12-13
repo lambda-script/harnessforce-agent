@@ -94,6 +94,12 @@ function marketplaceEntryOf(settings: Settings) {
 export const hasPluginAutoUpdate = (settings: Settings): boolean =>
 	typeof marketplaceEntryOf(settings).entry.autoUpdate === "boolean";
 
+/** Harnessforceのmarketplaceのentryの`autoUpdate`。真偽値でなければundefined。 */
+export function pluginAutoUpdateOf(settings: Settings): boolean | undefined {
+	const { autoUpdate } = marketplaceEntryOf(settings).entry;
+	return typeof autoUpdate === "boolean" ? autoUpdate : undefined;
+}
+
 const isHarnessforceSource = (source: unknown): source is Settings =>
 	isObject(source) &&
 	source.source === MARKETPLACE_SOURCE.source &&

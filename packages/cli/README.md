@@ -122,6 +122,10 @@ output). A machine that never chose sends them, and `harnessforce login` then sa
 `harnessforce config set send-content off`, or when it cannot read `~/.harnessforce/config.json`,
 `harnessforce login` writes all four as `0` (and Codex's `log_user_prompt` and `log_agent_responses` as
 `false`), so a value left from an earlier run cannot keep sending. `OTEL_LOG_RAW_API_BODIES` is never written.
+With send-content off, if Claude Code still sees any of these five variables on (some Claude Code versions let a
+repository's `.claude/settings.json` override the user settings), `harnessforce otel-headers` gives Claude Code no
+key, the user key or the key that managed settings ship, so that session sends no telemetry. A variable that the
+managed settings file sets is the organization's choice and is not checked.
 For a Workspace that stores no content, `harnessforce login` writes `0` even then, prints the reason, and
 still exits 0. `harnessforce import` never sends content. `harnessforce run`
 never puts the user key or the API token in the agent's environment, arguments or settings. Keys and
@@ -236,7 +240,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
-   - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`
+   - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`, written only while the device's `mcp` choice is on
+     (`harnessforce config set mcp on`); when it is off, an existing entry is removed
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
@@ -370,7 +375,8 @@ so that work done before the plugin was installed can be linked to issues too. R
 - The formats are not documented, so the parsers are versioned (`parser_version`), and unreadable lines
   and files are skipped and counted.
 - Only these values are sent: agent, session ID, start and end time, repository, branch, the most used
-  model, input and output token counts (without cache tokens), and the number of calls per tool. Claude
+  model, input and output token counts, the cache read and cache write token counts (a Codex rollout has no
+  cache write count, so a Codex session sends only the cache reads), and the number of calls per tool. Claude
   Code sessions also send the first prompt ID and the number of failures per tool. Codex sessions also
   send the commit the session started on, and no failure counts, because a rollout does not keep whether
   every call succeeded. Prompts, responses and tool inputs and outputs are never sent.

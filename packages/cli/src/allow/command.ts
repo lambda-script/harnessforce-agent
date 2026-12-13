@@ -7,6 +7,7 @@ import {
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
+import { localeOf } from "../shared/locale.js";
 import { printable } from "../shared/terminal.js";
 import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
 import { allowDir, rejectCopy } from "./copy.js";
@@ -17,13 +18,15 @@ import {
 	decideHere,
 	decideSessionStart,
 	readSessionStartDecision,
+	reapplyHeld,
+	reapplyHeldSilently,
 } from "./engine.js";
 import { dueLegacyNotice, markLegacyNoticeShown } from "./legacy-notice.js";
 import {
 	contextStatusLine,
 	decisionJson,
 	explain,
-	notSendingLine,
+	sessionStartLine,
 } from "./messages.js";
 import { readBaseOf, refreshAllCopies } from "./refresh.js";
 import { readSendConfiguration } from "./send-configuration.js";
@@ -369,14 +372,16 @@ async function contextFields(
 // 許可しない結果。SessionStartのhookは`message`を1行で示し、警告にはしない。選ばれていないagentには何も示さない。
 function refuse(
 	decision: Decision | undefined,
-	deps: Output,
+	deps: Output & { env: Env },
 	context: Awaited<ReturnType<typeof contextFields>> | undefined = undefined,
 ): number {
 	const isSilent =
 		decision === undefined ||
 		decision.result === "agent_not_selected" ||
 		decision.result === "not_logged_in";
-	const message = isSilent ? undefined : notSendingLine(decision);
+	const message = isSilent
+		? undefined
+		: sessionStartLine(decision, localeOf(deps.env));
 	deps.stdout(
 		`${JSON.stringify({
 			result: decision?.result ?? null,
@@ -436,6 +441,7 @@ export async function allowCommand(
 ): Promise<number> {
 	if (args.kind === "refresh") {
 		await refreshAllCopies(deps);
+		await reapplyHeld(deps).catch(() => undefined);
 		return 0;
 	}
 	await recordPluginVersion(deps).catch(() => undefined);
@@ -460,6 +466,8 @@ export async function allowCommand(
 			true,
 		);
 	}
+	// 開始の後のhookでも、保留に判定を当て直す。送らないと決めたsessionのhookも、ここを通る。
+	await reapplyHeldSilently(deps);
 	const decision = await readSessionStartDecision(deps, args);
 	const workspaceId = decision?.workspaceId;
 	if (args.kind === "unauthorized") {

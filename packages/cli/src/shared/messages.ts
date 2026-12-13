@@ -47,6 +47,8 @@ export const LOGIN_MESSAGES = {
 	// client-updates.md「Claude Codeのplugin」: 自動更新を有効にしたことと、止める手段を示す。
 	pluginAutoUpdateOn:
 		"Automatic updates for the Harnessforce plugin are on. To turn them off, run `harnessforce config set plugin-auto-update off` or use /plugin",
+	pluginPinSkipped:
+		"Could not look up the Harnessforce plugin release to pin Claude Code to (from `claude plugin list`, npm and GitHub), so its version is not pinned. Run `harnessforce config set plugin-auto-update off` to pin it once they can be reached",
 	codexPinFailed:
 		"Could not pin the Harnessforce plugin for Codex because `codex plugin marketplace remove harnessforce-agent` failed",
 	invalidUrl: "The connection URL is invalid",
