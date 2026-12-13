@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
@@ -45,7 +45,8 @@ describe("readSendConfiguration", () => {
 			send_content: true,
 			omit_config_and_usage: false,
 			scopes: {
-				[scoped]: { send_content: false, omit_config_and_usage: true },
+				// scopeの鍵は`login --config-dir`と同じく`resolve`した形。Windowsではdriveが付く。
+				[resolve(scoped)]: { send_content: false, omit_config_and_usage: true },
 			},
 		});
 		expect(

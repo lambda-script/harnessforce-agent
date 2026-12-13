@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	configDirOf,
@@ -88,15 +88,16 @@ describe("scopedDeviceSettings", () => {
 describe("configDirOf", () => {
 	const home = "/home/u";
 	it("takes CODEX_HOME and CLAUDE_CONFIG_DIR, or the default directories", () => {
+		// Windowsでは`resolve`がdriveを付けるため、期待値も`resolve`で作る。
 		expect(configDirOf("codex", { CODEX_HOME: "/w/.codex/" }, home)).toBe(
-			"/w/.codex",
+			resolve("/w/.codex"),
 		);
 		expect(configDirOf("codex", { CODEX_HOME: "rel" }, home)).toBe(
-			join(home, ".codex"),
+			resolve(home, ".codex"),
 		);
 		expect(
 			configDirOf("claude_code", { CLAUDE_CONFIG_DIR: "/w/.claude" }, home),
-		).toBe("/w/.claude");
-		expect(configDirOf("claude_code", {}, home)).toBe(join(home, ".claude"));
+		).toBe(resolve("/w/.claude"));
+		expect(configDirOf("claude_code", {}, home)).toBe(resolve(home, ".claude"));
 	});
 });
