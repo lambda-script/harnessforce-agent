@@ -10,7 +10,11 @@ import { readDeviceSettings } from "../config/device-settings.js";
 import type { Keychain } from "../credentials/keychain.js";
 import { codexHomeOf } from "../shared/codex-config.js";
 import type { ContentChoice } from "./attributes.js";
-import { forwardEligibility, readContentChoice } from "./config.js";
+import {
+	forwardEligibility,
+	readContentChoice,
+	type SessionContent,
+} from "./config.js";
 import {
 	AGENT_PROCESS_HEADER,
 	agentProcessHeaderValue,
@@ -181,7 +185,7 @@ function serve(
 	let lastRequestAtMs = deps.now().getTime();
 	let settings: Settings = { isUnsupported: false, isEligible: true };
 	// `CODEX_HOME`ごとの本文の区分。設定を読み直す間隔ごとに捨て、読み直す。
-	const contents = new Map<string, Promise<ContentChoice>>();
+	const contents = new Map<string, Promise<SessionContent>>();
 	// sessionの記録が`CODEX_HOME`を持たない（前の版のhookが記録した）ときは、転送口を起動した環境変数のものを使う。
 	const ownCodexHome = codexHomeOf(deps.env, homeDir);
 	let settingsReadAtMs = 0;
@@ -294,11 +298,18 @@ function serve(
 			const upstream = await upstreamOf(workspaceId);
 			// keyが無い、または送信先がそのWorkspaceに固定したoriginと違うsessionのrecordは、送らずに捨てる。
 			if (!upstream) return;
-			const body = buildRequest(signal, records, await contentOf(codexHome));
+			const { choice, isContentOn } = await contentOf(codexHome);
+			const body = buildRequest(signal, records, choice);
 			if (!body) return;
+			// sessionの`CODEX_HOME`のscopeが端末の本文の送信を狭めた場合も、本文を送らないことをserverへ示す
+			// （client-collection-control.md「config directoryごとの設定」）。
 			const response = await deps.fetch(upstream.url(signal), {
 				method: "POST",
-				headers: { ...upstream.headers, "Content-Type": PROTOBUF },
+				headers: {
+					...upstream.headers,
+					...(isContentOn ? {} : { "Harnessforce-Send-Content": "off" }),
+					"Content-Type": PROTOBUF,
+				},
 				body: Buffer.from(body),
 				signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
 			});

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { createImportGit } from "../../src/import/repository.js";
+import { mergeDeviceConfig } from "../support/allow.js";
 import { fakeKeychain } from "../support/cli.js";
 import {
 	gitRepository,
@@ -223,6 +224,24 @@ describe("harnessforce import record locations given on the command line", () =>
 		writeFileSync(join(home2, "rollout-y.jsonl"), rollout("y", web));
 		expect(await run(["--codex-home", dir])).toMatchObject({ code: 0 });
 		expect(hf.sessionBodies()).toEqual([["x"]]);
+	});
+
+	// client-collection-control.md「config directoryごとの設定」: 読む基点のscopeで判定する。processのCODEX_HOMEではない。
+	it("judges the rollouts under --codex-home with the scope of that directory", async () => {
+		const { hf, home, web, run } = await setup(ASSIGNED);
+		rmSync(join(home.home, ".claude", "projects"), { recursive: true });
+		const dir = tempDir("hf-codex-scoped-");
+		mkdirSync(join(dir, "sessions", "2026", "09", "20"), { recursive: true });
+		writeFileSync(
+			join(dir, "sessions", "2026", "09", "20", "rollout-x.jsonl"),
+			rollout("x", web),
+		);
+		mergeDeviceConfig(home.home, {
+			require_link: false,
+			scopes: { [dir]: { require_link: true } },
+		});
+		expect(await run(["--codex-home", dir])).toMatchObject({ code: 0 });
+		expect(hf.sessionBodies()).toEqual([]);
 	});
 
 	it("still ignores CODEX_HOME in the process environment", async () => {

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
 	type ClientIdentity,
 	cliBelowRequiredLine,
@@ -16,6 +16,7 @@ import {
 	collectConfig,
 } from "@harnessforce/agent-core/config/collect";
 import type { ConfigComponent } from "@harnessforce/agent-core/config/component";
+import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import {
 	CLI_NOT_FOUND_WARNING,
 	DESTINATION_MISMATCH_WARNING,
@@ -680,12 +681,23 @@ async function contextWithoutCli(deps: Deps): Promise<ContextChoice> {
 	} catch {
 		value = undefined;
 	}
-	return {
-		level: sessionContextLevelOf(
-			isObject(value) ? value.session_context : undefined,
-		),
-	};
+	if (!isObject(value)) return { level: "full" };
+	// client-collection-control.md「config directoryごとの設定」: このsessionの`CLAUDE_CONFIG_DIR`のscopeが量を狭める。CLIと同じく
+	// 狭めるだけで、広げない。
+	const configDir = resolve(
+		absoluteEnv(deps.env.CLAUDE_CONFIG_DIR) ?? join(deps.homeDir, ".claude"),
+	);
+	const scope = isObject(value.scopes) ? value.scopes[configDir] : undefined;
+	const levels = [
+		value.session_context,
+		...(isObject(scope) && "session_context" in scope
+			? [scope.session_context]
+			: []),
+	].map((level) => CONTEXT_ORDER.indexOf(sessionContextLevelOf(level)));
+	return { level: CONTEXT_ORDER[Math.min(...levels)] ?? "full" };
 }
+
+const CONTEXT_ORDER = ["none", "minimal", "full"] as const;
 
 // sourceや送信の結果によらず、session contextを必ず1回出す。resumeとcompactの後のcontextにもsession IDを残すためである。
 async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {

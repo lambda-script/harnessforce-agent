@@ -69,11 +69,14 @@ Options:
                     off" before logging in.
   --agent claude_code|codex
                     Configure only this agent. This machine must have chosen
-                    its preset already.
+                    its preset already. It cannot be used with --projects,
+                    --send-content, --mcp or --connect-only, which change
+                    this machine's choices.
   --config-dir <path>
                     With --agent: write that agent's settings into this
                     directory (the agent's CLAUDE_CONFIG_DIR or CODEX_HOME),
-                    and give the directory its own --preset. The preset of a
+                    and give the directory its own --preset (kept when
+                    omitted later). The preset of a
                     directory only narrows this machine's choices: it can turn
                     content off or require harnessforce link, never the other
                     way. Sessions whose CLAUDE_CONFIG_DIR or CODEX_HOME is that

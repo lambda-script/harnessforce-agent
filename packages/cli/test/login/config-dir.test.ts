@@ -68,6 +68,20 @@ describe("harnessforce login --agent --config-dir", () => {
 		});
 	});
 
+	it("keeps the directory's preset when a later login of the directory omits --preset", async () => {
+		const home = makeHome();
+		const dir = join(home.home, "work-codex");
+		const target = ["--agent", "codex", "--config-dir", dir];
+		expect(
+			(await loginIn(home.home, [...target, "--preset", "metadata"])).code,
+		).toBe(0);
+		const again = await loginIn(home.home, target);
+		expect(again.code, again.err).toBe(0);
+		expect(readDevice(home.home)).toMatchObject({
+			scopes: { [dir]: { preset: "metadata", send_content: false } },
+		});
+	});
+
 	it("does not widen the device: the team preset of a directory on a metadata machine sends no content", async () => {
 		const home = makeHome();
 		const dir = join(home.home, "work-claude");
@@ -134,11 +148,19 @@ describe("harnessforce login --agent --config-dir", () => {
 		[["--agent", "gemini"], '"--agent" must be claude_code or codex'],
 		[
 			["--agent", "codex", "--config-dir", "/w/.codex", "--send-content", "on"],
-			'"--config-dir" cannot be used with "--send-content"',
+			'"--agent" cannot be used with "--send-content"',
 		],
 		[
 			["--agent", "codex", "--connect-only"],
-			'"--connect-only" cannot be used with "--agent"',
+			'"--agent" cannot be used with "--connect-only"',
+		],
+		[
+			["--agent", "codex", "--projects", "WEB"],
+			'"--agent" cannot be used with "--projects"',
+		],
+		[
+			["--agent", "codex", "--preset", "metadata"],
+			'"--preset" with "--agent" needs "--config-dir"',
 		],
 	])("rejects %j", async (argv, message) => {
 		const home = makeHome();

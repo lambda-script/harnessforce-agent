@@ -387,7 +387,9 @@ export async function buildRegistration(
 	// Workspace用のkeyの端末は端末の選択の対象外で、送信の構成を名乗らない。
 	const sendConfiguration =
 		destination.keyKind === "user"
-			? await readSendConfiguration(deps.homeDir).catch(() => undefined)
+			? await readSendConfiguration(deps.homeDir, "codex", deps.env).catch(
+					() => undefined,
+				)
 			: undefined;
 	return {
 		agent: "codex",

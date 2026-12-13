@@ -23,7 +23,7 @@ const homeWith = (config: object | string) => {
 describe("readSendConfiguration", () => {
 	it("says the content is sent when this machine sends content", async () => {
 		const home = homeWith({ send_content: true, omit_config_and_usage: false });
-		expect(await readSendConfiguration(home)).toEqual({
+		expect(await readSendConfiguration(home, "codex", {})).toEqual({
 			otlp: { logs: true, traces: true, metrics: true },
 			content: { prompts: true, model_and_tools: true },
 			config_and_usage: true,
@@ -32,16 +32,37 @@ describe("readSendConfiguration", () => {
 
 	it("says only metadata is sent on a machine that sends no content and omits the config and usage", async () => {
 		const home = homeWith({ send_content: false, omit_config_and_usage: true });
-		expect(await readSendConfiguration(home)).toEqual({
+		expect(await readSendConfiguration(home, "codex", {})).toEqual({
 			otlp: { logs: true, traces: true, metrics: true },
 			content: { prompts: false, model_and_tools: false },
 			config_and_usage: false,
 		});
 	});
 
+	it("narrows the configuration by the scope of the session's config directory", async () => {
+		const scoped = "/work/.codex";
+		const home = homeWith({
+			send_content: true,
+			omit_config_and_usage: false,
+			scopes: {
+				[scoped]: { send_content: false, omit_config_and_usage: true },
+			},
+		});
+		expect(
+			await readSendConfiguration(home, "codex", { CODEX_HOME: scoped }),
+		).toMatchObject({
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: false,
+		});
+		expect(await readSendConfiguration(home, "codex", {})).toMatchObject({
+			content: { prompts: true, model_and_tools: true },
+			config_and_usage: true,
+		});
+	});
+
 	it("does not claim content or the config and usage when the choices cannot be read", async () => {
 		const home = homeWith("{not json");
-		expect(await readSendConfiguration(home)).toMatchObject({
+		expect(await readSendConfiguration(home, "codex", {})).toMatchObject({
 			content: { prompts: false, model_and_tools: false },
 			config_and_usage: false,
 		});

@@ -374,7 +374,11 @@ async function targetChoice(
 			: {
 					[SCOPES_KEY]: {
 						...scopes,
-						[configDir]: scopeOfPreset(args.choices.preset),
+						// 構成を渡さなければ、前に記録したscopeを保つ。消すと、そのdirectoryは端末の設定まで広がる。
+						[configDir]:
+							args.choices.preset === undefined
+								? (scopes[configDir] ?? {})
+								: scopeOfPreset(args.choices.preset),
 					},
 				};
 	const settings =

@@ -309,17 +309,17 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		};
 	if (configDir !== undefined && agent === undefined)
 		return { error: '"--config-dir" needs "--agent"' };
-	// config directoryのscopeは端末の設定を狭めるだけで、端末の選択（本文、MCP server、Project）は変えない。
+	// 1つのagentのloginは、端末の選択（構成、本文、MCP server、Project）を変えない。`--preset`はconfig directoryの構成である。
 	const deviceFlag = [
 		...(isConnectOnly ? ["--connect-only"] : []),
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
 	][0];
-	if (configDir !== undefined && deviceFlag !== undefined)
-		return { error: `"--config-dir" cannot be used with "${deviceFlag}"` };
-	if (isConnectOnly && agent !== undefined)
-		return { error: '"--connect-only" cannot be used with "--agent"' };
+	if (agent !== undefined && deviceFlag !== undefined)
+		return { error: `"--agent" cannot be used with "${deviceFlag}"` };
+	if (agent !== undefined && configDir === undefined && choices.preset)
+		return { error: '"--preset" with "--agent" needs "--config-dir"' };
 	return {
 		url,
 		port,

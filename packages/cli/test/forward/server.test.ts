@@ -708,6 +708,34 @@ describe("runForwarder: the content setting of the session's own CODEX_HOME", ()
 		expect(sent.includes(QUIET_PROMPT)).toBe(false);
 	});
 
+	// client-collection-control.md「config directoryごとの設定」: `CODEX_HOME`のscopeは端末の本文の送信を狭める。
+	it("sends no content and states send_content off for a CODEX_HOME whose scope turns content off", async () => {
+		const harness = await boot({ sendContent: true, codexContent: true });
+		const quietHome = join(harness.home, "codex-scoped");
+		writeCodexHome(quietHome, true);
+		const configPath = join(harness.home, ".harnessforce", "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(configPath, "utf8")),
+				scopes: { [quietHome]: { send_content: false } },
+			}),
+		);
+		await decideIn(harness, QUIET, quietHome);
+		await decideIn(harness, LOUD, join(harness.home, ".codex"));
+
+		await harness.post("/v1/logs", prompts());
+		await waitFor(() => sentLogs(harness).length >= 2);
+
+		const sent = everything(harness);
+		expect(sent.includes(LOUD_PROMPT)).toBe(true);
+		expect(sent.includes(QUIET_PROMPT)).toBe(false);
+		const headers = callsOf(harness, "logs").map(
+			(call) => call.headers["Harnessforce-Send-Content"],
+		);
+		expect(headers.sort()).toEqual(["off", "on"]);
+	});
+
 	it("uses the CODEX_HOME of the forwarder for a session recorded without one", async () => {
 		const harness = await boot({ sendContent: true, codexContent: true });
 		const quietHome = join(harness.home, "codex-quiet");

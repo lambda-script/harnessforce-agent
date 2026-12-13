@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
@@ -238,10 +238,12 @@ async function openWorkspace(
 }
 
 // このWorkspaceへ送ると判定したrepository。hookと同じ判定関数で、agentごとに決める。
+// configDirは読む記録の基点で、その基点のscopeで判定する（client-collection-control.md「config directoryごとの設定」）。
 function sentRepositories(
 	state: AllowState,
 	workspaceId: string,
 	agent: Agent,
+	configDir: string,
 	nowMs: number,
 ): Set<string> {
 	const copy = state.workspaces.find(
@@ -253,7 +255,7 @@ function sentRepositories(
 			const decision = decideRepository(
 				state,
 				{ repository, upstream: undefined },
-				{ agent, isClientUnsupported: false, nowMs },
+				{ agent, configDir, isClientUnsupported: false, nowMs },
 			);
 			return decision.result === "send" && decision.workspaceId === workspaceId;
 		}),
@@ -291,19 +293,27 @@ async function importInto(
 		),
 	);
 	const sinceMs = deps.now() - days * DAY_MS;
-	const sentBy = (agent: Agent) =>
-		sentRepositories(state, access.workspaceId, agent, deps.now());
+	const sentBy = (agent: Agent, configDir: string) =>
+		sentRepositories(
+			state,
+			access.workspaceId,
+			agent,
+			resolve(configDir),
+			deps.now(),
+		);
+	const claudeDir = await recordBase(deps, args.claudeConfigDir);
 	const claude = await scanSessions({
-		projectsDir: join(await recordBase(deps, args.claudeConfigDir), "projects"),
+		projectsDir: join(claudeDir, "projects"),
 		sinceMs,
-		connected: sentBy("claude_code"),
+		connected: sentBy("claude_code", claudeDir),
 		git: deps.git,
 	});
 	// Codexの記録の基点は、利用者が`--codex-home`で明示した場所か`~/.codex`とする。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
+	const codexDir = args.codexHome ?? join(deps.homeDir, ".codex");
 	const codex = await scanCodexSessions({
-		codexDir: args.codexHome ?? join(deps.homeDir, ".codex"),
+		codexDir,
 		sinceMs,
-		connected: sentBy("codex"),
+		connected: sentBy("codex", codexDir),
 		git: deps.git,
 		...(deps.zstd ? { zstd: deps.zstd } : {}),
 	});

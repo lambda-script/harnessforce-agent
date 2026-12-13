@@ -424,7 +424,13 @@ async function permit(
 			omit_config_and_usage: choices.omitConfigAndUsage,
 			repositories,
 			...(isSessionStart
-				? { send_configuration: await readSendConfiguration(deps.homeDir) }
+				? {
+						send_configuration: await readSendConfiguration(
+							deps.homeDir,
+							agent,
+							deps.env,
+						),
+					}
 				: {}),
 			...(await contextFields(decision, deps, agent)),
 			...(notice === undefined ? {} : { notice }),
