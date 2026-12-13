@@ -37,3 +37,47 @@ describe("session work location", () => {
 		["a cwd", { ...sessionWorkLocation, cwd: "/home/ada/web" }],
 	])("rejects %s", (_, value) => expect(check(value)).toBe(false));
 });
+
+const commit = (sha: string) => ({
+	repository: "github.com/acme/web",
+	sha,
+	observed_at: "2026-09-26T01:00:00Z",
+});
+const withCommits = (commits: unknown[]) => ({
+	...sessionWorkLocation,
+	commits,
+});
+
+describe("session work location commits", () => {
+	it("accepts up to a hundred commits", () => {
+		expect(check(withCommits([commit("a".repeat(40))]))).toBe(true);
+		expect(
+			check(
+				withCommits(
+					Array.from({ length: 100 }, (_, i) =>
+						commit(i.toString(16).padStart(40, "0")),
+					),
+				),
+			),
+		).toBe(true);
+	});
+
+	it.each([
+		["an empty list", []],
+		[
+			"a hundred and one commits",
+			Array.from({ length: 101 }, (_, i) =>
+				commit(i.toString(16).padStart(40, "0")),
+			),
+		],
+		["a short sha", [commit("abc1234")]],
+		["a commit message", [{ ...commit("a".repeat(40)), message: "fix" }]],
+		["an author", [{ ...commit("a".repeat(40)), author: "ada" }]],
+		[
+			"an offset-less time",
+			[{ ...commit("a".repeat(40)), observed_at: "2026-09-26T01:00:00" }],
+		],
+	])("rejects %s", (_, commits) =>
+		expect(check(withCommits(commits))).toBe(false),
+	);
+});
