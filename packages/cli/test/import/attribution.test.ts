@@ -224,6 +224,30 @@ describe("harnessforce import attribution", () => {
 		expect(JSON.stringify(t.hf.requests)).not.toContain("SECRET");
 	});
 
+	// 作業だけを送ったWorkspaceは、取り込みが0件でも割り当て済みのrepositoryで作業を受けている。割り当てを促す案内を出さない。
+	it("does not ask to assign repositories in a workspace that received work but no cost", async () => {
+		const web = repository("git@github.com:Acme/Web.git");
+		const api = repository("git@github.com:Acme/Api.git");
+		const other = repository("git@github.com:Acme/Other.git");
+		const t = await setupWorkspaces(
+			{ ws1: [WEB], ws2: [API] },
+			session(web.dir, [
+				{ cwd: api.dir, branch: "api-2", commit: api.short },
+				{ cwd: other.dir, branch: "main", commit: other.short },
+			]),
+		);
+		const result = await t.run();
+		expect(result).toMatchObject({ code: 0, err: "" });
+		expect(result.out).toContain(
+			"Workspace ws2:\n" +
+				"Sessions imported: 0\n" +
+				"Repositories:\n" +
+				`  ${API}: workspace ws2, project WS2: work linked, cost counted under another repository 1\n` +
+				"  github.com/acme/other: not sent: not assigned to a project 1\n",
+		);
+		expect(result.out).not.toContain("assign it to a project");
+	});
+
 	// M19: 開始時点のrepositoryはws1、途中で移ったrepositoryはws2が割り当てている。
 	it("sends the cost to the attributed workspace and a registration with the evidence to the other", async () => {
 		const web = repository("git@github.com:Acme/Web.git");
