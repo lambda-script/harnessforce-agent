@@ -28,6 +28,7 @@ import {
 	createCliVersionReader,
 	createNoticeShownReporter,
 	createUnauthorizedReporter,
+	createWorkDeliverer,
 	execHf,
 } from "./user-key.js";
 
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
 		reportNoticeShown: createNoticeShownReporter(hfOptions),
+		deliverWork: createWorkDeliverer(hfOptions),
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		isTelemetryConfigured: () =>

@@ -50,6 +50,54 @@ export async function resolveRepository(
 	return url === undefined ? undefined : normalizeRepository(url);
 }
 
+/** directoryを含むworking treeの最上位のpath。gitの外や求められない場合はundefined。 */
+export async function resolveWorkTree(
+	directory: string,
+	git: RunGit,
+): Promise<string | undefined> {
+	const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
+	return topLevel && isAbsolute(topLevel) ? topLevel : undefined;
+}
+
+// session-scope.md「commit」のliveのhook: commitを作る操作。reflogの記述の先頭だけを見て、続くcommit messageは使わない。
+// 最初のcommitは`commit (initial)`、`git commit`で衝突を解いたmergeとcherry-pickは`commit (merge)`と`commit (cherry-pick)`、
+// `git rebase`の終わりは`rebase (finish)`（`-i`では`rebase -i (finish)`、`git pull --rebase`では`pull --rebase (finish)`）と書かれる。
+const COMMIT_OPERATION =
+	/^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
+// `--date=unix`の`%gd`は`HEAD@{<秒>}`の形になる。
+const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
+// 1回に読むreflogの行の上限。hookを待たせない。
+const MAX_REFLOG_ENTRIES = 200;
+
+/**
+ * working treeのHEADのreflogから、sinceSec（unix秒）以降にcommitを作った操作の新しいSHAを、古い順に返す。reflogは秒の単位で
+ * 時刻を持つため、同じ秒の操作も含める。呼び出し側がSHAで重ねないようにする。gitが失敗すれば空の配列を返す。
+ */
+export async function readCommitsSince(
+	workTree: string,
+	sinceSec: number,
+	git: RunGit,
+): Promise<string[]> {
+	const output = await git(workTree, [
+		"reflog",
+		"show",
+		"--date=unix",
+		"--format=%H%x09%gd%x09%gs",
+		`--max-count=${MAX_REFLOG_ENTRIES}`,
+		"HEAD",
+	]);
+	const shas: string[] = [];
+	for (const line of output?.split("\n") ?? []) {
+		const match = REFLOG_LINE.exec(line);
+		if (!match) continue;
+		const [, sha = "", at = "", operation = ""] = match;
+		// 新しい順に並ぶため、sinceSecより前の操作で読むのをやめる。
+		if (Number(at) < sinceSec) break;
+		if (COMMIT_OPERATION.test(operation) && !shas.includes(sha)) shas.push(sha);
+	}
+	return shas.reverse();
+}
+
 // correlation.md「構成の収集」: project rootはrepositoryのroot。repositoryの外やgitの失敗ではcwd。
 export async function resolveProjectRoot(
 	cwd: string,

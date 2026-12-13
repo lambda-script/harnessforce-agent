@@ -3,6 +3,7 @@ import {
 	type Attribution,
 	attributionOf,
 	recordAttribution,
+	recordRegisteredWorkspace,
 } from "../allow/attribution.js";
 import { AGENTS, type Agent } from "../allow/choices.js";
 import {
@@ -337,6 +338,13 @@ async function start(
 				decided,
 				deps.now(),
 			).catch(() => undefined);
+		// 名指しの登録を、hookの登録で上書きしない（session-scope.md「Issueを名指す入口」）。
+		await recordRegisteredWorkspace(
+			deps.homeDir,
+			{ agent: args.agent, sessionId: args.agentSessionId },
+			decision.workspaceId,
+			deps.now(),
+		).catch(() => undefined);
 		await recordStartedWorkspace(
 			deps.homeDir,
 			written.value.sessionId,

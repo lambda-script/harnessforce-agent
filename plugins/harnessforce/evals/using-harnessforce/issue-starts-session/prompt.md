@@ -64,7 +64,7 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |
 
-  | Stop | Sends the repository and branch of each working tree noted, when they differ from the last ones sent. Paths are not sent |
+  | Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent |
 
   | SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |
 

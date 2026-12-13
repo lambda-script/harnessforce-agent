@@ -8,17 +8,20 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
+	MAX_WORK_COMMITS,
 	MAX_WORK_LOCATIONS,
 	type SessionWorkLocation,
+	type WorkCommit,
 	type WorkLocationPair,
 } from "@harnessforce/semconv";
-import { type Destination, postItem, type SendOutcome } from "./ingest.js";
+import { type Destination, postItems, type SendOutcome } from "./ingest.js";
 import { isObject } from "./object.js";
 import type { RunGit } from "./process/git.js";
 import type { Fetch } from "./types.js";
-import { resolveVcs } from "./vcs.js";
+import { readCommitsSince, resolveVcs, resolveWorkTree } from "./vcs.js";
 
-// correlation.md「sessionの作業位置」。sessionが作業したworking treeのrepositoryとbranchを、観測した時点の値で記録する。
+// correlation.md「sessionの作業位置」、session-scope.md「commit」。sessionが作業したworking treeのrepositoryとbranchを観測した時点の
+// 値で、そのworking treeでsessionが作ったcommitをreflogから記録する。
 
 export type LocationAgent = SessionWorkLocation["agent"];
 export type LocationEvent = "cwd-changed" | "post-tool-use" | "stop";
@@ -118,26 +121,58 @@ export async function observePair(
 		: undefined;
 }
 
+/** sessionが観測したworking tree。pathは端末の記録にだけ持ち、送らない（session-scope.md「commit」）。 */
+export type ObservedTree = {
+	path: string;
+	repository: string;
+	// 次にreflogを読むときの起点（unix秒）。
+	readSinceSec: number;
+};
+
+/** repositoryを最初に観測した時点のbranchとcommit。別のWorkspaceへ送る登録に使う（session-scope.md「別のWorkspace」）。 */
+export type FirstObservation = {
+	repository: string;
+	branch?: string;
+	commit?: string;
+};
+
 export type LocationState = {
+	// sessionの開始の時刻（ISO 8601）。最初に観測したworking treeのreflogをここから読む。
+	startedAt: string | undefined;
+	// 観測の古い順。
 	pairs: WorkLocationPair[];
+	commits: WorkCommit[];
+	trees: ObservedTree[];
+	firstObservations: FirstObservation[];
+	// 送った、保留へ移した、または送らないと決めた組とcommit。
 	sent: WorkLocationPair[];
+	sentCommits: string[];
 	// 作業位置の送信で401を受けた。以後このsessionでは送らない。
 	unauthorized: boolean;
-	// 利用者用のkeyで送る端末が、判定したrepository。allowedは送ってよい、withheldは送らない。
-	allowed: string[];
-	withheld: string[];
 };
 
 export const emptyLocationState = (): LocationState => ({
+	startedAt: undefined,
 	pairs: [],
+	commits: [],
+	trees: [],
+	firstObservations: [],
 	sent: [],
+	sentCommits: [],
 	unauthorized: false,
-	allowed: [],
-	withheld: [],
 });
+
+// 記録するcommitとworking treeの上限。commitは送る要素の上限（semantic-conventions.md「Session work location」）と揃え、
+// 古いものから除く。
+const MAX_RECORDED_COMMITS = MAX_WORK_COMMITS;
+const MAX_TREES = 10;
+const MAX_FIRST_OBSERVATIONS = 50;
 
 const pairKey = (pair: WorkLocationPair) =>
 	JSON.stringify([pair.repository, pair.branch]);
+
+export const commitKey = (commit: Pick<WorkCommit, "repository" | "sha">) =>
+	JSON.stringify([commit.repository, commit.sha]);
 
 /** 組を加える。記録済みの組と、10件に達した後の組は加えない。 */
 export function withObservedPair(
@@ -149,58 +184,100 @@ export function withObservedPair(
 	return { ...state, pairs: [...state.pairs, pair] };
 }
 
-/**
- * 記録した組のうち送ってよい組の集合が、最後に送った集合と異なる場合だけ送る組。401を受けた後のsessionでは送らない。
- * 許可していないrepositoryの組（withheld）は記録に残し、送る集合からだけ除く
- * （client-collection-control.md「hookの送信」: 作業位置は許可したrepositoryの分だけ送る）。
- */
-export function locationsToSend(
+/** commitを加える。記録済みのcommitは加えず、上限を超えたら古いものから除く。 */
+export function withObservedCommits(
 	state: LocationState,
-): WorkLocationPair[] | undefined {
-	if (state.unauthorized) return undefined;
-	const withheld = new Set(state.withheld);
-	const pairs = state.pairs.filter((pair) => !withheld.has(pair.repository));
-	if (pairs.length === 0) return undefined;
-	const sent = new Set(state.sent.map(pairKey));
-	const isSame =
-		sent.size === pairs.length &&
-		pairs.every((pair) => sent.has(pairKey(pair)));
-	return isSame ? undefined : pairs;
+	commits: readonly WorkCommit[],
+): LocationState {
+	const known = new Set(state.commits.map(commitKey));
+	const added = commits.filter((commit) => {
+		const key = commitKey(commit);
+		if (known.has(key)) return false;
+		known.add(key);
+		return true;
+	});
+	if (added.length === 0) return state;
+	const kept = [...state.commits, ...added].slice(-MAX_RECORDED_COMMITS);
+	const keys = new Set(kept.map(commitKey));
+	return {
+		...state,
+		commits: kept,
+		sentCommits: state.sentCommits.filter((key) => keys.has(key)),
+	};
 }
 
-/** まだ判定していないrepository。判定はsessionの間変えないため、1度判定したrepositoryは判定し直さない。 */
-export const undecidedRepositories = (state: LocationState): string[] => {
-	const decided = new Set([...state.withheld, ...state.allowed]);
-	return [
-		...new Set(
-			state.pairs
-				.map((pair) => pair.repository)
-				.filter((repository) => !decided.has(repository)),
+/** 送っていない組とcommit。401を受けた後のsessionでは無い。 */
+export function pendingWork(state: LocationState): {
+	pairs: WorkLocationPair[];
+	commits: WorkCommit[];
+} {
+	if (state.unauthorized) return { pairs: [], commits: [] };
+	const sent = new Set(state.sent.map(pairKey));
+	const sentCommits = new Set(state.sentCommits);
+	return {
+		pairs: state.pairs.filter((pair) => !sent.has(pairKey(pair))),
+		commits: state.commits.filter(
+			(commit) => !sentCommits.has(commitKey(commit)),
 		),
-	];
+	};
+}
+
+export const hasPendingWork = (state: LocationState): boolean => {
+	const { pairs, commits } = pendingWork(state);
+	return pairs.length > 0 || commits.length > 0;
 };
 
-/** 判定の結果を記録する。allowedに無いrepositoryは、このsessionでは送らない。 */
-export async function recordDecidedRepositories(
-	statePath: string,
+/** 組とcommitを、送った（保留へ移した、送らないと決めたものを含む）ものとして記録した状態。 */
+export function withHandled(
 	state: LocationState,
-	decided: readonly string[],
-	allowed: ReadonlySet<string>,
-): Promise<LocationState> {
-	if (decided.length === 0) return state;
-	const next: LocationState = {
+	pairs: readonly WorkLocationPair[],
+	commits: readonly Pick<WorkCommit, "repository" | "sha">[],
+): LocationState {
+	const sent = new Set(state.sent.map(pairKey));
+	const sentCommits = new Set(state.sentCommits);
+	return {
 		...state,
-		allowed: [
-			...state.allowed,
-			...decided.filter((repository) => allowed.has(repository)),
+		sent: [
+			...state.sent,
+			...pairs.filter((pair) => {
+				const key = pairKey(pair);
+				if (sent.has(key)) return false;
+				sent.add(key);
+				return true;
+			}),
 		],
-		withheld: [
-			...state.withheld,
-			...decided.filter((repository) => !allowed.has(repository)),
+		sentCommits: [
+			...state.sentCommits,
+			...commits.map(commitKey).filter((key) => {
+				if (sentCommits.has(key)) return false;
+				sentCommits.add(key);
+				return true;
+			}),
 		],
 	};
-	await writeLocationState(statePath, next);
-	return next;
+}
+
+/**
+ * 送る要素。組はすべてを各要素に入れ、commitは要素の上限ごとに分ける。組が無ければcommitを運べないため、要素を作らない
+ * （semantic-conventions.md「Session work location」: 組は必須）。
+ */
+export function locationElements(
+	item: Readonly<{ agent: LocationAgent; sessionId: string }>,
+	pairs: readonly WorkLocationPair[],
+	commits: readonly WorkCommit[],
+): SessionWorkLocation[] {
+	const locations = pairs.slice(0, MAX_WORK_LOCATIONS);
+	if (locations.length === 0) return [];
+	const base = {
+		agent: item.agent,
+		agent_session_id: item.sessionId,
+		locations,
+	};
+	if (commits.length === 0) return [base];
+	const elements: SessionWorkLocation[] = [];
+	for (let i = 0; i < commits.length; i += MAX_WORK_COMMITS)
+		elements.push({ ...base, commits: commits.slice(i, i + MAX_WORK_COMMITS) });
+	return elements;
 }
 
 const stringsOf = (value: unknown): string[] =>
@@ -213,7 +290,33 @@ const isPair = (value: unknown): value is WorkLocationPair =>
 	typeof value.repository === "string" &&
 	typeof value.branch === "string";
 
-// 読めない、壊れた記録は、記録が無い場合と同じに扱う。
+const isCommit = (value: unknown): value is WorkCommit =>
+	isObject(value) &&
+	typeof value.repository === "string" &&
+	typeof value.sha === "string" &&
+	typeof value.observed_at === "string";
+
+const isTree = (value: unknown): value is ObservedTree =>
+	isObject(value) &&
+	typeof value.path === "string" &&
+	isAbsolute(value.path) &&
+	typeof value.repository === "string" &&
+	typeof value.readSinceSec === "number";
+
+const firstObservationOf = (value: unknown): FirstObservation | undefined => {
+	if (!isObject(value) || typeof value.repository !== "string")
+		return undefined;
+	return {
+		repository: value.repository,
+		...(typeof value.branch === "string" ? { branch: value.branch } : {}),
+		...(typeof value.commit === "string" ? { commit: value.commit } : {}),
+	};
+};
+
+const arrayOf = (value: unknown): unknown[] =>
+	Array.isArray(value) ? value : [];
+
+// 読めない、壊れた記録は、記録が無い場合と同じに扱う。commitを持たない版の記録も読む。
 export async function readLocationState(path: string): Promise<LocationState> {
 	try {
 		const saved: unknown = JSON.parse(await readFile(path, "utf8"));
@@ -224,11 +327,20 @@ export async function readLocationState(path: string): Promise<LocationState> {
 		)
 			return emptyLocationState();
 		return {
+			startedAt:
+				typeof saved.startedAt === "string" &&
+				!Number.isNaN(Date.parse(saved.startedAt))
+					? saved.startedAt
+					: undefined,
 			pairs: saved.pairs.filter(isPair),
+			commits: arrayOf(saved.commits).filter(isCommit),
+			trees: arrayOf(saved.trees).filter(isTree),
+			firstObservations: arrayOf(saved.firstObservations).flatMap(
+				(value) => firstObservationOf(value) ?? [],
+			),
 			sent: saved.sent.filter(isPair),
+			sentCommits: stringsOf(saved.sentCommits),
 			unauthorized: saved.unauthorized === true,
-			allowed: stringsOf(saved.allowed),
-			withheld: stringsOf(saved.withheld),
 		};
 	} catch {
 		return emptyLocationState();
@@ -244,6 +356,25 @@ export async function writeLocationState(
 	await writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
 	await rename(temporary, path);
 }
+
+/** 記録を読み直し、updateを当てて書く。変わらなければ書かない。 */
+export async function updateLocationState(
+	path: string,
+	update: (state: LocationState) => LocationState,
+): Promise<LocationState> {
+	const before = await readLocationState(path);
+	const after = update(before);
+	if (after !== before) await writeLocationState(path, after);
+	return after;
+}
+
+/** sessionの開始の時刻を記録する。すでに記録があれば（再開）変えない。 */
+export const recordSessionStart = (path: string, now: Date) =>
+	updateLocationState(path, (state) =>
+		state.startedAt === undefined
+			? { ...state, startedAt: now.toISOString() }
+			: state,
+	);
 
 // fileの名前をdirectoryの外へ向けないため、これ以外のsession_idでは記録しない（correlation.md「hook」）。
 const FILE_SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
@@ -298,24 +429,143 @@ export const claudeLocationStatePath = (
 		? join(scratchpadDir, `locations-${sessionId}.json`)
 		: undefined;
 
-export type LocationDeps = { git: RunGit };
+export type LocationDeps = { git: RunGit; now: () => Date };
 
-/** 観測したdirectoryの組を記録のfileへ加える。gitの外のdirectoryは記録しない。 */
-export async function recordObservedPairs(
+type Observation = {
+	tree: string;
+	repository: string;
+	pair: WorkLocationPair | undefined;
+	commit: string | undefined;
+	// 観測済みのworking treeを、reflogを読むためだけに読み直した。
+	isRevisit?: boolean;
+};
+
+async function observe(
+	directory: string,
+	git: RunGit,
+): Promise<Observation | undefined> {
+	if (!(await isDirectory(directory))) return undefined;
+	const [tree, vcs] = await Promise.all([
+		resolveWorkTree(directory, git),
+		resolveVcs(directory, git),
+	]);
+	if (!tree || !vcs?.repository) return undefined;
+	return {
+		tree,
+		repository: vcs.repository,
+		pair: vcs.branch
+			? { repository: vcs.repository, branch: vcs.branch }
+			: undefined,
+		commit: vcs.commit,
+	};
+}
+
+const toSec = (ms: number) => Math.floor(ms / 1000);
+
+// 観測したworking treeを、最も新しく観測したものとして並びの最後へ置く。
+function withTree(state: LocationState, tree: ObservedTree): LocationState {
+	const others = state.trees.filter((saved) => saved.path !== tree.path);
+	return { ...state, trees: [...others, tree].slice(-MAX_TREES) };
+}
+
+function withFirstObservation(
+	state: LocationState,
+	observation: Observation,
+): LocationState {
+	if (
+		state.firstObservations.some(
+			(saved) => saved.repository === observation.repository,
+		) ||
+		state.firstObservations.length >= MAX_FIRST_OBSERVATIONS
+	)
+		return state;
+	return {
+		...state,
+		firstObservations: [
+			...state.firstObservations,
+			{
+				repository: observation.repository,
+				...(observation.pair ? { branch: observation.pair.branch } : {}),
+				...(observation.commit ? { commit: observation.commit } : {}),
+			},
+		],
+	};
+}
+
+/**
+ * 観測したdirectoryの組と、そのworking treeで前の観測より後に作られたcommitを記録のfileへ加える（session-scope.md「commit」）。
+ * 初めて観測したworking treeは、sessionの開始の時刻からreflogを読む。includeAllTreesなら（`Stop`）、このsessionが観測した
+ * すべてのworking treeのreflogも読む。gitの外とremoteの無いrepositoryは記録しない。
+ */
+export async function recordObservedWork(
 	statePath: string,
 	directories: readonly string[],
 	deps: LocationDeps,
+	{ includeAllTrees = false }: { includeAllTrees?: boolean } = {},
 ): Promise<LocationState> {
-	const pairs = await Promise.all(
-		directories.map((directory) => observePair(directory, deps.git)),
-	);
 	const before = await readLocationState(statePath);
-	const after = pairs.reduce<LocationState>(
-		(state, pair) => (pair ? withObservedPair(state, pair) : state),
-		before,
+	const observations = (
+		await Promise.all(
+			[...new Set(directories)].map((directory) =>
+				observe(directory, deps.git),
+			),
+		)
+	).flatMap((observation) => observation ?? []);
+	// `Stop`では、観測済みのworking treeのreflogだけを読み、そのbranchを読み直さない。sessionが離れた後に他のsessionや人が
+	// 切り替えたbranchを記録しないためである（correlation.md「sessionの作業位置」）。
+	const observedPaths = new Set(observations.map((o) => o.tree));
+	const revisited: Observation[] = includeAllTrees
+		? before.trees
+				.filter((tree) => !observedPaths.has(tree.path))
+				.map((tree) => ({
+					tree: tree.path,
+					repository: tree.repository,
+					pair: undefined,
+					commit: undefined,
+					isRevisit: true,
+				}))
+		: [];
+	const nowMs = deps.now().getTime();
+	const startedSec = toSec(Date.parse(before.startedAt ?? "") || nowMs);
+	const read = await Promise.all(
+		[
+			...new Map(observations.map((o) => [o.tree, o])).values(),
+			...revisited,
+		].map(async (observation) => {
+			const saved = before.trees.find((tree) => tree.path === observation.tree);
+			const sinceSec = saved ? saved.readSinceSec : startedSec;
+			const shas = await readCommitsSince(observation.tree, sinceSec, deps.git);
+			return { observation, shas };
+		}),
 	);
-	if (after !== before) await writeLocationState(statePath, after);
-	return after;
+	const observedAt = new Date(nowMs).toISOString();
+	const apply = (current: LocationState) =>
+		read.reduce<LocationState>((state, { observation, shas }) => {
+			const withPair = observation.pair
+				? withObservedPair(state, observation.pair)
+				: state;
+			const withFirst = observation.isRevisit
+				? withPair
+				: withFirstObservation(withPair, observation);
+			return withTree(
+				withObservedCommits(
+					withFirst,
+					shas.map((sha) => ({
+						repository: observation.repository,
+						sha,
+						observed_at: observedAt,
+					})),
+				),
+				{
+					path: observation.tree,
+					repository: observation.repository,
+					readSinceSec: toSec(nowMs),
+				},
+			);
+		}, current);
+	if (read.length === 0) return before;
+	// gitを読む間に、並ぶhook（次のturnの観測、CLIの送信の記録）が書いた内容を消さないよう、書く直前に読み直して当てる。
+	return updateLocationState(statePath, apply);
 }
 
 export type LocationSent =
@@ -323,27 +573,41 @@ export type LocationSent =
 	| { kind: "sent"; outcome: SendOutcome };
 
 /**
- * 記録した組の集合が最後に送った集合と異なれば`/v1/sessions/locations`へ送る。2xxなら送った集合を記録し、401なら以後送らない
- * ことを記録する。それ以外の失敗では記録を変えず、次の`Stop`が送り直しを兼ねる。
+ * Workspace用のkeyの端末の送信。判定を当てず、記録したすべての組と送っていないcommitを、1つのrequestで`/v1/sessions/locations`へ
+ * 送る（session-scope.md M21）。2xxなら送ったものを記録し、401なら以後送らないことを記録する。それ以外の失敗では記録を変えず、
+ * 次の`Stop`が送り直しを兼ねる。
  */
-export async function sendLocations(
+export async function sendAllWork(
 	statePath: string,
 	state: LocationState,
 	item: Readonly<{ agent: LocationAgent; sessionId: string }>,
 	destination: Destination,
 	fetchImpl: Fetch,
 ): Promise<LocationSent> {
-	const locations = locationsToSend(state);
-	if (!locations) return { kind: "unchanged" };
-	const outcome = await postItem(
+	if (!hasPendingWork(state)) return { kind: "unchanged" };
+	const { commits } = pendingWork(state);
+	const elements = locationElements(item, state.pairs, commits);
+	if (elements.length === 0) {
+		// 組の無いcommit（detached HEADだけで作ったもの）は運べないため、送らないものとして記録する。
+		await updateLocationState(statePath, (current) =>
+			withHandled(current, [], commits),
+		);
+		return { kind: "unchanged" };
+	}
+	const outcome = await postItems(
 		destination,
 		"v1/sessions/locations",
-		{ agent: item.agent, agent_session_id: item.sessionId, locations },
+		elements,
 		fetchImpl,
 	);
 	if (outcome.kind === "accepted")
-		await writeLocationState(statePath, { ...state, sent: locations });
+		await updateLocationState(statePath, (current) =>
+			withHandled(current, state.pairs, commits),
+		);
 	if (outcome.kind === "unauthorized")
-		await writeLocationState(statePath, { ...state, unauthorized: true });
+		await updateLocationState(statePath, (current) => ({
+			...current,
+			unauthorized: true,
+		}));
 	return { kind: "sent", outcome };
 }
