@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parse } from "@decimalturn/toml-patch";
 import { isObject } from "@harnessforce/agent-core/object";
 import { parseDeviceChoices } from "../allow/choices.js";
@@ -7,6 +7,7 @@ import {
 	type DeviceSettings,
 	readDeviceSettings,
 } from "../config/device-settings.js";
+import { scopedDeviceSettings } from "../config/scopes.js";
 import { DEVICE_DESTINATION_KEYS } from "../destinations.js";
 import type { ContentChoice } from "./attributes.js";
 
@@ -67,7 +68,11 @@ export async function readContentChoice(
 	homeDir: string,
 	codexHome: string,
 ): Promise<ContentChoice> {
-	const settings = await readDeviceSettings(homeDir);
+	// そのsessionの`CODEX_HOME`のscopeが端末の本文の送信を狭める（client-collection-control.md「config directoryごとの設定」）。
+	const settings = scopedDeviceSettings(
+		await readDeviceSettings(homeDir),
+		resolve(codexHome),
+	);
 	if (settings.kind !== "ok" || settings.value.send_content !== true)
 		return NO_CONTENT;
 	try {

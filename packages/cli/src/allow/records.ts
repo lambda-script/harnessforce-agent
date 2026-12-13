@@ -233,6 +233,23 @@ export const writeProcessDecision = (
 		serialize(decision, nowMs),
 	);
 
+/**
+ * Codexのhookがsessionの記録に残した`CODEX_HOME`の一覧（improvement-loop.md「Codexのsession」）。記録の残る間に動いたCodexの
+ * 記録の基点である。重なりを除き、並びは決まった順にする。
+ */
+export async function recordedCodexHomes(homeDir: string): Promise<string[]> {
+	const dir = sessionsDir(homeDir);
+	const names = await readdir(dir).catch(() => []);
+	const homes = await Promise.all(
+		names.map(
+			async (name) => parseLink(await readJsonFile(join(dir, name))).codexHome,
+		),
+	);
+	return [
+		...new Set(homes.filter((home): home is string => home !== undefined)),
+	].sort();
+}
+
 // 古い記録を消す。失敗しても判定を変えないため、呼び出し側は結果を待たなくてよい。
 export async function pruneRecords(
 	homeDir: string,

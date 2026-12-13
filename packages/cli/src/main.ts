@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { isAbsolute, resolve } from "node:path";
 import {
 	type ClientIdentity,
 	recordingFetch,
@@ -6,6 +7,7 @@ import {
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Fetch } from "@harnessforce/agent-core/types";
 import type { AgentProcess, ReadProcess } from "./allow/agent-process.js";
+import type { Agent } from "./allow/choices.js";
 import {
 	allowCommand,
 	checkCommand,
@@ -178,6 +180,7 @@ const LINK_LOGIN_ARGS: LoginArgs = {
 	projects: undefined,
 	pluginVersion: undefined,
 	isConnectOnly: false,
+	target: undefined,
 };
 
 // `harnessforce login`の引数。--portの値は1〜65535の整数（correlation.md「CLI」）。
@@ -190,6 +193,8 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let isDryRun = false;
 	let isConnectOnly = false;
 	let projects: string[] | undefined;
+	let agent: Agent | undefined;
+	let configDir: string | undefined;
 	const choices: LoginArgs["choices"] = {};
 	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
 	for (let i = 0; i < args.length; ) {
@@ -259,6 +264,24 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 2;
 			continue;
 		}
+		if (arg === "--agent") {
+			if (agent !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			if (value !== "claude_code" && value !== "codex")
+				return { error: '"--agent" must be claude_code or codex' };
+			agent = value;
+			i += 2;
+			continue;
+		}
+		if (arg === "--config-dir") {
+			if (configDir !== undefined) return twice(arg);
+			if (value === undefined) return needsValue(arg);
+			if (!isAbsolute(value))
+				return { error: '"--config-dir" must be an absolute path' };
+			configDir = resolve(value);
+			i += 2;
+			continue;
+		}
 		if (arg === "--send-content" || arg === "--mcp") {
 			const choice = onOff[arg];
 			if (choices[choice] !== undefined) return twice(arg);
@@ -284,6 +307,19 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		return {
 			error: `"--connect-only" cannot be used with "${choiceFlag}"`,
 		};
+	if (configDir !== undefined && agent === undefined)
+		return { error: '"--config-dir" needs "--agent"' };
+	// config directoryのscopeは端末の設定を狭めるだけで、端末の選択（本文、MCP server、Project）は変えない。
+	const deviceFlag = [
+		...(isConnectOnly ? ["--connect-only"] : []),
+		...(projects === undefined ? [] : ["--projects"]),
+		...(choices.send_content === undefined ? [] : ["--send-content"]),
+		...(choices.mcp === undefined ? [] : ["--mcp"]),
+	][0];
+	if (configDir !== undefined && deviceFlag !== undefined)
+		return { error: `"--config-dir" cannot be used with "${deviceFlag}"` };
+	if (isConnectOnly && agent !== undefined)
+		return { error: '"--connect-only" cannot be used with "--agent"' };
 	return {
 		url,
 		port,
@@ -293,6 +329,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		choices,
 		projects,
 		isConnectOnly,
+		target: agent === undefined ? undefined : { agent, configDir },
 	};
 }
 

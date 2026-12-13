@@ -56,10 +56,7 @@ import {
 	readCliUpdateState,
 	updateStatePath,
 } from "../client-update.js";
-import {
-	readDeviceSettings,
-	readSendContent,
-} from "../config/device-settings.js";
+import { readScopedSettings, sendContentOf } from "../config/scopes.js";
 import type { Keychain } from "../credentials/keychain.js";
 import {
 	resolveUserDestination,
@@ -298,7 +295,9 @@ export async function resolveDestination(
 			: { notice: sessionStartLine(decision, localeOf(deps.env)) };
 	const resolved = await resolveWithinLimit(deps, workspaceId);
 	if (resolved.kind === "ok") {
-		const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+		const choices = parseDeviceChoices(
+			await readScopedSettings(deps.homeDir, "codex", deps.env),
+		);
 		return {
 			destination: resolved.destination,
 			workspaceId,
@@ -548,9 +547,8 @@ async function contextChoice(
 		"HARNESSFORCE_INGEST_KEY",
 	]);
 	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
-	const level = parseDeviceChoices(
-		await readDeviceSettings(deps.homeDir),
-	).sessionContext;
+	const settings = await readScopedSettings(deps.homeDir, "codex", deps.env);
+	const level = parseDeviceChoices(settings).sessionContext;
 	if (level !== "minimal" || isUnsent) return { level };
 	const decision = await readSessionStartDecision(deps, {
 		agent: "codex",
@@ -559,12 +557,7 @@ async function contextChoice(
 	const statusLine =
 		decision === undefined
 			? undefined
-			: contextStatusLine(
-					decision,
-					await readSendContent(deps.homeDir).catch(
-						() => "unreadable" as const,
-					),
-				);
+			: contextStatusLine(decision, sendContentOf(settings));
 	return { level, ...(statusLine === undefined ? {} : { statusLine }) };
 }
 

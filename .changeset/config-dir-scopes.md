@@ -1,0 +1,5 @@
+---
+"@harnessforce/cli": minor
+---
+
+Each agent config directory can have its own preset. `harnessforce login --agent claude_code|codex --config-dir <path> --preset metadata|team` writes that agent's settings into the directory (its `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) and records the preset for it in `~/.harnessforce/config.json` under `scopes`. Sessions whose `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is that directory follow it: the hooks, the Claude Code helper and the Codex forwarder decide with it. A directory's preset only narrows this machine's choices (content off, `harnessforce link` required, less session context), never widens them, so a repository that changes the environment cannot reach more than the machine allows. `--agent` alone configures only that agent. `harnessforce insights` now reads the Codex rollouts of `~/.codex` and of every `CODEX_HOME` the Codex hooks recorded, judges each session with its directory's preset, and takes `--codex-home <absolute path>` to read one `CODEX_HOME` only.

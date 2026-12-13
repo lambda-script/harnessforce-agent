@@ -16,6 +16,11 @@ export const LOGIN_MESSAGES = {
 	// client-collection-control.md「loginが聞くこと、書くもの」: 対話できない端末で構成が決まらない。何も書かずに終える。
 	presetMissing:
 		"Choose what this machine sends before logging in: answer the question of `harnessforce login` in a terminal, or pass `--preset metadata|team` (with `--projects <key,...>` when the Workspace has more than one Project). Nothing was sent to Harnessforce",
+	// client-collection-control.md「config directoryごとの設定」: scopeは端末の構成を狭めるため、端末の構成が先に要る。
+	targetNeedsPreset:
+		"Choose this machine's preset before logging in one agent: run `harnessforce login` without `--agent` first. Nothing was sent to Harnessforce",
+	targetAgentNotSelected:
+		"This machine does not send this agent. Add it with `harnessforce config set agents <agents>` first. Nothing was sent to Harnessforce",
 	// client-collection-control.md「非対話の導入と、組織が配る構成」。
 	presetNotManaged:
 		"This machine's organization allows only the preset in /etc/harnessforce/managed.json. Choose that preset. Nothing was sent to Harnessforce",

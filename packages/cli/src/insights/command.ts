@@ -1,10 +1,11 @@
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
 import type { AnalysisReport, SessionImport } from "@harnessforce/semconv";
 import { deleteCopy, writeCopy } from "../allow/copy.js";
+import { recordedCodexHomes } from "../allow/records.js";
 import { decideRepository, readAllowState } from "../allow/state.js";
 import { type CliAccess, verifyCliAccess } from "../credentials/access.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
@@ -82,6 +83,8 @@ export type AnalyzeOptions = {
 	quiet: boolean;
 	// 入口のagent。Not enough dataの行と`followups`をそのagentのものに限る。分析と送信は変えない。
 	agent?: ProposalAgent;
+	// `--codex-home`。利用者が明示したCodexの記録の基点（絶対path）。
+	codexHome?: string;
 };
 
 export type InsightsDeps = {
@@ -474,19 +477,39 @@ async function analyzeUnderLock(
 	const configDir =
 		trustedEnv.CLAUDE_CONFIG_DIR ?? join(deps.homeDir, ".claude");
 	const modifiedSinceMs = isLimited ? rangeSinceMs : undefined;
-	// Codexの記録の基点は`~/.codex`に固定する。processの環境変数のCODEX_HOMEは、repositoryのsettingsが書き換えられるため読まない。
-	const all: InsightsSession[] = [
-		...(await readInsightsSessions({
-			projectsDir: join(configDir, "projects"),
+	// improvement-loop.md「Codexのsession」: Codexの記録の基点は、`--codex-home`があればそれだけ、無ければ`~/.codex`と、Codexの
+	// hookが記録した`CODEX_HOME`である。この実行のprocessの環境変数のCODEX_HOMEは読まない。sessionは、読んだ基点のscopeで判定する。
+	const codexDirs =
+		options.codexHome === undefined
+			? [
+					...new Set([
+						resolve(deps.homeDir, ".codex"),
+						...(await recordedCodexHomes(deps.homeDir)).map((home) =>
+							resolve(home),
+						),
+					]),
+				]
+			: [resolve(options.codexHome)];
+	const configDirOfSession = new Map<InsightsSession, string>();
+	const claudeSessions = await readInsightsSessions({
+		projectsDir: join(configDir, "projects"),
+		modifiedSinceMs,
+		git: deps.git,
+	});
+	for (const s of claudeSessions) configDirOfSession.set(s, resolve(configDir));
+	const codexSessions: InsightsSession[] = [];
+	for (const codexDir of codexDirs)
+		for (const s of await readCodexInsightsSessions({
+			codexDir,
 			modifiedSinceMs,
 			git: deps.git,
-		})),
-		...(await readCodexInsightsSessions({
-			codexDir: join(deps.homeDir, ".codex"),
-			modifiedSinceMs,
-			git: deps.git,
-		})),
-	].sort(byStart);
+		})) {
+			configDirOfSession.set(s, codexDir);
+			codexSessions.push(s);
+		}
+	const all: InsightsSession[] = [...claudeSessions, ...codexSessions].sort(
+		byStart,
+	);
 	// 分析して送るsessionは、hookと同じ判定関数で選ぶ: この端末が、このWorkspaceへ送ると判定したrepositoryのsessionである。
 	const allowState = await readAllowState(
 		deps.env,
@@ -497,7 +520,12 @@ async function analyzeUnderLock(
 		const decision = decideRepository(
 			allowState,
 			{ repository, upstream: undefined },
-			{ agent: s.agent, isClientUnsupported: false, nowMs },
+			{
+				agent: s.agent,
+				configDir: configDirOfSession.get(s),
+				isClientUnsupported: false,
+				nowMs,
+			},
 		);
 		return (
 			decision.result === "send" && decision.workspaceId === access.workspaceId

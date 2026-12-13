@@ -1,9 +1,6 @@
 import { join } from "node:path";
 import type { Env } from "@harnessforce/agent-core/types";
-import {
-	readDeviceSettings,
-	readSendContent,
-} from "../config/device-settings.js";
+import { readScopedSettings, sendContentOf } from "../config/scopes.js";
 import { createApiTokenSession } from "../credentials/api-token-session.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
@@ -354,15 +351,13 @@ async function recordPluginVersion(deps: AllowCommandDeps): Promise<void> {
 // hookが注入するcontextの量と、`minimal`の送信の状態の1行（client-collection-control.md「session contextの量」）。
 async function contextFields(
 	decision: Decision,
-	homeDir: string,
+	deps: { homeDir: string; env: Env },
+	agent: Agent,
 ): Promise<{ session_context: string; status_line?: string }> {
-	const settings = await readDeviceSettings(homeDir);
+	const settings = await readScopedSettings(deps.homeDir, agent, deps.env);
 	const level = parseDeviceChoices(settings).sessionContext;
 	if (level !== "minimal") return { session_context: level };
-	const line = contextStatusLine(
-		decision,
-		await readSendContent(homeDir).catch(() => "unreadable" as const),
-	);
+	const line = contextStatusLine(decision, sendContentOf(settings));
 	return {
 		session_context: level,
 		...(line === undefined ? {} : { status_line: line }),
@@ -400,6 +395,7 @@ async function permit(
 	decision: Decision,
 	repositories: readonly string[],
 	deps: AllowCommandDeps,
+	agent: Agent,
 	isSessionStart = false,
 ): Promise<number> {
 	const workspaceId = decision.workspaceId as string;
@@ -410,7 +406,9 @@ async function permit(
 		deps.stderr(WITHHELD_LINE);
 		return EXIT_WITHHELD;
 	}
-	const choices = parseDeviceChoices(await readDeviceSettings(deps.homeDir));
+	const choices = parseDeviceChoices(
+		await readScopedSettings(deps.homeDir, agent, deps.env),
+	);
 	// sessionの開始では、registrationに載せる送信の構成と、この仕様より前の端末へ1回だけ示す1行を返す。
 	// 返しただけでは記録しない。pluginが示した後に`--notice-shown`で渡す。1行を読まない版のpluginでは消費されない。
 	const notice = isSessionStart
@@ -428,7 +426,7 @@ async function permit(
 			...(isSessionStart
 				? { send_configuration: await readSendConfiguration(deps.homeDir) }
 				: {}),
-			...(await contextFields(decision, deps.homeDir)),
+			...(await contextFields(decision, deps, agent)),
 			...(notice === undefined ? {} : { notice }),
 		})}\n`,
 	);
@@ -457,12 +455,13 @@ export async function allowCommand(
 			return refuse(
 				decision,
 				deps,
-				await contextFields(decision, deps.homeDir),
+				await contextFields(decision, deps, args.agent),
 			);
 		return permit(
 			decision,
 			decision.repository ? [decision.repository] : [],
 			deps,
+			args.agent,
 			true,
 		);
 	}
@@ -482,12 +481,12 @@ export async function allowCommand(
 			deps,
 			decision === undefined
 				? undefined
-				: await contextFields(decision, deps.homeDir),
+				: await contextFields(decision, deps, args.agent),
 		);
 	const repositories = await allowedLocations(
 		deps,
 		{ ...args, workspaceId },
 		args.repositories,
 	);
-	return permit(decision, repositories, deps);
+	return permit(decision, repositories, deps, args.agent);
 }

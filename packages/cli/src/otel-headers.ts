@@ -17,7 +17,7 @@ import {
 	destinationsOf,
 	readUserKey,
 } from "./allow/user-key.js";
-import { readSendContent } from "./config/device-settings.js";
+import { readScopedSettings, sendContentOf } from "./config/scopes.js";
 import type { Keychain } from "./credentials/keychain.js";
 import { CONTENT_ENV_NAMES } from "./shared/login-settings.js";
 
@@ -165,9 +165,11 @@ const CHECKED_CONTENT_ENV = [
 // user settingsへ書く`0`だけである。repositoryのsettingsとshellの環境変数はそれを上書きしうるため、helperのprocessに渡った値で
 // 確かめ、本文を送らないと選んだ端末ではkeyを出さない。managed settingsが配る変数は、端末の選択より優先される組織の決定として除く。
 async function turnsOnUnsentContent(deps: OtelHeadersDeps): Promise<boolean> {
-	const sendContent = await readSendContent(deps.homeDir).catch(
-		() => "unreadable" as const,
-	);
+	const sendContent = await readScopedSettings(
+		deps.homeDir,
+		"claude_code",
+		deps.env,
+	).then(sendContentOf, () => "unreadable" as const);
 	if (sendContent === true) return false;
 	const managed = await readManagedEnv(deps.managedDir, CHECKED_CONTENT_ENV);
 	return CHECKED_CONTENT_ENV.some(

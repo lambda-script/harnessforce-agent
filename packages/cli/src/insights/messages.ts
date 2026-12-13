@@ -80,7 +80,7 @@ export const INSIGHTS_MESSAGES = {
 	recordInvalid: (field: string) =>
 		`The suggestion record input is invalid: ${field}`,
 	usage:
-		"Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear",
+		"Usage: harnessforce insights [--all] [--no-send] [--show-report] [--json] [--agent claude_code|codex] [--codex-home <absolute path>], harnessforce insights --quiet [--all], harnessforce insights schedule, harnessforce insights record, or harnessforce insights clear",
 	cleared:
 		"Deleted the analysis results, suggestions and unsent analysis results in `~/.harnessforce/insights/`",
 	clearFailed: "Could not delete some files in `~/.harnessforce/insights/`",
