@@ -619,12 +619,14 @@ async function apply(
 		await foundAgents(deps.env, deps.homeDir),
 		deps.platform,
 	);
+	const current = await readDeviceSettings(deps.homeDir);
 	const screen = () =>
 		presetScreen({
 			projects,
 			content: issued.content,
 			managedPreset,
 			limits,
+			device: current.kind === "unreadable" ? {} : current.value,
 		});
 
 	// agentの設定を書かずに終える。続けて`harnessforce login`を実行すれば、認証をやり直さずに書く。
@@ -801,7 +803,7 @@ const pinRefs = new WeakMap<LoginArgs, ReturnType<typeof claudeRef>>();
  * `--plugin-version`と`--no-plugin-auto-update`は、利用者が固定を求めた操作であり、真偽値があっても書く。
  */
 function pluginPinDecider(args: LoginArgs, deps: LoginDeps): DecidePluginPin {
-	return async (settings, pluginAutoUpdate) => {
+	return async (settings, pluginAutoUpdate, isFirstChoice) => {
 		const none = { pin: undefined, notice: undefined };
 		const isRequested =
 			args.pluginVersion !== undefined || args.noPluginAutoUpdate;
@@ -823,7 +825,18 @@ function pluginPinDecider(args: LoginArgs, deps: LoginDeps): DecidePluginPin {
 			pending = claudeRef(pinDepsOf(deps), args.pluginVersion);
 			pinRefs.set(args, pending);
 		}
-		const ref = await pending;
+		// 固定を求めたのが、このloginで構成が最初に展開した既定だけなら、固定できなくてもloginを止めない。止めると、
+		// 問い合わせ先に届かない端末では構成を選ぶloginが通らず、対話の経路では発行したkeyを保存できない。利用者が
+		// flagか`harnessforce config set`で選んだ固定は、固定できなければ従来どおり止める。
+		const ref =
+			isRequested || !isFirstChoice
+				? await pending
+				: await pending.catch((error: unknown) => {
+						if (error instanceof PinFailed) return error;
+						throw error;
+					});
+		if (ref instanceof PinFailed)
+			return { pin: undefined, notice: LOGIN_MESSAGES.pluginPinSkipped };
 		return {
 			pin: { autoUpdate: false, ref: ref.ref },
 			notice: ref.isTagName ? movableTagLine(ref) : undefined,

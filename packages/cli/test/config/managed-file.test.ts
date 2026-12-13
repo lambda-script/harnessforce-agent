@@ -248,6 +248,7 @@ describe("harnessforce config preset with managed.json", () => {
 		expect((await run(home, managedFile)).out).toBe(
 			[
 				"preset: metadata (version 1)",
+				"Preset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off",
 				"preset is limited to metadata (/etc/harnessforce/managed.json)",
 				"repositories of acme send to Workspace ws2 only (/etc/harnessforce/managed.json)",
 				"",

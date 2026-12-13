@@ -4,16 +4,25 @@ import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
+	holdSessionStart,
+	readSessionAttribution,
+} from "../../src/allow/attribution.js";
+import {
 	ingestKeyAccount,
 	ingestOriginAccount,
 } from "../../src/credentials/keychain.js";
-import { allowRepositories, recordSentSession } from "../support/allow.js";
+import {
+	allowRepositories,
+	recordSentSession,
+	writeAllowCopy,
+} from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // correlation.md「Codexのhook」「sessionの作業位置」。
 const WORKSPACE = "019f0000-0000-7000-8000-000000000001";
 const ENDPOINT = "https://ingest.example.test/base";
 const KEY = "hf_ik_secretkeyvalue";
+const OTHER = "github.com/acme/other";
 
 function codexSession(
 	statusOf: () => number = () => 202,
@@ -95,10 +104,33 @@ function codexSession(
 	};
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
-	return { root, worktree, run, sent, keychainWithTimeoutCalls };
+	return { root, worktree, run, sent, keychainWithTimeoutCalls, home };
 }
 
 describe("harnessforce hook post-tool-use and stop", () => {
+	// session-scope.md「端末での保留」: 送らないと決めたsessionの`Stop`でも、保留に判定を当て直す。
+	it("applies the decision again to the holds at the end of a turn of a session it does not send", async () => {
+		const s = codexSession(() => 202, undefined, false);
+		const key = { agent: "codex", sessionId: "sess-1" } as const;
+		await holdSessionStart(
+			s.home,
+			key,
+			{
+				result: "not_assigned",
+				workspaceId: undefined,
+				project: undefined,
+				repository: OTHER,
+			},
+			Date.now(),
+		);
+		// 別のWorkspaceが割り当てたが、この端末はそのProjectへ同意していない。
+		writeAllowCopy(s.home, "ws2", [{ repository: OTHER, project_id: "p2" }]);
+		await s.run("stop", { hook_event_name: "Stop" });
+		expect((await readSessionAttribution(s.home, key))?.held).toEqual([
+			expect.objectContaining({ repository: OTHER, reason: "not_consented" }),
+		]);
+	});
+
 	it("sends the branch of the worktree a patch edited at the end of the turn", async () => {
 		const s = codexSession();
 		const patch = [

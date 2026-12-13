@@ -439,6 +439,16 @@ export function presetLines(
 			(difference) =>
 				`${difference.option} is ${shown(difference.value)} on this machine (preset ${name}: ${shown(difference.preset)})`,
 		),
+		`Preset ${name} sets these when first chosen: ${Object.entries(
+			status.first_choice,
+		)
+			.map(([option, value]) => `${option} ${onOff(value)}`)
+			.join(", ")}`,
+		// 選び直しても揃わない値。揃えるcommandを示す。
+		...status.first_choice_differences.map(
+			(difference) =>
+				`${difference.option} is ${shown(difference.value)} on this machine (preset ${name} sets ${shown(difference.preset)} when first chosen). Run \`harnessforce config set ${difference.option} ${shown(difference.preset)}\` to match it`,
+		),
 	];
 }
 

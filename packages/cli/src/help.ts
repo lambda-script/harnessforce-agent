@@ -145,7 +145,10 @@ Settings:
   preset                 metadata or team: sets send-content, mcp and
                          session-context together. Changing one of them
                          afterwards keeps the preset name, and
-                         "harnessforce status" shows the difference.
+                         "harnessforce status" shows the difference. The
+                         first preset chosen also sets require-link (on for
+                         metadata) and plugin-auto-update (off for metadata)
+                         when this machine has no value for them.
   agents                 The agents "harnessforce login" configures.
   mcp                    The Harnessforce MCP server for Claude Code and Codex.
   send-content           Send the prompts you type, model responses and tool
@@ -153,8 +156,8 @@ Settings:
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
   plugin-auto-update     Let Claude Code and Codex update the Harnessforce
-                         plugin (on, the default), or pin it to the version
-                         installed now (off).
+                         plugin (on), or pin it to the version installed now
+                         (off).
   session-context        What the hook adds to each agent session: full (the
                          Harnessforce rules), minimal (the session ID, whether
                          the session is sent, and how to link it to an Issue),
