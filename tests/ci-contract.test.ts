@@ -178,8 +178,12 @@ describe("workflow actions", () => {
 	);
 	// tagは付け替えられるため、第三者のactionはcommitのSHAで固定する。
 	it.each(files)("%s pins every action by commit SHA", (file) => {
-		const uses = Object.values(workflow(file).jobs).flatMap((job) =>
-			job.steps.flatMap((step) => step.uses ?? []),
+		// 同じrepositoryのreusable workflowを呼ぶjobは、stepを持たない。
+		const { jobs } = workflow(file) as unknown as {
+			jobs: Record<string, { steps?: Step[] }>;
+		};
+		const uses = Object.values(jobs).flatMap((job) =>
+			(job.steps ?? []).flatMap((step) => step.uses ?? []),
 		);
 		expect(uses.length).toBeGreaterThan(0);
 		for (const action of uses) expect(action).toMatch(/@[0-9a-f]{40}$/);

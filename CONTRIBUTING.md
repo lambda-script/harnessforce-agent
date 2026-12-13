@@ -52,7 +52,7 @@ pnpm --filter @harnessforce/cli exec vitest run test/run/run.test.ts
 once per combination of settings, in a temporary home with its own keychain file, against a local
 receiver and a local stand-in for the model API, and looks for synthetic secrets, content markers and a
 repository that is not allowed in every request. It needs `claude` and `codex` on `PATH` but no login of
-either, touches neither your home nor your keychain, and is not part of `pnpm check`: CI runs the same
+either, touches neither your home nor your keychain, and is not part of `pnpm check`: the `Egress (real agents)` workflow runs it before each release, every week and on pull requests that change it, and CI runs the same
 combinations without the agents (`test/egress` in `packages/cli`, `test/egress.test.ts` in
 `plugins/harnessforce`). To cover a new setting, add a row to `EGRESS_SCENARIOS` in
 `packages/test-support/src/egress/scenarios.ts`; every one of those tests picks it up.

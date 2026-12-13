@@ -23,13 +23,15 @@ export async function claudeSession(
 	options: {
 		cwd?: string;
 		via?: readonly string[];
+		// sessionのBash commandが移る先。既定はもう一方のrepositoryである。
+		moveTo?: string;
 		// sessionを起動するshellの環境変数に足すもの。
 		env?: Record<string, string>;
 	} = {},
 ) {
 	const model = await startModelStub({
 		// もう一方のrepositoryへ移る。許可していないrepositoryの作業位置は送らない。
-		command: `cd ${device.otherCwd} && printf '%s\\n' ${CONTENT_MARKERS.toolOutput} # ${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
+		command: `cd ${options.moveTo ?? device.otherCwd} && printf '%s\\n' ${CONTENT_MARKERS.toolOutput} # ${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
 		reply: `${CONTENT_MARKERS.response} ${SECRET_SHAPED.password}`,
 	});
 	onTestFinished(() => model.close());
