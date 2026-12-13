@@ -1,5 +1,20 @@
 # @harnessforce/claude-code-plugin
 
+## 0.11.0
+
+### Minor Changes
+
+- 232beac: The diagram skill draws every diagram type in the Harnessforce theme, light and dark: the app's design tokens as mermaid theme variables, and CSS that finishes each type (rounded boxes, 1 px frames, no shadows; ER keys in a mono column; state start and end marks; sequence arrowheads and step numbers; Gantt stages colored by ids such as `ag1` and `wr2`, and planned bars apart from active ones). A diagram without a `theme` gets it; one that names a stock theme such as `neutral`, in its frontmatter or an `%%{init}%%` directive, keeps that theme, and a diagram's own theme variables keep what mermaid derives from them. `render.mjs --portable` writes the theme into the frontmatter without `var()`, so the block looks the same on mermaid.live and GitHub. The dark render swaps the theme's palette and, for diagrams delivered before, the earlier one.
+
+### Patch Changes
+
+- 498a29e: Say what the implementation does after `send-content off`: Codex still emits tool arguments and output, and the local forwarder removes them before sending. Setup now also shows how to install a chosen CLI version instead of `@latest`.
+- 7769b2a: Each agent config directory can have its own preset. `harnessforce login --agent claude_code|codex --config-dir <path> --preset metadata|team` writes that agent's settings into the directory (its `CLAUDE_CONFIG_DIR` or `CODEX_HOME`) and records the preset for it in `~/.harnessforce/config.json` under `scopes`. Sessions whose `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is that directory follow it: the hooks, the Claude Code helper, the session registration's send configuration, `harnessforce import` and the Codex forwarder (including its `Harnessforce-Send-Content` header) decide with it. The Claude Code plugin also narrows the session context it injects when the CLI gives no answer. A directory's preset only narrows this machine's choices (content off, `harnessforce link` required, less session context), never widens them, so a repository that changes the environment cannot reach more than the machine allows. `--agent` alone configures only that agent; it refuses the flags that change this machine's choices, and a later `--config-dir` login without `--preset` keeps the directory's preset. `harnessforce insights` now reads the Codex rollouts of `~/.codex` and of every `CODEX_HOME` the Codex hooks recorded, judges each session with its directory's preset, and takes `--codex-home <absolute path>` to read one `CODEX_HOME` only.
+- 32dfbb0: Point every way to turn the MCP server on or off at `harnessforce config set mcp on|off` (and `harnessforce login --mcp`): the help, the READMEs and the message shown when the plugin cannot be installed, which names `claude plugin install` only as a last resort.
+  
+  `harnessforce status` now shows the `mcp` choice, and says when the harnessforce-mcp plugin was disabled in `/plugin` while `mcp` is on, or enabled while `mcp` is off and the next login would remove it (a plain `harnessforce login` no longer turns it back on, and removes the entry instead of writing `false` when `mcp` is off). `harnessforce login --mcp on` or `--preset` turns a disabled entry back on, which also repairs the `false` that `@harnessforce/cli` 0.10.0 and 0.11.0 wrote when `mcp` was off.
+- 76cfdff: Setup no longer stops at, or hides, the errors that other plugins' hooks show. It shows each such error as it appeared, names the plugin and the hook that raised it, and says that it is not a failure of Harnessforce setup.
+
 ## 0.10.0
 
 ### Minor Changes
