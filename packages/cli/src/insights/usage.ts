@@ -1,5 +1,6 @@
 import type { ResponseUsage, TranscriptUsage } from "../import/transcript.js";
 import type { RolloutResponse, RolloutUsage } from "./codex-rollout.js";
+import type { ToolFailure, ToolStops } from "./tool-stops.js";
 
 // improvement-loop.md「端末だけの値」: 端末で数えて表示し、提案の根拠にするが、送らない値。
 export const USAGE_KINDS = [
@@ -21,7 +22,7 @@ type ModelUsage = {
 	output_tokens: number;
 };
 
-export type SessionUsage = {
+export type SessionUsage = ToolStops & {
 	// Codexの`compacted`の行は自動か手動かを示さないため、Codexではnull。
 	compactions_auto: number | null;
 	compactions_manual: number | null;
@@ -101,6 +102,7 @@ function kindsOf(
 export function summarizeUsage(
 	main: TranscriptUsage,
 	subagents: readonly TranscriptUsage[] | null,
+	toolStops: ToolStops,
 ): ClaudeSessionUsage {
 	const responses = main.responses.length;
 	const ratio = cacheReuseRatio(main.responses);
@@ -116,6 +118,7 @@ export function summarizeUsage(
 				? null
 				: modelsOf(subagents.flatMap((s) => s.responses)),
 		kinds: kindsOf(main.compactionsAuto, responses, ratio),
+		...toolStops,
 	};
 }
 
@@ -149,6 +152,7 @@ const codexModelsOf = (usage: RolloutUsage) =>
 export function summarizeCodexUsage(
 	main: RolloutUsage,
 	subagents: readonly RolloutUsage[],
+	toolFailures: ToolFailure[] | null,
 ): SessionUsage {
 	const responses = codexResponses(main);
 	const ratio = codexCacheReuseRatio(responses);
@@ -161,6 +165,9 @@ export function summarizeCodexUsage(
 		models: modelsOf(codexModelsOf(main)),
 		subagent_models: modelsOf(subagents.flatMap(codexModelsOf)),
 		kinds: kindsOf(main.compactions, responses.length, ratio),
+		// `declined`は、hook、利用者、policy、timeoutのどれが止めたかを区別できない。
+		hook_blocks: null,
+		tool_failures: toolFailures,
 	};
 }
 

@@ -9,12 +9,17 @@ import {
 	type TranscriptEvent,
 } from "../import/transcript.js";
 import type { ZstdRuntime } from "../import/zstd.js";
+import { type ToolFailure, toToolFailures } from "./tool-stops.js";
 
 // improvement-loop.md「Codexのsession」: rolloutの行をClaude Codeの記録の要素に読み替える。
 // 読み替えた要素には、分析の規則（analyze.ts、vocabulary.ts）が読むClaude Codeのtool名を付ける。
 // これらの名前はanalyzer_versionの一部である。
 const COMMAND_TOOL = "Bash";
 const FILE_CHANGE_TOOL = "Edit";
+// improvement-loop.md「止められた操作と失敗」: fileの変更の失敗は、Codexの種類の名前で数える。
+const FILE_CHANGE = "FileChange";
+// commandが動く前に終わったことを示す終了コード。
+const COULD_NOT_RUN: ReadonlySet<unknown> = new Set([126, 127]);
 
 // 応答ごとのtoken数（`token_usage_record`）。読めない値はundefinedとし、0と区別する。
 export type RolloutResponse = {
@@ -41,6 +46,8 @@ export type RolloutEvents = {
 	parentThreadId: string | undefined;
 	// 最初の`session_meta`の`history_mode`が`paginated`でなければnull（`item_completed`の行を持たない形式でありうる）。
 	events: TranscriptEvent[] | null;
+	// `events`と同じ理由で数えられなければnull。
+	toolFailures: ToolFailure[] | null;
 	usage: RolloutUsage;
 	lines: number;
 };
@@ -76,6 +83,7 @@ class Collector {
 	readonly compactionResponseIds = new Set<string>();
 	readonly responses: RolloutResponse[] = [];
 	readonly turnModels = new Map<string, string>();
+	readonly toolFailures = new Map<string, number>();
 	private callCount = 0;
 
 	add(row: Row): void {
@@ -141,6 +149,10 @@ class Collector {
 		return `codex-call-${this.callCount}`;
 	}
 
+	private addFailure(tool: string): void {
+		this.toolFailures.set(tool, (this.toolFailures.get(tool) ?? 0) + 1);
+	}
+
 	private addItem(payload: Row): void {
 		const item = isObject(payload.item) ? payload.item : undefined;
 		const startedMs = nonNegativeInteger(payload.started_at_ms);
@@ -159,6 +171,8 @@ class Collector {
 					this.events.push({ type: "response", ms: completedMs });
 				return;
 			case "CommandExecution": {
+				if (failed && COULD_NOT_RUN.has(item.exit_code))
+					this.addFailure(COMMAND_TOOL);
 				if (startedMs === undefined || completedMs === undefined) return;
 				const id = this.nextCallId();
 				const command = commandText(item.command);
@@ -185,7 +199,8 @@ class Collector {
 				);
 				return;
 			}
-			case "FileChange":
+			case FILE_CHANGE:
+				if (failed) this.addFailure(FILE_CHANGE);
 				if (startedMs !== undefined)
 					this.events.push({
 						type: "tool_use",
@@ -234,6 +249,9 @@ export async function parseRolloutEvents(
 		result,
 		parentThreadId: collector.parentThreadId,
 		events: collector.isPaginated ? collector.events : null,
+		toolFailures: collector.isPaginated
+			? toToolFailures(collector.toolFailures)
+			: null,
 		usage: {
 			compactions: collector.compactions,
 			compactionResponseIds: collector.compactionResponseIds,

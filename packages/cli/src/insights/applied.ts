@@ -1,10 +1,19 @@
+import { readFile } from "node:fs/promises";
+import { hashFileContent } from "@harnessforce/agent-core/config/canonical";
 import {
 	type Collected,
 	collectAt,
 	collectCodexAt,
 	type SnapshotDeps,
 } from "./config-snapshot.js";
-import type { ProposalRecord } from "./proposals.js";
+import { changesHookScript, type ProposalRecord } from "./proposals.js";
+
+// 無い、または読めないfileは未検出とする。
+const hasExpectedContent = (proposal: ProposalRecord) =>
+	readFile(proposal.path).then(
+		(content) => hashFileContent(content) === proposal.expected_hash,
+		() => false,
+	);
 
 // improvement-loop.md「適用」: 現在の構成に、記録のcomponentと期待する内容のhashがあれば適用を検出する。
 // 一度検出した提案は検出したままとする。収集が失敗した実行では判定しない。記録の`agent`の構成の収集で集める。
@@ -23,22 +32,14 @@ export async function detectApplied(
 		byRoot.set(key, cached);
 		return cached;
 	};
-	const detected: ProposalRecord[] = [];
-	for (const proposal of proposals) {
+	const hasExpectedComponent = async (proposal: ProposalRecord) => {
 		const { component } = proposal;
-		if (
-			!proposal.detects_applied ||
-			proposal.applied_detected_at !== null ||
-			component === null
-		) {
-			detected.push(proposal);
-			continue;
-		}
+		if (component === null) return false;
 		const collected = await collect(
 			proposal.agent,
 			proposal.project_root ?? snapshot.homeDir,
 		);
-		const isApplied =
+		return (
 			collected.kind === "collected" &&
 			collected.components.some(
 				(c) =>
@@ -46,7 +47,18 @@ export async function detectApplied(
 					c.source === component.source &&
 					c.id === component.id &&
 					c.hash === proposal.expected_hash,
-			);
+			)
+		);
+	};
+	const detected: ProposalRecord[] = [];
+	for (const proposal of proposals) {
+		if (!proposal.detects_applied || proposal.applied_detected_at !== null) {
+			detected.push(proposal);
+			continue;
+		}
+		const isApplied = changesHookScript(proposal)
+			? await hasExpectedContent(proposal)
+			: await hasExpectedComponent(proposal);
 		detected.push(
 			isApplied
 				? {

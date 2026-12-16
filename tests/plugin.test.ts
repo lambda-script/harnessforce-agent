@@ -784,6 +784,8 @@ describe("propose improvements skill", () => {
 			"| MCP servers | At least 10 sessions have `configured` |",
 			"| `frequent_compaction` and `low_cache_reuse` of usage | At least 3 sessions match that `usage.kind` |",
 			"| `model_choice` of usage | Not made in Codex. In Claude Code, at least 10 sessions have `models`, and in the total of `models` over the analyzed range, one `message.model` value accounts for at least 90% of the total `output_tokens` |",
+			"| Tool calls stopped by hooks (`hook_block`) | Not made in Codex. In Claude Code, that `hook` stopped calls in at least 3 sessions and at least 10 times in total |",
+			"| Failed tools (`tool_failure`) | That `tool` failed in at least 3 sessions and at least 10 times in total |",
 		])
 			expect(body).toContain(row);
 		expect(body).toMatch(
@@ -877,6 +879,22 @@ describe("propose improvements skill", () => {
 		expect(body).toMatch(
 			/A change to `claude_md` is not detected when applied, so it does not appear in the before and after of the previous suggestion either/,
 		);
+	});
+
+	// 「止められた操作と失敗の提案」: 正しい停止を残し、記録の文をそのまま写さない。
+	it("keeps correct stops, never removes a hook and rewrites the excerpts of stopped and failed calls", () => {
+		for (const rule of [
+			"Read the records of at least 3 different evidence sessions",
+			"Do not estimate a false positive rate from the ones you did not read",
+			"removes only the condition behind the false positives and keeps the correct stops",
+			"If the stops were correct, do not change the hook",
+			"Do not suggest deleting or disabling a hook, a change that lets every call through, or a way around a hook",
+			"Do not rewrite a hook that a plugin distributes or the script of a hook in managed settings",
+			"replace arguments, paths, URLs, and values of environment variables with `<...>`",
+			"Do not quote what a person said",
+			"That of a `tool_failure` suggestion is limited to `claude_md`, `rule`, `skill`, `agent`, and `command` in Claude Code, and to `rule` and `skill` in Codex",
+		])
+			expect(body).toContain(rule);
 	});
 
 	// 「前回の提案の前後」: 良くなった向きへ動いていない提案は、同じ対象の新しい提案の根拠に示し、同じ差分を繰り返さない。

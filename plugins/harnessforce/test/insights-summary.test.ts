@@ -108,6 +108,8 @@ type Usage = {
 	models: ModelUsage[] | null;
 	subagent_models: ModelUsage[] | null;
 	kinds: string[];
+	hook_blocks?: { hook: string; count: number }[] | null;
+	tool_failures?: { tool: string; count: number }[] | null;
 };
 
 const USAGE: Usage = {
@@ -118,6 +120,8 @@ const USAGE: Usage = {
 	models: [{ model: "claude-opus-5-5", responses: 30, output_tokens: 100 }],
 	subagent_models: [],
 	kinds: [],
+	hook_blocks: [],
+	tool_failures: [],
 };
 
 const session = (
@@ -469,6 +473,137 @@ describe.skipIf(process.platform === "win32")("insights summary script", () => {
 	});
 
 	// 「前回の提案の前後」: 新しい提案の前に表示し、因果を示さないことと、起点が検出の時刻であることを添える。
+	// improvement-loop.md「止められた操作と失敗」「作る条件」: 3 session以上で合計10回以上。
+	describe("tool calls stopped by hooks and failed tools", () => {
+		type Stops = Pick<Usage, "hook_blocks" | "tool_failures">;
+		const bash = (count: number): Stops => ({
+			hook_blocks: [{ hook: "PreToolUse:Bash", count }],
+		});
+		const grep = (count: number): Stops => ({
+			tool_failures: [{ tool: "Grep", count }],
+		});
+		const withStops = (stops: Stops[], agent?: string) =>
+			Array.from({ length: 10 }, (_, i) => ({
+				...(agent ? { agent } : {}),
+				...session(`s${i}`, i + 1, report(`s${i}`, at(i + 1)), stops[i]),
+			}));
+		const stdoutOf = (
+			sessions: ReturnType<typeof withStops>,
+			args: string[] = [],
+		) => summarize(args, { stdout: JSON.stringify(output(sessions)) }).stdout;
+
+		it("offers a hook that stopped calls in 4 sessions 12 times in total, with its evidence", () => {
+			const stdout = stdoutOf(withStops([bash(3), bash(3), bash(3), bash(3)]));
+			expect(stdout).toContain(
+				"Tool calls stopped by hooks (this device only; not sent):\n  PreToolUse:Bash: 12 time(s), 4 session(s)\n",
+			);
+			expect(stdout).toContain(
+				"- hook_block=PreToolUse:Bash: a suggestion can be made (4 session(s), 12 time(s))\n    Evidence sessions (newest first):\n      s3 ",
+			);
+			expect(stdout).toContain(
+				"- tool_failure: Not enough data: needs at least 3 sessions and at least 10 times in total (3 session(s), 10 time(s) more needed)\n",
+			);
+		});
+
+		it.each([
+			["1 session 40 times", [40], "2 session(s)"],
+			["2 sessions 20 times", [10, 10], "1 session(s)"],
+			["3 sessions 9 times", [3, 3, 3], "1 time(s)"],
+		])("does not offer %s", (_, counts, lacking) => {
+			for (const [make, category] of [
+				[bash, "hook_block=PreToolUse:Bash"],
+				[grep, "tool_failure=Grep"],
+			] as const) {
+				const stdout = stdoutOf(withStops(counts.map(make)));
+				expect(stdout).toContain(
+					`- ${category}: Not enough data: needs at least 3 sessions and at least 10 times in total (${lacking} more needed)\n`,
+				);
+				expect(stdout).not.toContain(`- ${category}: a suggestion can be made`);
+			}
+		});
+
+		it("offers a tool that failed in 3 sessions 10 times in total", () =>
+			expect(stdoutOf(withStops([grep(4), grep(3), grep(3)]))).toContain(
+				"- tool_failure=Grep: a suggestion can be made (3 session(s), 10 time(s))\n",
+			));
+
+		it("leaves out sessions that are not measured and says how many", () => {
+			const stdout = stdoutOf(
+				withStops([bash(5), bash(5), { hook_blocks: null }]),
+			);
+			expect(stdout).toContain(
+				"  PreToolUse:Bash: 10 time(s), 2 session(s)\n  not measured: 1 session(s)\n",
+			);
+			expect(stdout).toContain("- hook_block=PreToolUse:Bash: Not enough data");
+		});
+
+		it("shows not measured, not none, for Codex hook stops and makes no suggestion for them", () => {
+			const stdout = stdoutOf(
+				withStops(
+					Array.from({ length: 10 }, () => ({
+						hook_blocks: null,
+						tool_failures: [{ tool: "Bash", count: 2 }],
+					})),
+					"codex",
+				),
+				["--agent", "codex"],
+			);
+			expect(stdout).toContain(
+				"Tool calls stopped by hooks (this device only; not sent):\n  not measured\nFailed tool calls (this device only; not sent; Only shell commands and file changes are measured):\n  Bash: 20 time(s), 10 session(s)\n",
+			);
+			expect(stdout).toContain(
+				"- hook_block: not measured, so no suggestion is made\n- tool_failure=Bash: a suggestion can be made (10 session(s), 20 time(s))\n",
+			);
+		});
+
+		// この値を出力しない版のCLIでも、0回と示さない。
+		it("shows not measured for the output of a CLI that does not count them", () => {
+			const stdout = stdoutOf(
+				withStops(
+					Array.from({ length: 10 }, () => ({
+						hook_blocks: undefined,
+						tool_failures: undefined,
+					})),
+				),
+			);
+			expect(stdout).toContain(
+				"stopped by hooks (this device only; not sent):\n  not measured\n",
+			);
+			expect(stdout).toContain(
+				"- hook_block: not measured, so no suggestion is made\n- tool_failure: not measured, so no suggestion is made\n",
+			);
+		});
+
+		it.each(["hook_block=PreToolUse:Bash", "tool_failure=Grep"])(
+			"says when the count of %s did not go down after a suggestion",
+			(category) => {
+				const period = (value: number) => ({
+					from: at(1),
+					to: at(2),
+					sessions: 6,
+					value,
+				});
+				const shown = (after: number) =>
+					summarize([], {
+						stdout: JSON.stringify(
+							output(withStops([]), [
+								{
+									category,
+									change_type: "rule",
+									path: "/x",
+									origin: at(2),
+									before: period(3),
+									after: period(after),
+								},
+							]),
+						),
+					}).stdout;
+				expect(shown(3)).toContain("Did not move in the improving direction");
+				expect(shown(1)).not.toContain("Did not move");
+			},
+		);
+	});
+
 	it("shows the before and after of earlier proposals before the targets", () => {
 		const period = (
 			from: string,

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { recordBase } from "../import/record-base.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { clearInsightsFiles } from "./clear.js";
 import {
@@ -141,7 +142,12 @@ async function record(deps: InsightsCommandDeps): Promise<number> {
 	}
 	return underLock(deps, INSIGHTS_MESSAGES.recordFailed, async (paths) => {
 		try {
-			const result = await recordProposal(text, paths, deps.now);
+			const result = await recordProposal(
+				text,
+				paths,
+				await recordBase(deps),
+				deps.now,
+			);
 			deps.stdout(`${JSON.stringify(result)}\n`);
 			return 0;
 		} catch (error) {

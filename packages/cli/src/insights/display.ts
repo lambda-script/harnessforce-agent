@@ -140,7 +140,7 @@ export function renderAnalysis(
 		lines.push(
 			`  ${escapeForTerminal(server)}: ${s.calls === null ? "not measured" : `${s.calls} call(s)`}, ${s.failures === null ? "not measured" : `${s.failures} failure(s)`}, ${s.configured} session(s)`,
 		);
-	lines.push(...renderUsage(analyzed));
+	lines.push(...renderUsage(analyzed), ...renderToolStops(analyzed));
 	return `${lines.join("\n")}\n`;
 }
 
@@ -175,6 +175,87 @@ function renderUsage(
 	const codex = usagesOf("codex");
 	if (codex.length > 0) lines.push(modelLine("Codex model", codex));
 	return lines;
+}
+
+const AGENT_LABELS = [
+	{ agent: "claude_code", label: "Claude Code", failureLabel: "Claude Code" },
+	{
+		agent: "codex",
+		label: "Codex",
+		// Codexの記録は、web検索などの成否を持たない。
+		failureLabel: "Codex (Only shell commands and file changes are measured)",
+	},
+] as const;
+
+// nullのsessionは合計に含めず、その数を"not measured"として添える。すべてnullなら"not measured"だけを示す。
+function countLines(
+	label: string,
+	sessions: readonly (readonly { name: string; count: number }[] | null)[],
+): string[] {
+	const measured = sessions.filter((s) => s !== null);
+	if (measured.length === 0) return [`  ${label}: not measured`];
+	const totals = new Map<string, { count: number; sessions: number }>();
+	for (const { name, count } of measured.flat()) {
+		const total = totals.get(name) ?? { count: 0, sessions: 0 };
+		totals.set(name, {
+			count: total.count + count,
+			sessions: total.sessions + 1,
+		});
+	}
+	const lines =
+		totals.size === 0
+			? [`  ${label}: none`]
+			: [...totals]
+					.sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : 1))
+					.map(
+						([name, total]) =>
+							`  ${label} ${escapeForTerminal(name)}: ${total.count} time(s), ${total.sessions} session(s)`,
+					);
+	const notMeasured = sessions.length - measured.length;
+	return notMeasured === 0
+		? lines
+		: [...lines, `  ${label} not measured: ${notMeasured} session(s)`];
+}
+
+// improvement-loop.md「止められた操作と失敗」: agentごとの、hookとtoolごとのsessionの数と合計の回数。
+function renderToolStops(
+	analyzed: readonly { report: AnalysisReport; usage: SessionUsage }[],
+): string[] {
+	const blocks: string[] = [];
+	const failures: string[] = [];
+	for (const { agent, label, failureLabel } of AGENT_LABELS) {
+		const usages = analyzed
+			.filter((a) => a.report.agent === agent)
+			.map((a) => a.usage);
+		if (usages.length === 0) continue;
+		blocks.push(
+			...countLines(
+				label,
+				usages.map(
+					(u) =>
+						u.hook_blocks?.map((b) => ({ name: b.hook, count: b.count })) ??
+						null,
+				),
+			),
+		);
+		failures.push(
+			...countLines(
+				failureLabel,
+				usages.map(
+					(u) =>
+						u.tool_failures?.map((f) => ({ name: f.tool, count: f.count })) ??
+						null,
+				),
+			),
+		);
+	}
+	if (blocks.length === 0) return [];
+	return [
+		"Tool calls stopped by hooks (this device only; not sent):",
+		...blocks,
+		"Failed tool calls (this device only; not sent):",
+		...failures,
+	];
 }
 
 // 端末のtimezoneのoffset付きのISO 8601（improvement-loop.md「文言と終了コード」の取得時刻）。

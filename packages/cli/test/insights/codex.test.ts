@@ -162,7 +162,38 @@ describe("harnessforce insights for Codex rollouts", () => {
 			models: [{ model: "gpt-a", responses: 20, output_tokens: 60 }],
 			subagent_models: [],
 			kinds: ["frequent_compaction", "low_cache_reuse"],
+			hook_blocks: null,
+			tool_failures: [],
 		});
+	});
+
+	// improvement-loop.md「止められた操作と失敗」: `declined`は何が止めたかを区別できず、hookの停止は測れない。
+	it("counts commands that could not run and failed file changes, and never measures hook stops", async () => {
+		const [insights] = await read({
+			main: session([
+				r.command(1, "foo", "failed", 127),
+				r.command(3, "bar", "failed", 127),
+				r.command(5, "pnpm test", "failed", 1),
+				...[7, 9, 11].map((at) => r.command(at, "rm x", "declined")),
+				r.mcpCall(13, "github", "search", "failed"),
+			]),
+		});
+		expect(insights?.usage).toMatchObject({
+			hook_blocks: null,
+			tool_failures: [{ tool: "Bash", count: 2 }],
+		});
+		const [others] = await read({
+			main: session([
+				r.command(1, "./x", "failed", 126),
+				r.fileChange(3, "failed"),
+				r.fileChange(5, "declined"),
+				r.fileChange(7),
+			]),
+		});
+		expect(others?.usage.tool_failures).toEqual([
+			{ tool: "Bash", count: 1 },
+			{ tool: "FileChange", count: 1 },
+		]);
 	});
 
 	it("counts the responses of a subagent thread as subagent_models and does not analyze the thread", async () => {
@@ -288,5 +319,9 @@ describe("harnessforce insights for Codex rollouts", () => {
 			},
 		]);
 		expect(insights.usage.responses).toBe(1);
+		expect(insights.usage).toMatchObject({
+			hook_blocks: null,
+			tool_failures: null,
+		});
 	});
 });

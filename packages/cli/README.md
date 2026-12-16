@@ -447,10 +447,16 @@ role cannot use it.
   whether a compaction was automatic, so their auto and manual counts are `null` and only the total
   `compactions` is counted. These values are shown and written to `--json` and
   `~/.harnessforce/insights/analysis.json` only; they are never sent.
+- In the same way, it counts per session the tool calls that a `PreToolUse` hook stopped (`hook_blocks`) and the
+  tools that failed (`tool_failures`), by tool name only. Permission rules, your own rejections, MCP tools and Bash
+  exit codes other than 126 and 127 are left out. A value it cannot tell is `null` and shown as not measured, never
+  as 0: Codex rollouts do not say what stopped a call, and only its shell commands and file changes say whether they
+  failed.
 - `harnessforce insights record` stores a proposal for the agent of its evidence sessions, which must all be of one
   agent. A Codex proposal changes Codex's configuration (`AGENTS.md`, `.agents/skills/<name>/SKILL.md`, `config.toml` or
   `hooks.json`) at the user or repository scope; agent, command and CLAUDE.md changes and `usage.kind=model_choice`
-  are rejected for Codex. Its application is detected with the Codex configuration collection based in `~/.codex`, not `CODEX_HOME`.
+  are rejected for Codex. A proposal for `hook_block=<hook>` or `tool_failure=<tool>` must name a hook or tool counted in
+  its evidence sessions, and its body is rejected when it contains text in the form of a secret. Its application is detected with the Codex configuration collection based in `~/.codex`, not `CODEX_HOME`.
 - `--json` also lists, for each recorded proposal whose application was detected, the value of its
   category in the 14 days before and after the detection time (`followups`). The difference is not
   a cause. Once a `--json` run outputs a follow-up whose after period has ended, later runs omit it.

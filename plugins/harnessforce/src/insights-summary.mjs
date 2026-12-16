@@ -27,6 +27,8 @@ const LOOP_MIN_OCCURRENCES = 3;
 const MCP_MIN_CONFIGURED_SESSIONS = 10;
 const MAX_EVIDENCE = 20;
 const USAGE_MIN_SESSIONS = 3;
+const STOP_MIN_SESSIONS = 3;
+const STOP_MIN_COUNT = 10;
 const MODEL_CHOICE_MIN_SESSIONS = 10;
 const MODEL_CHOICE_MIN_SHARE = 0.9;
 // 使い方のうち、sessionごとに判定する種類。model_choiceは分析した範囲の合計で判定する。
@@ -38,6 +40,8 @@ const IMPROVES_BY = {
 	mcp_server: "decrease",
 	"usage.kind=frequent_compaction": "decrease",
 	"usage.kind=low_cache_reuse": "increase",
+	hook_block: "decrease",
+	tool_failure: "decrease",
 };
 
 const INTERVENTION_KINDS = [
@@ -317,6 +321,87 @@ function usageTargets(sessions, agent) {
 	return lines;
 }
 
+// improvement-loop.md「止められた操作と失敗」: `category`は提案の対象、`field`と`nameField`は`usage`の値の鍵。
+const TOOL_STOPS = [
+	{
+		category: "hook_block",
+		field: "hook_blocks",
+		nameField: "hook",
+		heading: () => "Tool calls stopped by hooks (this device only; not sent):",
+	},
+	{
+		category: "tool_failure",
+		field: "tool_failures",
+		nameField: "tool",
+		// Codexの記録は、web検索などの成否を持たない。
+		heading: (agent) =>
+			`Failed tool calls (this device only; not sent${agent === "codex" ? "; Only shell commands and file changes are measured" : ""}):`,
+	},
+];
+
+// 名前ごとの合計を多い順に並べる。nullのsessionと、この値を出力しない版のCLIのsessionは、数えずに未計測とする。
+function toolStops(sessions, { field, nameField }) {
+	const measured = sessions.filter((s) => Array.isArray(s.usage?.[field]));
+	const byName = new Map();
+	for (const session of measured)
+		for (const item of session.usage[field]) {
+			const hits = byName.get(item[nameField]) ?? [];
+			hits.push({ session, count: item.count });
+			byName.set(item[nameField], hits);
+		}
+	return {
+		isMeasured: measured.length > 0,
+		notMeasured: sessions.length - measured.length,
+		totals: [...byName]
+			.map(([name, hits]) => ({
+				name,
+				hits,
+				total: hits.reduce((sum, { count }) => sum + count, 0),
+			}))
+			.sort((a, b) => b.total - a.total || (a.name < b.name ? -1 : 1)),
+	};
+}
+
+function renderToolStops(sessions, agent) {
+	return TOOL_STOPS.flatMap((kind) => {
+		const { isMeasured, notMeasured, totals } = toolStops(sessions, kind);
+		const lines = [kind.heading(agent)];
+		if (!isMeasured) return [...lines, "  not measured"];
+		if (totals.length === 0) lines.push("  none");
+		for (const { name, hits, total } of totals)
+			lines.push(`  ${name}: ${total} time(s), ${hits.length} session(s)`);
+		if (notMeasured > 0)
+			lines.push(`  not measured: ${notMeasured} session(s)`);
+		return lines;
+	});
+}
+
+function toolStopTargets(sessions) {
+	return TOOL_STOPS.flatMap((kind) => {
+		const { isMeasured, totals } = toolStops(sessions, kind);
+		if (!isMeasured)
+			return [`- ${kind.category}: not measured, so no suggestion is made`];
+		const targets =
+			totals.length > 0
+				? totals.map((t) => ({ ...t, label: `${kind.category}=${t.name}` }))
+				: [{ label: kind.category, hits: [], total: 0 }];
+		return targets.flatMap(({ label, hits, total }) => {
+			const lacking = missing([
+				[STOP_MIN_SESSIONS - hits.length, " session(s)"],
+				[STOP_MIN_COUNT - total, " time(s)"],
+			]);
+			return lacking
+				? [
+						`- ${label}: Not enough data: needs at least ${STOP_MIN_SESSIONS} sessions and at least ${STOP_MIN_COUNT} times in total (${lacking} more needed)`,
+					]
+				: [
+						`- ${label}: a suggestion can be made (${hits.length} session(s), ${total} time(s))`,
+						...evidenceLines(hits, " time(s)"),
+					];
+		});
+	});
+}
+
 // improvement-loop.md「作る条件」: 提案は入口のagentのsessionからだけ作る。`agent`を持たない要素はClaude Codeのsessionである。
 function render(output, agent) {
 	const sessions = output.sessions.filter(
@@ -390,6 +475,8 @@ function render(output, agent) {
 		`  model (share of output_tokens): ${sharesText(modelShares(withUsage))}`,
 	);
 
+	lines.push("", ...renderToolStops(sessions, agent));
+
 	lines.push("", ...renderFollowups(output.followups));
 	if (output.sufficient?.[agent] !== true) {
 		lines.push(
@@ -461,7 +548,7 @@ function render(output, agent) {
 			),
 		);
 	}
-	lines.push(...usageTargets(sessions, agent));
+	lines.push(...usageTargets(sessions, agent), ...toolStopTargets(sessions));
 	return lines;
 }
 

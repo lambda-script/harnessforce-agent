@@ -45,6 +45,8 @@ const USAGE: ClaudeSessionUsage = {
 	models: [],
 	subagent_models: [],
 	kinds: [],
+	hook_blocks: [],
+	tool_failures: [],
 };
 
 function report(
@@ -295,6 +297,47 @@ describe("before and after the previous suggestion", () => {
 			],
 		]);
 		expect(followups[1]?.no_comparison_data).toBe(true);
+	});
+
+	// 受入条件: 前の14日の6 sessionで合計18回、後の14日の5 sessionで合計5回。
+	it("compares hook stops and tool failures per session and leaves out sessions where they are not measured", () => {
+		const proposals = [
+			proposal("hook_block=PreToolUse:Bash", { change_type: "hook" }),
+			proposal("tool_failure=Grep"),
+		];
+		const make = (isAfter: boolean) => ({
+			usage: {
+				...USAGE,
+				hook_blocks: [
+					{ hook: "PreToolUse:Bash", count: isAfter ? 1 : 3 },
+					{ hook: "PreToolUse:Edit", count: 50 },
+				],
+				tool_failures: isAfter ? [] : [{ tool: "Grep", count: 2 }],
+			},
+		});
+		const unmeasured = {
+			usage: { ...USAGE, hook_blocks: null, tool_failures: null },
+		};
+		const measured = follow(
+			proposals,
+			sessions(6, 6, (isAfter, i) =>
+				isAfter && i === 5 ? unmeasured : make(isAfter),
+			),
+		).followups;
+		expect(
+			measured.map((f) => [f.before.value, f.after.value, f.after.sessions]),
+		).toEqual([
+			[3, 1, 5],
+			[2, 0, 5],
+		]);
+		expect(measured.every((f) => !f.no_comparison_data)).toBe(true);
+		const tooFew = follow(
+			proposals,
+			sessions(6, 5, (isAfter, i) =>
+				isAfter && i === 4 ? unmeasured : make(isAfter),
+			),
+		).followups;
+		expect(tooFew.every((f) => f.no_comparison_data)).toBe(true);
 	});
 
 	it("notes when the before period starts before the analysis range", () => {

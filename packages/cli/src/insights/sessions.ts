@@ -16,6 +16,7 @@ import {
 } from "../import/transcript.js";
 import { runtimeZstd, type ZstdRuntime } from "../import/zstd.js";
 import { parseRolloutEvents, type RolloutUsage } from "./codex-rollout.js";
+import { countToolStops } from "./tool-stops.js";
 import {
 	type ClaudeSessionUsage,
 	type SessionUsage,
@@ -131,7 +132,11 @@ export async function readInsightsSessions(
 			events: result.events,
 			transcriptPath: file,
 			repository: await repositoryOf(session.cwd),
-			usage: summarizeUsage(result.usage, await readSubagentUsages(file)),
+			usage: summarizeUsage(
+				result.usage,
+				await readSubagentUsages(file),
+				countToolStops(result.events),
+			),
 			lines: result.lines,
 			skippedLines: result.skippedLines,
 		});
@@ -209,7 +214,11 @@ export async function readCodexInsightsSessions(
 			subagents: subagents.get(id)?.threads ?? [],
 			transcriptPath: main.path,
 			repository: await repositoryOf(main.session.cwd),
-			usage: summarizeCodexUsage(main.usage, subagents.get(id)?.usages ?? []),
+			usage: summarizeCodexUsage(
+				main.usage,
+				subagents.get(id)?.usages ?? [],
+				main.toolFailures,
+			),
 			lines: main.lines,
 			skippedLines: main.result.skippedLines,
 		});

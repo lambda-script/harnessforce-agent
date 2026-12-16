@@ -683,7 +683,8 @@ Examples:
 
 When to use:
   Periodically (or through /harnessforce:insights) to see where human
-  intervention, repeated work, and MCP or tool usage could improve.
+  intervention, repeated work, and MCP or tool usage could improve, and
+  which tool calls hooks keep stopping or keep failing.
   Suggestions for an agent need at least 10 of its sessions.
 
 What it does:
@@ -722,7 +723,8 @@ Sends:
 
 Does not send:
   Prompt text, model responses, tool input or output, and code diffs. Usage
-  statistics and proposals stay on this machine.
+  statistics, the counts of stopped and failed tool calls, and proposals
+  stay on this machine.
 
 Exit codes:
   0  Done (including "not enough data" and "nothing sent").
