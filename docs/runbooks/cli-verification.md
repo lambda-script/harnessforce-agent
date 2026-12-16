@@ -43,8 +43,9 @@ The version must be the one in `packages/cli/package.json`.
   `packages/cli/test/egress/real/*.real.ts` test: `realDevice` gives it a logged-in home and the requests
   the server received.
 - `login` may look up the latest plugin release on `registry.npmjs.org` and `api.github.com`,
-  without credentials. On Linux, `unshare -rn sh -c 'ip link set lo up; <command>'` runs any command above
-  with no network but this machine.
+  without credentials. On Linux, `unshare -rn sh -c 'ip link set lo up; <command>'` runs the `login.real`
+  test and `isolated-cli.sh` with no network but this machine. Do not run `pnpm egress:real` that way: the
+  real Claude Code does not finish and its tests time out.
 
 ## Evidence
 
