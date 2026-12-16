@@ -569,8 +569,7 @@ export async function recordObservedWork(
 }
 
 export type LocationSent =
-	| { kind: "unchanged" }
-	| { kind: "sent"; outcome: SendOutcome };
+	{ kind: "unchanged" } | { kind: "sent"; outcome: SendOutcome };
 
 /**
  * Workspace用のkeyの端末の送信。判定を当てず、記録したすべての組と送っていないcommitを、1つのrequestで`/v1/sessions/locations`へ

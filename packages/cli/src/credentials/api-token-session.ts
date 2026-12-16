@@ -30,15 +30,12 @@ export type ApiTokenSessionDeps = {
 
 // `missing`はkeychainにApiTokenが無い、`expired`はrefreshできない（correlation.md「ApiTokenの失効」）。
 export type WithTokenOutcome<T> =
-	| { kind: "ok"; value: T }
-	| { kind: "missing" }
-	| { kind: "expired" };
+	{ kind: "ok"; value: T } | { kind: "missing" } | { kind: "expired" };
 
 // correlation.md「harnessforce logout」の手順3: `expired`をApiTokenが既に使えないと分かった場合に限り、
 // 通信の失敗、lockを取れない、keychainへの保存の失敗を`failed`として分ける。
 export type WithTokenOrFailureOutcome<T> =
-	| WithTokenOutcome<T>
-	| { kind: "failed" };
+	WithTokenOutcome<T> | { kind: "failed" };
 
 // refreshの結果。`unusable`はApiTokenが既に使えないと分かった場合、`failed`はそれ以外の失敗。
 type Refreshed =

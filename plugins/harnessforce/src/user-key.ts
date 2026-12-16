@@ -308,12 +308,7 @@ export type WorkDelivery = {
 };
 // CLIが送った結果。`missing`はCLIを起動できない、`unreadable`は答えを読めない（`--work-state`を知らない版のCLIを含む）。
 export type WorkDelivered =
-	| "sent"
-	| "unchanged"
-	| "failed"
-	| "unauthorized"
-	| "missing"
-	| "unreadable";
+	"sent" | "unchanged" | "failed" | "unauthorized" | "missing" | "unreadable";
 
 const WORK_RESULTS: readonly WorkDelivered[] = [
 	"sent",

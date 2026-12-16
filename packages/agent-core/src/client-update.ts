@@ -16,10 +16,7 @@ export type ClientIdentity = {
 };
 
 export type UpdateStatus =
-	| "current"
-	| "outdated"
-	| "deprecated"
-	| "unsupported";
+	"current" | "outdated" | "deprecated" | "unsupported";
 export type UpdateReason = "security" | "compatibility";
 export type ClientUpdate = {
 	status: UpdateStatus;

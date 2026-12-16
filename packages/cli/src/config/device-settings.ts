@@ -12,8 +12,7 @@ const isMissing = (error: unknown) =>
 	(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
 export type DeviceSettings =
-	| { kind: "ok"; value: Record<string, unknown> }
-	| { kind: "unreadable" };
+	{ kind: "ok"; value: Record<string, unknown> } | { kind: "unreadable" };
 
 // client-collection-control.md「設定のfileの形」: `config.json`の形の版。この版で、送信を決める鍵と宛先の鍵を足した。
 const CONFIG_FORMAT_VERSION = 1;

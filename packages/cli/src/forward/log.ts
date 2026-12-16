@@ -6,10 +6,7 @@ import { forwardPaths } from "./store.js";
 const MAX_LOG_BYTES = 1024 * 1024;
 
 export type ForwardLogWriter =
-	| "forward"
-	| "helper"
-	| "login"
-	| `hook ${string}`;
+	"forward" | "helper" | "login" | `hook ${string}`;
 
 /** 1行を足す。1 MiBを超えていたら、1世代だけ残して切り替える。書けなくても呼び出し側を止めない。 */
 export async function appendForwardLog(

@@ -50,8 +50,7 @@ type Ready = {
 };
 
 type Prepared =
-	| { kind: "ready"; ready: Ready }
-	| { kind: "failed"; reason: string };
+	{ kind: "ready"; ready: Ready } | { kind: "failed"; reason: string };
 
 async function prepare(deps: LocalDeps): Promise<Prepared> {
 	const eligibility = forwardEligibility(

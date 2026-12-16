@@ -16,9 +16,7 @@ export const REPLACED_VALUE = "[removed]";
  * `content`はその区分を送る端末でだけ値をそのまま送り、そうでなければ属性ごと捨てる。
  */
 export type AttributeHandling =
-	| "send"
-	| "replace"
-	| { content: keyof ContentChoice };
+	"send" | "replace" | { content: keyof ContentChoice };
 
 export type AttributeRules = { [attribute: string]: AttributeHandling };
 

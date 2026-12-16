@@ -10,11 +10,7 @@ export type ComponentKind =
 	| "model"
 	| "workflow";
 export type ComponentSource =
-	| "managed"
-	| "user"
-	| "repository"
-	| "local"
-	| "plugin";
+	"managed" | "user" | "repository" | "local" | "plugin";
 
 export type ConfigComponent = {
 	kind: ComponentKind;

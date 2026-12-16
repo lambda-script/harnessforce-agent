@@ -157,8 +157,7 @@ export const cachedRepositoryOf = (git: RunGit) => {
 };
 
 type Planned =
-	| { kind: "planned"; session: PlannedSession }
-	| { kind: "outsideGit" };
+	{ kind: "planned"; session: PlannedSession } | { kind: "outsideGit" };
 
 // session-scope.md「import」: 記録の行の順に作業の証拠を辿り、帰属先と、Workspaceごとの作業の証拠を決める。
 async function plan(

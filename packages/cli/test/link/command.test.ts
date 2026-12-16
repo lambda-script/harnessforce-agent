@@ -663,11 +663,7 @@ describe("harnessforce link: roles and repositories that cannot send", () => {
 // S5の応答を模したserverで、状態とロールのすべての組を回す。
 describe("harnessforce link: every state and role", () => {
 	type ServerState =
-		| "not_imported"
-		| "unassigned"
-		| "pending"
-		| "declined"
-		| "assigned";
+		"not_imported" | "unassigned" | "pending" | "declined" | "assigned";
 	const STATES: ServerState[] = [
 		"not_imported",
 		"unassigned",

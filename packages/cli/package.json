@@ -41,8 +41,8 @@
 		"build": "tsdown && node scripts/build-config.mjs && node scripts/forward-attributes.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
-		"@decimalturn/toml-patch": "3.3.5",
+		"@biomejs/biome": "2.6.11",
+		"@decimalturn/toml-patch": "3.3.6",
 		"@harnessforce/agent-core": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",
 		"@types/node": "^26.0.0",

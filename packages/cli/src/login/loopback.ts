@@ -8,11 +8,7 @@ export type Callback = {
 	error: string | undefined;
 };
 export type CompletionStatus =
-	| "connected"
-	| "denied"
-	| "no_workspace"
-	| "viewer"
-	| "failed";
+	"connected" | "denied" | "no_workspace" | "viewer" | "failed";
 type Completion = {
 	status: CompletionStatus;
 	// connectedのときだけ付ける。

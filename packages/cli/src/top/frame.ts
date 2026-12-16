@@ -4,12 +4,7 @@ import { padEnd, truncate } from "./width.js";
 
 // terminal-view.md「配色」: 色を付けるのは記号、棒、線だけで、本文とラベルには色を指定しない。
 export type ColorToken =
-	| "good"
-	| "warning"
-	| "serious"
-	| "critical"
-	| "primary"
-	| "chart1";
+	"good" | "warning" | "serious" | "critical" | "primary" | "chart1";
 
 export type Painter = {
 	color(token: ColorToken, text: string): string;

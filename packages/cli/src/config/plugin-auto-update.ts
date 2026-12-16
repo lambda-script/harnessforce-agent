@@ -41,8 +41,7 @@ import {
 // その場でagentの設定へ当てる。値が前と同じでも当てる。
 
 export type PluginAutoUpdateArgs =
-	| { kind: "get" }
-	| { kind: "set"; isOn: boolean };
+	{ kind: "get" } | { kind: "set"; isOn: boolean };
 
 export function parsePluginAutoUpdateArgs(
 	args: readonly string[],
