@@ -137,12 +137,42 @@ const USAGE_MEASURES: Record<string, Measure> = {
 	},
 };
 
+// improvement-loop.md「止められた操作と失敗」の回数。数えられないsession（null）を除き、現れないsessionは0回とする。
+const measureCount =
+	(countOf: (usage: SessionUsage) => number | null): Measure =>
+	(sessions) => {
+		const counts = sessions
+			.map((s) => countOf(s.usage))
+			.filter((c): c is number => c !== null);
+		return {
+			sessions: counts.length,
+			value: ratio(
+				sumOf(counts, (c) => c),
+				counts.length,
+			),
+		};
+	};
+
+const measureHookBlocks = (hook: string) =>
+	measureCount(
+		({ hook_blocks: blocks }) =>
+			blocks && (blocks.find((b) => b.hook === hook)?.count ?? 0),
+	);
+
+const measureToolFailures = (tool: string) =>
+	measureCount(
+		({ tool_failures: failures }) =>
+			failures && (failures.find((f) => f.tool === tool)?.count ?? 0),
+	);
+
 function measureOf(category: string): Measure | undefined {
 	const [name, kind] = category.split(/=(.*)/s) as [string, string];
 	if (name === "intervention.kind") return measureIntervention(kind);
 	if (name === "loop.kind") return measureLoop(kind);
 	if (name === "mcp_server") return measureMcp(kind);
 	if (name === "usage.kind") return USAGE_MEASURES[kind];
+	if (name === "hook_block") return measureHookBlocks(kind);
+	if (name === "tool_failure") return measureToolFailures(kind);
 	return undefined;
 }
 

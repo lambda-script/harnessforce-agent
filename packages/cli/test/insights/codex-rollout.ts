@@ -68,19 +68,25 @@ export function codexRollout(startedAtMs: number) {
 				},
 				endSeconds,
 			),
-		command: (seconds: number, script: string, status: string) =>
+		command: (
+			seconds: number,
+			script: string,
+			status: string,
+			exitCode?: number,
+		) =>
 			item(
 				seconds,
 				{
 					type: "CommandExecution",
 					command: ["/bin/bash", "-lc", script],
 					status,
+					...(exitCode === undefined ? {} : { exit_code: exitCode }),
 					aggregated_output: "",
 				},
 				seconds + 1,
 			),
-		fileChange: (seconds: number) =>
-			item(seconds, { type: "FileChange", changes: {}, status: "completed" }),
+		fileChange: (seconds: number, status = "completed") =>
+			item(seconds, { type: "FileChange", changes: {}, status }),
 		mcpCall: (seconds: number, server: string, tool: string, status: string) =>
 			item(seconds, { type: "McpToolCall", server, tool, status }, seconds + 1),
 		usageRecord: (

@@ -323,7 +323,7 @@ describe("harnessforce insights", () => {
 		const result = await t.run(["--json", "--show-report"]);
 		const output = JSON.parse(result.out);
 		expect(output).toMatchObject({
-			analyzer_version: "1.2.0",
+			analyzer_version: "1.3.0",
 			parser_version: "1.2.0",
 			session_count: 10,
 			sufficient: { claude_code: true, codex: false },
@@ -367,6 +367,8 @@ describe("harnessforce insights", () => {
 			models: [{ model: "claude-opus-5-5", responses: 2, output_tokens: 2 }],
 			subagent_models: [],
 			kinds: ["frequent_compaction"],
+			hook_blocks: [],
+			tool_failures: [],
 		});
 		expect(output.sessions[1].usage.kinds).toEqual([]);
 		expect(t.readInsights("analysis.json").sessions).toEqual(output.sessions);

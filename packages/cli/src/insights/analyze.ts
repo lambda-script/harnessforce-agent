@@ -18,8 +18,8 @@ import {
 	REVIEW_RELAY_PATTERNS,
 } from "./vocabulary.js";
 
-// 分析の規則（このfile、vocabulary.ts、mcp-config.ts、usage.ts、codex-rollout.tsの対応）のversion。規則を変えたら上げる。
-export const ANALYZER_VERSION = "1.2.0";
+// 分析の規則（このfile、vocabulary.ts、mcp-config.ts、usage.ts、tool-stops.ts、codex-rollout.tsの対応）のversion。規則を変えたら上げる。
+export const ANALYZER_VERSION = "1.3.0";
 
 type InterventionKind = (typeof INTERVENTION_KINDS)[number];
 type LoopKind = (typeof LOOP_KINDS)[number];

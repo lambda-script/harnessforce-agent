@@ -31,6 +31,15 @@ export type ProposalRecord = {
 	followup_output_at: string | null;
 };
 
+// improvement-loop.md「適用」: settingsが起動するhookのscriptを書き換える提案。settingsの値が変わらず、config snapshotの
+// componentでは適用を見分けられないため、componentを持たず、`path`のfileの内容で検出する。
+export const changesHookScript = (
+	proposal: Pick<ProposalRecord, "category" | "change_type" | "component">,
+): boolean =>
+	proposal.category.startsWith("hook_block=") &&
+	proposal.change_type === "hook" &&
+	proposal.component === null;
+
 const isRecord = (value: unknown): value is ProposalRecord =>
 	isObject(value) &&
 	typeof value.proposal_id === "string" &&

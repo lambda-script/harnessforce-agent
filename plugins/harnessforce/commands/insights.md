@@ -1,5 +1,5 @@
 ---
-description: Analyze your past sessions and show the analysis results, the before and after of the previous suggestion, and suggested improvements for human interventions, repeatable loops, MCP servers, and usage. Does not modify files
+description: Analyze your past sessions and show the analysis results, the before and after of the previous suggestion, and suggested improvements for human interventions, repeatable loops, MCP servers, usage, and tool calls that hooks keep stopping or that keep failing. Does not modify files
 argument-hint: "[--all] [--no-send]"
 disable-model-invocation: true
 ---
@@ -23,7 +23,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/propose-improvements/scripts/summarize.mjs" $
 ```
 
 - The lines on stderr are the messages of `harnessforce insights`. Show all of them as they are, without omitting or rephrasing them.
-- Show the analysis results on stdout (human interventions, repeatable loops, MCP servers, usage) as they are. Do not rephrase "not measured" as 0. Usage values stay on this device and are not sent to Harnessforce.
+- Show the analysis results on stdout (human interventions, repeatable loops, MCP servers, usage, stopped and failed tool calls) as they are. Do not rephrase "not measured" as 0. Usage values and the counts of stopped and failed tool calls stay on this device and are not sent to Harnessforce.
 - If there is a "Before and after the previous suggestion" section, show it as it is before the new suggestions, and do not omit "Before/after difference (does not show causation)" or "The starting point is the time the application was detected". Do not rephrase "No comparison data" as a difference of 0.
 - If the exit code is anything other than 0 or 3, finish without making suggestions. The same applies when the message says `harnessforce` was not found.
 - If there is a "Not enough data, so no suggestions are made" line, show that line and finish without making suggestions.

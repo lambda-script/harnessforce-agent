@@ -526,6 +526,7 @@ describe("parseTranscriptEvents", () => {
 				toolUseId: "t2",
 				isError: true,
 				isDenied: true,
+				denialKind: "user-rejected",
 				output: "1 failed",
 			},
 			{

@@ -58,6 +58,8 @@ export type TranscriptEvent =
 			isError: boolean;
 			// 権限の確認で拒否された呼び出し。実行されていないため、toolの失敗ではない。
 			isDenied: boolean;
+			// Claude Codeの行の`toolDenialKind`。止められた呼び出しだけが持つ。
+			denialKind?: string;
 			output: string;
 	  };
 
@@ -296,6 +298,9 @@ class Accumulator {
 					toolUseId: block.tool_use_id as string,
 					isError: block.is_error === true,
 					isDenied: typeof row.toolDenialKind === "string",
+					...(typeof row.toolDenialKind === "string"
+						? { denialKind: row.toolDenialKind }
+						: {}),
 					output: outputOf(block.content),
 				});
 			if (results.length > 0) return;
