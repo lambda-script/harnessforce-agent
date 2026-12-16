@@ -94,7 +94,7 @@ If the user also uses Codex, tell them first: restart Codex, then run `/hooks` i
 Then tell them about the Harnessforce MCP server, which lets the agent read Harnessforce. Read `collection.choices.mcp.value` from the last result of `harnessforce status --json` in this run. If there is none, use the preset: team turns the MCP server on, and metadata leaves it off.
 
 - When it is `true`, tell them to log in to it once after the restart, separately for each agent they use: in Claude Code, run `/mcp` and choose harnessforce; for Codex, run `codex mcp login harnessforce` in a terminal. In the browser they choose the Workspace and the one Project the tools read. The agent shows no Harnessforce tools until then. Setup does not log in for them.
-- When it is `false`, show "The Harnessforce MCP server is off. To turn it on later, run `harnessforce config set mcp on` and follow the steps it prints." Do not run it yourself.
+- When it is `false`, show "The Harnessforce MCP server is off. To turn it on later, follow https://github.com/lambda-script/harnessforce-agent/blob/main/plugins/harnessforce-mcp/README.md" Do not turn it on yourself.
 
 If step 6 kept a line about this repository, show it. Then end with the following.
 
