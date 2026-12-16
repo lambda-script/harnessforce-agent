@@ -509,6 +509,46 @@ describe("harnessforce insights record on stopped and failed tool calls", () => 
 		);
 	});
 
+	// OSが実際に書く先で判定する。
+	it.each<[string, (home: string, plugin: string) => string]>([
+		[
+			"a .. after a link",
+			(home, plugin) => {
+				symlinkSync(plugin, join(home, "link"));
+				return `${home}/link/../hooks/a.mjs`;
+			},
+		],
+		[
+			"a link to a file that does not exist yet",
+			(home, plugin) => {
+				symlinkSync(join(plugin, "new.mjs"), join(home, "dangling.mjs"));
+				return join(home, "dangling.mjs");
+			},
+		],
+		[
+			"a link that points to itself",
+			(home) => {
+				symlinkSync(join(home, "loop"), join(home, "loop"));
+				return join(home, "loop");
+			},
+		],
+	])(
+		"rejects %s that leads into the plugins directory or nowhere",
+		async (_, pathOf) => {
+			const t = await setup();
+			await t.run();
+			const plugin = join(t.home.home, ".claude", "plugins", "market", "foo");
+			mkdirSync(plugin, { recursive: true });
+			const input = {
+				...scriptProposal(t.home.home),
+				path: pathOf(t.home.home, plugin),
+			};
+			expect((await t.run(["record"], { readStdin: stdin(input) })).err).toBe(
+				"The suggestion record input is invalid: path\n",
+			);
+		},
+	);
+
 	// 同じ提案を記録し直す入力の本文も、書き換える前に検査する。
 	it("does not replace the recorded body with one that has a secret", async () => {
 		const t = await setup();

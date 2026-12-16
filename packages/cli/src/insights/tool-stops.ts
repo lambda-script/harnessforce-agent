@@ -17,6 +17,9 @@ const RULE_TEXT = "Permission ";
 // commandが動く前に終わったことを示す終了コード。他の0以外の終了は、testの失敗など作業の正しい結果でありうる。
 const COULD_NOT_RUN = /^Exit code 12[67]\b/;
 
+// agentが誤って作った呼び出しの名前は、commandやpathや改行を含みうる。tool名の形でないものは、数えず、出力へも出さない。
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/;
+
 type Outcome = "hook_block" | "unknown_stop" | "tool_failure" | "not_counted";
 
 // 「止められた操作と失敗」の分類の表。上から順に当て、最初に当たった1つに分ける。
@@ -57,7 +60,8 @@ export function countToolStops(events: readonly TranscriptEvent[]): ToolStops {
 	const failures = new Map<string, number>();
 	let hasUnknownStop = false;
 	for (const event of events) {
-		if (event.type === "tool_use") tools.set(event.id, event.name);
+		if (event.type === "tool_use" && TOOL_NAME.test(event.name))
+			tools.set(event.id, event.name);
 		if (event.type !== "tool_result" || !event.isError) continue;
 		const tool = tools.get(event.toolUseId);
 		if (tool === undefined) continue;

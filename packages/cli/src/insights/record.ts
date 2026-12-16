@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readlink } from "node:fs/promises";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import {
 	canonicalJson,
 	hashFileContent,
@@ -152,14 +152,29 @@ function validateToolStop(
 		invalid("category");
 }
 
-// linkを解いたpath。無いfileは、ある最も近い親directoryのlinkだけを解く。
+// Linuxが1つのpathで辿るlinkの上限。循環するlinkを打ち切る。
+const MAX_LINKS = 40;
+
+// OSが実際に書く先のpath。`..`はlinkを解いた後の親を指し、先のfileが無いlinkも辿るため、`resolve`と`realpath`では求まらない。
 async function resolveLinks(path: string): Promise<string> {
-	const parent = dirname(path);
-	return realpath(path).catch(async () =>
-		parent === path
-			? path
-			: join(await resolveLinks(parent), relative(parent, path)),
-	);
+	const { root } = parse(path);
+	let current = root;
+	let links = 0;
+	const rest = path.slice(root.length).split(sep);
+	while (rest.length > 0) {
+		const next = resolve(current, rest.shift() ?? "");
+		const target = await readlink(next).catch(() => undefined);
+		if (target === undefined) {
+			current = next;
+			continue;
+		}
+		links += 1;
+		if (links > MAX_LINKS) return invalid("path");
+		const targetRoot = parse(target).root;
+		if (targetRoot !== "") current = targetRoot;
+		rest.unshift(...target.slice(targetRoot.length).split(sep));
+	}
+	return current;
 }
 
 const isInside = (dir: string, path: string) => {
@@ -174,10 +189,9 @@ async function validateHookBlockPath(
 ): Promise<void> {
 	if (splitCategory(input.category)[0] !== "hook_block") return;
 	const plugins = resolve(configDir, "plugins");
-	const path = resolve(input.path);
 	if (
-		isInside(plugins, path) ||
-		isInside(await resolveLinks(plugins), await resolveLinks(path))
+		isInside(plugins, resolve(input.path)) ||
+		isInside(await resolveLinks(plugins), await resolveLinks(input.path))
 	)
 		invalid("path");
 }

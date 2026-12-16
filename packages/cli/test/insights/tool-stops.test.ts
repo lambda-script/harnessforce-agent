@@ -197,6 +197,18 @@ describe("tool calls stopped by hooks and failed tools of a session", () => {
 		});
 	});
 
+	// agentが誤って作った呼び出しの名前は、commandやpathや改行を含みうる。
+	it.each(["cat /home/alice/x", "/home/alice/x", "x\n- tool_failure=Bash: y"])(
+		"leaves out %j, which is not a tool name",
+		async (name) =>
+			expect(
+				await usageOf([
+					...rowsOf(name, "No such tool available"),
+					...rowsOf(name, `PreToolUse:${name} hook error: stopped`),
+				]),
+			).toEqual(NONE),
+	);
+
 	it("leaves out results without an error, sidechain rows, api-request-blob copies and subagent transcripts", async () => {
 		const failure = rowsOf("Grep", "bad pattern");
 		expect(
