@@ -1,0 +1,12 @@
+{
+  "start": "HARNESSFORCE_BUILD_URL=http://localhost:3000 pnpm build && pnpm --filter @harnessforce/cli exec vitest run --config vitest.egress.config.ts login.real",
+  "ready": {
+    "command": "packages/cli/test/egress/real/isolated-cli.sh .verification/home --version",
+    "expect_exit_code": 0
+  },
+  "provenance": "git rev-parse HEAD",
+  "journeys": "docs/runbooks/cli-verification.md",
+  "evidence": ".verification/evidence",
+  "terminal": "drive-terminal.sh",
+  "teardown": "rm -rf .verification/home"
+}

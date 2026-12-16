@@ -8,12 +8,50 @@
   },
   "boundaries": {
     "F": [
-      ".github/*",
-      ".gitignore",
+      ".github/workflows/*",
+      ".github/actions/*",
+      ".github/CODEOWNERS",
       "scripts/check-*.mjs",
       "scripts/verify-published.mjs",
       "tests/ci-contract.test.ts",
       "tests/release-contract.test.ts"
+    ]
+  },
+  "verification": {
+    "behavior_text_paths": [
+      "plugins/harnessforce/commands/*",
+      "plugins/harnessforce/skills/*",
+      "plugins/harnessforce/codex/skills/*"
+    ],
+    "run_paths": [
+      "packages/cli/src/*",
+      "packages/agent-core/src/*",
+      "packages/semconv/src/*",
+      "plugins/harnessforce/src/*",
+      "plugins/harnessforce/hooks/*",
+      "plugins/*/codex/*.json",
+      "plugins/*/build.mjs",
+      "scripts/*",
+      ".changeset/config.json",
+      ".github/workflows/*"
+    ],
+    "test_paths": [
+      "packages/cli/test/*",
+      "packages/agent-core/test/*",
+      "packages/semconv/test/*",
+      "packages/test-support/*",
+      "plugins/harnessforce/test/*",
+      "plugins/harnessforce-mcp/test/*",
+      "plugins/harnessforce/evals/*",
+      "plugins/harnessforce/evals-no-mcp/*",
+      "tests/*",
+      "packages/*/vitest*.config.ts",
+      "plugins/*/vitest.config.ts",
+      "vitest.config.ts",
+      "biome.json",
+      "knip.jsonc",
+      "package.json",
+      ".node-version"
     ]
   }
 }
