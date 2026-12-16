@@ -10,13 +10,18 @@ import {
 
 const tools = Object.entries(MCP_AGENT_TOOLS);
 
-// mcp.md「agentとの契約」: この時点の契約は4つのtool、分岐に使うerrorのcode、1つの`q`。
+// mcp.md「agentとの契約」: この時点の契約は9つのtool、分岐に使うerrorのcode、1つの`q`。
 describe("the mcp agent contract", () => {
 	it("names the tools the plugin calls", () =>
 		expect(Object.keys(MCP_AGENT_TOOLS).sort()).toEqual([
+			"aggregate_sessions",
 			"complete_session",
 			"get_issue",
+			"get_session",
+			"list_evaluations",
 			"list_issues",
+			"list_sessions",
+			"search_logs",
 			"start_session",
 		]));
 
@@ -28,6 +33,11 @@ describe("the mcp agent contract", () => {
 			start_session: ["forbidden", "conflict"],
 			complete_session: ["forbidden", "conflict"],
 			list_issues: [],
+			list_sessions: [],
+			aggregate_sessions: [],
+			get_session: [],
+			search_logs: [],
+			list_evaluations: [],
 		}));
 
 	it.each(tools)("accepts the input examples of %s", (_, tool) => {

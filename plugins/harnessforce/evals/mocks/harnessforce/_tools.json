@@ -5,7 +5,11 @@
 			"description": "Returns the issue.",
 			"inputSchema": {
 				"type": "object",
-				"properties": { "identifier": { "type": "string" } },
+				"properties": {
+					"identifier": {
+						"type": "string"
+					}
+				},
 				"required": ["identifier"],
 				"additionalProperties": false
 			}
@@ -16,12 +20,25 @@
 			"inputSchema": {
 				"type": "object",
 				"properties": {
-					"issue_identifier": { "type": "string" },
-					"agent": { "type": "string", "enum": ["claude_code", "codex"] },
-					"agent_session_id": { "type": "string" },
-					"repository": { "type": ["string", "null"] },
-					"branch": { "type": ["string", "null"] },
-					"commit": { "type": ["string", "null"] }
+					"issue_identifier": {
+						"type": "string"
+					},
+					"agent": {
+						"type": "string",
+						"enum": ["claude_code", "codex"]
+					},
+					"agent_session_id": {
+						"type": "string"
+					},
+					"repository": {
+						"type": ["string", "null"]
+					},
+					"branch": {
+						"type": ["string", "null"]
+					},
+					"commit": {
+						"type": ["string", "null"]
+					}
 				},
 				"required": ["issue_identifier", "agent", "agent_session_id"],
 				"additionalProperties": false
@@ -32,7 +49,12 @@
 			"description": "Ends the session.",
 			"inputSchema": {
 				"type": "object",
-				"properties": { "session_id": { "type": "string", "format": "uuid" } },
+				"properties": {
+					"session_id": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
 				"required": ["session_id"],
 				"additionalProperties": false
 			}
@@ -43,14 +65,174 @@
 			"inputSchema": {
 				"type": "object",
 				"properties": {
-					"q": { "type": "string", "maxLength": 2000 },
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
 					"sort": {
 						"type": "string",
 						"enum": ["updated", "created", "sessions", "agent_time", "cost"]
 					},
-					"cursor": { "type": ["string", "null"], "maxLength": 1000 },
-					"limit": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 }
+					"cursor": {
+						"type": ["string", "null"],
+						"maxLength": 1000
+					},
+					"limit": {
+						"type": ["integer", "null"],
+						"minimum": 1,
+						"maximum": 100
+					}
 				},
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "list_sessions",
+			"description": "Returns one page of the agent sessions of the project that started in the time range and match q, with the summary of each.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"from": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"to": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"sort": {
+						"type": ["string", "null"]
+					},
+					"cursor": {
+						"type": ["string", "null"],
+						"maxLength": 1000
+					},
+					"limit": {
+						"type": ["integer", "null"],
+						"minimum": 1,
+						"maximum": 100
+					}
+				},
+				"required": ["from", "to"],
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "aggregate_sessions",
+			"description": "Returns the sessions aggregated by issue, agent or actor.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"from": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"to": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"sort": {
+						"type": ["string", "null"]
+					},
+					"kind": {
+						"type": "string",
+						"enum": ["by_issue", "by_agent", "by_actor"]
+					}
+				},
+				"required": ["from", "to", "kind"],
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "get_session",
+			"description": "Returns the session.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"session_id": {
+						"type": "string",
+						"format": "uuid"
+					},
+					"include_ci_runs": {
+						"type": "boolean"
+					}
+				},
+				"required": ["session_id"],
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "search_logs",
+			"description": "Returns one page of the logs of the project in the time range that match q.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"from": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"to": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"sort": {
+						"type": ["string", "null"]
+					},
+					"cursor": {
+						"type": ["string", "null"],
+						"maxLength": 1000
+					},
+					"limit": {
+						"type": ["integer", "null"],
+						"minimum": 1,
+						"maximum": 100
+					}
+				},
+				"required": ["from", "to"],
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "list_evaluations",
+			"description": "Returns the evaluations of the time range.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"from": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"to": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"cursor": {
+						"type": ["string", "null"],
+						"maxLength": 1000
+					},
+					"limit": {
+						"type": ["integer", "null"],
+						"minimum": 1,
+						"maximum": 100
+					}
+				},
+				"required": ["from", "to"],
 				"additionalProperties": false
 			}
 		}

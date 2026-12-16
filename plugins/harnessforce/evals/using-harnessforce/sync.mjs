@@ -14,9 +14,15 @@ const body = readFileSync(skillPath, "utf8")
 	.trimEnd();
 const SESSION_ID_LINE = /^harnessforce agent_session_id: [^\n]+\n\n/;
 
-for (const entry of readdirSync(here, { withFileTypes: true })) {
-	if (!entry.isDirectory()) continue;
-	const path = join(here, entry.name, "prompt.md");
+// MCPのtoolが無いsessionのcaseは、mockを置かない別のsuiteにある。
+const caseRoots = [here, join(here, "../../evals-no-mcp/using-harnessforce")];
+const casePaths = caseRoots.flatMap((root) =>
+	readdirSync(root, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => join(root, entry.name, "prompt.md")),
+);
+
+for (const path of casePaths) {
 	const [, frontmatter, prompt] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
 		readFileSync(path, "utf8"),
 	);
