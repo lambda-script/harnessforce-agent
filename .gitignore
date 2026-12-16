@@ -9,3 +9,4 @@ coverage/
 plugins/harnessforce/evals/results/
 plugins/harnessforce/evals-no-mcp/results/
 egress-dist/
+.verification/
