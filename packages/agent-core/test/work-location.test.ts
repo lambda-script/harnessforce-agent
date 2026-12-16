@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
+	readFileSync,
 	realpathSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { writeGitRepository } from "@harnessforce/test-support/git-repository";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { createGitRunner } from "../src/process/git.js";
@@ -35,8 +37,9 @@ const runGit = createGitRunner({
 	timeoutMs: 5000,
 });
 
+// commitのたびに起動する`git maintenance run --auto`は、Windowsではcommit自体の半分ほどの時間を足す。
 const git = (dir: string, ...args: string[]) =>
-	execFileSync("git", ["-C", dir, ...args], {
+	execFileSync("git", ["-C", dir, "-c", "maintenance.auto=false", ...args], {
 		env: {
 			...process.env,
 			GIT_AUTHOR_NAME: "t",
@@ -49,26 +52,19 @@ const git = (dir: string, ...args: string[]) =>
 // gitが返すworking treeのpath。Windowsでは長い名前と`/`で返り、realpathSyncの8.3形式の短い名前と`\`に一致しない。
 const gitPath = (dir: string) => realpathSync.native(dir).replaceAll("\\", "/");
 
-/** origin を持ち、`main`を checkout した root と、`eng-42-login`の worktree。 */
-function checkoutWithWorktree() {
+/** originを持ち、`main`をcheckoutしたrepository。最初のcommitはsessionの開始より前に置く。 */
+function checkout() {
 	const root = tempDir("hf-root-");
-	execFileSync("git", ["init", "-q", "-b", "main", root]);
-	git(root, "remote", "add", "origin", "git@github.com:Acme/Web.git");
-	// sessionの開始より前に作ったcommit（`commit (initial)`）にする。reflogの時刻はcommitterの時刻である。
-	execFileSync(
-		"git",
-		["-C", root, "commit", "-q", "--allow-empty", "-m", "init"],
-		{
-			env: {
-				...process.env,
-				GIT_AUTHOR_NAME: "t",
-				GIT_AUTHOR_EMAIL: "t@example.com",
-				GIT_COMMITTER_NAME: "t",
-				GIT_COMMITTER_EMAIL: "t@example.com",
-				GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) - 3600} +0000`,
-			},
-		},
-	);
+	writeGitRepository(root, {
+		remotes: { origin: "git@github.com:Acme/Web.git" },
+		commit: { message: "init", at: new Date(Date.now() - 3_600_000) },
+	});
+	return root;
+}
+
+/** `checkout`に、`eng-42-login`のworktreeを足す。 */
+function checkoutWithWorktree() {
+	const root = checkout();
 	const worktree = join(root, ".worktrees", "eng-42-login");
 	git(root, "worktree", "add", "-q", "-b", "eng-42-login", worktree);
 	mkdirSync(join(worktree, "src"));
@@ -275,7 +271,7 @@ describe("observePair", () => {
 	});
 
 	it("observes nothing outside git, on a detached HEAD, or in a missing directory", async () => {
-		const { root } = checkoutWithWorktree();
+		const root = checkout();
 		expect(await observePair(tempDir("hf-plain-"), runGit)).toBeUndefined();
 		expect(await observePair(join(root, "missing"), runGit)).toBeUndefined();
 		git(root, "checkout", "-q", "--detach");
@@ -411,21 +407,20 @@ describe.skipIf(process.platform === "win32")("codexLocationStatePath", () => {
 // session-scope.md「commit」のliveのhook。
 describe("recordObservedWork", () => {
 	const statePath = () => join(tempDir("hf-state-"), "locations-s.json");
-	const head = (dir: string) =>
-		execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], {
-			encoding: "utf8",
-		}).trim();
+	// branchの先頭のSHA。worktreeのbranchも、元のrepositoryの`.git`にある。
+	const tipOf = (root: string, branch: string) =>
+		readFileSync(join(root, ".git", "refs", "heads", branch), "utf8").trim();
 	// reflogの時刻は秒の単位のため、sessionの開始を1秒前に置き、開始より前の操作は2秒前より古いものとする。
 	const at = (offsetSec: number) => new Date(Date.now() + offsetSec * 1000);
 
 	it("records the commits the session made in a working tree since it started, never the message", async () => {
-		const { worktree } = checkoutWithWorktree();
+		const { root, worktree } = checkoutWithWorktree();
 		const path = statePath();
 		await recordSessionStart(path, at(-1));
 		git(worktree, "commit", "-q", "--allow-empty", "-m", "secret message");
-		const first = head(worktree);
+		const first = tipOf(root, "eng-42-login");
 		git(worktree, "commit", "-q", "--amend", "--allow-empty", "-m", "again");
-		const amended = head(worktree);
+		const amended = tipOf(root, "eng-42-login");
 		const state = await recordObservedWork(path, [join(worktree, "src")], {
 			git: runGit,
 			now: () => new Date(),
@@ -450,19 +445,19 @@ describe("recordObservedWork", () => {
 	});
 
 	it("reads the cherry-pick and the end of a rebase, but not a checkout or a reset", async () => {
-		const { root } = checkoutWithWorktree();
+		const root = checkout();
 		const path = statePath();
 		await recordSessionStart(path, at(-1));
 		git(root, "checkout", "-q", "-b", "topic");
 		git(root, "commit", "-q", "--allow-empty", "-m", "topic");
-		const topic = head(root);
+		const topic = tipOf(root, "topic");
 		git(root, "checkout", "-q", "main");
 		git(root, "commit", "-q", "--allow-empty", "-m", "main");
 		git(root, "cherry-pick", "--allow-empty", topic);
-		const picked = head(root);
+		const picked = tipOf(root, "main");
 		git(root, "checkout", "-q", "topic");
 		git(root, "rebase", "-q", "main");
-		const rebased = head(root);
+		const rebased = tipOf(root, "topic");
 		git(root, "reset", "-q", "--hard", "HEAD~1");
 		const state = await recordObservedWork(path, [root], {
 			git: runGit,
@@ -478,8 +473,9 @@ describe("recordObservedWork", () => {
 
 	it("reads the first commit of a repository the session made", async () => {
 		const root = tempDir("hf-root-");
-		execFileSync("git", ["init", "-q", "-b", "main", root]);
-		git(root, "remote", "add", "origin", "git@github.com:Acme/Web.git");
+		writeGitRepository(root, {
+			remotes: { origin: "git@github.com:Acme/Web.git" },
+		});
 		const path = statePath();
 		await recordSessionStart(path, at(-1));
 		git(root, "commit", "-q", "--allow-empty", "-m", "first");
@@ -487,7 +483,7 @@ describe("recordObservedWork", () => {
 			git: runGit,
 			now: () => new Date(),
 		});
-		expect(state.commits.map((c) => c.sha)).toEqual([head(root)]);
+		expect(state.commits.map((c) => c.sha)).toEqual([tipOf(root, "main")]);
 	});
 
 	it("reads at the end of a turn every working tree the session observed, from where it read last", async () => {
@@ -498,7 +494,7 @@ describe("recordObservedWork", () => {
 		await recordObservedWork(path, [worktree], deps);
 		// Bashのcommandだけで、観測の後にcommitした。
 		git(worktree, "commit", "-q", "--allow-empty", "-m", "by a script");
-		const scripted = head(worktree);
+		const scripted = tipOf(root, "eng-42-login");
 		const stopped = await recordObservedWork(path, [root], deps, {
 			includeAllTrees: true,
 		});

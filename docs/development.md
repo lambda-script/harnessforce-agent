@@ -14,6 +14,10 @@ default; without it the build uses `https://harnessforce.dev`. `http://localhost
 Windows and Node.js 24, runs the built CLI and hook on Node.js 18, and runs the Release workflow's
 `pnpm run version-packages` on a throwaway changeset.
 
+Turborepo runs at most a quarter of the logical processors' worth of packages at once (`concurrency` in `turbo.json`). Each Vitest
+already starts about one worker per core, so more packages at once overload a small machine: on the 4-core Windows runner, three packages
+at once kept the CPU at 100%, one `git` process in the `agent-core` tests took 158 ms instead of 69 ms, and tests passed the 5-second limit.
+
 | Path | Contents |
 | --- | --- |
 | `packages/*` | Workspace packages (see [Packages](../README.md#packages)) |

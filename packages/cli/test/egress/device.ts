@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createGitRunner } from "@harnessforce/agent-core/process/git";
+import {
+	createGitRunner,
+	type RunGit,
+} from "@harnessforce/agent-core/process/git";
 import type { CapturedRequest } from "@harnessforce/test-support/egress/receiver";
 import type { EgressScenario } from "@harnessforce/test-support/egress/scenarios";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -31,6 +34,18 @@ export type EgressDevice = EgressFixture & {
 	readHome(...segments: string[]): string;
 };
 
+// 同じ読み取りは、本物のgitを1回だけ起動して答える。CLIを動かし始めた後に、repositoryを変えないtestで使う。
+// 1つのtestがCLIを7回ほど動かし、そのたびに同じrepositoryを読む。Windowsではgitの1回の起動に50〜80msかかる。
+function readingOnce(git: RunGit): RunGit {
+	const results = new Map<string, ReturnType<RunGit>>();
+	return (cwd, args) => {
+		const key = JSON.stringify([cwd, args]);
+		const result = results.get(key) ?? git(cwd, args);
+		results.set(key, result);
+		return result;
+	};
+}
+
 export async function egressDevice(
 	scenario: EgressScenario,
 	// 既定のWorkspaceに足すものと、loginするWorkspaceの順。既定は、既定のWorkspaceへの1回だけ。
@@ -55,12 +70,16 @@ export async function egressDevice(
 	const { keychain } = fakeKeychain();
 	const hookTmpDir = tempDir("hf-egress-tmp-");
 	const gitRunner = (excludeTarget: boolean) =>
-		createGitRunner({
-			platform: process.platform,
-			env: process.env,
-			processCwd: process.cwd(),
-			excludeTarget,
-		});
+		readingOnce(
+			createGitRunner({
+				platform: process.platform,
+				env: process.env,
+				processCwd: process.cwd(),
+				excludeTarget,
+			}),
+		);
+	const git = gitRunner(false);
+	const hookGit = gitRunner(true);
 	const run: EgressDevice["run"] = (argv, options = {}) =>
 		runCli(argv, {
 			homeDir: home,
@@ -68,8 +87,8 @@ export async function egressDevice(
 			keychain,
 			cwd: options.cwd ?? sessionCwd,
 			env: options.env ?? {},
-			git: gitRunner(false),
-			hookGit: gitRunner(true),
+			git,
+			hookGit,
 			hookTmpDir,
 			platform: process.platform,
 			readStdin: async () =>

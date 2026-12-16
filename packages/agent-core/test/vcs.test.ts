@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { writeGitRepository } from "@harnessforce/test-support/git-repository";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { createGitRunner, type RunGit } from "../src/process/git.js";
@@ -16,9 +16,7 @@ const runGit = createGitRunner({
 
 function repository(remotes: Record<string, string>): string {
 	const dir = tempDir("hf-repo-");
-	execFileSync("git", ["init", "-q", dir]);
-	for (const [name, url] of Object.entries(remotes))
-		execFileSync("git", ["-C", dir, "remote", "add", name, url]);
+	writeGitRepository(dir, { remotes });
 	return dir;
 }
 

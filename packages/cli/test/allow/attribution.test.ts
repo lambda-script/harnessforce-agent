@@ -433,6 +433,9 @@ describe("the limits of the holds", () => {
 	it("holds at most 1,000 items and discards the oldest sessions first", async () => {
 		const home = tempDir("hf-attribution-");
 		const maxHeldItems = 1_000;
+		// 保留の件数は、開始の情報と作業の証拠の合計である。大半を最も新しい1つのsessionに持たせ、Windowsで遅いfileの数を抑える。
+		const inNewest = 900;
+		const keptSessions = 1 + (maxHeldItems - inNewest);
 		const over = 3;
 		// 1つ目の記録と同じ形のfileを、session IDと保留した時刻だけ変えて並べる。
 		await holdSessionStart(
@@ -445,7 +448,13 @@ describe("the limits of the holds", () => {
 		const saved = JSON.parse(
 			readFileSync(join(attributionDir(home), first as string), "utf8"),
 		);
-		for (let i = 1; i < maxHeldItems + over; i += 1)
+		const newest = keptSessions + over - 1;
+		const evidence = Array.from({ length: inNewest - 1 }, (_, i) => ({
+			kind: "commit",
+			sha: i.toString(16).padStart(40, "0"),
+			observed_at: new Date(NOW).toISOString(),
+		}));
+		for (let i = 1; i <= newest; i += 1)
 			writeFileSync(
 				join(
 					attributionDir(home),
@@ -455,6 +464,7 @@ describe("the limits of the holds", () => {
 					...saved,
 					session_id: `s-${i}`,
 					held_since: new Date(NOW + i).toISOString(),
+					...(i === newest ? { held: [{ ...saved.held[0], evidence }] } : {}),
 				}),
 			);
 		const { release } = recordingRelease(true);
@@ -462,10 +472,15 @@ describe("the limits of the holds", () => {
 			home,
 			decideBy({}),
 			release,
-			NOW + maxHeldItems + over,
+			NOW + maxHeldItems,
 		);
 		expect(result.discarded).toBe(over);
-		expect(readdirSync(attributionDir(home))).toHaveLength(maxHeldItems);
+		expect(readdirSync(attributionDir(home))).toHaveLength(keptSessions);
+		expect(
+			(await summarizeHolds(home, NOW + maxHeldItems)).map(
+				(hold) => hold.items,
+			),
+		).toEqual([maxHeldItems]);
 		for (let i = 0; i < over; i += 1)
 			expect(
 				await readSessionAttribution(home, {
@@ -479,8 +494,7 @@ describe("the limits of the holds", () => {
 				sessionId: `s-${over}`,
 			}),
 		).toBeDefined();
-		// 1000件を超えるfileを読み書きする。全packageのtestを並べて動かすと、既定の5秒を超えることがある。
-	}, 30_000);
+	});
 });
 
 describe("the summary of the holds", () => {

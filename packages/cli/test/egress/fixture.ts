@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -16,6 +15,7 @@ import {
 	DISALLOWED_REPOSITORY,
 	SECRET_SHAPED,
 } from "@harnessforce/test-support/egress/sensitive";
+import { writeGitRepository } from "@harnessforce/test-support/git-repository";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
 
@@ -40,21 +40,11 @@ export function fixtureRepository(
 	// 構成のfile。config snapshotは構造だけを送り、本文は送らない。
 	for (const name of ["CLAUDE.md", "AGENTS.md"])
 		writeFileSync(join(dir, name), `# Rules\n\n${SECRET_SHAPED.password}\n`);
-	const git = (...args: string[]) =>
-		execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
-	execFileSync("git", ["init", "-q", "-b", branch, dir]);
-	if (remote !== undefined) git("remote", "add", "origin", remote);
-	git(
-		"-c",
-		"user.name=egress",
-		"-c",
-		"user.email=egress@example.test",
-		"commit",
-		"-q",
-		"--allow-empty",
-		"-m",
-		"egress fixture",
-	);
+	writeGitRepository(dir, {
+		branch,
+		...(remote === undefined ? {} : { remotes: { origin: remote } }),
+		commit: { message: "egress fixture" },
+	});
 	return dir;
 }
 
