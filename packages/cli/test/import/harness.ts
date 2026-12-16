@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,6 +6,7 @@ import {
 	storedToken,
 	type TokenExpiry,
 } from "@harnessforce/test-support/api-token";
+import { writeGitRepository } from "@harnessforce/test-support/git-repository";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { onTestFinished } from "vitest";
 import { importStatePath } from "../../src/import/state.js";
@@ -195,8 +195,7 @@ export function gitRepository(
 	remoteName = "origin",
 ): string {
 	const dir = tempDir("hf-work-");
-	execFileSync("git", ["init", "-q", dir]);
-	execFileSync("git", ["-C", dir, "remote", "add", remoteName, remote]);
+	writeGitRepository(dir, { remotes: { [remoteName]: remote } });
 	return dir;
 }
 

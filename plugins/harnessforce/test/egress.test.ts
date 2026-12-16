@@ -27,9 +27,6 @@ import { type HookDeps, runHook } from "../src/hook.js";
 import { createAllowReader, createWorkDeliverer } from "../src/user-key.js";
 import { harness, PLUGIN_VERSION, scratchpad } from "./support.js";
 
-// 1つのsessionのhookごとに本物のCLIとgitを起動する。WindowsのCIでは合わせて5秒前後かかり、vitestの既定の上限に届く。
-const HOOK_SESSION_TIMEOUT_MS = 30_000;
-
 // client-collection-control.md「送信の実物の回帰test」: Claude Codeのhookを、本物の`harnessforce allow`（CLIのsource）と
 // 本物のgitで動かし、手元の受け口が受けた要求で確かめる。HTTPは差し替えない。
 function claudeHookDeps(device: EgressDevice): HookDeps {
@@ -92,100 +89,94 @@ describe.each(EGRESS_SCENARIOS)(
 	(scenario) => {
 		const { isSessionSent, isConfigAndUsageSent } = scenario.expects;
 
-		it(
-			"sends only what the decision of the CLI allows",
-			async () => {
-				const device = await egressDevice(scenario);
-				const deps = claudeHookDeps(device);
-				const pad = scratchpad();
-				const hook = (event: string, input: Record<string, unknown> = {}) =>
-					runHook(
-						event,
-						JSON.stringify({
-							session_id: "egress-claude-1",
-							cwd: device.sessionCwd,
-							scratchpad_dir: pad,
-							...input,
-						}),
-						deps,
-					);
-
-				await hook("session-start", { source: "startup" });
-				await hook("user-prompt-submit", {
-					prompt_id: "prompt-1",
-					prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
-				});
-				// もう一方のrepositoryのfileも編集する。許可していないrepositoryの作業位置は送らない。
-				for (const [cwd, secret] of [
-					[device.sessionCwd, SECRET_SHAPED.awsAccessKey],
-					[device.otherCwd, SECRET_SHAPED.privateKeyHeader],
-				] as const)
-					await hook("work-location", {
-						tool_name: "Edit",
-						tool_input: {
-							file_path: join(cwd, "src/a.ts"),
-							old_string: `${CONTENT_MARKERS.toolInput} ${secret}`,
-							new_string: SECRET_SHAPED.password,
-						},
-						tool_response: CONTENT_MARKERS.toolOutput,
-					});
-				await hook("stop", {
-					last_assistant_message: CONTENT_MARKERS.response,
-				});
-				await hook("session-end");
-
-				const requests = device.sessionRequests();
-				expect(
-					findLeaks(requests, [
-						...SECRET_MARKERS,
-						...BODY_MARKERS,
-						...DISALLOWED_MARKERS,
-					]),
-				).toEqual([]);
-				const ingest = device.hf.ingestRequests(CONTEXT.workspaceId);
-				const paths = ingest.map((request) => request.path);
-				const sentLocations = () =>
-					ingest
-						.filter((request) => request.path === "/v1/sessions/locations")
-						.flatMap(
-							(request) => JSON.parse(request.body) as { locations: unknown }[],
-						)
-						.flatMap((item) => item.locations);
-				if (!isSessionSent && scenario.location === "allowed") {
-					expect(device.hf.allIngestRequests()).toEqual([]);
-					return;
-				}
-				if (!isSessionSent) {
-					// session-scope.md M7: 開始の判定が`send`でないsessionも、同意済みのrepositoryで作業した時点で、そのrepositoryで
-					// 登録と作業位置を送る。開始のrepositoryの名前、config snapshot、利用の要約は送らない。
-					expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
-					expect(paths).toEqual(["/v1/sessions", "/v1/sessions/locations"]);
-					expect(
-						ingest
-							.filter((request) => request.path === "/v1/sessions")
-							.flatMap(
-								(request) =>
-									JSON.parse(request.body) as { repository?: string }[],
-							)
-							.map((item) => item.repository),
-					).toEqual([CONTEXT.repository]);
-					expect(sentLocations()).toEqual([
-						{ repository: CONTEXT.repository, branch: "main" },
-					]);
-					return;
-				}
-				expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
-				expect(paths).toContain("/v1/sessions");
-				expect(paths).toContain("/v1/sessions/locations");
-				expect(paths.includes("/v1/config-snapshots")).toBe(
-					isConfigAndUsageSent,
+		it("sends only what the decision of the CLI allows", async () => {
+			const device = await egressDevice(scenario);
+			const deps = claudeHookDeps(device);
+			const pad = scratchpad();
+			const hook = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						session_id: "egress-claude-1",
+						cwd: device.sessionCwd,
+						scratchpad_dir: pad,
+						...input,
+					}),
+					deps,
 				);
+
+			await hook("session-start", { source: "startup" });
+			await hook("user-prompt-submit", {
+				prompt_id: "prompt-1",
+				prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+			});
+			// もう一方のrepositoryのfileも編集する。許可していないrepositoryの作業位置は送らない。
+			for (const [cwd, secret] of [
+				[device.sessionCwd, SECRET_SHAPED.awsAccessKey],
+				[device.otherCwd, SECRET_SHAPED.privateKeyHeader],
+			] as const)
+				await hook("work-location", {
+					tool_name: "Edit",
+					tool_input: {
+						file_path: join(cwd, "src/a.ts"),
+						old_string: `${CONTENT_MARKERS.toolInput} ${secret}`,
+						new_string: SECRET_SHAPED.password,
+					},
+					tool_response: CONTENT_MARKERS.toolOutput,
+				});
+			await hook("stop", {
+				last_assistant_message: CONTENT_MARKERS.response,
+			});
+			await hook("session-end");
+
+			const requests = device.sessionRequests();
+			expect(
+				findLeaks(requests, [
+					...SECRET_MARKERS,
+					...BODY_MARKERS,
+					...DISALLOWED_MARKERS,
+				]),
+			).toEqual([]);
+			const ingest = device.hf.ingestRequests(CONTEXT.workspaceId);
+			const paths = ingest.map((request) => request.path);
+			const sentLocations = () =>
+				ingest
+					.filter((request) => request.path === "/v1/sessions/locations")
+					.flatMap(
+						(request) => JSON.parse(request.body) as { locations: unknown }[],
+					)
+					.flatMap((item) => item.locations);
+			if (!isSessionSent && scenario.location === "allowed") {
+				expect(device.hf.allIngestRequests()).toEqual([]);
+				return;
+			}
+			if (!isSessionSent) {
+				// session-scope.md M7: 開始の判定が`send`でないsessionも、同意済みのrepositoryで作業した時点で、そのrepositoryで
+				// 登録と作業位置を送る。開始のrepositoryの名前、config snapshot、利用の要約は送らない。
+				expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+				expect(paths).toEqual(["/v1/sessions", "/v1/sessions/locations"]);
+				expect(
+					ingest
+						.filter((request) => request.path === "/v1/sessions")
+						.flatMap(
+							(request) =>
+								JSON.parse(request.body) as { repository?: string }[],
+						)
+						.map((item) => item.repository),
+				).toEqual([CONTEXT.repository]);
 				expect(sentLocations()).toEqual([
 					{ repository: CONTEXT.repository, branch: "main" },
 				]);
-			},
-			HOOK_SESSION_TIMEOUT_MS,
-		);
+				return;
+			}
+			expect(device.hf.allIngestRequests()).toHaveLength(paths.length);
+			expect(paths).toContain("/v1/sessions");
+			expect(paths).toContain("/v1/sessions/locations");
+			expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
+			expect(sentLocations()).toEqual([
+				{ repository: CONTEXT.repository, branch: "main" },
+			]);
+		});
 	},
 );
 
@@ -223,55 +214,43 @@ describe("egress of the Claude Code hooks: a repository two workspaces assigned"
 	const workspaces = [secondWorkspace(CONTEXT, { sharesAllowed: true })];
 
 	// 下の「何も送らない」が、送れない端末で通っていないことの対照。
-	it(
-		"sends a session of a repository only the second workspace assigned to that workspace",
-		async () => {
-			const device = await egressDevice(TWO_WORKSPACES, {
-				workspaces,
-				logins: [CONTEXT.workspaceId, SECOND.workspaceId],
-			});
-			const cwd = fixtureRepository(
-				device.workDir,
-				"egress-second-repo",
-				SECOND.remote,
-				"main",
-			);
-			await runSession(device, cwd);
-			const sent = device.hf.allIngestRequests();
-			expect(sent.map((request) => request.path)).toContain("/v1/sessions");
-			expect(device.hf.ingestRequests(SECOND.workspaceId)).toHaveLength(
-				sent.length,
-			);
-		},
-		HOOK_SESSION_TIMEOUT_MS,
-	);
+	it("sends a session of a repository only the second workspace assigned to that workspace", async () => {
+		const device = await egressDevice(TWO_WORKSPACES, {
+			workspaces,
+			logins: [CONTEXT.workspaceId, SECOND.workspaceId],
+		});
+		const cwd = fixtureRepository(
+			device.workDir,
+			"egress-second-repo",
+			SECOND.remote,
+			"main",
+		);
+		await runSession(device, cwd);
+		const sent = device.hf.allIngestRequests();
+		expect(sent.map((request) => request.path)).toContain("/v1/sessions");
+		expect(device.hf.ingestRequests(SECOND.workspaceId)).toHaveLength(
+			sent.length,
+		);
+	});
 
-	it(
-		"sends nothing when both lists are on the machine",
-		async () => {
-			const device = await egressDevice(TWO_WORKSPACES, {
-				workspaces,
-				logins: [CONTEXT.workspaceId, SECOND.workspaceId],
-			});
-			await runSession(device);
-			expect(device.hf.allIngestRequests()).toEqual([]);
-		},
-		HOOK_SESSION_TIMEOUT_MS,
-	);
+	it("sends nothing when both lists are on the machine", async () => {
+		const device = await egressDevice(TWO_WORKSPACES, {
+			workspaces,
+			logins: [CONTEXT.workspaceId, SECOND.workspaceId],
+		});
+		await runSession(device);
+		expect(device.hf.allIngestRequests()).toEqual([]);
+	});
 
-	it(
-		"sends nothing when the list of the first workspace could not be fetched at its login",
-		async () => {
-			const device = await egressDevice(TWO_WORKSPACES, {
-				workspaces,
-				logins: [],
-			});
-			device.hf.workspace(CONTEXT.workspaceId).isListUnavailable = true;
-			await device.login(CONTEXT.workspaceId);
-			await device.login(SECOND.workspaceId);
-			await runSession(device);
-			expect(device.hf.allIngestRequests()).toEqual([]);
-		},
-		HOOK_SESSION_TIMEOUT_MS,
-	);
+	it("sends nothing when the list of the first workspace could not be fetched at its login", async () => {
+		const device = await egressDevice(TWO_WORKSPACES, {
+			workspaces,
+			logins: [],
+		});
+		device.hf.workspace(CONTEXT.workspaceId).isListUnavailable = true;
+		await device.login(CONTEXT.workspaceId);
+		await device.login(SECOND.workspaceId);
+		await runSession(device);
+		expect(device.hf.allIngestRequests()).toEqual([]);
+	});
 });
