@@ -1,3 +1,4 @@
+import type { RequestFailure } from "./http.js";
 import type { ContentSettings } from "./login-settings.js";
 import { printable } from "./terminal.js";
 
@@ -45,7 +46,7 @@ export const LOGIN_MESSAGES = {
 	deviceSettingsUnreadable:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so content is not sent",
 	mcpPluginInstallFailed:
-		"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next. If it is still missing after that, run `harnessforce login` again, or as a last resort `claude plugin install harnessforce-mcp@harnessforce-agent`",
+		"The MCP server is on, but the harnessforce-mcp plugin could not be installed in Claude Code, so Claude Code has no MCP tools yet. Claude Code downloads the plugin from GitHub and npm. Check the network and proxy of this machine, then run `harnessforce config set mcp on`",
 	// 書いたsettingsの固定を、Claude Codeが取得済みのmarketplaceの写しへ当てられなかった。写しは古いrefのまま使われる。
 	claudeMarketplaceNotSynced:
 		"Wrote the Claude Code settings, but could not apply them to the copy of the Harnessforce marketplace Claude Code has. Run `harnessforce config set plugin-auto-update` with on or off to apply them",
@@ -77,8 +78,6 @@ export const LOGIN_MESSAGES = {
 	// 他のharnessforce（hookを含む）が`config.json`を書いていて待ちきれなかった。fileは壊れていないので、直させない。
 	deviceSettingsBusy:
 		"Another harnessforce command is writing the device settings (`~/.harnessforce/config.json`). Run `harnessforce login` again",
-	network:
-		"Communication with Harnessforce failed. Run `harnessforce login` again",
 	listenFailed: "Could not start waiting for the login",
 	timeout: "The login did not complete in time. Run `harnessforce login` again",
 	accessDenied: "The login was denied",
@@ -113,6 +112,23 @@ export const LOGIN_MESSAGES = {
 		"A settings file changed while logging in, so harnessforce login will write the following instead:",
 } as const;
 
+// correlation.md「CLI」の手順2から4: loginの要求が使える応答を得られなかった。原因が端末の通信、server、拒否のどれかで、
+// 次の行動を分ける。応答の本文とURLは、codeやtokenを含みうるため示さない。
+export function loginRequestFailedMessage(failure: RequestFailure): string {
+	switch (failure.kind) {
+		case "unreachable":
+			return "Could not reach Harnessforce from this machine. Check the network connection, VPN and proxy, then run `harnessforce login` again";
+		case "server_error":
+			return `Harnessforce could not complete the login because of a problem on its side (HTTP ${failure.status}). The settings and keys on this machine were not changed. Wait a few minutes, then run \`harnessforce login\` again`;
+		case "rejected":
+			return failure.status === 429
+				? "Harnessforce refused the login because of too many requests (HTTP 429). Wait a minute, then run `harnessforce login` again"
+				: `Harnessforce refused the login (HTTP ${failure.status}). The settings and keys on this machine were not changed. Update the CLI with \`npm install -g @harnessforce/cli@latest\`, then run \`harnessforce login\` again. If it is refused again, contact a Workspace administrator`;
+		case "unusable":
+			return "This version of the CLI cannot use the answer Harnessforce returned. Update the CLI with `npm install -g @harnessforce/cli@latest`, then run `harnessforce login` again";
+	}
+}
+
 // 対話できない端末で、選ばれていない項目のflagを示す。
 // 2つ以上のProjectを持つWorkspaceで、送るProjectを渡されなかった。接続は済んでいる。
 export const projectsMissingMessage = (projects: readonly { key: string }[]) =>
@@ -142,11 +158,7 @@ export const kwalletUnlockHint = (walletLabel = "kdewallet") =>
 	`KWallet asks for the password of the wallet "${walletLabel}" in a "KDE Wallet Service" window. If no window appears, an earlier request may be waiting behind other windows: answer that window, or log out and back in, then run \`harnessforce login\` again`;
 
 // pinVersionは、pluginを固定する端末でpluginを入れる案内に付ける`--ref`の版（nullは最新版を読めなかった）。
-export const codexNotes = (
-	configPath: string,
-	mcp: boolean,
-	pinVersion?: string | null,
-) =>
+export const codexNotes = (configPath: string, pinVersion?: string | null) =>
 	[
 		`Wrote the Codex configuration (${configPath}). Restart Codex to apply it`,
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
@@ -155,12 +167,11 @@ export const codexNotes = (
 		// client-updates.md「Codexのplugin」: Codexのmarketplaceの更新を切り替える設定は効かず、止める手段はrefの固定だけ。
 		// 起動時の入れ直しは0.172.0で確かめた事実として示し、他の版の動きを約束しない。
 		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
-		...(mcp
-			? [
-					"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
-				]
-			: []),
 	].join("\n");
+
+// 通信できない端末では、npmの再試行で上限まで待つ。止まったと思わせない。
+export const MCP_PLUGIN_INSTALLING =
+	"Installing the harnessforce-mcp plugin in Claude Code (up to 2 minutes)";
 
 export type LoginMessage = keyof typeof LOGIN_MESSAGES;
 

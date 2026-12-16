@@ -11,6 +11,7 @@ import {
 } from "../allow/choices.js";
 import { type AllowState, readAllowState } from "../allow/state.js";
 import { withAdditions } from "../login/choices.js";
+import type { AgentRun } from "../shared/agent-plugins.js";
 import {
 	DEVICE_SETTINGS_BUSY,
 	LOGIN_MESSAGES,
@@ -23,6 +24,7 @@ import {
 	updateDeviceSettings,
 } from "./device-settings.js";
 import { managedLines, readManagedFile } from "./managed-file.js";
+import { setMcp } from "./mcp.js";
 import {
 	isPresetName,
 	PRESETS,
@@ -33,7 +35,7 @@ import {
 } from "./presets.js";
 
 // client-collection-control.md「許可の正本と同意」「構成によらない選択」: 端末の同意と、構成によらない選択を変えるcommand。
-// どれも端末の`config.json`だけを書き、通信しない。
+// `mcp`だけはagentの設定にもその場で当てる（`mcp.ts`）。他は端末の`config.json`だけを書き、通信しない。
 
 export type CollectionConfigArgs =
 	| { kind: "get"; name: RestrictionName }
@@ -59,6 +61,8 @@ export type CollectionConfigDeps = {
 	managedFile: string | undefined;
 	env: Env;
 	homeDir: string;
+	// `mcp`を`on`にしたとき、Claude Codeのpluginを入れる。
+	agentRun: AgentRun;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
 };
@@ -148,9 +152,6 @@ const COLLECTION_MESSAGES = {
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
 	applyWithLogin: "Run `harnessforce login` to apply it to the agent settings",
-	// flag 無しの login は /plugin で外した false を保つため、on は --mcp on で login に伝える。
-	applyMcpOn:
-		"Run `harnessforce login --mcp on` to apply it to the agent settings",
 	noPreset:
 		"No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
 	// この仕様より前の端末は、構成の名前を持たないまま従来どおり送る（client-collection-control.md「既存の端末の更新」）。
@@ -535,21 +536,6 @@ async function getMcp(deps: CollectionConfigDeps): Promise<number> {
 	}
 	deps.stdout(`${settings.value.mcp === true ? "on" : "off"}\n`);
 	return 0;
-}
-
-async function setMcp(
-	isOn: boolean,
-	deps: CollectionConfigDeps,
-): Promise<number> {
-	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
-		...chosen(current, "mcp"),
-		mcp: isOn,
-	}));
-	return report(
-		saved,
-		`mcp is ${onOff(isOn)}\n${isOn ? COLLECTION_MESSAGES.applyMcpOn : COLLECTION_MESSAGES.applyWithLogin}`,
-		deps,
-	);
 }
 
 export async function collectionConfig(

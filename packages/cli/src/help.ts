@@ -53,10 +53,9 @@ Options:
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
-                    Codex. This is the one switch: "harnessforce config set mcp
-                    on|off" changes the same choice. Apply it with
-                    "harnessforce login --mcp on|off": a login without the
-                    flag leaves an entry turned off in /plugin off.
+                    Codex. On a machine that is logged in, use "harnessforce
+                    config set mcp on|off" instead: it changes the same choice
+                    and applies it without logging in again.
   --dry-run         Print the files, keys, and values it would write, and write
                     nothing. It does not log in.
   --port <port>     Loopback port for the login callback, 1-65535 (default 8080).
@@ -185,8 +184,15 @@ Settings:
 
 What it does:
   get prints "on" or "off" (for session-context and agents, its value). set
-  saves the choice in ~/.harnessforce/config.json. "preset", "agents" and "mcp"
-  take effect at the next "harnessforce login".
+  saves the choice in ~/.harnessforce/config.json. "preset" and "agents" take
+  effect at the next "harnessforce login".
+  "set mcp" applies at once to Claude Code and Codex, without a login: the
+  ingest key of this machine does not change. "on" installs the harnessforce-mcp
+  plugin in Claude Code and writes the server to Codex's config.toml, then
+  prints what is left: reload or restart, log in to the MCP server, and choose
+  the one Project it reads. When the plugin cannot be installed, nothing is
+  changed. "harnessforce status" shows how to check the login and the Project,
+  and how to read another Project.
   "set send-content" also rewrites the content settings of Claude Code and
   Codex: "on" sends only the categories the Workspace stores; "off" stops
   Claude Code from sending them after a restart. Codex's own settings cannot
@@ -214,20 +220,23 @@ Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
   Workspace. "set plugin-auto-update off" looks up the commit of the release
   tag on GitHub and, when the plugin is not installed, the latest version on
-  npm. Nothing else is sent.
+  npm. "set mcp on" has Claude Code download the harnessforce-mcp plugin from
+  GitHub and npm when it is not installed. Nothing else is sent.
 
 Does not send:
   Anything for every other form.
 
 Exit codes:
   0  Done.
-  1  The settings could not be read or written, the Workspace settings could
-     not be read, or the Project is not in the list of a logged-in Workspace.
+  1  The settings could not be read or written, the harnessforce-mcp plugin
+     could not be installed, the Workspace settings could not be read, or the
+     Project is not in the list of a logged-in Workspace.
   2  Bad arguments.
 
 Examples:
   harnessforce config preset metadata
   harnessforce config set send-content off
+  harnessforce config set mcp on
   harnessforce config add include-project ENG
   harnessforce config add exclude-repository acme/private-notes
   harnessforce config set require-link on

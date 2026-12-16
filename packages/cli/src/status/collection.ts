@@ -1,7 +1,7 @@
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
-import { isObject } from "@harnessforce/agent-core/object";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
+import { withoutExtras } from "@harnessforce/agent-core/url";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
@@ -23,16 +23,25 @@ import {
 	type PresetStatus,
 	presetStatus,
 } from "../config/presets.js";
+import { readSettingsEnv } from "../destinations.js";
 import { forwardPortOf } from "../forward/config.js";
 import { foundAgents } from "../login/choices.js";
+import { type AgentRun, claudePluginVersion } from "../shared/agent-plugins.js";
+import {
+	codexConfigPath,
+	codexMcpUrl,
+	readExistingCodexConfig,
+} from "../shared/codex-config.js";
 import {
 	type CollectionLimits,
 	collectionLimits,
 	limitLines,
 } from "../shared/collection-limits.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
+import { MCP_CONNECTS_LINE, mcpCheckLines } from "../shared/mcp-guide.js";
 import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
 import {
+	mcpPluginEntry,
 	pluginAutoUpdateOf,
 	readUserSettings,
 	userSettingsPath,
@@ -72,11 +81,16 @@ export type CollectionStatus = {
 			source: Source;
 			claude_code_auto_update: boolean | null;
 		};
-		// `claude_code_plugin`は、user settingsの`enabledPlugins`にある`harnessforce-mcp`の実際の状態。
+		// `claude_code_plugin`は、user settingsの`enabledPlugins`にある`harnessforce-mcp`の実際の状態。`claude_code_plugin_installed`は
+		// `claude plugin list`で読み、読めなければnull。serverのURLは、agentの設定が指す先で、無ければnull。
+		// 認証の有無と選んだProjectはagentとserverが持つため、ここには無い。
 		mcp: {
 			value: boolean;
 			source: Source;
 			claude_code_plugin: "enabled" | "disabled" | "absent";
+			claude_code_plugin_installed: boolean | null;
+			claude_code_server_url: string | null;
+			codex_server_url: string | null;
 		};
 		session_context: { value: SessionContextLevel; source: Source };
 	};
@@ -120,6 +134,8 @@ export type CollectionStatusDeps = AllowDeps & {
 	cwd: string;
 	cliVersion: string;
 	platform: NodeJS.Platform;
+	agentRun: AgentRun;
+	defaultUrl: string;
 };
 
 const SENDS_ALL: Sends = {
@@ -177,14 +193,40 @@ async function claudeCodeAutoUpdate(
 		: null;
 }
 
-async function mcpPluginState(
-	deps: CollectionStatusDeps,
-): Promise<"enabled" | "disabled" | "absent"> {
-	const read = await readUserSettings(userSettingsPath(deps.env, deps.homeDir));
-	if (read.kind !== "ok") return "absent";
-	const plugins = read.settings.enabledPlugins;
-	const entry = isObject(plugins) ? plugins[MCP_PLUGIN_ID] : undefined;
-	return entry === true ? "enabled" : entry === false ? "disabled" : "absent";
+// 利用者が書いたURLのuserinfoとqueryは、tokenを含みうるため示さない。
+function shownUrl(value: string | null | undefined): string | null {
+	if (!value) return null;
+	try {
+		return withoutExtras(new URL(value));
+	} catch {
+		return null;
+	}
+}
+
+async function readMcpState(deps: CollectionStatusDeps, isOn: boolean) {
+	const settingsPath = userSettingsPath(deps.env, deps.homeDir);
+	const read = await readUserSettings(settingsPath);
+	const entry = read.kind === "ok" ? mcpPluginEntry(read.settings) : undefined;
+	const plugin =
+		entry === true ? "enabled" : entry === false ? "disabled" : "absent";
+	// pluginの`.mcp.json`は、user settingsの`HARNESSFORCE_URL`、無ければbuildの接続先を指す。
+	const claudeBase =
+		(await readSettingsEnv(settingsPath)).HARNESSFORCE_URL ?? deps.defaultUrl;
+	const codexText = await readExistingCodexConfig(
+		codexConfigPath(deps.env, deps.homeDir),
+	).catch(() => undefined);
+	const version =
+		isOn && plugin === "enabled"
+			? await claudePluginVersion(deps.agentRun, MCP_PLUGIN_ID)
+			: undefined;
+	return {
+		claude_code_plugin: plugin,
+		claude_code_plugin_installed:
+			version === undefined ? null : version !== null,
+		claude_code_server_url:
+			plugin === "enabled" ? shownUrl(`${claudeBase}/mcp`) : null,
+		codex_server_url: codexText ? shownUrl(codexMcpUrl(codexText)) : null,
+	} as const;
 }
 
 export async function readCollectionStatus(
@@ -260,7 +302,7 @@ export async function readCollectionStatus(
 			mcp: {
 				value: value.mcp === true,
 				source: sourceOf("mcp"),
-				claude_code_plugin: await mcpPluginState(deps),
+				...(await readMcpState(deps, value.mcp === true)),
 			},
 			// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。
 			session_context: hasManagedKey
@@ -345,6 +387,52 @@ function sendsLine(agent: Agent, sends: Sends): string {
 	return `${AGENT_LABELS[agent]}: ${parts.join(", ")}`;
 }
 
+const MCP_ON = "Run `harnessforce config set mcp on`";
+
+// 選択`mcp`と、agentの設定の実際の状態。食い違えば、揃えるcommandを示す。
+function mcpLines(
+	mcp: CollectionStatus["choices"]["mcp"],
+	agents: readonly Agent[],
+): string[] {
+	const claudeUrl = mcp.claude_code_server_url;
+	const codexUrl = mcp.codex_server_url;
+	if (!mcp.value)
+		return [
+			...(mcp.claude_code_plugin === "enabled"
+				? [
+						"  Claude Code: the harnessforce-mcp plugin is still enabled while mcp is off. Run `harnessforce config set mcp off` to turn it off, or `harnessforce config set mcp on` to keep it",
+					]
+				: []),
+			...(codexUrl
+				? [
+						"  Codex: the harnessforce MCP server is still configured while mcp is off. Run `harnessforce config set mcp off` to remove it, or `harnessforce config set mcp on` to keep it",
+					]
+				: []),
+		];
+	const claudeLine = () => {
+		if (mcp.claude_code_plugin === "disabled")
+			return `the harnessforce-mcp plugin is disabled. ${MCP_ON} to turn it on again, or \`harnessforce config set mcp off\` so the choice matches`;
+		if (mcp.claude_code_plugin === "absent")
+			return `the harnessforce-mcp plugin is not turned on. ${MCP_ON}`;
+		if (mcp.claude_code_plugin_installed === false)
+			return `the harnessforce-mcp plugin is turned on but not installed. ${MCP_ON} to install it`;
+		return `the harnessforce-mcp plugin is enabled, server ${printable(claudeUrl ?? "unknown")}${mcp.claude_code_plugin_installed === null ? " (could not check that it is installed)" : ""}`;
+	};
+	return [
+		...(agents.includes("claude_code")
+			? [`  Claude Code: ${claudeLine()}`]
+			: []),
+		...(agents.includes("codex")
+			? [
+					codexUrl
+						? `  Codex: the harnessforce MCP server is configured, server ${printable(codexUrl)}`
+						: `  Codex: the harnessforce MCP server is not configured. ${MCP_ON}`,
+				]
+			: []),
+		...[MCP_CONNECTS_LINE, ...mcpCheckLines(agents)].map((line) => `  ${line}`),
+	];
+}
+
 /** `harnessforce status`の、収集の節の行。 */
 export function collectionLines(
 	status: CollectionStatus,
@@ -392,16 +480,7 @@ export function collectionLines(
 			? [SESSION_CONTEXT_NONE_LINE]
 			: []),
 		`mcp: ${onOff(choices.mcp.value)} (${SOURCE_LABELS[choices.mcp.source]})`,
-		...(choices.mcp.value && choices.mcp.claude_code_plugin === "disabled"
-			? [
-					"The harnessforce-mcp plugin is disabled in Claude Code. A plain `harnessforce login` leaves it off. Turn it on again with `harnessforce login --mcp on`, or run `harnessforce config set mcp off` so the choice matches",
-				]
-			: []),
-		...(!choices.mcp.value && choices.mcp.claude_code_plugin === "enabled"
-			? [
-					"The harnessforce-mcp plugin is enabled in Claude Code while mcp is off. The next `harnessforce login` removes that entry. Run `harnessforce config set mcp on` to keep it",
-				]
-			: []),
+		...mcpLines(choices.mcp, choices.agents.value),
 		...forkLines(status.fork_upstream),
 		...linkLines(status.links, choices.require_link.value),
 		...consented,

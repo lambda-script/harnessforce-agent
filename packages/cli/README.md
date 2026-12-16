@@ -33,10 +33,11 @@ harnessforce login
 | `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
 | `harnessforce config get plugin-auto-update` / `harnessforce config set plugin-auto-update on\|off` | Prints / applies at once whether Claude Code and Codex update the Harnessforce plugin. `off` pins it to the release of the installed version; `on` removes the pin |
 | `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. The choice stays when you log in again; `off` takes effect without the network |
+| `harnessforce config get mcp` / `harnessforce config set mcp on\|off` | Prints / applies at once whether Claude Code and Codex have the Harnessforce MCP server. Needs no new login and does not change the ingest key. See [The MCP server](#the-mcp-server) |
 | `harnessforce otel-headers [--agent codex]` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`, or with `--agent codex` for Codex's `[otel].headers_helper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
-| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
+| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
 | `harnessforce insights schedule` | Prints one cron line that runs `harnessforce insights --quiet` every Monday at 9:00 local time. Changes nothing and makes no network request |
@@ -205,7 +206,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    - `enabledPlugins["harnessforce@harnessforce-agent"]`, and `enabledPlugins["harnessforce-mcp@harnessforce-agent"]`
      as the device's `mcp` choice says. When it is on and Claude Code does not have the `harnessforce-mcp`
      plugin, login installs it itself (internally `claude plugin install harnessforce-mcp@harnessforce-agent`). Users turn
-     it on or off with `harnessforce config set mcp on|off` or `--mcp on|off`, never by installing the plugin by hand.
+     it on or off with `harnessforce config set mcp on|off`, which needs no login, or with `--mcp on|off` at a login,
+     never by installing the plugin by hand. See [The MCP server](#the-mcp-server)
    - `extraKnownMarketplaces["harnessforce-agent"]` (or `additionalMarketplaces` when only that alias is
      present): the GitHub source, and, only when the entry has no `autoUpdate` boolean yet, `autoUpdate`
      from `plugin_auto_update` in `~/.harnessforce/config.json`: `true`, so Claude Code updates the plugin in
@@ -246,7 +248,7 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
    trust the five hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
-   `codex mcp login harnessforce` to use the MCP server. It also shows the two commands that install the plugin's
+   `codex mcp login harnessforce` when the MCP server is on. It also shows the two commands that install the plugin's
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`, followed by how to pin the plugin: remove the marketplace with
    `codex plugin marketplace remove harnessforce-agent` and add it again with
@@ -257,7 +259,8 @@ connecting the GitHub App while it is not connected, and otherwise for assigning
 
    In Codex, `$harnessforce:setup` (a skill of the plugin) runs `harnessforce login` for you and does not repeat
    the plugin install and pin lines, because the plugin is already installed; it asks you to restart Codex,
-   trust the hooks when Codex asks (or in `/hooks`), and run `codex mcp login harnessforce`.
+   trust the hooks when Codex asks (or in `/hooks`), and run `codex mcp login harnessforce` when the MCP server
+   is on.
 
 `harnessforce otel-headers` prints `{"Authorization":"Bearer <key>"}`. The key is `HARNESSFORCE_INGEST_KEY` from
 the managed settings file when that is set, and otherwise the user key for
@@ -286,6 +289,35 @@ and output whatever `log_user_prompt` and `log_agent_responses` say. Harnessforc
 them before sending when this machine does not send content, so this retired helper is not what keeps them
 off the network. Codex runs the helper at start and every 29 minutes, so a changed
 setting reaches it at the next run.
+
+### When the login fails
+
+`harnessforce login` says what went wrong and what to do next. The settings and keys on this machine stay as they
+were in each of these cases:
+
+| What happened | What to do |
+| --- | --- |
+| This machine could not reach Harnessforce | Check the network connection, VPN and proxy, then log in again |
+| Harnessforce failed on its side (HTTP 5xx) | Wait a few minutes, then log in again |
+| Harnessforce refused the login (HTTP 4xx) | Update the CLI and log in again. If it is refused again, contact a Workspace administrator. After HTTP 429, wait a minute instead |
+| The CLI cannot use the answer | Update the CLI and log in again |
+
+The message has the HTTP status, and never a key, a token or the query of a URL.
+
+### The MCP server
+
+`harnessforce config set mcp on` sets up the Harnessforce MCP server in Claude Code and Codex at once, on a machine
+that is logged in. It does not log in again and does not touch the ingest key. It installs the `harnessforce-mcp`
+plugin first, then writes the Claude Code user settings, Codex's `config.toml` and the `mcp` choice together; when
+the plugin cannot be installed, or one of the files cannot be written, it leaves all three as they were, exits 1
+and says what to run. Then it prints the steps that remain for each agent: reload or restart, log in to the MCP
+server, and choose the one Project the tools read. `harnessforce config set mcp off` undoes both agents and needs
+no network.
+
+`harnessforce status` shows the server each agent uses and, when the choice and an agent differ, the command that
+fixes it. The CLI cannot see whether an agent is logged in to the MCP server or which Project it reads, so it
+prints how to check them. To read another Project, or several at once, see the
+[`harnessforce-mcp` plugin](https://github.com/lambda-script/harnessforce-agent/tree/main/plugins/harnessforce-mcp#choose-the-project).
 
 ### Refreshing the API token
 

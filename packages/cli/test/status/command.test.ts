@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { holdSessionStart } from "../../src/allow/attribution.js";
 import { createImportGit } from "../../src/import/repository.js";
 import type { CliDeps } from "../../src/main.js";
+import type { AgentRun } from "../../src/shared/agent-plugins.js";
 import {
 	gitRepository,
 	initializedHome,
@@ -767,65 +768,141 @@ describe("harnessforce status and what this machine sends", () => {
 		).toEqual({ value: "none", source: "device" });
 	});
 
-	// `/plugin`で外した`harnessforce-mcp`は、`mcp`が`on`のままでもloginは戻さない。選択と実際の状態の食い違いを示す。
-	it("shows the mcp choice and says when the harnessforce-mcp plugin was disabled in Claude Code", async () => {
-		const { run, home } = await setup();
-		writeFileSync(
-			configOf(home),
-			JSON.stringify({
-				...JSON.parse(readFileSync(configOf(home), "utf8")),
-				mcp: true,
-			}),
-		);
-		const settingsFile = join(home, ".claude", "settings.json");
-		writeFileSync(
-			settingsFile,
-			JSON.stringify({
-				...JSON.parse(readFileSync(settingsFile, "utf8")),
-				enabledPlugins: { "harnessforce-mcp@harnessforce-agent": false },
-			}),
-		);
-		const result = await run();
-		expect(linesOf(result.out)).toEqual(
-			expect.arrayContaining([
-				"mcp: on (this machine's choice)",
-				"The harnessforce-mcp plugin is disabled in Claude Code. A plain `harnessforce login` leaves it off. Turn it on again with `harnessforce login --mcp on`, or run `harnessforce config set mcp off` so the choice matches",
-			]),
-		);
-		expect(
-			JSON.parse((await run(["--json"])).out).collection.choices.mcp,
-		).toEqual({
-			value: true,
-			source: "device",
-			claude_code_plugin: "disabled",
-		});
-	});
+	describe("the MCP server", () => {
+		const MCP = "harnessforce-mcp@harnessforce-agent";
+		const URL_A = "https://a.example.test";
+		const listing =
+			(isInstalled: boolean): AgentRun =>
+			async (_, args) =>
+				args[1] === "list"
+					? {
+							ok: true,
+							stdout: JSON.stringify(
+								isInstalled ? [{ id: MCP, version: "0.12.0" }] : [],
+							),
+						}
+					: undefined;
 
-	// `mcp`がoffのまま`/plugin`で有効にした場合、次のloginがentryを消すことを示す。
-	it("says that the next login removes a harnessforce-mcp plugin enabled in Claude Code while mcp is off", async () => {
-		const { run, home } = await setup();
-		writeFileSync(
-			configOf(home),
-			JSON.stringify({
-				...JSON.parse(readFileSync(configOf(home), "utf8")),
+		async function machine(options: {
+			mcp: boolean;
+			entry?: boolean;
+			codexUrl?: string;
+			agentRun?: AgentRun;
+		}) {
+			const { run, home } = await setup();
+			const edit = (path: string, change: object) =>
+				writeFileSync(
+					path,
+					JSON.stringify({
+						...JSON.parse(readFileSync(path, "utf8")),
+						...change,
+					}),
+				);
+			edit(configOf(home), { mcp: options.mcp });
+			const settingsFile = join(home, ".claude", "settings.json");
+			const { env } = JSON.parse(readFileSync(settingsFile, "utf8"));
+			edit(settingsFile, {
+				env,
+				...(options.entry === undefined
+					? {}
+					: { enabledPlugins: { [MCP]: options.entry } }),
+			});
+			if (options.codexUrl !== undefined) {
+				mkdirSync(join(home, ".codex"), { recursive: true });
+				writeFileSync(
+					join(home, ".codex", "config.toml"),
+					`[mcp_servers.harnessforce]\nurl = "${options.codexUrl}"\n`,
+				);
+			}
+			const deps = { agentRun: options.agentRun ?? (async () => undefined) };
+			const text = linesOf((await run([], deps)).out);
+			const start = text.findIndex((line) => line.startsWith("mcp: "));
+			return {
+				url: env.HARNESSFORCE_URL as string,
+				lines: text.slice(
+					start,
+					text.findIndex((line) => line.startsWith("Linked repositories")),
+				),
+				json: JSON.parse((await run(["--json"], deps)).out).collection.choices
+					.mcp,
+			};
+		}
+
+		it("shows the server each agent uses, and how to check what the CLI cannot see", async () => {
+			const { lines, json, url } = await machine({
+				mcp: true,
+				entry: true,
+				// 利用者が書いたURLのuserinfoとqueryは示さない。
+				codexUrl: "https://user:pw@a.example.test/mcp?token=secret",
+				agentRun: listing(true),
+			});
+			expect(lines).toEqual([
+				"mcp: on (this machine's choice)",
+				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${url}/mcp`,
+				`  Codex: the harnessforce MCP server is configured, server ${URL_A}/mcp`,
+				"  Each agent connects to the MCP server when it starts, in any repository, and does not send the repository's name",
+				"  This command cannot see whether an agent is logged in to the MCP server, or which Project it reads:",
+				"    - Claude Code login: run /mcp, or `claude mcp list` in a terminal",
+				"    - Codex login: run `codex mcp list` in a terminal",
+				"    - Project: ask the agent to call the list_projects tool of harnessforce",
+				"    - To read another Project in Claude Code: run `claude mcp login plugin:harnessforce-mcp:harnessforce` again, choose it in the browser, and restart Claude Code",
+				"    - To read another Project in Codex: run `codex mcp login harnessforce` again, choose it in the browser, and restart Codex",
+			]);
+			expect(json).toEqual({
+				value: true,
+				source: "device",
+				claude_code_plugin: "enabled",
+				claude_code_plugin_installed: true,
+				claude_code_server_url: `${url}/mcp`,
+				codex_server_url: `${URL_A}/mcp`,
+			});
+		});
+
+		// 選択と実際の状態が食い違う端末では、揃えるcommandを示す。
+		it.each([
+			[
+				"disabled in /plugin",
+				{ entry: false },
+				"the harnessforce-mcp plugin is disabled. Run `harnessforce config set mcp on` to turn it on again, or `harnessforce config set mcp off` so the choice matches",
+			],
+			[
+				"not turned on",
+				{},
+				"the harnessforce-mcp plugin is not turned on. Run `harnessforce config set mcp on`",
+			],
+			[
+				"not installed",
+				{ entry: true, agentRun: listing(false) },
+				"the harnessforce-mcp plugin is turned on but not installed. Run `harnessforce config set mcp on` to install it",
+			],
+		])("says when the plugin is %s", async (_, options, message) => {
+			const { lines } = await machine({ mcp: true, ...options });
+			expect(lines).toContain(`  Claude Code: ${message}`);
+			expect(lines).toContain(
+				"  Codex: the harnessforce MCP server is not configured. Run `harnessforce config set mcp on`",
+			);
+		});
+
+		it("does not claim that the plugin is installed when it could not check", async () => {
+			const { lines, json, url } = await machine({ mcp: true, entry: true });
+			expect(lines).toContain(
+				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${url}/mcp (could not check that it is installed)`,
+			);
+			expect(json.claude_code_plugin_installed).toBeNull();
+		});
+
+		it("shows what is left in the agents while mcp is off", async () => {
+			const { lines } = await machine({
 				mcp: false,
-			}),
-		);
-		const settingsFile = join(home, ".claude", "settings.json");
-		writeFileSync(
-			settingsFile,
-			JSON.stringify({
-				...JSON.parse(readFileSync(settingsFile, "utf8")),
-				enabledPlugins: { "harnessforce-mcp@harnessforce-agent": true },
-			}),
-		);
-		const result = await run();
-		expect(linesOf(result.out)).toEqual(
-			expect.arrayContaining([
+				entry: true,
+				codexUrl: `${URL_A}/mcp`,
+			});
+			expect(lines).toEqual([
 				"mcp: off (this machine's choice)",
-				"The harnessforce-mcp plugin is enabled in Claude Code while mcp is off. The next `harnessforce login` removes that entry. Run `harnessforce config set mcp on` to keep it",
-			]),
-		);
+				"  Claude Code: the harnessforce-mcp plugin is still enabled while mcp is off. Run `harnessforce config set mcp off` to turn it off, or `harnessforce config set mcp on` to keep it",
+				"  Codex: the harnessforce MCP server is still configured while mcp is off. Run `harnessforce config set mcp off` to remove it, or `harnessforce config set mcp on` to keep it",
+			]);
+		});
 	});
 
 	// Workspace用のkeyの端末は判定の対象外で、どちらのhookも全文を注入する。実際に注入する量を示す。

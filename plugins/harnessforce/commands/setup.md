@@ -89,7 +89,12 @@ If `has_seat` is `false`, first show "You don't have a developer seat, so the te
 
 ## 8. Ask for a restart
 
-If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them. Also tell them to install the Harnessforce plugin for Codex with `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`. Only when the MCP server is on (the team preset turns it on), tell them to log in to the Harnessforce MCP server once with `codex mcp login harnessforce`; Codex shows no Harnessforce tools until then. Codex sessions started directly are sent, so do not suggest `harnessforce run -- codex` and do not change shell settings.
+If the user also uses Codex, tell them first: restart Codex, then run `/hooks` in Codex and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks. Codex runs a hook only after the user trusts it, and `harnessforce login` cannot do this for them. Also tell them to install the Harnessforce plugin for Codex with `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`. Codex sessions started directly are sent, so do not suggest `harnessforce run -- codex` and do not change shell settings.
+
+Then tell them about the Harnessforce MCP server, which lets the agent read Harnessforce. Read `collection.choices.mcp.value` from the last result of `harnessforce status --json` in this run. If there is none, use the preset: team turns the MCP server on, and metadata leaves it off.
+
+- When it is `true`, tell them to log in to it once after the restart, separately for each agent they use: in Claude Code, run `/mcp` and choose harnessforce; for Codex, run `codex mcp login harnessforce` in a terminal. In the browser they choose the Workspace and the one Project the tools read. The agent shows no Harnessforce tools until then. Setup does not log in for them.
+- When it is `false`, show "The Harnessforce MCP server is off. To turn it on later, follow https://github.com/lambda-script/harnessforce-agent/blob/main/plugins/harnessforce-mcp/README.md" Do not turn it on yourself.
 
 If step 6 kept a line about this repository, show it. Then end with the following.
 

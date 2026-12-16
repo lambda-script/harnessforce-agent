@@ -615,12 +615,13 @@ describe("Codex setup skill", () => {
 		);
 	});
 
-	it("tells the restart, the hook trust and the MCP login in this order, without the plugin commands", () => {
+	// Codexはログインの後に始めたsessionでMCPのtoolを示す。再起動を1回で済ませるため、ログインを先にする。
+	it("tells the MCP login, the restart and the hook trust in this order, without the plugin commands", () => {
 		const step = section(body, "## 8. Ask for a restart");
 		const positions = indexesOf(step, [
+			"`codex mcp login harnessforce`",
 			"restart Codex",
 			"`SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop`",
-			"`codex mcp login harnessforce`",
 		]);
 		expect(step).toContain("only when the MCP server is on");
 		expect(positions.every((position) => position >= 0)).toBe(true);

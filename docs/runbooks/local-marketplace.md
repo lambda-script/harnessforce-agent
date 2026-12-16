@@ -66,7 +66,8 @@ In Claude Code:
 `harnessforce login` and `harnessforce import`, shows the remaining workspace steps from `harnessforce status`,
 and asks you to restart Claude Code. Run it again after the restart to
 confirm that the first event arrived. When the chosen preset turns the MCP server on, `harnessforce login`
-enables and installs `harnessforce-mcp@harnessforce-agent` from the same marketplace.
+enables and installs `harnessforce-mcp@harnessforce-agent` from the same marketplace. With the metadata preset,
+`harnessforce config set mcp on` does the same without logging in again.
 
 In Codex:
 
@@ -76,8 +77,8 @@ codex plugin add harnessforce@harnessforce-agent
 ```
 
 Then type `$harnessforce:setup` in a Codex session. It runs the same steps, asking you to approve each CLI
-command it runs outside Codex's sandbox, and after the restart asks you to trust the hooks and run
-`codex mcp login harnessforce`.
+command it runs outside Codex's sandbox, asks you to run `codex mcp login harnessforce` when the MCP server
+is on, and after the restart asks you to trust the hooks.
 
 If the environment already registers a `harnessforce-agent` marketplace from another source (for example the
 npm-backed one in the README), `/plugin marketplace add` fails with `its source doesn't match its

@@ -106,7 +106,9 @@ If `has_seat` is `false`, first show "You don't have a developer seat, so the te
 
 ## 8. Ask for a restart
 
-Tell the user, in this order: restart Codex; trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks when Codex asks at startup, or in `/hooks`; and, only when the MCP server is on (the team preset turns it on), log in to the Harnessforce MCP server once with `codex mcp login harnessforce`. Codex runs a hook only after the user trusts it, and shows no Harnessforce tools until the login; this setup cannot do either for them. Do not show the commands that install the Harnessforce plugin for Codex. Codex sessions started directly are sent, so do not suggest `harnessforce run -- codex` and do not change shell settings.
+Read whether the Harnessforce MCP server, which lets the agent read Harnessforce, is on: `collection.choices.mcp.value` from the last result of `harnessforce status --json` in this run. If there is none, use the preset: team turns the MCP server on, and metadata leaves it off.
+
+Tell the user, in this order: only when the MCP server is on, log in to it once with `codex mcp login harnessforce` in a terminal, and in the browser choose the Workspace and the one Project the tools read; restart Codex; and trust the harnessforce `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `PostToolUse`, and `Stop` hooks when Codex asks at startup, or in `/hooks`. When the MCP server is off, show "The Harnessforce MCP server is off. To turn it on later, follow https://github.com/lambda-script/harnessforce-agent/blob/main/plugins/harnessforce-mcp/README.md" Do not turn it on yourself. Codex runs a hook only after the user trusts it, and shows no Harnessforce tools until the login; this setup cannot do either for them. Do not show the commands that install the Harnessforce plugin for Codex. Codex sessions started directly are sent, so do not suggest `harnessforce run -- codex` and do not change shell settings.
 
 If step 6 kept a line about this repository, show it. Then end with the following.
 

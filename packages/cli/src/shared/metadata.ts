@@ -1,17 +1,24 @@
 import type { Fetch } from "@harnessforce/agent-core/types";
 import { parseAllowedUrl } from "@harnessforce/agent-core/url";
-import { REQUEST_TIMEOUT_MS, readJsonObjectBody } from "./http.js";
+import {
+	failureOfStatus,
+	REQUEST_TIMEOUT_MS,
+	type RequestFailure,
+	readJsonObjectBody,
+} from "./http.js";
 
 const WELL_KNOWN = "/.well-known/oauth-authorization-server";
+
+type Metadata = { kind: "ok"; metadata: Record<string, unknown> };
 
 const withoutTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 // 接続先をissuerとするauthorization server metadata（RFC 8414）。
-// 取得できない、またはissuerが接続先と一致しない場合はundefined。
+// 取得できない、またはissuerが接続先と一致しない場合は、その理由。
 async function fetchMetadata(
 	base: URL,
 	fetchImpl: Fetch,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<Metadata | RequestFailure> {
 	const issuer = withoutTrailingSlash(`${base.origin}${base.pathname}`);
 	// RFC 8414 §3.1: well-knownはhostとissuerのpathの間に挿入する。
 	const metadataUrl = new URL(base.origin);
@@ -24,7 +31,7 @@ async function fetchMetadata(
 		});
 		if (response.status !== 200) {
 			await response.body?.cancel();
-			return undefined;
+			return failureOfStatus(response.status);
 		}
 		const metadata = await readJsonObjectBody(response);
 		// RFC 8414 §3.3: issuerが一致しないmetadataは使わない。
@@ -32,29 +39,26 @@ async function fetchMetadata(
 			typeof metadata?.issuer !== "string" ||
 			withoutTrailingSlash(metadata.issuer) !== issuer
 		)
-			return undefined;
-		return metadata;
+			return { kind: "unusable" };
+		return { kind: "ok", metadata };
 	} catch {
-		return undefined;
+		return { kind: "unreachable" };
 	}
 }
 
-const endpointOf = (
-	metadata: Record<string, unknown> | undefined,
-	name: string,
-) => {
-	const value = metadata?.[name];
+const endpointOf = (metadata: Record<string, unknown>, name: string) => {
+	const value = metadata[name];
 	return typeof value === "string" ? parseAllowedUrl(value) : undefined;
 };
 
 export async function discoverAuthorizationEndpoint(
 	base: URL,
 	fetchImpl: Fetch,
-): Promise<URL | undefined> {
-	return endpointOf(
-		await fetchMetadata(base, fetchImpl),
-		"authorization_endpoint",
-	);
+): Promise<{ kind: "ok"; endpoint: URL } | RequestFailure> {
+	const fetched = await fetchMetadata(base, fetchImpl);
+	if (fetched.kind !== "ok") return fetched;
+	const endpoint = endpointOf(fetched.metadata, "authorization_endpoint");
+	return endpoint ? { kind: "ok", endpoint } : { kind: "unusable" };
 }
 
 // correlation.md「ApiTokenの失効」: refresh tokenを接続先の外へ送らないため、接続先と同じoriginのtoken endpointだけを使う。
@@ -62,9 +66,8 @@ export async function discoverTokenEndpoint(
 	base: URL,
 	fetchImpl: Fetch,
 ): Promise<URL | undefined> {
-	const endpoint = endpointOf(
-		await fetchMetadata(base, fetchImpl),
-		"token_endpoint",
-	);
+	const fetched = await fetchMetadata(base, fetchImpl);
+	if (fetched.kind !== "ok") return undefined;
+	const endpoint = endpointOf(fetched.metadata, "token_endpoint");
 	return endpoint?.origin === base.origin ? endpoint : undefined;
 }

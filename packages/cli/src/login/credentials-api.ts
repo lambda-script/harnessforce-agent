@@ -4,7 +4,12 @@ import {
 	parseTokenPair,
 	type StoredApiToken,
 } from "../credentials/api-token.js";
-import { REQUEST_TIMEOUT_MS, readJsonObjectBody } from "../shared/http.js";
+import {
+	failureOfStatus,
+	REQUEST_TIMEOUT_MS,
+	type RequestFailure,
+	readJsonObjectBody,
+} from "../shared/http.js";
 import {
 	type ContentSettings,
 	parseContentSettings,
@@ -27,14 +32,14 @@ export type Issued = {
 	content: ContentSettings;
 };
 
-// correlation.md「CLI」の手順3と4の応答。unexpectedは「いずれにも当たらない応答」。
+// correlation.md「CLI」の手順3と4の応答。RequestFailureは「いずれにも当たらない応答」と通信の失敗。
 export type CredentialOutcome =
 	| { kind: "issued"; issued: Issued }
 	| { kind: "invalid_grant" }
 	| { kind: "viewer" }
 	| { kind: "limit"; role: LimitRole }
 	| { kind: "gate_unavailable" }
-	| { kind: "unexpected" };
+	| RequestFailure;
 type LimitRole = "owner" | "admin" | "member";
 
 // control-plane.md「IngestKey と ApiToken」のWorkspaceのidの形式。
@@ -82,7 +87,7 @@ function classify(
 	const code = body?.code;
 	if (status === 201) {
 		const issued = body && parseIssued(body);
-		return issued ? { kind: "issued", issued } : { kind: "unexpected" };
+		return issued ? { kind: "issued", issued } : { kind: "unusable" };
 	}
 	if (status === 400 && code === "invalid_grant")
 		return { kind: "invalid_grant" };
@@ -98,7 +103,7 @@ function classify(
 		return { kind: "limit", role: role as LimitRole };
 	if (status === 503 && code === "gate_unavailable")
 		return { kind: "gate_unavailable" };
-	return { kind: "unexpected" };
+	return failureOfStatus(status);
 }
 
 export async function requestCredentials(
@@ -123,6 +128,6 @@ export async function requestCredentials(
 		);
 		return classify(response.status, await readJsonObjectBody(response));
 	} catch {
-		return { kind: "unexpected" };
+		return { kind: "unreachable" };
 	}
 }
