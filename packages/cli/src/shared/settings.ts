@@ -18,8 +18,7 @@ import { CONTENT_ENV_NAMES, LOGIN_ENV_NAMES } from "./login-settings.js";
 
 type Settings = Record<string, unknown>;
 export type UserSettingsRead =
-	| { kind: "ok"; settings: Settings }
-	| { kind: "invalid" };
+	{ kind: "ok"; settings: Settings } | { kind: "invalid" };
 
 // user settingsは他のsecret（apiKeyHelperなど）を持ちうるため、新しいfileは所有者だけが読めるようにする。
 const NEW_FILE_MODE = 0o600;
@@ -73,8 +72,7 @@ export const hasWritableMarketplaces = (settings: Settings): boolean =>
 
 // client-collection-control.md「版の固定」: `on`は自動更新して固定を外し、`off`は自動更新を止めてtagへ固定する。
 export type PluginPin =
-	| { autoUpdate: true }
-	| { autoUpdate: false; ref: string };
+	{ autoUpdate: true } | { autoUpdate: false; ref: string };
 
 function marketplaceEntryOf(settings: Settings) {
 	const key =

@@ -93,11 +93,7 @@ export async function claudePluginVersion(
 }
 
 export type PluginInstall =
-	| "installed"
-	| "present"
-	| "no-agent"
-	| "deferred"
-	| "failed";
+	"installed" | "present" | "no-agent" | "deferred" | "failed";
 
 const install = (run: AgentRun, pluginId: string) =>
 	run("claude", ["plugin", "install", pluginId], INSTALL_TIMEOUT_MS).catch(

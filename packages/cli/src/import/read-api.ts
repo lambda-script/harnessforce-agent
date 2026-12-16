@@ -8,9 +8,7 @@ import {
 
 // correlation.md「session import」: 401は「Run `harnessforce login`」、それ以外の失敗は通信の失敗として終える。
 export type ReadOutcome<T> =
-	| { kind: "ok"; value: T }
-	| { kind: "unauthorized" }
-	| { kind: "failed" };
+	{ kind: "ok"; value: T } | { kind: "unauthorized" } | { kind: "failed" };
 
 type Json = Record<string, unknown>;
 const FAILED = { kind: "failed" } as const;

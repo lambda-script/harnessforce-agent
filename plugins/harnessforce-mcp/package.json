@@ -34,7 +34,7 @@
 		"build": "node build.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.11",
 		"@harnessforce/agent-core": "workspace:*",
 		"@harnessforce/cli": "workspace:*",
 		"@types/node": "^26.0.0",

@@ -39,10 +39,7 @@ const FIXED64 = 1;
 const LENGTH_DELIMITED = 2;
 const FIXED32 = 5;
 type WireType =
-	| typeof VARINT
-	| typeof FIXED64
-	| typeof LENGTH_DELIMITED
-	| typeof FIXED32;
+	typeof VARINT | typeof FIXED64 | typeof LENGTH_DELIMITED | typeof FIXED32;
 
 /** messageの1つのfield。`raw`はtagを含む元のbytes、`value`はlength-delimitedなら中身、他はtagの後ろのbytes。 */
 export type Field = {

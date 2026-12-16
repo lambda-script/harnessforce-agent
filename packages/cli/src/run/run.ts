@@ -21,8 +21,7 @@ import {
 } from "./messages.js";
 
 export type LaunchOutcome =
-	| { kind: "exited"; code: number }
-	| { kind: "failed" };
+	{ kind: "exited"; code: number } | { kind: "failed" };
 
 export type RunDeps = {
 	env: Env;

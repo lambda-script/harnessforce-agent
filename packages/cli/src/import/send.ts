@@ -176,9 +176,7 @@ export async function sendSessions(options: SendOptions): Promise<SendResult> {
 }
 
 export type ElementsResult =
-	| { kind: "done" }
-	| { kind: "unauthorized" }
-	| { kind: "failed" };
+	{ kind: "done" } | { kind: "unauthorized" } | { kind: "failed" };
 
 // 受け取る側が冪等に保存する要素を100件ずつ送る。状態fileに記録せず、実行のたびに送り直す。schemaの違反で受け付けられなかった
 // 要素は、再送しても受け付けられないため数えない。
