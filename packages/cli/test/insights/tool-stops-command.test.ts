@@ -512,12 +512,24 @@ describe("harnessforce insights record on stopped and failed tool calls", () => 
 	// OSが実際に書く先で判定する。
 	it.each<[string, (home: string, plugin: string) => string]>([
 		[
-			"a .. after a link",
+			"a link to a directory, with / as the separator",
 			(home, plugin) => {
 				symlinkSync(plugin, join(home, "link"));
-				return `${home}/link/../hooks/a.mjs`;
+				return `${home}/link/a.mjs`;
 			},
 		],
+		// Windowsは`..`をlinkより先に畳み、この入力はpluginsの外を指す。
+		...(process.platform === "win32"
+			? []
+			: [
+					[
+						"a .. after a link",
+						(home: string, plugin: string) => {
+							symlinkSync(plugin, join(home, "link"));
+							return `${home}/link/../hooks/a.mjs`;
+						},
+					] as [string, (home: string, plugin: string) => string],
+				]),
 		[
 			"a link to a file that does not exist yet",
 			(home, plugin) => {

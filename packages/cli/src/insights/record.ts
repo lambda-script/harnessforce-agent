@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { readlink } from "node:fs/promises";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import {
+	isAbsolute,
+	join,
+	normalize,
+	parse,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import {
 	canonicalJson,
 	hashFileContent,
@@ -156,7 +164,9 @@ function validateToolStop(
 const MAX_LINKS = 40;
 
 // OSが実際に書く先のpath。`..`はlinkを解いた後の親を指し、先のfileが無いlinkも辿るため、`resolve`と`realpath`では求まらない。
-async function resolveLinks(path: string): Promise<string> {
+async function resolveLinks(given: string): Promise<string> {
+	// Windowsは、linkを解く前に`..`を字面で畳み、`/`も区切りとして読む。
+	const path = process.platform === "win32" ? normalize(given) : given;
 	const { root } = parse(path);
 	let current = root;
 	let links = 0;
