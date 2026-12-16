@@ -16,6 +16,7 @@ import { storedToken } from "@harnessforce/test-support/api-token";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it, vi } from "vitest";
 import { codeChallenge } from "../../src/login/pkce.js";
+import { mcpNextSteps } from "../../src/shared/mcp-guide.js";
 import { mergeDeviceConfig } from "../support/allow.js";
 import {
 	fakeKeychain,
@@ -52,8 +53,6 @@ const M = {
 	settings: "Cannot read the Claude Code user settings",
 	deviceSettingsUnwritable:
 		"Cannot read or write the device settings (`~/.harnessforce/config.json`). Fix or remove the file, then run `harnessforce login` again",
-	network:
-		"Communication with Harnessforce failed. Run `harnessforce login` again",
 	listen: "Could not start waiting for the login",
 	timeout: "The login did not complete in time. Run `harnessforce login` again",
 	denied: "The login was denied",
@@ -98,6 +97,16 @@ const runLogin = async (
 	return { ...result, err: result.err.replace(WAITING_BLOCK, "") };
 };
 
+// correlation.md「CLI」: 使える応答を得られなかった理由ごとの文言。応答の本文とURLは含めない。
+const UNREACHABLE =
+	"Could not reach Harnessforce from this machine. Check the network connection, VPN and proxy, then run `harnessforce login` again";
+const UNUSABLE =
+	"This version of the CLI cannot use the answer Harnessforce returned. Update the CLI with `npm install -g @harnessforce/cli@latest`, then run `harnessforce login` again";
+const serverError = (status: number) =>
+	`Harnessforce could not complete the login because of a problem on its side (HTTP ${status}). The settings and keys on this machine were not changed. Wait a few minutes, then run \`harnessforce login\` again`;
+const rejected = (status: number) =>
+	`Harnessforce refused the login (HTTP ${status}). The settings and keys on this machine were not changed. Update the CLI with \`npm install -g @harnessforce/cli@latest\`, then run \`harnessforce login\` again. If it is refused again, contact a Workspace administrator`;
+
 // Codexの`config.toml`を書いた後の案内（correlation.md「CLI」の手順8）。
 const codexNotes = (home: string) =>
 	[
@@ -105,9 +114,10 @@ const codexNotes = (home: string) =>
 		"Codex hooks do not run until you trust them in Codex's /hooks. Trust the harnessforce SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop hooks in /hooks",
 		// correlation.md「Codexのplugin」: skillはCodexのpluginで届く。loginは代行しない。
 		"To let Codex record sessions on Issues, install the Harnessforce plugin: run `codex plugin marketplace add lambda-script/harnessforce-agent` and `codex plugin add harnessforce@harnessforce-agent`",
-		// correlation.md「CLI」の手順8の順序: pluginを入れる行、固定の行、MCPの行（client-updates.md「Codexのplugin」）。
+		// correlation.md「CLI」の手順8の順序: pluginを入れる行、固定の行（client-updates.md「Codexのplugin」）。
 		"To pin the Harnessforce plugin for Codex, run `codex plugin marketplace remove harnessforce-agent`, then `codex plugin marketplace add lambda-script/harnessforce-agent --ref @harnessforce/claude-code-plugin@<version>` with the version that `codex plugin list` shows (in our check, Codex 0.172.0 reinstalled the plugin at startup after the marketplace changed)",
-		"To use the Harnessforce MCP server, log in with `codex mcp login harnessforce`",
+		// 続けて、MCP serverを有効にした端末の残りの手順。このtestの端末には`claude`のcommandが無い。
+		...mcpNextSteps(["claude_code", "codex"], { isInstalling: true }),
 	].join("\n");
 // client-updates.md「Claude Codeのplugin」: pluginの自動更新を有効にした旨を、完了の表示に続けて示す。
 // 最後の行は次の1手（手順8）。
@@ -641,15 +651,17 @@ describe("harnessforce login", () => {
 
 	describe("authorization server metadata", () => {
 		it.each([
-			["a 500", () => ({ status: 500 })],
+			["a 500", () => ({ status: 500 }), serverError(500)],
+			["a 404", () => ({ status: 404 }), rejected(404)],
 			[
 				"a redirect",
 				(base: string) => ({
 					status: 302,
 					headers: { location: `${base}/elsewhere` },
 				}),
+				UNUSABLE,
 			],
-			["a non-object body", () => ({ status: 200, body: [] })],
+			["a non-object body", () => ({ status: 200, body: [] }), UNUSABLE],
 			[
 				"a different issuer",
 				(base: string) => ({
@@ -659,6 +671,7 @@ describe("harnessforce login", () => {
 						authorization_endpoint: `${base}/oauth/authorize`,
 					},
 				}),
+				UNUSABLE,
 			],
 			[
 				"a plain-http remote authorization endpoint",
@@ -669,21 +682,41 @@ describe("harnessforce login", () => {
 						authorization_endpoint: "http://auth.example.test/authorize",
 					},
 				}),
+				UNUSABLE,
 			],
 			[
 				"no authorization endpoint",
 				(base: string) => ({ status: 200, body: { issuer: `${base}/` } }),
+				UNUSABLE,
 			],
-		])("fails on %s without opening the browser", async (_, metadata) => {
-			const server = await startCredentialsServer({ metadata });
+		])(
+			"fails on %s without opening the browser",
+			async (_, metadata, message) => {
+				const server = await startCredentialsServer({ metadata });
+				const browser = fakeBrowser();
+				expect(
+					await runLogin([], {
+						homeDir: makeHome().home,
+						defaultUrl: server.base,
+						openBrowser: browser.open,
+					}),
+				).toEqual(failed(message));
+				expect(browser.opened).toEqual([]);
+			},
+		);
+
+		it("names this machine's connection when Harnessforce cannot be reached", async () => {
 			const browser = fakeBrowser();
 			expect(
 				await runLogin([], {
 					homeDir: makeHome().home,
-					defaultUrl: server.base,
+					defaultUrl: "https://app.example.test",
 					openBrowser: browser.open,
+					fetch: async () => {
+						throw new TypeError("fetch failed");
+					},
 				}),
-			).toEqual(failed(M.network));
+			).toEqual(failed(UNREACHABLE));
 			expect(browser.opened).toEqual([]);
 		});
 
@@ -863,58 +896,63 @@ describe("harnessforce login", () => {
 			[409, { code: "ingest_key_limit", role: "owner" }, M.limitAdmin],
 			[409, { code: "ingest_key_limit", role: "admin" }, M.limitAdmin],
 			[409, { code: "ingest_key_limit", role: "member" }, M.limitMember],
-			[409, { code: "ingest_key_limit", role: "viewer" }, M.network],
-			[409, { code: "conflict" }, M.network],
+			[409, { code: "ingest_key_limit", role: "viewer" }, rejected(409)],
+			[409, { code: "conflict" }, rejected(409)],
 			[503, { code: "gate_unavailable" }, M.gate],
-			[503, { code: "ingest_unavailable" }, M.network],
-			[503, { code: "maintenance" }, M.network],
-			[400, { code: "invalid_request" }, M.network],
-			[403, { code: "forbidden" }, M.network],
-			[401, undefined, M.network],
-			[500, undefined, M.network],
-			[201, { ...issued, ingest_key: "hf_ik_ws2_new" }, M.network],
+			[503, { code: "ingest_unavailable" }, serverError(503)],
+			[503, { code: "maintenance" }, serverError(503)],
+			[400, { code: "invalid_request" }, rejected(400)],
+			[403, { code: "forbidden" }, rejected(403)],
+			[401, undefined, rejected(401)],
+			[
+				429,
+				undefined,
+				"Harnessforce refused the login because of too many requests (HTTP 429). Wait a minute, then run `harnessforce login` again",
+			],
+			[500, undefined, serverError(500)],
+			[201, { ...issued, ingest_key: "hf_ik_ws2_new" }, UNUSABLE],
 			[
 				201,
 				{ ...issued, workspace_id: "ws_1", ingest_key: "hf_ik_ws_1_k" },
-				M.network,
+				UNUSABLE,
 			],
-			[201, { ...issued, access_token: "hf_at_ws1_has space" }, M.network],
-			[201, { ...issued, access_token: "hf_at_ws2_other" }, M.network],
-			[201, { ...issued, refresh_token: "hf_at_ws1_new" }, M.network],
+			[201, { ...issued, access_token: "hf_at_ws1_has space" }, UNUSABLE],
+			[201, { ...issued, access_token: "hf_at_ws2_other" }, UNUSABLE],
+			[201, { ...issued, refresh_token: "hf_at_ws1_new" }, UNUSABLE],
 			[
 				201,
 				{ ...issued, access_token_expires_at: "2026-09-28T01:00:00" },
-				M.network,
+				UNUSABLE,
 			],
 			[
 				201,
 				{ ...issued, refresh_token_expires_at: "not an instant" },
-				M.network,
+				UNUSABLE,
 			],
-			[201, { ...issued, refresh_token_expires_at: undefined }, M.network],
+			[201, { ...issued, refresh_token_expires_at: undefined }, UNUSABLE],
 			[
 				201,
 				{ ...issued, ingest_endpoint: "http://ingest.example.test" },
-				M.network,
+				UNUSABLE,
 			],
-			[201, { ...issued, content: undefined }, M.network],
+			[201, { ...issued, content: undefined }, UNUSABLE],
 			[
 				201,
 				{ ...issued, content: content({ prompts: "true" as never }) },
-				M.network,
+				UNUSABLE,
 			],
 			[
 				201,
 				{ ...issued, content: content({ model_and_tools: undefined }) },
-				M.network,
+				UNUSABLE,
 			],
 			[
 				201,
 				{ ...issued, content: content({ visibility: "everyone" }) },
-				M.network,
+				UNUSABLE,
 			],
-			[201, { ...issued, content: content({ retention_days: 60 }) }, M.network],
-			[201, "not an object", M.network],
+			[201, { ...issued, content: content({ retention_days: 60 }) }, UNUSABLE],
+			[201, "not an object", UNUSABLE],
 		])(
 			"maps %i %j to its terminal and changes nothing",
 			async (status, body, message) => {
@@ -952,7 +990,7 @@ describe("harnessforce login", () => {
 					return fetch(input, init);
 				},
 			});
-			expect(result).toEqual(failed(M.network));
+			expect(result).toEqual(failed(UNREACHABLE));
 		});
 	});
 

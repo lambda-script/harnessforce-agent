@@ -227,6 +227,15 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce config set mcp on",
+			"location": "plugin:commands",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.13.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce config set send-content off",
 			"location": "plugin:commands",
 			"versions": {
@@ -384,6 +393,15 @@
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
 				"first": "0.3.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce config set mcp on",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.13.0"
 			},
 			"status": "active"
 		},

@@ -18,7 +18,8 @@ vi.mock("../../src/forward/store.js", async (importOriginal) =>
 
 const MCP = "harnessforce-mcp@harnessforce-agent";
 const FAILED =
-	"Could not install the Harnessforce MCP server plugin now. Claude Code installs it when it starts next. If it is still missing after that, run `harnessforce login` again, or as a last resort `claude plugin install harnessforce-mcp@harnessforce-agent`";
+	"The MCP server is on, but the harnessforce-mcp plugin could not be installed in Claude Code, so Claude Code has no MCP tools yet. Claude Code downloads the plugin from GitHub and npm. Check the network and proxy of this machine, then run `harnessforce config set mcp on`";
+const CLAUDE_STEPS = "Next, in Claude Code:\n  1. Run /reload-plugins";
 
 function fakeClaude(options: { listed?: object[]; installs?: boolean }) {
 	const calls: string[] = [];
@@ -64,6 +65,7 @@ describe("harnessforce login and the harnessforce-mcp plugin", () => {
 			`claude plugin install ${MCP}`,
 		]);
 		expect(result.out).not.toContain(FAILED);
+		expect(result.out).toContain(CLAUDE_STEPS);
 	});
 
 	it("does not install it again", async () => {
@@ -72,16 +74,18 @@ describe("harnessforce login and the harnessforce-mcp plugin", () => {
 		expect(claude.calls).toEqual(["claude plugin list --json"]);
 	});
 
-	// Claude Codeは次の起動で`enabledPlugins`の有効なpluginを入れるため、loginは失敗にしない。
+	// 接続と鍵の保存は済んでいるため、loginは失敗にしない。使えないagentの残りの手順は示さない。
 	it("names the command when the install fails, and still succeeds", async () => {
 		const { result } = await login(true, fakeClaude({ installs: false }).run);
 		expect(result.code).toBe(0);
 		expect(result.out).toContain(`${FAILED}\n`);
+		expect(result.out).not.toContain("Next, in Claude Code:");
 	});
 
 	it("installs nothing when the MCP server is off", async () => {
 		const claude = fakeClaude({});
-		const { settings } = await login(false, claude.run);
+		const { result, settings } = await login(false, claude.run);
+		expect(result.out).not.toContain("MCP server");
 		expect(settings.enabledPlugins).not.toHaveProperty(MCP);
 		expect(claude.calls).toEqual([]);
 	});

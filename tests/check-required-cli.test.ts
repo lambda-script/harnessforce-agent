@@ -114,6 +114,7 @@ describe("the plugin's CLI invocations", () => {
 					"--work-state",
 				],
 			},
+			{ command: ["config", "set", "mcp", "on"], options: [] },
 			{ command: ["config", "set", "send-content", "off"], options: [] },
 			{ command: ["config", "set", "send-content", "on"], options: [] },
 			{ command: ["hook"], options: [] },

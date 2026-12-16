@@ -243,6 +243,27 @@ export function withContentLogging(
 	});
 }
 
+/** `harnessforce config set mcp`が書く`[mcp_servers.harnessforce]`だけを書き換える。connectionがundefinedなら消す。 */
+export const withCodexMcpServer = (
+	text: string,
+	connection: string | undefined,
+): string =>
+	editCodexConfig(text, (config) => withMcpServer(config, connection));
+
+/** `config.toml`の`[mcp_servers.harnessforce]`の`url`。無ければnull、fileを読めなければundefined。 */
+export function codexMcpUrl(text: string): string | null | undefined {
+	let config: Table;
+	try {
+		config = parse(text) as Table;
+	} catch {
+		return undefined;
+	}
+	const server = isObject(config.mcp_servers)
+		? config.mcp_servers.harnessforce
+		: undefined;
+	return isObject(server) && typeof server.url === "string" ? server.url : null;
+}
+
 // correlation.md「harnessforce logout」の手順5: `harnessforce login`が書いた項目だけを消す。
 // 前の版のloginが書いた`[otel].exporter`と`trace_exporter`は利用者用のIngestKeyを平文で持つため、失効できなかった場合も消す。
 export function withoutHarnessforce(
@@ -425,8 +446,12 @@ function withHarnessforce(
 		hooks[spec.event] = withHandler(groups, spec, input);
 	}
 
-	// client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした場合だけ書く。
-	if (!input.mcp) {
+	return withMcpServer(config, input.mcp ? input.connection : undefined);
+}
+
+// client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした場合だけ書く。connectionがundefinedなら消す。
+function withMcpServer(config: Table, connection: string | undefined): Table {
+	if (connection === undefined) {
 		if (isObject(config.mcp_servers)) {
 			delete config.mcp_servers.harnessforce;
 			if (Object.keys(config.mcp_servers).length === 0)
@@ -437,7 +462,7 @@ function withHarnessforce(
 	const servers = tableAt(config, "mcp_servers");
 	const existing = servers.harnessforce;
 	if (existing !== undefined && !isObject(existing)) throw new Error("server");
-	servers.harnessforce = { ...existing, url: `${input.connection}/mcp` };
+	servers.harnessforce = { ...existing, url: `${connection}/mcp` };
 	return config;
 }
 

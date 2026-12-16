@@ -138,6 +138,54 @@ export function withPluginAutoUpdate(
 	};
 }
 
+/** `enabledPlugins`にあるMCP serverのpluginのentry。 */
+export const mcpPluginEntry = (settings: Settings): unknown =>
+	isObject(settings.enabledPlugins)
+		? settings.enabledPlugins[MCP_PLUGIN_ID]
+		: undefined;
+
+/** `claude plugin marketplace add`へ渡すsource。commandの引数で表せないsource（tagの名前の`ref`など）はundefined。 */
+export function marketplaceSourceArg(settings: Settings): string | undefined {
+	const source =
+		marketplaceEntryOf(settings).entry.source ?? MARKETPLACE_SOURCE;
+	if (!isObject(source)) return undefined;
+	if (source.source === "directory" && typeof source.path === "string")
+		return source.path;
+	if (source.source !== "github" || typeof source.repo !== "string")
+		return undefined;
+	if (source.ref === undefined) return source.repo;
+	return typeof source.ref === "string" && !source.ref.includes("@")
+		? `${source.repo}@${source.ref}`
+		: undefined;
+}
+
+/**
+ * `harnessforce config set mcp`が書く値。`on`はMCP serverのpluginを有効にし（`/plugin`で外した`false`も戻す）、`off`はentryを消す。
+ * `claude plugin marketplace add`はmarketplaceのentryの`autoUpdate`を落とすことがあるため、`on`は導入の前のentryを書く。
+ */
+export function withMcpPlugin(
+	settings: Settings,
+	isOn: boolean,
+	beforeInstall: Settings,
+): Settings {
+	const plugins = (settings.enabledPlugins as Settings | undefined) ?? {};
+	const { [MCP_PLUGIN_ID]: entry, ...others } = plugins;
+	if (!isOn)
+		return entry === undefined
+			? settings
+			: { ...settings, enabledPlugins: others };
+	const { entry: marketplace } = marketplaceEntryOf(beforeInstall);
+	const { key, marketplaces } = marketplaceEntryOf(settings);
+	return withPluginAutoUpdate(
+		{
+			...settings,
+			enabledPlugins: { ...plugins, [MCP_PLUGIN_ID]: true },
+			[key]: { ...marketplaces, [MARKETPLACE_NAME]: marketplace },
+		},
+		undefined,
+	).settings;
+}
+
 // loginが書かなかった、利用者の値。送信に要る値なら、何を書けば送れるかを示す。
 export type UserValue = { key: string; expected: string };
 

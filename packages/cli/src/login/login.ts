@@ -52,6 +52,7 @@ import {
 	hasManagedContentEnv,
 	sha256Hex,
 } from "../shared/login-settings.js";
+import { mcpNextSteps } from "../shared/mcp-guide.js";
 import {
 	CONFIG_MESSAGES,
 	changedMeanwhileMessage,
@@ -64,6 +65,8 @@ import {
 	LOGIN_MESSAGES,
 	type LoginMessage,
 	listenFailedMessage,
+	loginRequestFailedMessage,
+	MCP_PLUGIN_INSTALLING,
 	nonDefaultConnectionMessage,
 	projectsMissingMessage,
 	unknownProjectsMessage,
@@ -83,6 +86,8 @@ import {
 import {
 	hasPluginAutoUpdate,
 	hasWritableMarketplaces,
+	marketplaceSourceArg,
+	mcpPluginEntry,
 	readUserSettings,
 	userSettingsPath,
 } from "../shared/settings.js";
@@ -241,7 +246,7 @@ export function login(args: LoginArgs, loginDeps: LoginDeps): Promise<number> {
 			isPluginAutoUpdateOn,
 			pinNotice,
 			codexPinVersion,
-			mcp,
+			mcpSetup,
 			repositories,
 			hasNoProject,
 			isImporting,
@@ -264,7 +269,8 @@ export function login(args: LoginArgs, loginDeps: LoginDeps): Promise<number> {
 			...(pinNotice === undefined ? [] : [pinNotice]),
 			...(codexPath === undefined
 				? []
-				: [codexNotes(codexPath, mcp, codexPinVersion)]),
+				: [codexNotes(codexPath, codexPinVersion)]),
+			...mcpNextSteps(mcpSetup.agents, mcpSetup),
 			...(oldCodex === undefined ? [] : [codexTooOldLine(oldCodex)]),
 			...(hasNoProject ? [LOGIN_MESSAGES.noProject] : []),
 			accessToken === undefined
@@ -297,7 +303,7 @@ type LoggedIn = {
 	pinNotice: string | undefined;
 	// pluginを固定する端末で、Codexのpluginを入れる案内の`--ref`の版。固定しなければundefined。
 	codexPinVersion: string | null | undefined;
-	mcp: boolean;
+	mcpSetup: McpSetup;
 	// 接続の後に読んだ許可の一覧。読めなければundefined。
 	repositories: AssignedRepository[] | undefined;
 	// WorkspaceにProjectが無く、構成だけを選んだ。
@@ -610,8 +616,10 @@ async function connect(
 		(await readSettingsEnv(settingsPath)).HARNESSFORCE_WORKSPACE_ID;
 	const store = await openKeychain(deps, previousWorkspaceId);
 	const revoke = revokeHashes(store);
-	const authorizationEndpoint =
-		(await discoverAuthorizationEndpoint(base, deps.fetch)) ?? stop("network");
+	const discovered = await discoverAuthorizationEndpoint(base, deps.fetch);
+	if (discovered.kind !== "ok")
+		return stopWith(loginRequestFailedMessage(discovered));
+	const authorizationEndpoint = discovered.endpoint;
 	const secrets = createLoginSecrets();
 	const { code, redirectUri, loopback } = await logIn(
 		authorizationEndpoint,
@@ -844,7 +852,7 @@ async function apply(
 		))
 	)
 		deps.stderr(`${LOGIN_MESSAGES.claudeMarketplaceNotSynced}\n`);
-	await installMcpPlugin(chosen, deps);
+	const mcpSetup = await installMcpPlugin(chosen, deps);
 	const codexPinVersion = chosen.choices.agents.has("codex")
 		? await pinCodexAtLogin(args, deps)
 		: undefined;
@@ -867,7 +875,7 @@ async function apply(
 		isPluginAutoUpdateOn: planned.isPluginAutoUpdateOn,
 		pinNotice: planned.pinNotice,
 		codexPinVersion,
-		mcp: chosen.choices.mcp,
+		mcpSetup,
 		repositories,
 		hasNoProject,
 		isImporting: await isImportingPreset(deps.homeDir),
@@ -974,13 +982,33 @@ async function pinCodexAtLogin(
 }
 
 // client-collection-control.md「MCP serverの切り替え」: MCP serverを有効にした端末で、利用者が打つcommandを増やさない。
-// 入れられなくても、Claude Codeは次の起動で`enabledPlugins`の有効なpluginを入れるため、loginを失敗にしない。
-async function installMcpPlugin(chosen: Chosen, deps: LoginDeps) {
-	if (!chosen.choices.mcp || !chosen.choices.agents.has("claude_code")) return;
-	const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID);
+// 入れられなくても接続と鍵の保存は済んでいるため、loginを失敗にせず、残る手順を示す。返すのは、残りの手順を示すagent。
+async function installMcpPlugin(
+	chosen: Chosen,
+	deps: LoginDeps,
+): Promise<McpSetup> {
+	const none: McpSetup = { agents: [], isInstalling: false };
+	if (!chosen.choices.mcp) return none;
+	const codex: Agent[] = chosen.choices.agents.has("codex") ? ["codex"] : [];
+	if (!chosen.choices.agents.has("claude_code"))
+		return { agents: codex, isInstalling: false };
+	const read = await readUserSettings(userSettingsPath(deps.env, deps.homeDir));
+	const settings = read.kind === "ok" ? read.settings : {};
+	const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID, {
+		marketplaceSource: marketplaceSourceArg(settings),
+		onInstall: () => deps.stderr(`${MCP_PLUGIN_INSTALLING}\n`),
+	});
 	if (installed === "failed")
 		deps.stdout(`${LOGIN_MESSAGES.mcpPluginInstallFailed}\n`);
+	// `/plugin`で外したままの端末では、Claude Codeの手順を示しても使えない。
+	const isUsable = installed !== "failed" && mcpPluginEntry(settings) === true;
+	return {
+		agents: isUsable ? ["claude_code", ...codex] : codex,
+		isInstalling: installed === "no-agent" || installed === "deferred",
+	};
 }
+
+type McpSetup = { agents: Agent[]; isInstalling: boolean };
 
 async function isImportingPreset(homeDir: string): Promise<boolean> {
 	const settings = await readDeviceSettings(homeDir);
@@ -1260,8 +1288,8 @@ function issuedOrStop(outcome: CredentialOutcome): Issued {
 			);
 		case "gate_unavailable":
 			return stop("gateUnavailable");
-		case "unexpected":
-			return stop("network");
+		default:
+			return stopWith(loginRequestFailedMessage(outcome));
 	}
 }
 

@@ -17,7 +17,9 @@ harnessforce status
 
 If the command is not found, tell the user to run `/harnessforce:setup` and stop.
 
-Show its output to the user as is: the Workspace and your role, each setup step (done, to do with its URL, or `?` when it cannot be read), whether this repository is assigned to a project, and any agent that is older than the Harnessforce hooks support. If it fails, show its output as is and continue with step 2: the sessions on this machine can be read without a connection.
+Show its output to the user as is: the Workspace and your role, each setup step (done, to do with its URL, or `?` when it cannot be read), whether this repository is assigned to a project, what this machine sends, whether the Harnessforce MCP server is on, and any agent that is older than the Harnessforce hooks support. If it fails, show its output as is and continue with step 2: the sessions on this machine can be read without a connection.
+
+The CLI cannot see whether an agent is logged in to the MCP server, or which Project it reads. Do not state either from this output: show the ways to check that it prints.
 
 ## 2. Take a snapshot of the sessions
 

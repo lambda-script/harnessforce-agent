@@ -36,7 +36,7 @@ hooks, an MCP server URL it cannot expand, and the commands. Codex gets its hook
 
 | Codex skill | Purpose |
 | --- | --- |
-| `$harnessforce:setup` | The steps of `/harnessforce:setup` for Codex: runs the CLI outside Codex's sandbox with your approval, and after the restart asks you to trust the hooks and, with the team preset, run `codex mcp login harnessforce` |
+| `$harnessforce:setup` | The steps of `/harnessforce:setup` for Codex: runs the CLI outside Codex's sandbox with your approval, and after the restart asks you to trust the hooks and, when the MCP server is on, run `codex mcp login harnessforce` |
 | `$harnessforce:status`, `$harnessforce:import`, `$harnessforce:help` | The same as the commands of the same names. Codex's model does not pick them by itself (`agents/openai.yaml`) |
 | `$harnessforce:propose-improvements` | The steps of `/harnessforce:insights`, for Codex sessions and Codex's configuration |
 
@@ -48,9 +48,10 @@ plugin in this repository has no hooks. See
 
 The MCP server `harnessforce` (`<connection URL>/mcp`, HTTP), with the tools to start a session, read an
 Issue and complete a session, is in the [`harnessforce-mcp` plugin](../harnessforce-mcp) of the same
-marketplace, so that it can be turned off on its own. Turn it on or off with `harnessforce config set mcp on|off`
-(or `harnessforce login --mcp on|off`); `harnessforce login` enables and installs it when
-the device's `mcp` choice is on, and the first run of a new CLI and the `SessionStart` hook enable it on a
+marketplace, so that it can be turned off on its own. Turn it on or off with `harnessforce config set mcp on|off`.
+It applies to Claude Code and Codex at once, without logging in again, and prints the steps that remain
+([how to log in, and how to read another Project or several](../harnessforce-mcp/README.md)).
+`harnessforce login` also enables and installs it when the device's `mcp` choice is on, and the first run of a new CLI and the `SessionStart` hook enable it on a
 machine that had the `harnessforce` plugin on before the split.
 
 ## Install
