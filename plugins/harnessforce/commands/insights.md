@@ -1,12 +1,11 @@
 ---
-description: Analyze your past sessions and show the analysis results, the before and after of the previous suggestion, and suggested improvements for human interventions, repeatable loops, MCP servers, usage, and tool calls that hooks keep stopping or that keep failing. Does not modify files
+description: Analyze your past sessions and show the analysis results, the before and after of the previous suggestion, and suggested improvements for human interventions, repeatable loops, MCP servers, usage, and tool calls that hooks keep stopping or that keep failing. Does not modify files. Use it when the user asks, in words or with /harnessforce:insights, to look back on their past sessions or to find what to improve in how they work with the agent. Do not use it when the user has not asked, to improve code or a document, or to explain what it does
 argument-hint: "[--all] [--no-send]"
-disable-model-invocation: true
 ---
 
 # Analyze past sessions and suggest improvements
 
-Go through the steps below in order. This run does not modify the user's files, settings, repository, or managed settings. The only things written are what `harnessforce insights` and `harnessforce insights record` write to `~/.harnessforce/insights/`.
+Go through the steps below in order. Run this when the user types `/harnessforce:insights` or asks for it in words. Do not run it when the user has not asked. This run does not modify the user's files, settings, repository, or managed settings. The only things written are what `harnessforce insights` and `harnessforce insights record` write to `~/.harnessforce/insights/`.
 
 ## 1. Say that content goes to the model provider
 

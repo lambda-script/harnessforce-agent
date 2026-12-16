@@ -176,17 +176,18 @@ describe("plugin eval cases", () => {
 
 	// 発火の誤りは、呼ばれるべきpromptと、近いが呼ばれるべきでないpromptの両方で測る。
 	// using-harnessforceはSessionStartのhookが文脈へ入れるため、modelが選ぶskillではない。
-	// setupは副作用を持つcommandであり、modelが選べるため、skillと同じく組で測る。
-	it.each([...skills.filter((s) => s !== "using-harnessforce"), "setup"])(
-		"%s has trigger cases that should and should not invoke it",
-		(skill) => {
-			const graders = triggerCases.flatMap((c) =>
-				c.graders.filter((g) => skillOf(g.data) === skill),
-			);
-			expect(graders.some((g) => g.data.max === undefined)).toBe(true);
-			expect(graders.some((g) => g.data.max === 0)).toBe(true);
-		},
-	);
+	// setupとinsightsは副作用を持つcommandであり、modelが選べるため、skillと同じく組で測る。
+	it.each([
+		...skills.filter((s) => s !== "using-harnessforce"),
+		"setup",
+		"insights",
+	])("%s has trigger cases that should and should not invoke it", (skill) => {
+		const graders = triggerCases.flatMap((c) =>
+			c.graders.filter((g) => skillOf(g.data) === skill),
+		);
+		expect(graders.some((g) => g.data.max === undefined)).toBe(true);
+		expect(graders.some((g) => g.data.max === 0)).toBe(true);
+	});
 
 	it("keeps each trigger case to one Skill grader", () => {
 		for (const c of triggerCases) {

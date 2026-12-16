@@ -125,7 +125,7 @@ describe("the plugin's CLI invocations", () => {
 			{ command: ["insights", "record"], options: [] },
 			{
 				command: ["login"],
-				options: ["--connect-only", "--preset", "--projects"],
+				options: ["--connect-only", "--mcp", "--preset", "--projects"],
 			},
 			{ command: ["logout"], options: [] },
 			{ command: ["otel-headers"], options: [] },

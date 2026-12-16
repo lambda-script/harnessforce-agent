@@ -9,12 +9,19 @@ const IssueIdentifier = Token(300);
 const SessionId = Type.String({
 	pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
 });
-const UpdatedAt = Type.String({ format: "date-time" });
+const Instant = Type.String({ format: "date-time" });
 
 const IssueSummary = Type.Object(
 	{ identifier: Type.String(), title: Type.String() },
 	closed,
 );
+
+// session contextが過去の作業を調べる入口として名指すtool。期間はどのtoolでも必須で、絞り込みの`q`はagentが定めて送らない。
+const TimeRange = Type.Object({ from: Instant, to: Instant }, closed);
+const TIME_RANGE_EXAMPLE = {
+	from: "2026-12-01T00:00:00Z",
+	to: "2026-12-08T00:00:00Z",
+};
 
 export const MCP_AGENT_TOOLS = {
 	get_issue: {
@@ -63,7 +70,7 @@ export const MCP_AGENT_TOOLS = {
 						{
 							identifier: Type.String(),
 							title: Type.String(),
-							updated_at: UpdatedAt,
+							updated_at: Instant,
 						},
 						closed,
 					),
@@ -71,6 +78,50 @@ export const MCP_AGENT_TOOLS = {
 			},
 			closed,
 		),
+		errorCodes: [],
+	},
+	list_sessions: {
+		input: TimeRange,
+		inputExamples: [TIME_RANGE_EXAMPLE],
+		result: Type.Object(
+			{ items: Type.Array(Type.Object({ session_id: SessionId }, closed)) },
+			closed,
+		),
+		errorCodes: [],
+	},
+	aggregate_sessions: {
+		input: Type.Object(
+			{
+				from: Instant,
+				to: Instant,
+				kind: Type.Union([
+					Type.Literal("by_issue"),
+					Type.Literal("by_agent"),
+					Type.Literal("by_actor"),
+				]),
+			},
+			closed,
+		),
+		inputExamples: [{ ...TIME_RANGE_EXAMPLE, kind: "by_actor" }],
+		result: Type.Object({}, closed),
+		errorCodes: [],
+	},
+	get_session: {
+		input: Type.Object({ session_id: SessionId }, closed),
+		inputExamples: [{ session_id: "018f2a4b-6c7d-7e8f-9a0b-1c2d3e4f5a6b" }],
+		result: Type.Object({}, closed),
+		errorCodes: [],
+	},
+	search_logs: {
+		input: TimeRange,
+		inputExamples: [TIME_RANGE_EXAMPLE],
+		result: Type.Object({}, closed),
+		errorCodes: [],
+	},
+	list_evaluations: {
+		input: TimeRange,
+		inputExamples: [TIME_RANGE_EXAMPLE],
+		result: Type.Object({}, closed),
 		errorCodes: [],
 	},
 } as const;

@@ -19,9 +19,9 @@ the model on your account, so CI does not run it.
   vocabulary (#112).
 
 `../evals-no-mcp/` holds the cases of a session that has no Harnessforce MCP tools (a Codex user who has not run
-`codex mcp login harnessforce`). It has no `mocks/`, so a run serves no `harnessforce` tools. `claude plugin eval`
+`codex mcp login harnessforce`, or a machine where `mcp` is off). It has no `mocks/`, so a run serves no `harnessforce` tools. `claude plugin eval`
 cannot turn the mocks off for one case, and `disallowed_tools` does not accept MCP tools, so these cases live in a
-separate eval directory: `claude plugin eval . --eval-dir evals-no-mcp --tag rules`.
+separate eval directory: `claude plugin eval . --eval-dir evals-no-mcp --tag rules` (or `--tag injected --ablation none`).
 
 The plugin in this directory declares no MCP server and no hook (the build adds them), so a run serves
 the mocks as a standalone server named `harnessforce`: the tools are `mcp__harnessforce__<tool>` in both

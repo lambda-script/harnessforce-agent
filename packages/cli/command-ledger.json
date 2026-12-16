@@ -598,7 +598,17 @@
 			"location": "plugin:skills",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
-				"first": "0.10.0"
+				"first": "0.10.0",
+				"last": "0.12.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce login --connect-only --mcp on --preset metadata --projects WEB",
+			"location": "plugin:skills",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.13.0"
 			},
 			"status": "active"
 		}
