@@ -95,7 +95,7 @@ To work on an Issue, either let the agent use the `record-session` skill, or lau
 harnessforce run --issue ENG-42 -- claude
 ```
 
-To look back at your own past sessions, run `/harnessforce:insights`. It runs `harnessforce insights` to count
+To look back at your own past sessions, run `/harnessforce:insights` or ask Claude Code for it in words. It runs `harnessforce insights` to count
 interventions, loops, MCP server calls, and tool calls that hooks stop or that fail by public rules, and shows proposals (a diff or a pull
 request draft) once there are at least 10 sessions. It never changes your files; you apply a proposal
 yourself.

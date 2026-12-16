@@ -15,7 +15,7 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
   ## The rule
 
 
-  When a request matches a row below, use that skill before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.
+  When a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.
 
 
   | When | Use |
@@ -26,11 +26,18 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |
 
+  | The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was | The Harnessforce MCP tools, before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Git history and the code answer what a commit changed |
+
+  | The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |
+
   | `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |
 
   | The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |
 
   | The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |
+
+
+  When a row needs the MCP tools and the session has none (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.
 
 
   Whichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { MCP_AGENT_TOOLS } from "@harnessforce/semconv";
 import { describe, expect, it } from "vitest";
 import {
 	linkingGuide,
@@ -55,6 +56,47 @@ describe("using-harnessforce body", () => {
 		expect(usingHarnessforceBody).toContain(
 			"| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID |",
 		);
+	});
+
+	// correlation.md「using-harnessforce」の1: 過去の作業の問いは、名指したMCPのtoolから答える。契約に無いtoolは名指さない。
+	it("names the MCP tools that answer questions about past work, all of them in the contract", () => {
+		const row = /^\| The user asks about past work .+$/m.exec(
+			usingHarnessforceBody,
+		)?.[0];
+		const tools = [...(row ?? "").matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
+			(match) => match[1] as string,
+		);
+		expect(tools).toEqual([
+			"list_sessions",
+			"aggregate_sessions",
+			"search_logs",
+			"list_evaluations",
+			"get_session",
+		]);
+		for (const tool of tools) expect(MCP_AGENT_TOOLS).toHaveProperty([tool]);
+	});
+
+	// 同: 本文を読むtoolと、消す、止める、設定を変えるtoolを勧めない。
+	it("recommends no tool that reads content, deletes, revokes or changes settings", () =>
+		expect(usingHarnessforceBody).not.toMatch(
+			/`(get_content|(delete|revoke|update|set|accept|retry|unlink|create)_[a-z_]+)`/,
+		));
+
+	it("starts insights only when the user asks, and leaves the Codex entry to the user", () => {
+		expect(usingHarnessforceBody).toContain(
+			"Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked",
+		);
+	});
+
+	// correlation.md「using-harnessforce」の1: 公開済みのCLIで、選択の保存と反映が1回で済むcommandを示す。
+	it("tells the user once how to turn on the MCP server when its tools are missing", () => {
+		expect(usingHarnessforceBody).toContain(
+			"say so once per session instead of passing over it",
+		);
+		expect(usingHarnessforceBody).toContain(
+			"Run `harnessforce login --mcp on` in a terminal, then restart the agent.",
+		);
+		expect(usingHarnessforceBody).not.toContain("claude plugin install");
 	});
 
 	// Codexはsend-contentでは引数と出力を止められず、転送口がforward/attributes.tsの規則で送信前に落とす（cli/test/forward/server.test.ts）。

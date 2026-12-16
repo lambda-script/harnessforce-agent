@@ -698,9 +698,13 @@ describe("insights command", () => {
 	const DISCLOSURE =
 		"To make suggestions, the agent reads part of the session records on this device in this run. What it reads goes to the provider of the model you normally use with this agent, through the same path as a normal session. It is not part of the analysis results sent to Harnessforce. Like any other work in this session, what the agent reads is sent to Harnessforce as tool content when this session sends content (by this device's setting or your organization's settings) and the Workspace stores it.";
 
-	it("is run only by the user and describes itself", () => {
-		expect(frontmatter["disable-model-invocation"]).toBe(true);
-		expect(frontmatter.description).toEqual(expect.any(String));
+	// improvement-loop.md「実行の契機」: 利用者が文で頼んだときもagentが起動でき、頼まれていないときは起動しない。
+	it("can be started by the agent, only when the user asks for it", () => {
+		expect("disable-model-invocation" in frontmatter).toBe(false);
+		expect(frontmatter.description).toContain(
+			"Do not use it when the user has not asked",
+		);
+		expect(body).toContain("Do not run it when the user has not asked.");
 	});
 
 	// 「読むもの」: 実行の最初に、記録の内容がmodelのproviderへ渡ることを表示する。
