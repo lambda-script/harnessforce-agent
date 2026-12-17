@@ -617,7 +617,7 @@ describe("content variables on a machine with send-content off", () => {
 		expect(result.code).not.toBe(0);
 	});
 
-	it("prints the key on a machine that never chose", async () =>
+	it("prints the key on a machine with a preset and no send_content", async () =>
 		expect(
 			await runHelper({
 				env: { ...contentOffEnv, OTEL_LOG_TOOL_DETAILS: "1" },

@@ -12,6 +12,7 @@ import {
 	NOW,
 	startImportServer,
 } from "../import/harness.js";
+import { writeAllowCopy } from "../support/allow.js";
 import { fakeKeychain, runCli } from "../support/cli.js";
 
 // 端末から何が、どこへ、なぜ送られるかの1行。`config get send-content`と`config preset`が同じ端末で違うことを言わないことも、
@@ -92,6 +93,7 @@ async function loggedIn(
 			...choice,
 		}),
 	);
+	writeAllowCopy(home, "ws1", ["github.com/acme/web"], new Date(NOW));
 	const run = runIn(home, {
 		keychain: initializedKeychain(hf.origin).keychain,
 		...deps,

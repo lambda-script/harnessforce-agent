@@ -80,7 +80,7 @@ const pkg = JSON.parse(
 const COLLECTION_LINES = [
 	"Collection here: sending (Workspace ws1)",
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
-	"Codex: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
+	"Codex: session registration and work locations sent, config snapshot sent, usage summary not sent, logs, metrics, and traces sent, content sent",
 	"preset: team (version 1)",
 	"Preset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on",
 	"Agents: Claude Code, Codex (this machine's choice)",
@@ -100,10 +100,14 @@ const COLLECTION_LINES = [
 	"  - user.email and organization.id on Claude Code's logs, metrics, and traces (Claude Code always adds them and has no setting to stop them)",
 ];
 
+// 何を、どこへ、なぜ送るかの1行（sending.test.ts）。
+const sentFromHere = (origin: string) =>
+	`Sent from here (github.com/acme/web): Claude Code and Codex send session registration, work locations, config snapshot, usage summary (Claude Code only), and logs, metrics and traces, with prompts, responses, and tool input and output (only the categories the Workspace stores), to Workspace ws1 at ${origin} (preset team is chosen)`;
+
 // onboarding.md「harnessforce status」。
 describe("harnessforce status", () => {
 	it("prints the workspace, each step and whether this repository is assigned to a project", async () => {
-		const { run } = await setup();
+		const { hf, run } = await setup();
 		const result = await run();
 		expect(result.code).toBe(0);
 		expect(result.out).toBe(
@@ -114,6 +118,7 @@ describe("harnessforce status", () => {
 				"? Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				sentFromHere(hf.origin),
 				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
@@ -357,7 +362,7 @@ describe("harnessforce status", () => {
 	});
 
 	it("shows the unfinished admin steps to a Member in step order", async () => {
-		const { run } = await setup({
+		const { hf, run } = await setup({
 			onboarding: {
 				status: 200,
 				body: {
@@ -377,6 +382,7 @@ describe("harnessforce status", () => {
 				"✓ Set up telemetry",
 				"・ Wait for your first session https://app.example.test/en/w/acme/step-5",
 				"This repository (github.com/acme/web) is assigned to a project",
+				sentFromHere(hf.origin),
 				...COLLECTION_LINES,
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
@@ -558,7 +564,9 @@ describe("harnessforce status", () => {
 			refresh: { status: 400, body: { error: "invalid_grant" } },
 		});
 		const result = await run();
-		expect(result).toMatchObject({ code: 1, out: "", err: EXPIRED });
+		expect(result).toMatchObject({ code: 1, err: EXPIRED });
+		// loginが切れても送信は止まらないため、何を送るかは示す。
+		expect(result.out).toMatch(/^Sent from here [^\n]+\n$/);
 	});
 
 	it.each([
@@ -576,7 +584,7 @@ describe("harnessforce status", () => {
 
 	// onboarding.md「harnessforce status」: 未ログインと通信の失敗を別の文言にする。
 	it("says this machine is not logged in, not that communication failed", async () => {
-		const result = await runCli(["status"], {
+		const result = await runCli(["status", "--json"], {
 			homeDir: initializedHome({}).home,
 			managedDir: managedDir(null),
 			keychain: initializedKeychain("http://127.0.0.1:1").keychain,

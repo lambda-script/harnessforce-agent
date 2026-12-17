@@ -1,11 +1,10 @@
-import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import { withoutExtras } from "@harnessforce/agent-core/url";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
-import { type AllowDeps, decideHereWithCopies } from "../allow/engine.js";
+import { decideHereWithCopies } from "../allow/engine.js";
 import { decisionJson, explain } from "../allow/messages.js";
 import {
 	type AllowState,
@@ -13,18 +12,16 @@ import {
 	readAllowState,
 } from "../allow/state.js";
 import { keepVersionLine, presetLines } from "../config/collection.js";
-import {
-	readDeviceSettings,
-	readSendContent,
-} from "../config/device-settings.js";
+import { readDeviceSettings } from "../config/device-settings.js";
 import { managedLines } from "../config/managed-file.js";
 import {
 	type PresetName,
 	type PresetStatus,
 	presetStatus,
 } from "../config/presets.js";
+import { sendContentOf } from "../config/scopes.js";
+import { claudeCodeContent, hasWorkspaceKey } from "../config/send-content.js";
 import { readSettingsEnv } from "../destinations.js";
-import { forwardPortOf } from "../forward/config.js";
 import { foundAgents } from "../login/choices.js";
 import { type AgentRun, claudePluginVersion } from "../shared/agent-plugins.js";
 import {
@@ -47,22 +44,19 @@ import {
 	userSettingsPath,
 } from "../shared/settings.js";
 import { printable } from "../shared/terminal.js";
+import {
+	AGENT_LABELS,
+	readSending,
+	type SendingDeps,
+	type Sends,
+	sendingLine,
+} from "./sending.js";
 
 // client-collection-control.md「端末で何が出るかの表示」: 実行したdirectoryについて、この端末から何が出るかを示す。
 // 判定はhookとhelperと同じ関数で行い、serverへ問い合わせない（一度も取得していない写しの取得を除く）。
 
 // 値の出どころ。`legacy_default`は、この仕様より前の端末の更新で記録した既定。
 type Source = "device" | "legacy_default" | "managed_settings" | "not_chosen";
-
-type Sends = {
-	// session registrationと作業位置。
-	hooks: boolean;
-	config_snapshot: boolean;
-	usage_summary: boolean;
-	// logs、metrics、traces。
-	telemetry: boolean;
-	content: boolean;
-};
 
 export type CollectionStatus = {
 	decision: ReturnType<typeof decisionJson>;
@@ -129,60 +123,11 @@ export type CollectionStatus = {
 	keep_version_notice: string | null;
 };
 
-export type CollectionStatusDeps = AllowDeps & {
-	managedDir: string;
-	cwd: string;
+export type CollectionStatusDeps = SendingDeps & {
 	cliVersion: string;
 	platform: NodeJS.Platform;
 	agentRun: AgentRun;
-	defaultUrl: string;
 };
-
-const SENDS_ALL: Sends = {
-	hooks: true,
-	config_snapshot: true,
-	usage_summary: true,
-	telemetry: true,
-	content: true,
-};
-
-function sendsOf(
-	decision: Decision,
-	omits: boolean,
-	sendsContent: boolean,
-): Sends {
-	const isSent = decision.result === "send";
-	return {
-		hooks: isSent,
-		config_snapshot: isSent && !omits,
-		usage_summary: isSent && !omits,
-		telemetry: isSent,
-		content: isSent && sendsContent,
-	};
-}
-
-// Codexの`[otel]`が転送口を向いていない端末（転送口の前のloginの後、移行が済んでいない）では、userの`config.toml`の`[otel]`が
-// Harnessforceへ直接送り、repositoryで止まらない（client-collection-control.md「Codex」）。転送口の番号を記録した端末だけ、
-// 転送口がsessionごとに止めるため、Claude Codeと同じ判定で示す。止めていないものを止めたと示さない。
-const REPOSITORY_INDEPENDENT: ReadonlySet<Decision["result"]> = new Set([
-	"not_logged_in",
-	"client_unsupported",
-	"no_preset",
-	"agent_not_selected",
-]);
-
-function withCodexTelemetry(
-	agent: Agent,
-	decision: Decision,
-	sends: Sends,
-	sendsContent: boolean,
-	isForwarded: boolean,
-): Sends {
-	if (agent !== "codex" || isForwarded) return sends;
-	const telemetry = !REPOSITORY_INDEPENDENT.has(decision.result);
-	// 本文も同じOTLPに載るため、repositoryで止まらない。
-	return { ...sends, telemetry, content: telemetry && sendsContent };
-}
 
 async function claudeCodeAutoUpdate(
 	deps: CollectionStatusDeps,
@@ -235,6 +180,7 @@ export async function readCollectionStatus(
 	status: CollectionStatus;
 	decision: Decision;
 	hasPreset: boolean;
+	sendingLine: string;
 }> {
 	const settings = await readDeviceSettings(deps.homeDir);
 	const choices = parseDeviceChoices(settings);
@@ -243,48 +189,47 @@ export async function readCollectionStatus(
 		if (choices.legacyDefaults.has(key)) return "legacy_default";
 		return key in value ? "device" : "not_chosen";
 	};
-	const hasManagedKey = Boolean(
-		(await readManagedEnv(deps.managedDir, ["HARNESSFORCE_INGEST_KEY"]))
-			.HARNESSFORCE_INGEST_KEY,
-	);
+	const hasManagedKey = await hasWorkspaceKey(deps.managedDir);
 	const isContentManaged = await hasManagedContentEnv(deps.managedDir);
-	const sendsContent = (await readSendContent(deps.homeDir)) === true;
+	// 構成もWorkspace用のkeyも無い端末は、managed settingsが本文の変数を配っていても何も送らない。
+	const isSending = choices.hasPreset || hasManagedKey;
+	const isChosen = sendContentOf(settings) === true;
+	const isContentOn =
+		isSending &&
+		(isContentManaged || hasManagedKey
+			? (
+					await claudeCodeContent(
+						deps,
+						isChosen,
+						hasManagedKey ? "workspace" : "user",
+					)
+				).isSent
+			: isChosen);
 	const decisionOf = (agent: Agent | undefined) =>
 		decideHereWithCopies(deps, deps.cwd, agent);
-	const sends = Object.fromEntries(
-		await Promise.all(
-			AGENTS.map(async (agent) => [
-				agent,
-				// Workspace用のkeyの端末は、配った組織が送信を決める。
-				hasManagedKey && agent === "claude_code"
-					? { ...SENDS_ALL, content: isContentManaged || sendsContent }
-					: withCodexTelemetry(
-							agent,
-							await decisionOf(agent),
-							sendsOf(
-								await decisionOf(agent),
-								choices.omitConfigAndUsage,
-								sendsContent,
-							),
-							sendsContent,
-							forwardPortOf(settings) !== undefined,
-						),
-			]),
-		),
-	) as Record<Agent, Sends>;
+	const sending = await readSending(deps, decisionOf);
 	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	const decision = await decisionOf(undefined);
+	const { repository } = await identifyRepository(deps.cwd, deps.git);
 	const status: CollectionStatus = {
 		decision: decisionJson(decision),
 		key: hasManagedKey ? "workspace" : "user",
-		sends,
+		sends: {
+			claude_code: sending.claude_code.sends,
+			codex: sending.codex.sends,
+		},
 		choices: {
 			agents: { value: [...choices.agents], source: sourceOf("agents") },
 			send_content: {
-				value: sendsContent,
-				source: isContentManaged
-					? "managed_settings"
-					: sourceOf("send_content"),
+				value: isContentOn,
+				// 構成を選ばずに保存した`on`は効かないため、この端末の選択とは示さない。
+				source: !isSending
+					? isChosen
+						? "not_chosen"
+						: sourceOf("send_content")
+					: isContentManaged
+						? "managed_settings"
+						: sourceOf("send_content"),
 			},
 			require_link: {
 				value: choices.requireLink,
@@ -358,7 +303,12 @@ export async function readCollectionStatus(
 		plugin_version: (await readPluginVersion(deps.homeDir)) ?? null,
 		keep_version_notice: (await keepVersionLine(deps.homeDir)) ?? null,
 	};
-	return { status, decision, hasPreset: choices.hasPreset };
+	return {
+		status,
+		decision,
+		hasPreset: choices.hasPreset,
+		sendingLine: sendingLine(sending, repository),
+	};
 }
 
 const SOURCE_LABELS: Record<Source, string> = {
@@ -370,11 +320,6 @@ const SOURCE_LABELS: Record<Source, string> = {
 
 const onOff = (value: boolean) => (value ? "on" : "off");
 const yesNo = (value: boolean) => (value ? "sent" : "not sent");
-
-const AGENT_LABELS: Record<Agent, string> = {
-	claude_code: "Claude Code",
-	codex: "Codex",
-};
 
 function sendsLine(agent: Agent, sends: Sends): string {
 	const parts = [
@@ -462,7 +407,7 @@ export function collectionLines(
 				]
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
-		...presetLines(status.preset, hasPreset),
+		...presetLines(status.preset, hasPreset, status.key === "workspace"),
 		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,

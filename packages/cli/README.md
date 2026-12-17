@@ -32,12 +32,12 @@ harnessforce login
 | `harnessforce login [--port <port>] [--plugin-version <version>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
 | `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
 | `harnessforce config get plugin-auto-update` / `harnessforce config set plugin-auto-update on\|off` | Prints / applies at once whether Claude Code and Codex update the Harnessforce plugin. `off` pins it to the release of the installed version; `on` removes the pin |
-| `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. The choice stays when you log in again; `off` takes effect without the network |
+| `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. `get` prints one line, `on` or `off`, and `off` on a machine that chose no preset, because it sends nothing. The choice stays when you log in again; `off` takes effect without the network |
 | `harnessforce config get mcp` / `harnessforce config set mcp on\|off` | Prints / applies at once whether Claude Code and Codex have the Harnessforce MCP server. Needs no new login and does not change the ingest key. See [The MCP server](#the-mcp-server) |
 | `harnessforce otel-headers [--agent codex]` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`, or with `--agent codex` for Codex's `[otel].headers_helper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
-| `harnessforce status [--json]` | Shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read |
+| `harnessforce status [--json]` | Says in one line (`Sent from here`) what this machine sends from the repository of the current directory, where, and why: the preset it chose, an excluded repository, managed settings. Then shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read. On a machine that is not logged in, or where it cannot read the keychain, it prints that one line, says why the rest is missing on stderr, and exits 0; `--json` exits 1 there |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
 | `harnessforce insights schedule` | Prints one cron line that runs `harnessforce insights --quiet` every Monday at 9:00 local time. Changes nothing and makes no network request |
@@ -119,7 +119,8 @@ Codex runs this command through the `[[hooks.SessionStart]]` entry that `harness
 `harnessforce run` never turns on prompt or body logging. `harnessforce login` sets `OTEL_LOG_USER_PROMPTS`,
 `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT` in the Claude Code user
 settings to `1` only for the categories the Workspace stores (prompts, and model responses with tool input and
-output). A machine that never chose sends them, and `harnessforce login` then says how to stop. After
+output), and only when this machine chose to send them: the team preset does, the metadata preset does not, and
+`harnessforce login` writes nothing until a preset is chosen. `harnessforce login` then says how to stop. After
 `harnessforce config set send-content off`, or when it cannot read `~/.harnessforce/config.json`,
 `harnessforce login` writes all four as `0` (and Codex's `log_user_prompt` and `log_agent_responses` as
 `false`), so a value left from an earlier run cannot keep sending. `OTEL_LOG_RAW_API_BODIES` is never written.
@@ -282,8 +283,9 @@ is `CODEX_HOME` when Codex runs it, and prints the key only when every OTLP/HTTP
 value is checked instead. A missing or unreadable `config.toml`, no OTLP/HTTP exporter, or an empty
 `endpoint` with neither variable exits 4. While it fails, Codex stops sending OTLP telemetry and writes one
 warning to its stderr. Its output also has `"Harnessforce-Send-Content"`, `"on"` or `"off"` as
-`harnessforce config get send-content` reads it (`on` when `~/.harnessforce/config.json` or its
-`send_content` is missing). When that file cannot be read, is not a JSON object, or `send_content` is not
+`send_content` in `~/.harnessforce/config.json` says (`on` when the file or the value is missing; that does not
+make a machine that chose no preset send anything, and `harnessforce config get send-content` prints `off` there).
+When that file cannot be read, is not a JSON object, or `send_content` is not
 `true` or `false`, the header is `off` and the key is still printed with exit 0. Codex emits tool arguments
 and output whatever `log_user_prompt` and `log_agent_responses` say. Harnessforce's local forwarder removes
 them before sending when this machine does not send content, so this retired helper is not what keeps them

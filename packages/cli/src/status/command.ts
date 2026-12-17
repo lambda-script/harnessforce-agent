@@ -3,7 +3,7 @@ import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { normalizeRepository } from "@harnessforce/semconv";
 import { summarizeHolds } from "../allow/attribution.js";
 import { deleteCopy, writeCopy } from "../allow/copy.js";
-import { reapplyHeld } from "../allow/engine.js";
+import { decideHere, reapplyHeld } from "../allow/engine.js";
 import {
 	dueLegacyNotice,
 	markLegacyNoticeShown,
@@ -27,7 +27,7 @@ import {
 	NOT_LOGGED_IN_MESSAGE,
 } from "../shared/messages.js";
 import { stalePluginLine } from "../shared/plugin-minimum.js";
-import { runUntilStop, stopWith } from "../shared/stop.js";
+import { runUntilStop, stopMessage, stopWith } from "../shared/stop.js";
 import { printable } from "../shared/terminal.js";
 import {
 	type AgentVersionReader,
@@ -42,6 +42,7 @@ import {
 	readRepositoryServerStatus,
 	repositoryServerLines,
 } from "./repository.js";
+import { readSendingLine } from "./sending.js";
 
 export type StatusDeps = {
 	env: Env;
@@ -73,6 +74,9 @@ const MESSAGES = {
 		"Could not read the Harnessforce status because communication with Harnessforce failed. Try again.",
 	loginExpired: "Your login has expired. Run `harnessforce login`",
 } as const;
+
+// Harnessforceから読めなかった終端。端末の状態だけで決まる終端（loginしていない、など）と違い、失敗として1で終える。
+const READ_FAILURES: ReadonlySet<string> = new Set(Object.values(MESSAGES));
 
 const ACCESS_MESSAGES: AccessMessages = {
 	keychainUnavailable: LOGIN_MESSAGES.keychainUnavailable,
@@ -123,6 +127,12 @@ function stepLine(step: OnboardingStep): string {
 	if (step.status === "todo") parts.push(printable(step.url));
 	return parts.join(" ");
 }
+
+const allowDepsOf = (deps: StatusDeps) => ({
+	...deps,
+	isClientUnsupported: false,
+	spawnBackground: () => {},
+});
 
 async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	const access = await verifyCliAccess(deps, ACCESS_MESSAGES);
@@ -178,11 +188,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 		cwd: deps.cwd,
 		readHookCli: deps.hookCli,
 	});
-	const allowDeps = {
-		...deps,
-		isClientUnsupported: false,
-		spawnBackground: () => {},
-	};
+	const allowDeps = allowDepsOf(deps);
 	// 判定の前に読む。もう待たれていない送った依頼を消してから、判定の表の次の行を示すためである。
 	const server = await readRepositoryServerStatus(
 		allowDeps,
@@ -232,6 +238,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 				: repositoryLine
 					? [repositoryLine]
 					: []),
+			collection.sendingLine,
 			...collectionLines(
 				collection.status,
 				collection.decision,
@@ -262,10 +269,26 @@ export function parseStatusArgs(args: readonly string[]): StatusArgs | string {
 }
 
 // onboarding.md「harnessforce status」。Harnessforceへは読み取りだけで、端末へはhookが使うCLIの修復だけを書く。
-// 終了コードは手順の完了によらず0。
+// 終了コードは手順の完了によらず0。loginしていない、またはkeychainを読めない端末でも、何を送るかの1行は端末のfileだけで決まるため、
+// 示して0で終える。`--json`は従来どおり失敗する: 配布済みのCodexのsetup skillが、その失敗でloginしていない端末を見分ける。
 export function statusCommand(
 	{ json }: StatusArgs,
 	deps: StatusDeps,
 ): Promise<number> {
-	return runUntilStop(() => runStatus(json, deps), deps.stderr);
+	return runUntilStop(async () => {
+		try {
+			return await runStatus(json, deps);
+		} catch (error) {
+			const stopped = stopMessage(error);
+			if (json || stopped === undefined) throw error;
+			const allowDeps = allowDepsOf(deps);
+			const line = await readSendingLine(allowDeps, (agent) =>
+				decideHere(allowDeps, deps.cwd, agent),
+			);
+			deps.stdout(`${line}\n`);
+			if (READ_FAILURES.has(stopped)) throw error;
+			deps.stderr(`${stopped}\n`);
+			return 0;
+		}
+	}, deps.stderr);
 }

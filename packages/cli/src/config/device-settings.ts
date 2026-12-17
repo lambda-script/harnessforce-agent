@@ -37,7 +37,8 @@ export async function readDeviceSettings(
 	}
 }
 
-// 一度も選んでいない端末（fileか`send_content`が無い）は送る。真偽値でない値は、送らない指示を読み損ねて送らないよう読めないものとする。
+// 判定が送ると決めたsessionに本文を付けるか。`send_content`の無い端末は付けると読むが、構成を選んでいない端末は判定（`no_preset`）で
+// 止まり、何も送らない。端末が実際に送るかを示すには`send-content.ts`を使う。真偽値でない値は、送らない指示を読み損ねて送らないよう読めないものとする。
 export async function readSendContent(
 	homeDir: string,
 ): Promise<boolean | "unreadable"> {

@@ -55,6 +55,23 @@ export const CONTENT_ENV_NAMES = [
 ] as const;
 type ContentEnvName = (typeof CONTENT_ENV_NAMES)[number];
 
+// loginが書かない`OTEL_LOG_RAW_API_BODIES`も、APIの要求と応答の本文を運ぶため確かめる。
+export const CHECKED_CONTENT_ENV = [
+	...CONTENT_ENV_NAMES,
+	"OTEL_LOG_RAW_API_BODIES",
+] as const;
+
+// Claude Codeの本文の変数を無効と読む値。ほかの値は、Claude Codeが有効と読む書き方が版で変わっても本文を出さないよう、有効とする。
+const CONTENT_OFF_VALUES: ReadonlySet<string> = new Set([
+	"",
+	"0",
+	"false",
+	"no",
+	"off",
+]);
+export const isContentValueOn = (value: string | undefined): boolean =>
+	!CONTENT_OFF_VALUES.has((value ?? "").trim().toLowerCase());
+
 // managed settingsのfileの`env`が本文の変数を持つか。持てば本人は端末の設定で上書きできない。
 export async function hasManagedContentEnv(
 	managedDir: string,

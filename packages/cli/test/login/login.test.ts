@@ -1124,7 +1124,7 @@ describe("harnessforce login", () => {
 			},
 		);
 
-		// 一度も選んでいない端末は送る。loginは端末の設定のfileを作らず、変えない。
+		// 本文の送信をまだ選んでいない端末では、選んだ構成（team）の値で本文を有効にする。他の鍵は変えない。
 		it.each([
 			["no device settings file", undefined],
 			["no send_content key", '{"insights":{"send_report":false}}'],

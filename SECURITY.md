@@ -31,7 +31,8 @@ include:
   destination other than the one pinned by `harnessforce login`, to a plain file, or to the agent's environment.
   A plaintext user ingest key that an earlier version of `harnessforce login` wrote into Codex's `config.toml`
   is removed when you run `harnessforce login` again.
-- Prompts, responses, tool inputs or outputs being sent anywhere other than the pinned destination, or after
+- Prompts, responses, tool inputs or outputs being sent anywhere other than the pinned destination, from a machine
+  that chose the metadata preset or no preset (unless managed settings turn them on or ship a Workspace key), or after
   `harnessforce config set send-content off` or managed settings stopped them, and file contents being sent anywhere.
   Codex emits tool arguments and output whatever that setting says; the local forwarder must remove them before
   sending after `off`, so them leaving the machine then is in scope, Codex emitting them is not.

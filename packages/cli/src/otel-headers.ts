@@ -19,7 +19,10 @@ import {
 } from "./allow/user-key.js";
 import { readScopedSettings, sendContentOf } from "./config/scopes.js";
 import type { Keychain } from "./credentials/keychain.js";
-import { CONTENT_ENV_NAMES } from "./shared/login-settings.js";
+import {
+	CHECKED_CONTENT_ENV,
+	isContentValueOn,
+} from "./shared/login-settings.js";
 
 // correlation.md「CLI」の終了コード。hookはこれで表示する文言を選ぶ（correlation.md「送信の健全性」）。
 const EXIT_FAILED = 1;
@@ -146,21 +149,6 @@ function isShippedDestination(env: Env, shippedOrigins: string[]): boolean {
 	});
 }
 
-// Claude Codeの本文の変数を無効と読む値。ほかの値は、Claude Codeが有効と読む書き方が版で変わっても本文を出さないよう、有効とする。
-const CONTENT_OFF_VALUES: ReadonlySet<string> = new Set([
-	"",
-	"0",
-	"false",
-	"no",
-	"off",
-]);
-
-// loginが書かない`OTEL_LOG_RAW_API_BODIES`も、APIの要求と応答の本文を運ぶため確かめる。
-const CHECKED_CONTENT_ENV = [
-	...CONTENT_ENV_NAMES,
-	"OTEL_LOG_RAW_API_BODIES",
-] as const;
-
 // privacy-and-retention.md「本文の送信の設定」: Claude Codeは本文をingestへ直接送り、本文を止めるのは`harnessforce login`が
 // user settingsへ書く`0`だけである。repositoryのsettingsとshellの環境変数はそれを上書きしうるため、helperのprocessに渡った値で
 // 確かめ、本文を送らないと選んだ端末ではkeyを出さない。managed settingsが配る変数は、端末の選択より優先される組織の決定として除く。
@@ -173,8 +161,6 @@ async function turnsOnUnsentContent(deps: OtelHeadersDeps): Promise<boolean> {
 	if (sendContent === true) return false;
 	const managed = await readManagedEnv(deps.managedDir, CHECKED_CONTENT_ENV);
 	return CHECKED_CONTENT_ENV.some(
-		(name) =>
-			managed[name] === undefined &&
-			!CONTENT_OFF_VALUES.has((deps.env[name] ?? "").trim().toLowerCase()),
+		(name) => managed[name] === undefined && isContentValueOn(deps.env[name]),
 	);
 }

@@ -105,8 +105,12 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 
 ## Privacy
 
-- **Sent unless you stop it:** prompts, responses, and tool inputs and outputs, and only for the categories your
-  Workspace stores. A machine that never chose sends them; `harnessforce config set send-content off` stops them,
+- **Nothing until you choose:** a machine that is not logged in, or that has chosen no preset, sends nothing. The only
+  exception is a machine whose managed settings ship a Workspace ingest key: it sends without either.
+  `harnessforce status` says in one line what this machine sends from the current repository, where, and why.
+- **Prompts, responses, and tool inputs and outputs:** the metadata preset does not send them. The team preset does, only for the
+  categories your Workspace stores. A machine set up before presets existed keeps sending them as it did.
+  `harnessforce config set send-content off` stops them,
   and `harnessforce login` keeps that choice. Codex's own settings cannot stop it from emitting tool arguments and output, so the
   local forwarder removes them before sending. Managed settings override this machine's setting. File contents are never sent. `harnessforce run` never turns on prompt or body
   logging, and `harnessforce import` sends no content, only session and first prompt IDs, start and end times, repository,
