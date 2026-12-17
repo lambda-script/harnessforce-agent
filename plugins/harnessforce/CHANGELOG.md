@@ -1,5 +1,17 @@
 # @harnessforce/claude-code-plugin
 
+## 0.13.0
+
+### Minor Changes
+
+- d288dc3: `/harnessforce:insights` and `$harnessforce:propose-improvements` suggest how to fix a hook that keeps stopping tool calls by mistake (Claude Code only) and tools that keep failing. This needs a CLI that counts them; an older CLI shows them as not measured.
+- 5901aa8: The agent now answers questions about past work (who did what, cost, failures, stops, quality) from the Harnessforce MCP tools, and tells you once how to turn the MCP server on when it is off. In Claude Code it can also start `/harnessforce:insights` when you ask in words to look back on your sessions.
+
+### Patch Changes
+
+- d1ce7df: Setup says how to log in to the Harnessforce MCP server in Claude Code and Codex, or how to turn it on when it is off. The `harnessforce-mcp` README says how to read another Project, and how to read several Projects in one session.
+- 90ed1de: The plugin's setup, status and import now ask for CLI 0.13.0 or later. They asked for 0.12.0, which was never published to npm, so a terminal on CLI 0.11.0 was told to update to a version it could not install.
+
 ## 0.12.0
 
 ### Minor Changes
