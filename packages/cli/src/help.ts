@@ -184,8 +184,8 @@ Settings:
 
 What it does:
   get prints "on" or "off" (for session-context and agents, its value). "get
-  send-content" prints "off" on a machine that chose no preset, because it sends
-  nothing. set
+  send-content" prints "off" on a machine that sends nothing because no preset
+  is chosen. set
   saves the choice in ~/.harnessforce/config.json. "preset" and "agents" take
   effect at the next "harnessforce login".
   "set mcp" applies at once to Claude Code and Codex, without a login: the

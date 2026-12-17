@@ -105,14 +105,15 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 
 ## Privacy
 
-- **Nothing until you choose:** a machine that is not logged in, or that has chosen no preset, sends nothing. The only
-  exception is a machine whose managed settings ship a Workspace ingest key: it sends without either.
-  `harnessforce status` says in one line what this machine sends from the current repository, where, and why.
-- **Prompts, responses, and tool inputs and outputs:** the metadata preset does not send them. The team preset does, only for the
-  categories your Workspace stores. A machine set up before presets existed keeps sending them as it did.
-  `harnessforce config set send-content off` stops them,
-  and `harnessforce login` keeps that choice. Codex's own settings cannot stop it from emitting tool arguments and output, so the
-  local forwarder removes them before sending. Managed settings override this machine's setting. File contents are never sent. `harnessforce run` never turns on prompt or body
+- **Nothing until you choose:** a machine that is not logged in, or that has no preset, sends nothing. There are two
+  exceptions: a machine whose managed settings ship a Workspace ingest key sends without either, and a machine set up
+  before presets existed keeps sending as it did, prompts and responses included. `harnessforce status` says in one
+  line what this machine sends from the current repository, where, and why.
+- **Prompts, responses, and tool inputs and outputs:** the metadata preset does not send them. The team preset does,
+  only for the categories your Workspace stores. `harnessforce config set send-content off` stops them, and
+  `harnessforce login` keeps that choice. Codex's own settings cannot stop it from emitting tool arguments and output,
+  so the local forwarder removes them before sending. Managed settings override this machine's setting. File contents
+  are never sent. `harnessforce run` never turns on prompt or body
   logging, and `harnessforce import` sends no content, only session and first prompt IDs, start and end times, repository,
   branch, model, token counts and per-tool call and failure counts, and, for a Claude Code session that moved to
   other branches, the repository and branch pairs it worked on (never paths).
