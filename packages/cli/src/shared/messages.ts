@@ -233,6 +233,8 @@ export const CONFIG_MESSAGES = {
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
+	onWithoutPreset:
+		"send-content is saved as on, but no preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
 	// Codexはtool_resultのlog eventへ引数と出力を載せ、log_user_promptやlog_agent_responsesでは止まらない。
 	// 転送口がforward/attributes.tsの規則で送信前に落とす。
 	off: "Content is no longer sent from this machine. Codex still emits tool arguments and output, but Harnessforce's local forwarder removes them before sending. Restart Claude Code and Codex to apply",

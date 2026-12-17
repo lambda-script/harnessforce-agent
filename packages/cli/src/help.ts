@@ -183,7 +183,9 @@ Settings:
                          \`harnessforce run --issue\`, or through pull requests.
 
 What it does:
-  get prints "on" or "off" (for session-context and agents, its value). set
+  get prints "on" or "off" (for session-context and agents, its value). "get
+  send-content" prints "off" on a machine that sends nothing because no preset
+  is chosen. set
   saves the choice in ~/.harnessforce/config.json. "preset" and "agents" take
   effect at the next "harnessforce login".
   "set mcp" applies at once to Claude Code and Codex, without a login: the
@@ -460,10 +462,15 @@ Examples:
 		text: `Usage: harnessforce status [--json]
 
 When to use:
-  After login, and any time you want to see which setup steps of the connected
-  Workspace remain and whether this repository is assigned to a project.
+  Any time you want to see what this machine sends from this directory, and,
+  after login, which setup steps of the connected Workspace remain and whether
+  this repository is assigned to a project.
 
 What it does:
+  Says in one line ("Sent from here") what Claude Code and Codex on this machine
+  send from the repository of the current directory, where, and why: the preset
+  this machine chose, an excluded repository, or managed settings. A machine
+  that is not logged in gets this line too.
   Reads the setup checklist of the connected Workspace and the list of
   repositories assigned to a project, and prints your role, each step (done, to
   do with its URL, or "?" when it cannot be read), and whether the repository of
@@ -483,9 +490,11 @@ Does not send:
   versions it reads.
 
 Exit codes:
-  0  The status was read, whether or not steps remain.
-  1  Not logged in, the login expired, communication failed, or complete
-     found no registration of the Session.
+  0  The status was read, whether or not steps remain. Also when this machine is
+     not logged in or the keychain cannot be read: the one line is printed, and
+     the reason the rest is missing goes to stderr.
+  1  The login expired or communication failed. With --json, also when this
+     machine is not logged in or the keychain cannot be read.
   2  Bad arguments.
 
 Examples:

@@ -38,7 +38,8 @@ import {
 	writeUserSettings,
 } from "../shared/settings.js";
 import { runUntilStop, stopMessage, stopWith } from "../shared/stop.js";
-import { readSendContent, writeSendContent } from "./device-settings.js";
+import { writeSendContent } from "./device-settings.js";
+import { readShownSendContent } from "./send-content.js";
 
 export type ConfigDeps = AccessDeps & {
 	managedDir: string;
@@ -65,15 +66,21 @@ export function parseConfigArgs(
 }
 
 // `harnessforce config get send-content`。読めない設定は、送らない指示を読み損ねて送らないよう値を出さない。
+// stdoutはscriptが読む`on`か`off`の1行だけとし、保存した値と違う理由はstderrへ書く。
 export async function configGet(
-	deps: Pick<ConfigDeps, "homeDir" | "stdout" | "stderr">,
+	deps: Pick<
+		ConfigDeps,
+		"env" | "homeDir" | "managedDir" | "stdout" | "stderr"
+	>,
 ): Promise<number> {
-	const sendContent = await readSendContent(deps.homeDir);
+	const sendContent = await readShownSendContent(deps);
 	if (sendContent === "unreadable") {
 		deps.stderr(`${LOGIN_MESSAGES.deviceSettingsUnreadable}\n`);
 		return 1;
 	}
-	deps.stdout(`${sendContent ? "on" : "off"}\n`);
+	deps.stdout(`${sendContent.isOn ? "on" : "off"}\n`);
+	if (sendContent.isSavedOnWithoutPreset)
+		deps.stderr(`${CONFIG_MESSAGES.onWithoutPreset}\n`);
 	return 0;
 }
 

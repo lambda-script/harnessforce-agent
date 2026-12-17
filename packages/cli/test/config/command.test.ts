@@ -87,10 +87,17 @@ const runConfig = (args: string[], deps: Partial<CliDeps> = {}) =>
 
 describe("harnessforce config get send-content", () => {
 	it.each([
-		["no file", undefined, "on"],
-		["no send_content key", { insights: { send_report: false } }, "on"],
-		["send_content true", { send_content: true }, "on"],
-		["send_content false", { send_content: false }, "off"],
+		// 構成を選んでいない端末は何も送らない（status/sending.test.ts）。
+		["no file", undefined, "off"],
+		["no preset", { insights: { send_report: false } }, "off"],
+		["send_content true", { preset: "team", send_content: true }, "on"],
+		["send_content false", { preset: "team", send_content: false }, "off"],
+		// この仕様より前の端末は、構成の名前を持たないまま送り続ける。
+		[
+			"a machine from before presets",
+			{ send_content: true, legacy_defaults: ["send_content"] },
+			"on",
+		],
 	])("prints the setting for %s", async (_name, device, value) => {
 		const home = tempDir("hf-home-");
 		if (device) writeFile(devicePath(home), JSON.stringify(device));
@@ -124,7 +131,7 @@ describe("harnessforce config get send-content", () => {
 			},
 		);
 	});
-	// 権限で読めないfileは、無いfileと違って`on`としない。
+	// 権限で読めないfileは、無いfileと違って`off`とも答えない。
 	it("refuses a device settings file it has no permission to read", async () => {
 		// WindowsはPOSIXのpermission bitを持たず、rootはmodeによらず読める。
 		if (process.platform === "win32" || process.getuid?.() === 0) return;

@@ -33,6 +33,7 @@ import {
 	presetAdditions,
 	presetStatus,
 } from "./presets.js";
+import { hasWorkspaceKey } from "./send-content.js";
 
 // client-collection-control.md「許可の正本と同意」「構成によらない選択」: 端末の同意と、構成によらない選択を変えるcommand。
 // `mcp`だけはagentの設定にもその場で当てる（`mcp.ts`）。他は端末の`config.json`だけを書き、通信しない。
@@ -59,6 +60,8 @@ export type CollectionConfigArgs =
 export type CollectionConfigDeps = {
 	// 組織が配る`/etc/harnessforce/managed.json`の場所（`managedFileFor`）。読まない端末（Windows）とtestでは無い。
 	managedFile: string | undefined;
+	// Claude Codeのmanaged settingsのfileのdirectory。組織が配るWorkspace用のkeyの有無を読む。
+	managedDir: string;
 	env: Env;
 	homeDir: string;
 	// `mcp`を`on`にしたとき、Claude Codeのpluginを入れる。
@@ -154,6 +157,9 @@ const COLLECTION_MESSAGES = {
 	applyWithLogin: "Run `harnessforce login` to apply it to the agent settings",
 	noPreset:
 		"No preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
+	// Workspace用のkeyの端末は、構成の有無によらず送る（同「組織が配った端末」）。
+	workspaceKeyPreset:
+		"No preset is chosen on this machine, but managed settings ship a Workspace key and agents send with it. Run `harnessforce status` to see what is sent",
 	// この仕様より前の端末は、構成の名前を持たないまま従来どおり送る（client-collection-control.md「既存の端末の更新」）。
 	legacyPreset:
 		"No preset is chosen on this machine, so it sends as it did before presets. Choose one with `harnessforce config preset metadata|team`",
@@ -421,12 +427,15 @@ const shown = (value: unknown) =>
 export function presetLines(
 	status: PresetStatus | null,
 	hasPreset: boolean,
+	hasManagedKey: boolean,
 ): string[] {
 	if (status === null)
 		return [
 			hasPreset
 				? COLLECTION_MESSAGES.legacyPreset
-				: COLLECTION_MESSAGES.noPreset,
+				: hasManagedKey
+					? COLLECTION_MESSAGES.workspaceKeyPreset
+					: COLLECTION_MESSAGES.noPreset,
 		];
 	const { name, version, latest_version: latest } = status;
 	return [
@@ -461,7 +470,14 @@ async function getPreset(deps: CollectionConfigDeps): Promise<number> {
 	}
 	const managed = await readManagedFile(deps.managedFile);
 	deps.stdout(
-		`${[...presetLines(presetStatus(settings.value), parseDeviceChoices(settings).hasPreset), ...managedLines(managed)].join("\n")}\n`,
+		`${[
+			...presetLines(
+				presetStatus(settings.value),
+				parseDeviceChoices(settings).hasPreset,
+				await hasWorkspaceKey(deps.managedDir),
+			),
+			...managedLines(managed),
+		].join("\n")}\n`,
 	);
 	return 0;
 }

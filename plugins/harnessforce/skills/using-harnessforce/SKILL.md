@@ -48,7 +48,7 @@ OTel telemetry carries what the user chose with `harnessforce login` or what man
 
 ## What is not collected
 
-- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the default; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.
+- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.
 - Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.
 
 ## Red Flags
