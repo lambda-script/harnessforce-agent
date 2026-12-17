@@ -11,6 +11,7 @@ import type { InsightsSession } from "./sessions.js";
 import {
 	CI_FAILURE_OUTPUT,
 	CI_RELAY_PATTERNS,
+	CI_TERM,
 	COMMANDS,
 	CONTINUE_PHRASES,
 	EDIT_TOOLS,
@@ -19,7 +20,7 @@ import {
 } from "./vocabulary.js";
 
 // 分析の規則（このfile、vocabulary.ts、mcp-config.ts、usage.ts、tool-stops.ts、codex-rollout.tsの対応）のversion。規則を変えたら上げる。
-export const ANALYZER_VERSION = "1.3.0";
+export const ANALYZER_VERSION = "1.4.0";
 
 type InterventionKind = (typeof INTERVENTION_KINDS)[number];
 type LoopKind = (typeof LOOP_KINDS)[number];
@@ -60,12 +61,19 @@ const normalizePhrase = (text: string) =>
 	text
 		.normalize("NFKC")
 		.toLowerCase()
-		.replace(/[\s.!?。．！？、,]+$/u, "")
+		.replace(/[\s.!?。．！？、,，]+$/u, "")
 		.replace(/\s+/g, " ")
 		.trim();
 
-function classifyPrompt(text: string): InterventionKind {
-	if (CI_RELAY_PATTERNS.some((pattern) => pattern.test(text)))
+// `ciFailedBefore`: 直前のtoolの出力がCIの失敗だった。promptがCIを指すだけでも、その失敗を中継したとみなす。
+export function classifyPrompt(
+	text: string,
+	ciFailedBefore = false,
+): InterventionKind {
+	if (
+		CI_RELAY_PATTERNS.some((pattern) => pattern.test(text)) ||
+		(ciFailedBefore && CI_TERM.test(text))
+	)
 		return "ci_relay";
 	if (REVIEW_RELAY_PATTERNS.some((pattern) => pattern.test(text)))
 		return "review_relay";
@@ -73,10 +81,45 @@ function classifyPrompt(text: string): InterventionKind {
 	return "other";
 }
 
+const commandMatches = (
+	pattern: RegExp,
+	command: string | undefined,
+): boolean => command !== undefined && pattern.test(command);
+
 type Intervention = { kind: InterventionKind; ms: number; waitSeconds: number };
+
+// toolの結果が、CIの確認（`gh run view`など）の失敗を示す。
+const isCiFailureResult = (
+	event: TranscriptEvent,
+	command: string | undefined,
+) =>
+	event.type === "tool_result" &&
+	!event.isDenied &&
+	commandMatches(COMMANDS.ciCheck, command) &&
+	(event.isError || CI_FAILURE_OUTPUT.test(event.output));
+
+// promptごとの分類。直前のtoolの出力がCIの失敗なら、CIを指すだけのpromptも`ci_relay`になる。
+function classifyPrompts(
+	events: readonly TranscriptEvent[],
+): Map<TranscriptEvent, InterventionKind> {
+	const kinds = new Map<TranscriptEvent, InterventionKind>();
+	const commands = new Map<string, string | undefined>();
+	let ciFailedBefore = false;
+	for (const event of events) {
+		if (event.type === "tool_use") commands.set(event.id, event.command);
+		if (event.type === "tool_result")
+			ciFailedBefore = isCiFailureResult(event, commands.get(event.toolUseId));
+		if (event.type === "prompt") {
+			kinds.set(event, classifyPrompt(event.text, ciFailedBefore));
+			ciFailedBefore = false;
+		}
+	}
+	return kinds;
+}
 
 // 直前にagentの応答がある人のpromptだけを介入として数える。sessionの最初のpromptは応答を持たない。
 function findInterventions(events: readonly TranscriptEvent[]): Intervention[] {
+	const kinds = classifyPrompts(events);
 	const interventions: Intervention[] = [];
 	let lastResponseMs: number | undefined;
 	for (const event of events) {
@@ -84,7 +127,7 @@ function findInterventions(events: readonly TranscriptEvent[]): Intervention[] {
 		if (event.type !== "prompt") continue;
 		if (lastResponseMs !== undefined)
 			interventions.push({
-				kind: classifyPrompt(event.text),
+				kind: kinds.get(event) as InterventionKind,
 				ms: event.ms,
 				waitSeconds: seconds(lastResponseMs, event.ms),
 			});
@@ -125,11 +168,6 @@ type Step = {
 	promptKind: InterventionKind | undefined;
 };
 
-const commandMatches = (
-	pattern: RegExp,
-	command: string | undefined,
-): boolean => command !== undefined && pattern.test(command);
-
 const isFailedResult = (step: Step, pattern: RegExp) =>
 	step.event.type === "tool_result" &&
 	step.event.isError &&
@@ -160,10 +198,7 @@ const LOOP_RULES: Record<LoopKind, LoopRule> = {
 	ci_fix: {
 		starts: (s) =>
 			s.promptKind === "ci_relay" ||
-			(s.event.type === "tool_result" &&
-				!s.event.isDenied &&
-				commandMatches(COMMANDS.ciCheck, s.resultOf?.command) &&
-				(s.event.isError || CI_FAILURE_OUTPUT.test(s.event.output))),
+			isCiFailureResult(s.event, s.resultOf?.command),
 		advances: isEdit,
 		closes: (s) => usesCommand(s, COMMANDS.push),
 	},
@@ -219,6 +254,7 @@ function findCycles(
 }
 
 function toSteps(events: readonly TranscriptEvent[]): Step[] {
+	const kinds = classifyPrompts(events);
 	const toolUses = new Map<
 		string,
 		{ name: string; command: string | undefined }
@@ -234,8 +270,7 @@ function toSteps(events: readonly TranscriptEvent[]): Step[] {
 					? toolUses.get(event.toolUseId)
 					: undefined,
 			// 介入に数えないsessionの最初のpromptも、CIの失敗やreviewの指摘からloopを始める。
-			promptKind:
-				event.type === "prompt" ? classifyPrompt(event.text) : undefined,
+			promptKind: event.type === "prompt" ? kinds.get(event) : undefined,
 		};
 	});
 }

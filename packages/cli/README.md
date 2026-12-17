@@ -463,6 +463,10 @@ role cannot use it.
 - The categories come from public rules and a public vocabulary (`src/insights/analyze.ts`,
   `src/insights/vocabulary.ts`, `analyzer_version`), never from a model. Categories the transcript cannot
   tell apart (`approval`, `answer`) are reported as not measured, never as 0.
+- `ci_relay` needs both a word that names CI (`CI`, `GitHub Actions`) and a sign of failure: a failure word near it in the
+  prompt, or a failed CI check (`gh run view`, `gh pr checks`) as the output just before the prompt. "What is GitHub Actions?" is
+  not a relay; "GitHub Actions is failing" is. `continue`, `ci_relay` and `review_relay` are decided in English, Japanese and
+  Chinese (Simplified and Traditional), for example 继续 / 繼續 / 好的 / 可以 and CI 失败了 / CI 失敗了.
 - Only the counts and medians of the analysis report are sent, to
   `POST <HARNESSFORCE_ENDPOINT>/v1/analysis-reports` with the user ingest key. Prompts, responses,
   commands, paths and error text never leave the machine.
