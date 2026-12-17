@@ -323,7 +323,7 @@ describe("harnessforce insights", () => {
 		const result = await t.run(["--json", "--show-report"]);
 		const output = JSON.parse(result.out);
 		expect(output).toMatchObject({
-			analyzer_version: "1.3.0",
+			analyzer_version: "1.4.0",
 			parser_version: "1.2.0",
 			session_count: 10,
 			sufficient: { claude_code: true, codex: false },

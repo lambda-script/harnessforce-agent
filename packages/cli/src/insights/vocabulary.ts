@@ -28,18 +28,49 @@ export const CONTINUE_PHRASES: ReadonlySet<string> = new Set([
 	"うん",
 	"いいよ",
 	"どうぞ",
+	"继续",
+	"繼續",
+	"请继续",
+	"請繼續",
+	"继续吧",
+	"繼續吧",
+	"好的",
+	"好",
+	"可以",
+	"行",
+	"是的",
+	"嗯",
 ]);
 
-// CIの失敗の内容を人が渡したprompt（`ci_relay`）。
+const CI_TERM_SOURCE = "(?:\\bci\\b|github actions)";
+
+// CIを指す語。単独ではCIの失敗の中継に数えない（"What is GitHub Actions?"）。
+export const CI_TERM = new RegExp(CI_TERM_SOURCE, "i");
+
+// 失敗を示す語。CIを指す語と同じ行で近くにあるときだけ`ci_relay`に当たる。言語ごとに間隔を変える。
+const CI_FAILURE_WORDS = [
+	{
+		failure: "\\b(?:fail(?:ed|ing|ures?|s)?|red|broke|broken|errors?)\\b",
+		gap: 40,
+	},
+	{ failure: "(?:落ち|失敗|エラー|こけ|コケ|通らな)", gap: 20 },
+	{
+		failure:
+			"(?:失败|失敗|报错|報錯|出错|出錯|错误|錯誤|挂了|掛了|红了|紅了|没过|沒過|不通过|不通過)",
+		gap: 20,
+	},
+] as const;
+
+// CIの失敗の内容を人が渡したprompt（`ci_relay`）。CIを指す語と失敗を示す語の両方を要する。
 export const CI_RELAY_PATTERNS: readonly RegExp[] = [
-	/\bci\b[^\n]{0,40}\b(fail(ed|ing|ure|s)?|red|broken?|error)/i,
-	/\b(fail(ed|ing|ure|s)?|broken)\b[^\n]{0,40}\bci\b/i,
-	/github actions/i,
+	...CI_FAILURE_WORDS.flatMap(({ failure, gap }) => [
+		new RegExp(`${CI_TERM_SOURCE}[^\\n]{0,${gap}}${failure}`, "i"),
+		new RegExp(`${failure}[^\\n]{0,${gap}}${CI_TERM_SOURCE}`, "i"),
+	]),
+	// GitHub ActionsやCIのlogそのもの。CIの失敗を単独で示す。
 	/##\[error\]/,
 	/process completed with exit code [1-9]/i,
 	/\bchecks? (have |has )?failed\b/i,
-	/CI[^\n]{0,20}(落ち|失敗|エラー|こけ|コケ|通らな)/,
-	/(落ち|失敗)[^\n]{0,20}CI/,
 ];
 
 // Pull Requestのreviewの指摘を人が渡したprompt（`review_relay`）。
@@ -48,6 +79,8 @@ export const REVIEW_RELAY_PATTERNS: readonly RegExp[] = [
 	/\brequested changes\b/i,
 	/レビュー[^\n]{0,20}(指摘|コメント|フィードバック)/,
 	/(指摘|コメント)[^\n]{0,20}レビュー/,
+	/(评审|評審|审查|審查|代码审查|代碼審查|\breviewers?)[^\n]{0,20}(意见|意見|评论|評論|反馈|反饋|建议|建議)/i,
+	/(意见|意見|评论|評論|反馈|反饋)[^\n]{0,20}(评审|評審|审查|審查)/,
 ];
 
 // ループの一巡を判定するcommand（Bash toolの`command`）。

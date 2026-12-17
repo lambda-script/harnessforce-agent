@@ -245,7 +245,7 @@ describe("harnessforce insights on stopped and failed tool calls", () => {
 				agent_session_id: "s000",
 				first_prompt_id: "prompt-s000",
 				started_at: startedAt,
-				analyzer_version: "1.3.0",
+				analyzer_version: "1.4.0",
 				parser_version: "1.2.0",
 				interventions: {
 					approval: notMeasured,
