@@ -1,5 +1,18 @@
 # @harnessforce/cli
 
+## 0.14.0
+
+### Minor Changes
+
+- d288dc3: `harnessforce insights` counts the tool calls that a hook keeps stopping and the tools that keep failing across your sessions, and `harnessforce insights record` accepts suggestions for them. The counts stay on your machine.
+- d1ce7df: `harnessforce config set mcp on` and `off` apply to Claude Code and Codex at once, without logging in again and without changing the ingest key, and print the steps that remain. When the `harnessforce-mcp` plugin cannot be installed, nothing is changed. `harnessforce status` shows the MCP server each agent uses, how to check its login and Project, and how to read another Project. A failed `harnessforce login` now says whether this machine could not reach Harnessforce, Harnessforce failed, or it refused the login, and what to do next.
+- 5901aa8: The agent now answers questions about past work (who did what, cost, failures, stops, quality) from the Harnessforce MCP tools, and tells you once how to turn the MCP server on when it is off. In Claude Code it can also start `/harnessforce:insights` when you ask in words to look back on your sessions.
+
+### Patch Changes
+
+- Updated dependencies [5901aa8]
+  - @harnessforce/semconv@0.9.0
+
 ## 0.13.0
 
 ### Minor Changes
