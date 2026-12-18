@@ -105,6 +105,19 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 
 ## Privacy
 
+The settings a preset decides, and the value each shows with `harnessforce config get <setting>` (generated from the code; `harnessforce config preset metadata|team` writes the preset column, and `require-link`, `omit-config-and-usage` and `plugin-auto-update` only on the first choice, so choosing again keeps a value you set):
+
+<!-- defaults-table:begin -->
+| Setting | No preset chosen | `metadata` preset | `team` preset |
+| --- | --- | --- | --- |
+| `send-content` | off | off | on |
+| `mcp` | off | off | on |
+| `session-context` | full | minimal | full |
+| `require-link` | on | on | off |
+| `omit-config-and-usage` | on | off | off |
+| `plugin-auto-update` | on | off | on |
+<!-- defaults-table:end -->
+
 - **Nothing until you choose:** a machine that is not logged in, or that has no preset, sends nothing. There are two
   exceptions: a machine whose managed settings ship a Workspace ingest key sends without either, and a machine set up
   before presets existed keeps sending as it did, prompts and responses included. `harnessforce status` says in one

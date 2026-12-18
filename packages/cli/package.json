@@ -38,7 +38,8 @@
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run",
 		"egress:real": "vitest run --config vitest.egress.config.ts",
-		"build": "tsdown && node scripts/build-config.mjs && node scripts/forward-attributes.mjs"
+		"build": "tsdown && node scripts/build-config.mjs && node scripts/forward-attributes.mjs && node scripts/config-defaults.mjs",
+		"docs:defaults": "node scripts/sync-defaults-docs.mjs"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.11",

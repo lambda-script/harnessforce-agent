@@ -116,6 +116,19 @@ Codex runs this command through the `[[hooks.SessionStart]]` entry that `harness
 
 ## What is never sent
 
+The settings a preset decides, and the value each shows with `harnessforce config get <setting>` (generated from the code; `harnessforce config preset metadata|team` writes the preset column, and `require-link`, `omit-config-and-usage` and `plugin-auto-update` only on the first choice, so choosing again keeps a value you set):
+
+<!-- defaults-table:begin -->
+| Setting | No preset chosen | `metadata` preset | `team` preset |
+| --- | --- | --- | --- |
+| `send-content` | off | off | on |
+| `mcp` | off | off | on |
+| `session-context` | full | minimal | full |
+| `require-link` | on | on | off |
+| `omit-config-and-usage` | on | off | off |
+| `plugin-auto-update` | on | off | on |
+<!-- defaults-table:end -->
+
 `harnessforce run` never turns on prompt or body logging. `harnessforce login` sets `OTEL_LOG_USER_PROMPTS`,
 `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT` in the Claude Code user
 settings to `1` only for the categories the Workspace stores (prompts, and model responses with tool input and
