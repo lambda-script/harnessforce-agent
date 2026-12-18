@@ -39,3 +39,18 @@ include:
   sending after `off`, so them leaving the machine then is in scope, Codex emitting them is not.
 - A repository's `.claude/settings.json` or other untrusted input changing where keys are sent, or
   making `harnessforce` or the plugin hook run unintended commands.
+
+What a machine sends by default depends on the preset it chose. These are the values the CLI uses (generated from the
+code; a machine with no preset chosen sends nothing unless managed settings ship a Workspace key or it was set up before
+presets existed):
+
+<!-- defaults-table:begin -->
+| Setting | No preset chosen | `metadata` preset | `team` preset |
+| --- | --- | --- | --- |
+| `send-content` | off | off | on |
+| `mcp` | off | off | on |
+| `session-context` | full | minimal | full |
+| `require-link` | on | on | off |
+| `omit-config-and-usage` | on | off | off |
+| `plugin-auto-update` | on | off | on |
+<!-- defaults-table:end -->

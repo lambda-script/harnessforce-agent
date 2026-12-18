@@ -16,6 +16,8 @@ import {
 } from "@harnessforce/agent-core/using-harnessforce";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
+import { defaultsJson, defaultsOf } from "../src/config/defaults-table.js";
+import { PRESETS } from "../src/config/presets.js";
 import { FORWARD_ATTRIBUTES } from "../src/forward/attributes.js";
 
 // turboはtestの前にこのpackageのbuildを実行する。直接vitestを実行する場合は先に`pnpm build`する。
@@ -39,10 +41,11 @@ const isolatedEnv = (home: string, path: string) => ({
 });
 
 describe("built harnessforce", () => {
-	it("ships only the bin bundle, the build input and the forward attributes, without declarations", () =>
+	it("ships only the bin bundle, the build input, the defaults table and the forward attributes, without declarations", () =>
 		expect(readdirSync(dist, { recursive: true }).sort()).toEqual([
 			"bin.js",
 			"build-config.json",
+			"config-defaults.json",
 			"forward-attributes.json",
 		]));
 
@@ -51,6 +54,12 @@ describe("built harnessforce", () => {
 		expect(
 			JSON.parse(readFileSync(join(dist, "forward-attributes.json"), "utf8")),
 		).toEqual(FORWARD_ATTRIBUTES));
+
+	// 公開ページの文書は、npm packageのこのfileと既定値を照合する。
+	it("ships the defaults table the documents embed", () =>
+		expect(readFileSync(join(dist, "config-defaults.json"), "utf8")).toBe(
+			defaultsJson(defaultsOf(PRESETS)),
+		));
 
 	it("runs as an executable with node", () =>
 		expect(binSource().startsWith("#!/usr/bin/env node\n")).toBe(true));
