@@ -20,7 +20,9 @@ import { runCli } from "../support/cli.js";
 const table = defaultsOf(PRESETS);
 const rendered = renderDefaultsTable(table);
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
-const read = (path: string) => readFileSync(join(repositoryRoot, path), "utf8");
+// Windows の checkout は文書を CRLF にするので、表と同じ LF へ揃えて比べる。
+const read = (path: string) =>
+	readFileSync(join(repositoryRoot, path), "utf8").replaceAll("\r\n", "\n");
 
 const markdownIn = (dir: string): string[] =>
 	readdirSync(join(repositoryRoot, dir), {
