@@ -22,6 +22,7 @@ import {
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import {
@@ -95,6 +96,8 @@ export type SessionStartDeps = {
 	defaultUrl: string;
 	// OSの一時directory。Codexのhookは`scratchpad_dir`を受け取らないため、登録の保存と印、作業位置の記録をここに置く。
 	hookTmpDir: string;
+	// このhookを起動したNode.jsの版。修正前の版なら、更新の案内の1行を示す。
+	nodeVersion: string;
 	// Codexのsystemの置き場所（agent-telemetry.md「構成の置き場所」）。構成の収集のmanagedの基点。
 	codexManagedDir: string | undefined;
 	sleep: (ms: number) => Promise<void>;
@@ -515,7 +518,7 @@ async function register(
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、許可していないrepositoryで送らない理由、
-// clientの更新の期限、新しい版がある。
+// Node.jsが修正前の版、clientの更新の期限、新しい版がある。
 async function selectWarning(
 	registered: Registered,
 	deps: SessionStartDeps,
@@ -530,6 +533,8 @@ async function selectWarning(
 		(sent?.outcome.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined);
 	if (sending !== undefined) return sending;
 	if (registered.notice !== undefined) return registered.notice;
+	const nodeLine = vulnerableNodeLine(deps.nodeVersion);
+	if (nodeLine !== undefined) return nodeLine;
 	if (!state) return undefined;
 	return noticeLine("cli", updateStatePath(deps.homeDir), state, {
 		now: deps.now(),

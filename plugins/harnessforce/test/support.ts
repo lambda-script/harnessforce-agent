@@ -84,6 +84,8 @@ export type HarnessOptions = {
 	pluginPinned?: boolean;
 	// `harnessforce --version`の出力。既定は読めない（PATHに無い、失敗した）場合とする。
 	cliVersion?: string;
+	// このhookを起動したNode.jsの版。既定は修正済みの版。
+	nodeVersion?: string;
 	// 接続先を与えたbuildのpluginか（client-updates.md「版の申告」）。
 	dev?: boolean;
 	// `harnessforce allow --work-state`の結果。既定はCLIを起動できない場合とする。
@@ -158,6 +160,7 @@ export function harness(options: HarnessOptions = {}) {
 			cliVersionReads += 1;
 			return options.cliVersion;
 		},
+		nodeVersion: options.nodeVersion ?? "26.15.1",
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
 		isPluginPinned: async () => options.pluginPinned ?? false,
 		enableLegacyMcpPlugin: async () => {

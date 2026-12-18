@@ -453,6 +453,27 @@ describe("harnessforce status", () => {
 		expect(result.out.split("\n")[0]).toBe("Acme (viewer)");
 	});
 
+	describe("the Node.js version", () => {
+		it("tells the version to update to when this Node.js is unpatched", async () => {
+			const { run } = await setup();
+			const result = await run([], { nodeVersion: "26.15.0" });
+			expect(result.code).toBe(0);
+			expect(result.out).toContain(
+				"Node.js 26.15.0 has unfixed security issues. Update Node.js to 26.15.1 or later\n",
+			);
+		});
+
+		it.each(["26.15.1", "22.24.0", "24.24.0"])(
+			"says nothing on the patched %s",
+			async (nodeVersion) => {
+				const { run } = await setup();
+				expect((await run([], { nodeVersion })).out).not.toContain(
+					"security issues",
+				);
+			},
+		);
+	});
+
 	// onboarding.md「harnessforce status」とcorrelation.md「agentの版」: 古いagentごとに1行、--jsonではoutdated_agents。
 	describe("agent versions", () => {
 		const versions =

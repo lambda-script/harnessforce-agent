@@ -374,3 +374,46 @@ describe("when the CLI is older than the plugin needs", () => {
 		}
 	});
 });
+
+// 修正前のNode.jsは、更新の案内の1行を示す。動作は止めず、登録は送る。
+describe("when the Node.js running the hook is unpatched", () => {
+	const NODE_LINE =
+		"Node.js 26.15.0 has unfixed security issues. Update Node.js to 26.15.1 or later";
+
+	it("shows the version to update to and keeps sending", async () => {
+		const h = harness({ nodeVersion: "26.15.0" });
+		await run("session-start", h);
+		expect(messageOf(h)).toBe(NODE_LINE);
+		expect(
+			h.requests.some((request) => request.url.endsWith("/v1/sessions")),
+		).toBe(true);
+	});
+
+	it("shows nothing on a patched version", async () => {
+		const h = harness({ nodeVersion: "26.15.1" });
+		await run("session-start", h);
+		expect(messageOf(h)).toBeUndefined();
+	});
+
+	it("shows nothing on the sources that do not register", async () => {
+		const h = harness({ nodeVersion: "26.15.0" });
+		await run("session-start", h, { source: "resume" });
+		expect(messageOf(h)).toBeUndefined();
+	});
+
+	it("comes after the CLI-too-old line and before a newer plugin", async () => {
+		const old = harness({ nodeVersion: "26.15.0", cliVersion: "0.3.0\n" });
+		await run("session-start", old);
+		expect(messageOf(old)).toContain("needs CLI");
+
+		const data = pluginData();
+		const newer = harness({
+			nodeVersion: "26.15.0",
+			env: { CLAUDE_PLUGIN_DATA: data },
+			updateHeader: 'status=outdated, latest="9.9.9"',
+		});
+		await run("session-start", newer);
+		expect(messageOf(newer)).toBe(NODE_LINE);
+		expect(readState(data).outdatedShownAt).toBeUndefined();
+	});
+});

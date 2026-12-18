@@ -1,3 +1,4 @@
+import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { normalizeRepository } from "@harnessforce/semconv";
@@ -66,6 +67,8 @@ export type StatusDeps = {
 	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
 	managedFile: string | undefined;
 	cliVersion: string;
+	// このCLIを起動したNode.jsの版。修正前の版なら、その1行を示す。
+	nodeVersion: string;
 };
 
 // onboarding.md「harnessforce status」の文言。ログインの期限切れはharnessforce importと同じ文言。
@@ -248,6 +251,9 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
 			...outdated_agents.map(outdatedAgentLine),
+			...[vulnerableNodeLine(deps.nodeVersion)].filter(
+				(line) => line !== undefined,
+			),
 			...[await stalePlugin].filter((line) => line !== undefined),
 			...(hook.rewritten ? [hook.rewritten] : []),
 			...hook.lines,

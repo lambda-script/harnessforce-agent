@@ -47,7 +47,8 @@ and tool input and output are sent only if you choose to send them, and file con
 > (`@harnessforce/claude-code-plugin`, latest version). Internal testers who need a staging or local
 > connection use the [local marketplace build](docs/runbooks/local-marketplace.md) instead.
 
-In Claude Code, with Node.js 18 or later installed:
+In Claude Code, with Node.js 22.24.0 or later, 24.24.0 or later, or 26.15.1 or later installed (older versions have
+unfixed security issues; the hook still runs on them and warns once per session):
 
 ```text
 /plugin marketplace add lambda-script/harnessforce-agent
@@ -60,7 +61,7 @@ with the browser and pick a Workspace, runs `harnessforce import` for your past 
 workspace steps from `harnessforce status`. Restart Claude Code and run `/harnessforce:setup` again to confirm
 that the first event arrived.
 
-In Codex, with Node.js 18 or later installed:
+In Codex, with the same Node.js versions installed:
 
 ```sh
 codex plugin marketplace add lambda-script/harnessforce-agent

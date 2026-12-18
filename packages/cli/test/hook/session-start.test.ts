@@ -67,6 +67,7 @@ function setup(
 		allows?: boolean;
 		agents?: string[];
 		omitsConfigAndUsage?: boolean;
+		nodeVersion?: string;
 	} = {},
 ) {
 	const home = tempDir("hf-hook-home-");
@@ -114,6 +115,7 @@ function setup(
 			},
 			keychain,
 			now: () => NOW,
+			...(options.nodeVersion ? { nodeVersion: options.nodeVersion } : {}),
 			hookGit: (options.git ?? gitRepo) as never,
 			...(options.managedDir ? { managedDir: options.managedDir } : {}),
 			readStdin: async () =>
@@ -594,6 +596,18 @@ describe("harnessforce hook session-start", () => {
 		expect(JSON.parse((await run()).out).systemMessage).toContain(
 			"A security update for Harnessforce CLI is available",
 		);
+	});
+
+	it("tells the version to update to when the Node.js is unpatched, and still registers", async () => {
+		const { run, sent } = setup({
+			codexConfig: HARNESSFORCE_EXPORTER,
+			nodeVersion: "24.23.0",
+		});
+		const result = await run();
+		expect(JSON.parse(result.out).systemMessage).toBe(
+			"Node.js 24.23.0 has unfixed security issues. Update Node.js to 24.24.0 or later",
+		);
+		expect(sent.length).toBeGreaterThan(0);
 	});
 
 	it("exits 0 with no output for an input it cannot use", async () => {

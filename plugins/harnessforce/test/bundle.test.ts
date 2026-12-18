@@ -21,6 +21,7 @@ import {
 	managedDirFor,
 	readManagedEnv,
 } from "@harnessforce/agent-core/managed";
+import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import {
 	linkingGuide,
 	usingHarnessforceBody,
@@ -147,6 +148,17 @@ function loginHome(): string {
 	return home;
 }
 
+// testを実行するNode.jsが修正前の版でも、各testが見る出力は修正済みの版と同じにする。
+// hookが足す更新の案内の1行だけを外し、他のmessageはそのまま残す。
+function withoutNodeLine(stdout: string): string {
+	const line = vulnerableNodeLine(process.versions.node);
+	if (line === undefined || stdout === "") return stdout;
+	const output = JSON.parse(stdout) as { systemMessage?: string };
+	if (output.systemMessage !== line) return stdout;
+	const { systemMessage: _line, ...rest } = output;
+	return Object.keys(rest).length === 0 ? "" : `${JSON.stringify(rest)}\n`;
+}
+
 // homeは`harnessforce login`の後の一時directoryを既定とし、testを実行する利用者の~/.claudeを読まない。
 function runBundle(
 	event: string,
@@ -180,7 +192,12 @@ function runBundle(
 			stderr += chunk;
 		});
 		child.on("close", (code) =>
-			resolve({ code, stdout, stderr, elapsedMs: Date.now() - began }),
+			resolve({
+				code,
+				stdout: withoutNodeLine(stdout),
+				stderr,
+				elapsedMs: Date.now() - began,
+			}),
 		);
 		child.stdin.end(JSON.stringify(input));
 	});
