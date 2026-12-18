@@ -10,7 +10,10 @@ it. It is published on npm. To connect to a staging or local Harnessforce instea
 
 ## Requirements
 
-- Node.js 18 or later (the same Node.js the plugin hook uses).
+- Node.js 22.24.0 or later 22.x, 24.24.0 or later 24.x, or 26.15.1 or later (the same Node.js the plugin hook uses). Earlier
+  versions have unfixed security issues, including a memory corruption in `JSON.parse` (CVE-2026-143945, 26.x before
+  26.15.1). The CLI and the hooks still run on Node.js 18 and later, but `harnessforce status` and the SessionStart
+  warning name the version to update to.
 - An OS keychain: macOS Keychain, the Windows Credential Manager, or on Linux the Secret Service or the
   kernel keyring (keyutils). Keys and tokens are never written to a plain file.
 - Codex 0.170.0 or later to send Codex telemetry: earlier versions ignore `[otel].headers_helper` and send

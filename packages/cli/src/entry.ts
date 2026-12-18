@@ -148,6 +148,7 @@ export async function main(
 				excludeTarget: true,
 			}),
 			hookTmpDir: tmpdir(),
+			nodeVersion: process.versions.node,
 			isPortFree,
 			// 対話できる端末（stdinとstdoutがTTY）でだけ、選ばれていない項目を聞く。
 			ask:

@@ -102,6 +102,7 @@ async function main(): Promise<void> {
 		deliverWork: createWorkDeliverer(hfOptions),
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
+		nodeVersion: process.versions.node,
 		isTelemetryConfigured: () =>
 			isTelemetryConfigured({ userSettingsPath, managedDir }),
 		isOtelHeadersHelperRunnable: async (cwd) =>

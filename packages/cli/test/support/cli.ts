@@ -163,6 +163,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		importGit: async () => undefined,
 		hookGit: async () => undefined,
 		hookTmpDir: "/nonexistent/hf-tmp",
+		nodeVersion: "26.15.1",
 		codexManagedDir: "/nonexistent/hf-codex-managed",
 		sleep: async () => {},
 		readStdin: async () => Buffer.alloc(0),

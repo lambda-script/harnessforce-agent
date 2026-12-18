@@ -91,6 +91,8 @@ export type CliDeps = LoginDeps &
 		hookGit: RunGit;
 		// Codexのhookが作業位置の記録を置くOSの一時directory。
 		hookTmpDir: string;
+		// このCLIを起動したNode.jsの版。修正前の版なら、statusとCodexのhookが更新の案内の1行を示す。
+		nodeVersion: string;
 		// Codexのsystemの置き場所。Codexのhookが構成を集める（correlation.md「Codexの構成の収集」）。
 		codexManagedDir: string | undefined;
 		// stdoutを閉じ、書いた分が渡るのを待つ。otel-headersが出力の後に処理を続ける前に呼ぶ。
@@ -602,6 +604,7 @@ export async function run(
 				git: cli.importGit,
 				now: () => cli.now().getTime(),
 				cliVersion: version,
+				nodeVersion: cli.nodeVersion,
 			}),
 		);
 	}
@@ -630,6 +633,7 @@ export async function run(
 			client,
 			defaultUrl: cli.defaultUrl,
 			hookTmpDir: cli.hookTmpDir,
+			nodeVersion: cli.nodeVersion,
 			codexManagedDir: cli.codexManagedDir,
 			sleep: cli.sleep,
 			spawnBackground: cli.spawnBackground,

@@ -40,6 +40,7 @@ import {
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
+import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import {
@@ -127,6 +128,8 @@ export type HookDeps = {
 	requiredCliVersion: string;
 	// `harnessforce --version`の出力。起動できない、上限時間を超えた、0以外で終わった場合はundefined。
 	readCliVersion: (cwd: string) => Promise<string | undefined>;
+	// このhookを起動したNode.jsの版。修正前の版なら、更新の案内の1行を示す。
+	nodeVersion: string;
 };
 
 // runHookが、要求に版を申告するfetchへ差し替えた依存。baseFetchは差し替える前のfetchとする。
@@ -636,7 +639,7 @@ async function cliVersionLine(
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、CLIがpluginの必要とする版より古い、
-// clientの更新の期限、新しい版がある。
+// Node.jsが修正前の版、clientの更新の期限、新しい版がある。
 async function withUpdateLine(
 	notice: Notice | undefined,
 	cliLine: Promise<string | undefined>,
@@ -653,7 +656,9 @@ async function withUpdateLine(
 		return updateLine("claude-code-plugin", state, await isPinned());
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
-	if (cliTooOld || !state || !statePath) return cliTooOld;
+	if (cliTooOld) return cliTooOld;
+	const nodeLine = vulnerableNodeLine(deps.nodeVersion);
+	if (nodeLine || !state || !statePath) return nodeLine;
 	// Claude Codeが次のsessionまでに更新する間は、新しい版を示さない。
 	return noticeLine("claude-code-plugin", statePath, state, {
 		now: deps.now(),

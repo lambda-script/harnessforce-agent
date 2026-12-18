@@ -60,8 +60,10 @@ describe("release contract", () => {
 	);
 
 	// correlation.md「実行環境」: hookが使う端末のNode.js 18以上でharnessforceを起動し、harnessforceはsemconvを実行時に読む。
-	it.each(packages)("$dir runs on Node.js 18 and later", ({ pkg }) =>
-		expect(pkg.engines).toEqual({ node: ">=18" }),
+	// cliだけは、修正済みのNode.jsの系統に限る（agent-coreのnode-security.tsの一覧から導き、cliのtestが確かめる）。
+	it.each(packages.filter(({ dir }) => dir !== "cli"))(
+		"$dir runs on Node.js 18 and later",
+		({ pkg }) => expect(pkg.engines).toEqual({ node: ">=18" }),
 	);
 });
 

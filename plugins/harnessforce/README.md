@@ -80,7 +80,8 @@ To connect to a staging or local `apps/web` instead, install the
 ## Requirements
 
 Node.js 18 or later on `PATH`. Without it, Claude Code shows a non-blocking `hook error` and the session
-continues without sending anything.
+continues without sending anything. On a Node.js with unfixed security issues (before 22.24.0, 24.24.0 or 26.15.1)
+the hook still runs and shows one warning line at session start that names the version to update to.
 
 ## Warnings
 

@@ -22,6 +22,11 @@ the advisory unless you prefer otherwise.
 
 Only the latest release of each package, and the `main` branch, receive security fixes.
 
+Run `@harnessforce/cli` and the plugin hook on a patched Node.js: 22.24.0 or later 22.x, 24.24.0 or later 24.x, or
+26.15.1 or later. They parse JSON from the agent and from the server, and earlier versions have unfixed security issues
+(for example CVE-2026-143945, a memory corruption in `JSON.parse` in 26.x before 26.15.1). `harnessforce status` and the
+SessionStart warning tell you when the Node.js in use is older.
+
 ## Scope
 
 This repository contains the code that runs on a developer's machine. Issues of particular interest
