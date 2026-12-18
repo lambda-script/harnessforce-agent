@@ -64,6 +64,15 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce hook pre-tool-use",
+			"location": "codex-config:hooks.PreToolUse.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.16.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce hook post-tool-use",
 			"location": "codex-config:hooks.PostToolUse.hooks.command",
 			"versions": {

@@ -5,6 +5,7 @@ export type CodexHookSpec = Readonly<{
 		| "SessionStart"
 		| "UserPromptSubmit"
 		| "SubagentStart"
+		| "PreToolUse"
 		| "PostToolUse"
 		| "Stop";
 	subcommand: string;
@@ -23,6 +24,8 @@ export const CODEX_HOOKS: readonly CodexHookSpec[] = [
 	},
 	// correlation.md「Codexのhook」: subagentのthreadを登録する。subagentの起動を待たせない。
 	{ event: "SubagentStart", subcommand: "subagent-start", isAsync: true },
+	// 過去の仕事を自前で数えるBashのcommandを拒む。拒否はstdoutで返すため、agentを待たせる同期のhookとする。
+	{ event: "PreToolUse", subcommand: "pre-tool-use", matcher: "^Bash$" },
 	{
 		event: "PostToolUse",
 		subcommand: "post-tool-use",

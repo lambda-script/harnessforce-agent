@@ -25,6 +25,7 @@ import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import { mcpNotReadyLine } from "@harnessforce/agent-core/self-count-guard";
 import {
 	type SessionContextLevel,
 	sessionContext,
@@ -105,6 +106,8 @@ export type SessionStartDeps = {
 	spawnBackground: (args: readonly string[]) => void;
 	// hookの祖先のagentのprocess。特定できなければundefined。
 	agentProcess: () => Promise<AgentProcess | undefined>;
+	// HarnessforceのMCP serverが設定されているのに、ログインしていないか。読めない、設定が無い、ログイン済みならfalse。
+	isMcpNotReady: () => Promise<boolean>;
 };
 
 // 判定の入力。CLIの版が対応外の間は、呼び出し側が送信を止めている。
@@ -588,6 +591,8 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 		.catch(() => "");
 	const input = parseInput(raw);
 	if (!input) return 0;
+	// 接続の確認は、他の処理と並行して始める。
+	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
 	// 最初に観測したworking treeのreflogを、sessionの開始から読む（session-scope.md「commit」）。
 	await recordCodexSessionStart(deps, input.sessionId).catch(() => undefined);
 	await recordSessionDecision(deps, input);
@@ -626,7 +631,12 @@ export async function sessionStart(deps: SessionStartDeps): Promise<number> {
 	).catch((): ContextChoice => ({ level: "full" }));
 	deps.stdout(
 		`${JSON.stringify({
-			...sessionContext(input.sessionId, context.level, context.statusLine),
+			...sessionContext(
+				input.sessionId,
+				context.level,
+				context.statusLine,
+				(await mcpNotReady) ? mcpNotReadyLine("codex") : undefined,
+			),
 			...(warning === undefined ? {} : { systemMessage: warning }),
 		})}\n`,
 	);

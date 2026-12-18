@@ -62,6 +62,8 @@ append_system_prompt: "# Using Harnessforce
 
   | UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |
 
+  | PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |
+
   | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |
 
   | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |

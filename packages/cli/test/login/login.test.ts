@@ -1395,6 +1395,19 @@ describe("harnessforce login", () => {
 							],
 						},
 					],
+					PreToolUse: [
+						{
+							matcher: "^Bash$",
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook pre-tool-use",
+									commandWindows: "harnessforce.cmd hook pre-tool-use",
+									timeout: 10,
+								},
+							],
+						},
+					],
 					PostToolUse: [
 						{
 							matcher: "^(apply_patch|Bash)$",

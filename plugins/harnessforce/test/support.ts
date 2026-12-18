@@ -86,6 +86,8 @@ export type HarnessOptions = {
 	cliVersion?: string;
 	// このhookを起動したNode.jsの版。既定は修正済みの版。
 	nodeVersion?: string;
+	// HarnessforceのMCP serverが設定されているのに使えないか。既定は使える（または読めない）。
+	mcpNotReady?: boolean;
 	// 接続先を与えたbuildのpluginか（client-updates.md「版の申告」）。
 	dev?: boolean;
 	// `harnessforce allow --work-state`の結果。既定はCLIを起動できない場合とする。
@@ -161,6 +163,7 @@ export function harness(options: HarnessOptions = {}) {
 			return options.cliVersion;
 		},
 		nodeVersion: options.nodeVersion ?? "26.15.1",
+		isMcpNotReady: async () => options.mcpNotReady ?? false,
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
 		isPluginPinned: async () => options.pluginPinned ?? false,
 		enableLegacyMcpPlugin: async () => {

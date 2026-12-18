@@ -31,6 +31,8 @@ const WORK_LOCATION_TOOLS = "^(Write|Edit|Bash)$";
 // eventごとのgroupの配列。
 const EVENTS = {
 	SessionStart: [{ arg: "session-start" }],
+	// 過去の仕事を自前で数えるBashのcommandを拒む。拒否はstdoutで返すため、agentを待たせる同期のhookとする。
+	PreToolUse: [{ arg: "pre-tool-use", matcher: "^Bash$" }],
 	UserPromptSubmit: [{ arg: "user-prompt-submit" }],
 	SessionEnd: [{ arg: "session-end" }],
 	// 数えるhookと作業位置のhookはagentを待たせない。

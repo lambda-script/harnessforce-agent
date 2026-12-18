@@ -408,6 +408,31 @@ describe("harnessforce hook session-start", () => {
 		},
 	);
 
+	it("asks for the MCP login in one line only when the server cannot be used", async () => {
+		for (const [isMcpNotReady, expected] of [
+			[true, true],
+			[false, false],
+		] as const) {
+			const result = await runCli(["hook", "session-start"], {
+				homeDir: tempDir("hf-hook-home-"),
+				isMcpNotReady: async () => isMcpNotReady,
+				readStdin: async () =>
+					Buffer.from(
+						JSON.stringify({
+							session_id: "sess-1",
+							cwd: "/work/web",
+							source: "startup",
+						}),
+					),
+			});
+			const lines = String(
+				JSON.parse(result.out).hookSpecificOutput.additionalContext,
+			).split("\n");
+			expect(lines[0]).toBe("harnessforce agent_session_id: sess-1");
+			expect(lines[1]?.includes("codex mcp login harnessforce")).toBe(expected);
+		}
+	});
+
 	it("bounds the keychain read by 1 second and warns that a slower read could not read the key", async () => {
 		const { keychain, timeouts } = fakeKeychain();
 		const hanging = { ...keychain, get: () => new Promise<never>(() => {}) };

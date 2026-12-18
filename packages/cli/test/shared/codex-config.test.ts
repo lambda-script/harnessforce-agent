@@ -91,6 +91,13 @@ const STOP_HANDLER = {
 	timeout: 10,
 	async: true,
 };
+// 過去の仕事を自前で数えるBashのcommandを拒むhandler。拒否を返すため、agentを待たせる。
+const PRE_TOOL_USE_HANDLER = {
+	type: "command",
+	command: "harnessforce hook pre-tool-use",
+	commandWindows: "harnessforce.cmd hook pre-tool-use",
+	timeout: 10,
+};
 // correlation.md「sessionの作業位置」: apply_patchとBashのtoolとturnの終わりを観測するhandler。
 const WORK_LOCATION_HOOKS = {
 	PostToolUse: [
@@ -132,6 +139,7 @@ describe("merging the harnessforce items into config.toml", () => {
 				SessionStart: [{ hooks: [HANDLER] }],
 				UserPromptSubmit: [{ hooks: [USER_PROMPT_SUBMIT_HANDLER] }],
 				SubagentStart: [{ hooks: [SUBAGENT_START_HANDLER] }],
+				PreToolUse: [{ matcher: "^Bash$", hooks: [PRE_TOOL_USE_HANDLER] }],
 				...WORK_LOCATION_HOOKS,
 			},
 			mcp_servers: { harnessforce: { url: "https://hf.example.test/mcp" } },

@@ -48,6 +48,7 @@ import {
 	unknownCommand,
 	usageError,
 } from "./help.js";
+import { preToolUseHook } from "./hook/pre-tool-use.js";
 import { sessionStart } from "./hook/session-start.js";
 import { subagentStart } from "./hook/subagent-start.js";
 import { userPromptSubmit } from "./hook/user-prompt-submit.js";
@@ -111,6 +112,8 @@ export type CliDeps = LoginDeps &
 		spawnBackground: (args: readonly string[]) => void;
 		// 自身の祖先のagentのprocess。`harnessforce otel-headers`が判定を再利用する単位。
 		agentProcess: () => Promise<AgentProcess | undefined>;
+		// CodexにHarnessforceのMCP serverが設定されているのに、ログインしていないか。読めない、設定が無い、ログイン済みならfalse。
+		isMcpNotReady: () => Promise<boolean>;
 		// 転送口が、processの開始の時刻と接続の相手のprocessを読む。
 		readProcess: ReadProcess;
 		peerLookup: PeerLookup;
@@ -360,6 +363,7 @@ const HOOK_EVENT_NAMES = {
 	"session-start": "SessionStart",
 	"user-prompt-submit": "UserPromptSubmit",
 	"subagent-start": "SubagentStart",
+	"pre-tool-use": "PreToolUse",
 	"post-tool-use": "PostToolUse",
 	stop: "Stop",
 } as const;
@@ -638,6 +642,7 @@ export async function run(
 			sleep: cli.sleep,
 			spawnBackground: cli.spawnBackground,
 			agentProcess: once(cli.agentProcess),
+			isMcpNotReady: cli.isMcpNotReady,
 		};
 		const hookUsage = (reason: string) =>
 			fail(usageError("hook", reason), EXIT_HOOK_USAGE);
@@ -646,6 +651,7 @@ export async function run(
 			event !== "session-start" &&
 			event !== "user-prompt-submit" &&
 			event !== "subagent-start" &&
+			event !== "pre-tool-use" &&
 			event !== "post-tool-use" &&
 			event !== "stop"
 		)
@@ -670,6 +676,7 @@ export async function run(
 		if (event === "session-start") return sessionStart(hookDeps);
 		if (event === "user-prompt-submit") return userPromptSubmit(hookDeps);
 		if (event === "subagent-start") return subagentStart(hookDeps);
+		if (event === "pre-tool-use") return preToolUseHook(hookDeps);
 		return workLocationHook(event, hookDeps);
 	}
 	if (command === "top")

@@ -50,6 +50,26 @@ const registered = {
 	started_at: "2026-09-26T00:00:00.000Z",
 };
 
+describe("SessionStart hook and the Harnessforce MCP server", () => {
+	const contextOf = (h: Harness) =>
+		JSON.parse(h.out()).hookSpecificOutput.additionalContext as string;
+
+	it("asks in the first reply for the connection when the server cannot be used", async () => {
+		const h = harness({ mcpNotReady: true });
+		await start(h);
+		const lines = contextOf(h).split("\n");
+		expect(lines[0]).toBe("harnessforce agent_session_id: s-1");
+		expect(lines[1]).toContain("/mcp");
+		expect(lines[1]).toContain("first reply");
+	});
+
+	it("adds nothing when the server is connected, not set up or unreadable", async () => {
+		const h = harness({ mcpNotReady: false });
+		await start(h);
+		expect(contextOf(h)).not.toContain("first reply");
+	});
+});
+
 describe("SessionStart hook", () => {
 	it("registers the session with the origin remote, branch and commit", async () => {
 		const h = harness();
