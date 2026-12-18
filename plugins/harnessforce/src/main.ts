@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -17,6 +18,10 @@ import {
 	relaunchWithoutRuntimeVariables,
 	spawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
+import {
+	CLAUDE_MCP_SERVER,
+	isClaudeMcpNotReady,
+} from "@harnessforce/agent-core/self-count-guard";
 import {
 	isTelemetryConfigured,
 	otelHeadersHelperState,
@@ -48,6 +53,23 @@ async function readStdin(): Promise<string> {
 // 読み手が先に閉じても（EPIPE）、未処理の例外で0以外のexit codeにしない。hookは常にexit 0で終える。
 for (const stream of [process.stdout, process.stderr])
 	stream.on("error", () => {});
+
+// `claude mcp get`は1つのserverだけを確かめ、1.5秒ほどで終わる。SessionStartのtimeoutに収まる上限で打ち切る。
+const MCP_STATUS_TIMEOUT_MS = 4000;
+const readClaudeMcpNotReady = (): Promise<boolean> =>
+	new Promise((resolve) => {
+		execFile(
+			"claude",
+			["mcp", "get", CLAUDE_MCP_SERVER],
+			{
+				encoding: "utf8",
+				timeout: MCP_STATUS_TIMEOUT_MS,
+				killSignal: "SIGKILL",
+				windowsHide: true,
+			},
+			(_error, stdout) => resolve(isClaudeMcpNotReady(stdout)),
+		);
+	});
 
 async function main(): Promise<void> {
 	// stdinを読む前に確かめる。起動し直したprocessが同じstdinから入力を読む。
@@ -103,6 +125,7 @@ async function main(): Promise<void> {
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		nodeVersion: process.versions.node,
+		isMcpNotReady: readClaudeMcpNotReady,
 		isTelemetryConfigured: () =>
 			isTelemetryConfigured({ userSettingsPath, managedDir }),
 		isOtelHeadersHelperRunnable: async (cwd) =>

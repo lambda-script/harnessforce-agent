@@ -15,16 +15,21 @@ export const sessionContextLevelOf = (value: unknown): SessionContextLevel =>
 /**
  * SessionStartのhookの出力のうちcontextの部分。`none`は何も注入しない（送らない理由の1行は`systemMessage`で別に示す）。
  * `minimal`はsession IDの行、送信の状態の1行（分からなければ省く）、道案内。`full`はsession IDの行と全文。
+ * `mcpLine`はMCP serverを使えない状態の1行で、`none`以外の量で、session IDの行の次に足す。
  */
 export function sessionContext(
 	sessionId: string,
 	level: SessionContextLevel = "full",
 	statusLine?: string,
+	mcpLine?: string,
 ): {
 	hookSpecificOutput?: { hookEventName: string; additionalContext: string };
 } {
 	if (level === "none") return {};
-	const head = sessionContextLine(sessionId);
+	const head = [
+		sessionContextLine(sessionId),
+		...(mcpLine ? [mcpLine] : []),
+	].join("\n");
 	const additionalContext =
 		level === "full"
 			? `${head}\n\n${usingHarnessforceBody}`

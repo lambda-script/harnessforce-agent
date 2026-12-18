@@ -38,6 +38,6 @@
 	},
 	// .mjsのscriptに型を与えるdeclarationであり、tscがimportから読む。
 	"ignore": ["**/*.d.mts"],
-	// testが作るnamed pipeのためのOSのcommandである。
-	"ignoreBinaries": ["mkfifo"]
+	// mkfifo: testが作るnamed pipeのためのOSのcommand。codex: SessionStartのhookが、利用者が入れたCodexのMCP serverの状態を読むために起動する。
+	"ignoreBinaries": ["mkfifo", "codex"]
 }

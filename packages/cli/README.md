@@ -49,6 +49,7 @@ harnessforce login
 | `harnessforce hook session-start` | The entry of Codex's `SessionStart` hook: reads `session_id`, `cwd` and `source` from stdin, registers the session, and prints the session ID for the agent's context. Always exits 0 |
 | `harnessforce hook user-prompt-submit` | The entry of Codex's `UserPromptSubmit` hook: on the first prompt of a session, resends the registration when the `SessionStart` hook could not send it, or registers the session from `cwd` when that hook saved nothing. Always exits 0 |
 | `harnessforce hook subagent-start` | The entry of Codex's `SubagentStart` hook: registers the subagent's thread (`agent_id`) as its own session with the repository, branch and commit of `cwd`, so the subagent's telemetry is kept and linked like the parent's. Prints nothing. Always exits 0 |
+| `harnessforce hook pre-tool-use` | The entry of Codex's `PreToolUse` hook for `Bash`: blocks a command that counts past work itself and names the MCP tools to use instead (see [Counting past work yourself](#counting-past-work-yourself-is-blocked)). Sends nothing. Always exits 0 |
 | `harnessforce hook post-tool-use` / `stop` | The entries of Codex's `PostToolUse` (`apply_patch` and `Bash`) and `Stop` hooks: record the repository and branch of the working trees the session works in, and send them at the end of a turn in which they changed. Always exit 0 |
 | `harnessforce --version` | Prints the version |
 
@@ -76,6 +77,32 @@ no context percentage.
 - The screen restores the alternate screen and the cursor on `q`, Ctrl-C, SIGTERM, SIGHUP and a normal exit. A console that does not understand VT escape sequences is not detected: use `--once` or `--ascii` there.
 - `~/.harnessforce/config.json` may set `{"top": {"ambiguous_width": 2, "braille": true}}`. An unreadable file or a
   value out of range falls back to the defaults and says so; the file is never written.
+
+## Counting past work yourself is blocked
+
+Harnessforce holds the sessions, costs, failures and merges of your team. When an agent counts them itself, the numbers
+differ from what Harnessforce shows and the agent never learns which values Harnessforce lacks. A `PreToolUse` hook for
+`Bash` (the Claude Code plugin's `pre-tool-use`, and `harnessforce hook pre-tool-use` in Codex) blocks these commands and tells
+the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs` and `list_evaluations`, to ask you to connect
+the MCP server when the tools are missing, and to report a value Harnessforce does not return instead of counting it:
+
+- `gh pr list` or `gh search prs` that takes 100 or more pull requests including merged ones (`--state merged` or `all`,
+  `--merged`, or a search for `is:merged`; `gh search prs` without `--state open`) with `mergedAt`, `createdAt` or `closedAt`
+  in `--json`. Without `--limit`, `gh` takes 30.
+- A command that reads the session files under `~/.claude/projects` or `~/.codex/sessions` in bulk (a glob, `find`, `rg`,
+  `xargs`, `grep -r`, Python's `glob`) and counts them (`wc`, `sort`, `jq`, `awk`, Python and the like).
+
+A command that takes fewer than 100 pull requests, leaves out the date fields, lists open pull requests, runs `gh pr view` or
+reads one session file is not blocked. The hook reads the command text only: it does not read inside a script or `bash -c`,
+`gh api`, or the same data taken in several smaller calls. It sends nothing.
+
+To turn it off, set `HARNESSFORCE_SELF_COUNT_GUARD=off` in the environment of the agent: in Claude Code under `env` in
+`settings.json`, in Codex in the shell that starts it. Any other value, or none, keeps the guard on.
+
+At the start of a session, when the Harnessforce MCP server is set up but cannot be used (Claude Code: `claude mcp get` says
+it needs authentication or fails to connect; Codex: `codex mcp list --json` says it is not logged in), the context says so in one
+line and tells the agent to ask you to connect it (`/mcp` in Claude Code, `codex mcp login harnessforce` in Codex). Nothing is
+added when the server is connected, is not set up, or its state cannot be read.
 
 ## Codex work location hooks (`harnessforce hook post-tool-use` and `stop`)
 

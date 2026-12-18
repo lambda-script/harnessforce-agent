@@ -179,6 +179,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		peerLookup: async () => undefined,
 		spawnBackground: () => {},
 		agentProcess: async () => undefined,
+		isMcpNotReady: async () => false,
 		hookCli: async () => ({
 			path: "/usr/local/bin/harnessforce",
 			version: "0.8.0",

@@ -44,6 +44,13 @@ import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import {
+	isSelfCountGuardOff,
+	mcpNotReadyLine,
+	preToolUseDeny,
+	selfCountDenial,
+	selfCountReason,
+} from "@harnessforce/agent-core/self-count-guard";
+import {
 	sessionContext,
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
@@ -130,6 +137,8 @@ export type HookDeps = {
 	readCliVersion: (cwd: string) => Promise<string | undefined>;
 	// このhookを起動したNode.jsの版。修正前の版なら、更新の案内の1行を示す。
 	nodeVersion: string;
+	// HarnessforceのMCP serverが設定されているのに、接続できないか認証が要るか。読めない、設定が無い、接続済みならfalse。
+	isMcpNotReady: () => Promise<boolean>;
 };
 
 // runHookが、要求に版を申告するfetchへ差し替えた依存。baseFetchは差し替える前のfetchとする。
@@ -708,6 +717,8 @@ const CONTEXT_ORDER = ["none", "minimal", "full"] as const;
 
 // sourceや送信の結果によらず、session contextを必ず1回出す。resumeとcompactの後のcontextにもsession IDを残すためである。
 async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
+	// 接続の確認は、他の処理と並行して始める。
+	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
@@ -751,7 +762,12 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			(): ContextChoice => ({ level: "full" }),
 		));
 	writeJson(deps, {
-		...sessionContext(input.sessionId, context.level, context.statusLine),
+		...sessionContext(
+			input.sessionId,
+			context.level,
+			context.statusLine,
+			(await mcpNotReady) ? mcpNotReadyLine("claude_code") : undefined,
+		),
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
 	// 選び直す手順は、出力した後で、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
@@ -930,8 +946,20 @@ const silently =
 		handler(input, { ...deps, stderr: () => {} }).catch(() => {});
 
 type Handler = (input: HookInput, deps: Deps) => Promise<void>;
+// 過去の仕事を自前で数えるBashのcommandを拒む。stdoutへ書く拒否が、同期のhookとして効く。
+async function onPreToolUse(input: HookInput, deps: Deps): Promise<void> {
+	if (isSelfCountGuardOff(deps.env)) return;
+	const toolInput = input.fields.tool_input;
+	const command = isObject(toolInput) ? toolInput.command : undefined;
+	if (typeof command !== "string") return;
+	const reason = selfCountReason(command);
+	if (reason !== undefined)
+		deps.stdout(preToolUseDeny(selfCountDenial("claude_code", reason)));
+}
+
 const HANDLERS = new Map<string, Handler>([
 	["session-start", onSessionStart],
+	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import {
 	spawnSelf,
 	takeStashedRuntimeEnv,
 } from "@harnessforce/agent-core/process/runtime-env";
+import { isCodexMcpNotReady } from "@harnessforce/agent-core/self-count-guard";
 import {
 	createProcessReader,
 	findAgentProcess,
@@ -46,6 +47,24 @@ const { url: defaultUrl, isDefault } = require("./build-config.json") as {
 };
 // correlation.md「CLI」: 待ち受けを始めてから5分以内にcallbackが来なければ終える。
 const CALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
+
+// `codex mcp list --json`は設定済みのserverの認証の状態を、通信せずに返す。SessionStartのhookを待たせない上限で打ち切る。
+const MCP_STATUS_TIMEOUT_MS = 4000;
+const readCodexMcpNotReady = (env: NodeJS.ProcessEnv): Promise<boolean> =>
+	new Promise((resolve) => {
+		execFile(
+			"codex",
+			["mcp", "list", "--json"],
+			{
+				encoding: "utf8",
+				env,
+				timeout: MCP_STATUS_TIMEOUT_MS,
+				killSignal: "SIGKILL",
+				windowsHide: true,
+			},
+			(_error, stdout) => resolve(isCodexMcpNotReady(stdout)),
+		);
+	});
 
 /**
  * `harnessforce`のprocessの入口。keychainだけは差し替えられる: 送信の実物の回帰test（scripts/egress）が、利用者のOSのkeychainに
@@ -195,6 +214,7 @@ export async function main(
 					createProcessReader(process.platform, process.env),
 					process.argv[1] ?? "",
 				),
+			isMcpNotReady: () => readCodexMcpNotReady(process.env),
 			codexManagedDir: codexManagedDirFor(process.platform, process.env),
 			sleep: (ms) => delay(ms),
 			top: createProcessIo(),

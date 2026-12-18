@@ -794,19 +794,25 @@ Examples:
 	},
 	hook: {
 		summary: "Session hooks (used by Codex)",
-		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|post-tool-use|stop
+		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|pre-tool-use|post-tool-use|stop
 
 When to use:
   You normally never run it. Codex runs session-start when a session starts,
   user-prompt-submit when you send a prompt, subagent-start when it starts a
-  subagent,
+  subagent, pre-tool-use before it runs a Bash command,
   post-tool-use after it edits files with apply_patch or runs a Bash command,
   and stop at the end of each turn.
 
 What it does:
   session-start reads the hook input from stdin, registers the session with the
   Workspace, and prints context for the agent (the session ID, plus a one-line
-  warning if registration failed).
+  warning if registration failed, and a line asking the user to log in when
+  the Harnessforce MCP server is set up but not logged in).
+  pre-tool-use blocks a Bash command that counts past work itself (gh pr list
+  or gh search prs for 100 or more merged pull requests with dates, or a bulk
+  read of the Claude Code and Codex session files) and names the MCP tools to
+  use instead. It sends nothing. Set HARNESSFORCE_SELF_COUNT_GUARD=off in the
+  environment of Codex to turn it off.
   user-prompt-submit, on the first prompt only, sends the registration again
   when session-start could not send it, or registers the session when
   session-start did not run.
