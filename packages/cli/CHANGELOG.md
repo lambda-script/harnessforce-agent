@@ -1,5 +1,19 @@
 # @harnessforce/cli
 
+## 0.16.0
+
+### Minor Changes
+
+- 741d280: A `PreToolUse` hook for `Bash` in the Claude Code plugin and in Codex (`harnessforce hook pre-tool-use`, written to `config.toml` by `harnessforce login`) now blocks a command that counts past work itself, and names the Harnessforce MCP tools to use instead (`aggregate_sessions`, `list_sessions`, `search_logs`, `list_evaluations`), how to connect the MCP server, and that a value Harnessforce does not have is reported, not counted. It blocks `gh pr list` and `gh search prs` that take 100 or more pull requests including merged ones with `mergedAt`, `createdAt` or `closedAt`, and a bulk read of `~/.claude/projects` or `~/.codex/sessions` that counts the records. It does not read inside scripts or `bash -c`, `gh api`, or the same data taken in several smaller calls. The hook sends nothing. Set `HARNESSFORCE_SELF_COUNT_GUARD=off` in the environment of the agent to turn it off.
+  
+  The `SessionStart` context now says in one line, when the Harnessforce MCP server is set up but cannot be used, that the agent should ask the user to connect it in its first reply (`/mcp` in Claude Code, `codex mcp login harnessforce` in Codex) and not count past work itself in the meantime. Claude Code reads the state with `claude mcp get`, Codex with `codex mcp list --json`; when the state cannot be read, nothing is added.
+- dfb5a9b: `harnessforce status` and the SessionStart warning of the Claude Code plugin and the Codex hook now say in one line when they run on a Node.js with unfixed security issues (before 22.24.0, 24.24.0 or 26.15.1, or a major that is no longer maintained, such as 18 and 20), and name the version to update to. Nothing stops: sessions are still registered. The `engines` of `@harnessforce/cli` now allow only the fixed lines (`^22.24.0 || ^24.24.0 || >=26.15.1`). Node.js 26.15.0 and earlier 26.x contain CVE-2026-143945, a memory corruption in V8's `JSON.parse` that the CLI and the hooks call on input from the agent and the server.
+
+### Patch Changes
+
+- 0c15aac: Ship the defaults each preset decides as `config-defaults.json` in the package, generated from the code that the CLI uses. The README, the CLI README and SECURITY.md embed the same generated table, and a test fails when a default or a document drifts.
+- 7288307: The text the SessionStart hook injects in Claude Code and Codex now sends questions about how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend) to the Harnessforce MCP tools before the agent counts with `gh`, Git, or files, also when the question is in another language, a hunch, or a goal to reach. The agent names the values Harnessforce does not return before it counts them another way. A session whose Harnessforce MCP server offers only the sign-in tool is told how to connect, like a session without the server.
+
 ## 0.15.0
 
 ### Minor Changes
