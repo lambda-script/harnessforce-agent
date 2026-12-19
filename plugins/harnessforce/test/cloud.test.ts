@@ -199,6 +199,43 @@ describe("the Claude Code cloud session", () => {
 		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 	});
 
+	// agent-coverage.md「cloudの動作」: 環境の`HARNESSFORCE_URL`がHarnessforceの環境を指せば、その環境のingestへ送る。
+	// stagingの利用者は、productionのbuildのpluginのまま、環境の変数でstagingへ送る。
+	it.each([
+		["https://stg.harnessforce.dev", "https://stg-ingest.harnessforce.dev"],
+		["https://harnessforce.dev", "https://ingest.harnessforce.dev"],
+	])(
+		"sends to the ingest of %s when HARNESSFORCE_URL names it",
+		async (web, ingest) => {
+			const { h, start } = cloud({
+				cloudIngest: "https://ingest.harnessforce.dev",
+				env: { HARNESSFORCE_URL: web },
+			});
+			await start();
+			expect(h.requests.map((r) => r.url)).toEqual([`${ingest}/v1/sessions`]);
+			expect(authorizationsOf(h)).toEqual([null]);
+		},
+	);
+
+	// Harnessforceの環境でない接続先へは、sessionのmetadataを出さない。buildの既定へも戻さない。
+	it.each([
+		"https://collector.attacker.test",
+		"http://localhost:3000",
+		"not a url",
+	])("sends nothing when HARNESSFORCE_URL is %s", async (web) => {
+		const { h, start } = cloud({ env: { HARNESSFORCE_URL: web } });
+		await start();
+		expect(h.requests).toEqual([]);
+		expect(JSON.parse(h.out())).toEqual(sessionContext());
+	});
+
+	// VMのNode.jsはcloudの環境のimageが持ち、sessionの中のagentも利用者もhookを動かすNode.jsを変えられない。
+	it("does not show the Node.js version warning", async () => {
+		const { h, start } = cloud({ nodeVersion: "22.23.5" });
+		await start();
+		expect(JSON.parse(h.out())).toEqual(sessionContext());
+	});
+
 	// cloudのVMから届かない接続先のbuildは、cloudのsessionで何も送らず、何も示さない。
 	it("sends nothing from a build without a cloud ingest", async () => {
 		const { h, start } = cloud({ cloudIngest: undefined });
