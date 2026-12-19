@@ -81,6 +81,14 @@ export function relaunchWithoutRuntimeVariables({
 		Object.entries(clean).filter(([name]) => name !== STASH),
 	);
 	if (stash) childEnv[STASH] = JSON.stringify(removed);
+	return runSelf(childEnv, start);
+}
+
+// 同じscriptをchildEnvで起動し、終わるまで待つ。
+function runSelf(
+	childEnv: Record<string, string>,
+	start: SpawnSelf,
+): Promise<Relaunch> {
 	return new Promise((resolve) => {
 		let child: ChildProcess;
 		try {
@@ -105,6 +113,38 @@ export function relaunchWithoutRuntimeVariables({
 			}),
 		);
 	});
+}
+
+const PROXY_VARIABLES = [
+	"HTTPS_PROXY",
+	"https_proxy",
+	"HTTP_PROXY",
+	"http_proxy",
+];
+
+/**
+ * agent-coverage.md「cloudの動作」: cloudのVMでは、proxyとCAの変数を残す。外への通信は環境のproxyしか通らず、network secretは
+ * proxyを通る要求にだけ付くためである。Node.jsの`fetch`は既定でproxyの変数に従わないため、`NODE_USE_ENV_PROXY=1`で起動し直す。
+ * `NODE_USE_ENV_PROXY`は起動時にだけ読まれる。
+ */
+export function relaunchThroughEnvProxy({
+	env,
+	spawnSelf: start,
+}: {
+	env: Env;
+	spawnSelf: SpawnSelf;
+}): Promise<Relaunch> {
+	if (
+		env.NODE_USE_ENV_PROXY === "1" ||
+		!PROXY_VARIABLES.some((name) => env[name])
+	)
+		return Promise.resolve({ kind: "not-needed" });
+	const childEnv = Object.fromEntries(
+		Object.entries(env).filter(
+			(entry): entry is [string, string] => entry[1] !== undefined,
+		),
+	);
+	return runSelf({ ...childEnv, NODE_USE_ENV_PROXY: "1" }, start);
 }
 
 // 起動し直したharnessforceが受け取った値。processの環境から取り除き、実行時の変数の名前の文字列だけを返す。

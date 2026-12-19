@@ -14,7 +14,7 @@ import {
 	REVOKED_KEY_MESSAGES,
 } from "@harnessforce/agent-core/hook-warning";
 import {
-	type Destination,
+	type KeyedDestination as Destination,
 	ingestBaseFrom,
 	type KeyKind,
 	postItem,

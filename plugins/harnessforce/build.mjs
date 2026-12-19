@@ -22,7 +22,8 @@ const PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}";
 // scriptが止まった場合の保険（秒）。本体はgit 1秒、送信2秒で打ち切る。async hookにはtimeoutが強制されない。
 const HOOK_TIMEOUT_SECONDS = 10;
 // client-updates.md「版の申告」: 接続先を与えたbuildか。許可されない値は、出力を消す前にここで失敗させる。
-const isDevBuild = !buildConfigFrom(process.env).isDefault;
+const buildConfig = buildConfigFrom(process.env);
+const isDevBuild = !buildConfig.isDefault;
 // correlation.md「数えるhook」: Skill、Agent（旧名Task）とMCPのtoolだけを数える。src/usage/count.tsが数えるtoolと揃える。
 const COUNTED_TOOLS = "^(Skill|Agent|Task)$|^mcp__";
 // correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。Bashは先頭で移ったpathだけを
@@ -183,9 +184,14 @@ function writeCodexManifest(plugin, version) {
  * pluginの本体（plugin.json、skill、command、hook）を`plugin`に書く。MCP serverは`harnessforce-mcp`のpluginが持つ。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
  * repositoryのhooks/hooks.jsonは空のままにし、scriptを持つこの出力にだけhookを配線する。
- * devは、接続先を与えたbuildか（`__HF_DEV_BUILD__`）。
+ * devは、接続先を与えたbuildか（`__HF_DEV_BUILD__`）、urlはその接続先（`__HF_BUILD_URL__`）。
  */
-async function writePlugin(plugin, version, dev = isDevBuild) {
+async function writePlugin(
+	plugin,
+	version,
+	dev = isDevBuild,
+	url = buildConfig.url,
+) {
 	rmSync(plugin, { recursive: true, force: true });
 	// changesetsが上げるのはpackage.jsonのversionだけであるため、配るpluginのversionをそれに合わせる。
 	mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
@@ -220,9 +226,11 @@ async function writePlugin(plugin, version, dev = isDevBuild) {
 		target: "node18",
 		plugins: [rawPlugin()],
 		// client-updates.md「版の申告」: hookの`User-Agent`に載せる版と、接続先を与えたbuildか。
+		// agent-coverage.md「cloudの動作」: cloudのsessionは、接続先と同じ環境のingestへだけ送る。
 		define: {
 			__HF_PLUGIN_VERSION__: JSON.stringify(version),
 			__HF_DEV_BUILD__: JSON.stringify(dev),
+			__HF_BUILD_URL__: JSON.stringify(url),
 		},
 		dts: false,
 		logLevel: "warn",
@@ -342,6 +350,7 @@ async function buildDistribution() {
 		outDir,
 		readJson(join(pluginDir, "package.json")).version,
 		false,
+		buildConfigFrom({}).url,
 	);
 	copy(join(pluginDir, "README.md"), join(outDir, "README.md"));
 }

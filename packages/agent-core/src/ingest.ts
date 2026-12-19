@@ -14,7 +14,14 @@ export type IngestItem =
 	| SessionWorkLocation;
 // pluginはClaude Codeのpluginの設定（userConfig）に利用者が置いたkey。
 export type KeyKind = "user" | "workspace" | "plugin";
-export type Destination = { ingestBase: URL; key: string; keyKind: KeyKind };
+export type KeyedDestination = {
+	ingestBase: URL;
+	key: string;
+	keyKind: KeyKind;
+};
+// agent-coverage.md「cloudの動作」: Claude Codeのcloudのsessionはkeyを持たない。agent proxyがnetwork secretを付ける。
+export type CloudDestination = { ingestBase: URL; keyKind: "cloud" };
+export type Destination = KeyedDestination | CloudDestination;
 export type IngestPath =
 	| "v1/sessions"
 	| "v1/sessions/locations"
@@ -32,6 +39,12 @@ const INGEST_KEY_WORKSPACE = /^hf_ik_([A-Za-z0-9-]{1,128})_/;
 
 export const workspaceIdOf = (key: string): string | undefined =>
 	INGEST_KEY_WORKSPACE.exec(key)?.[1];
+
+// keyを持たない送信先では、Workspaceを知らない。
+export const workspaceIdOfDestination = (
+	destination: Destination,
+): string | undefined =>
+	destination.keyKind === "cloud" ? undefined : workspaceIdOf(destination.key);
 
 // HARNESSFORCE_ENDPOINTはpathを含んでよいbase URL。schemeを確かめ、末尾の/を除いたpathを持つbaseを返す。
 export function ingestBaseFrom(endpoint: string | undefined): URL | undefined {
@@ -65,7 +78,9 @@ export async function postItems(
 		const response = await fetchImpl(underBase(destination.ingestBase, path), {
 			method: "POST",
 			headers: {
-				authorization: `Bearer ${destination.key}`,
+				...(destination.keyKind === "cloud"
+					? {}
+					: { authorization: `Bearer ${destination.key}` }),
 				"content-type": "application/json",
 			},
 			body: JSON.stringify(items),

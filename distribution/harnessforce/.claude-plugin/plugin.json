@@ -14,7 +14,7 @@
     "ingest_key": {
       "type": "string",
       "title": "Harnessforce ingest key",
-      "description": "Optional. A Harnessforce ingest key for machines without `harnessforce login`, such as cloud sessions. When set, every session is sent to the key's Workspace. Leave it empty to use `harnessforce login`.",
+      "description": "Optional. A Harnessforce ingest key for machines without `harnessforce login`, such as containers. When set, every session is sent to the key's Workspace. Leave it empty to use `harnessforce login`. Cloud sessions use a network secret instead.",
       "sensitive": true
     },
     "ingest_endpoint": {

@@ -2,6 +2,10 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import {
+	cloudIngestBaseFor,
+	isClaudeCodeCloud,
+} from "@harnessforce/agent-core/cloud";
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import {
 	RESTART_FAILED_WARNING,
@@ -15,6 +19,7 @@ import {
 } from "@harnessforce/agent-core/plugin-auto-update";
 import { createGitRunner } from "@harnessforce/agent-core/process/git";
 import {
+	relaunchThroughEnvProxy,
 	relaunchWithoutRuntimeVariables,
 	spawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
@@ -37,9 +42,10 @@ import {
 	execHf,
 } from "./user-key.js";
 
-// buildがpackage.jsonの版と、接続先を与えたbuildかを埋め込む（build.mjs）。
+// buildがpackage.jsonの版と、接続先を与えたbuildかと、接続先を埋め込む（build.mjs）。
 declare const __HF_PLUGIN_VERSION__: string;
 declare const __HF_DEV_BUILD__: boolean;
+declare const __HF_BUILD_URL__: string;
 
 // hookの取り除いた値を戻す子プロセスは無い。受け取った値は子へ渡さない（correlation.md「Node.jsの実行時の変数」）。
 delete process.env.HARNESSFORCE_RUNTIME_ENV;
@@ -72,13 +78,16 @@ const readClaudeMcpNotReady = (): Promise<boolean> =>
 	});
 
 async function main(): Promise<void> {
-	// stdinを読む前に確かめる。起動し直したprocessが同じstdinから入力を読む。
-	const relaunch = await relaunchWithoutRuntimeVariables({
-		platform: process.platform,
-		env: process.env,
-		stash: false,
-		spawnSelf,
-	});
+	// stdinを読む前に確かめる。起動し直したprocessが同じstdinから入力を読む。cloudのVMでは、proxyとCAの変数を残して
+	// 環境のproxyを通す（agent-coverage.md「cloudの動作」）。
+	const relaunch = isClaudeCodeCloud(process.env)
+		? await relaunchThroughEnvProxy({ env: process.env, spawnSelf })
+		: await relaunchWithoutRuntimeVariables({
+				platform: process.platform,
+				env: process.env,
+				stash: false,
+				spawnSelf,
+			});
 	if (relaunch.kind === "failed") {
 		process.stderr.write(
 			"harnessforce: session registration skipped (restart failed)\n",
@@ -107,6 +116,7 @@ async function main(): Promise<void> {
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。
 		processStartMs: performance.timeOrigin,
+		cloudIngest: cloudIngestBaseFor(__HF_BUILD_URL__),
 		git: createGitRunner({
 			platform: process.platform,
 			env: process.env,
@@ -158,6 +168,10 @@ async function main(): Promise<void> {
 		enableLegacyMcpPlugin: () =>
 			enableLegacyMcpPlugin({ userSettingsPath, homeDir: homedir() }),
 	});
+	// 環境のproxyを通した要求は、送信を打ち切った後もproxyへの接続が残り、processが終わらない。Claude Codeの`timeout`で
+	// 終了させられると出力を失うため、出力を書き終えたら終わる。
+	if (isClaudeCodeCloud(process.env))
+		process.stdout.write("", () => process.exit(0));
 }
 
 void main();

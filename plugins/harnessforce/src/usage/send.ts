@@ -2,7 +2,7 @@ import {
 	type Destination,
 	postItems,
 	type SendOutcome,
-	workspaceIdOf,
+	workspaceIdOfDestination,
 } from "@harnessforce/agent-core/ingest";
 import type { Fetch } from "@harnessforce/agent-core/types";
 import type { SessionUsageSummary } from "@harnessforce/semconv";
@@ -29,7 +29,7 @@ export async function sendSessionUsage(
 	deps: SendDeps,
 ): Promise<SendOutcome | undefined> {
 	const state = await readState(store);
-	if (!state || state.workspaceId !== workspaceIdOf(destination.key))
+	if (!state || state.workspaceId !== workspaceIdOfDestination(destination))
 		return undefined;
 	const record = await readRecord(store);
 	const summary = record
@@ -90,7 +90,7 @@ export async function sendUnsentUsage(
 	destination: Destination,
 	deps: SendDeps,
 ): Promise<SendOutcome | undefined> {
-	const workspaceId = workspaceIdOf(destination.key);
+	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === undefined) return undefined;
 	const batch: Sent[] = [];
 	for (const pending of await pendingSessions(

@@ -149,7 +149,7 @@ The hooks send with the first of these keys that is set:
 3. The user ingest key that `harnessforce login` stored.
 
 The key in the plugin's settings is for machines where you do not run `harnessforce login`, such as
-cloud sessions and containers. Set it when you install the plugin, or later:
+containers. Cloud sessions do not use it (see [Claude Code cloud sessions](#claude-code-cloud-sessions)). Set it when you install the plugin, or later:
 
 ```sh
 claude plugin install harnessforce@harnessforce-agent --config ingest_key=<key>
@@ -165,6 +165,40 @@ It sends to `https://ingest.harnessforce.dev`, or to `ingest_endpoint` when you 
 The hook ignores an `ingest_key` or `ingest_endpoint` whose value a repository's
 `.claude/settings.json` or `.claude/settings.local.json` also writes in `env`, because Claude Code
 passes such a variable to the hook when the option is not set.
+
+## Claude Code cloud sessions
+
+Cloud sessions (`claude --cloud`, claude.ai/code and routines) run in a new VM for every session, where
+neither `harnessforce login` nor the CLI is present. The plugin's hooks record them by themselves, so you
+set up two things once and do nothing per session:
+
+1. Add the plugin to your claude.ai account. At [claude.ai/customize/plugins](https://claude.ai/customize/plugins),
+   add the marketplace `lambda-script/harnessforce-agent` and install `harnessforce`. On Team and Enterprise
+   plans, an Owner may have to allow this, or can sync the marketplace for the whole organization.
+2. In the settings of the cloud environment the sessions use, add a network secret for the host
+   `ingest.harnessforce.dev` whose value is a Harnessforce ingest key, sent as an `Authorization` Bearer.
+   Use a user ingest key for your own environment, and a Workspace ingest key for an environment you share,
+   because a shared environment adds the secret to everyone's sessions.
+
+The hooks see a cloud session by `CLAUDE_CODE_REMOTE=true`, which the cloud VM sets and a machine never does.
+In a cloud session they:
+
+- read no key: not the keychain, the managed settings, nor the plugin's settings. They send without
+  `Authorization`, and Anthropic's agent proxy adds the network secret outside the VM, so commands in the
+  session cannot read the key.
+- send only to the ingest of the build (`https://ingest.harnessforce.dev`), ignoring `HARNESSFORCE_ENDPOINT`
+  and `ingest_endpoint`, so a repository's settings cannot send the session to another host.
+- keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
+  VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
+- send the session registration (resent with the first prompt) and the work locations. Until Harnessforce
+  can tell the hooks the configuration of the key, they send what the metadata preset sends: no config
+  snapshot, no session usage summary, no content.
+- never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it
+  shows one line saying the environment has no network secret; nothing more is sent in that session. When
+  the environment has no network secret for the host at all, the agent proxy refuses the request before it
+  reaches the ingest, and the session start shows one line that points at the network secret.
+
+Sessions on your machine (no `CLAUDE_CODE_REMOTE=true`) send as before.
 
 ## Session registration hooks
 

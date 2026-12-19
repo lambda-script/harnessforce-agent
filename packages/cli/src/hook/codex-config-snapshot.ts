@@ -1,6 +1,6 @@
 import { COLLECT_BUDGET_MS } from "@harnessforce/agent-core/config/collect";
 import {
-	type Destination,
+	type KeyedDestination as Destination,
 	postItem,
 	type SendOutcome,
 } from "@harnessforce/agent-core/ingest";

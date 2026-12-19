@@ -104,6 +104,11 @@ yourself.
 Organizations can instead distribute a Workspace ingest key through Claude Code managed settings; see
 the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 
+To record Claude Code cloud sessions (`claude --cloud`, claude.ai/code, routines), set up two things once: add the
+`lambda-script/harnessforce-agent` marketplace and the `harnessforce` plugin at claude.ai/customize/plugins, and add a
+network secret for `ingest.harnessforce.dev` with your ingest key to the cloud environment. Nothing is needed per
+session; see the [plugin README](plugins/harnessforce/README.md#claude-code-cloud-sessions).
+
 ## Privacy
 
 The settings a preset decides, and the value each shows with `harnessforce config get <setting>` (generated from the code; `harnessforce config preset metadata|team` writes the preset column, and `require-link`, `omit-config-and-usage` and `plugin-auto-update` only on the first choice, so choosing again keeps a value you set):

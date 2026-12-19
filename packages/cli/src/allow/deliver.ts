@@ -1,5 +1,5 @@
 import {
-	type Destination,
+	type KeyedDestination as Destination,
 	postItem,
 	postItems,
 	type SendOutcome,

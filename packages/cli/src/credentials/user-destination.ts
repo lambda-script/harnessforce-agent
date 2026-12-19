@@ -1,5 +1,5 @@
 import {
-	type Destination,
+	type KeyedDestination as Destination,
 	ingestBaseFrom,
 } from "@harnessforce/agent-core/ingest";
 import type { Env } from "@harnessforce/agent-core/types";

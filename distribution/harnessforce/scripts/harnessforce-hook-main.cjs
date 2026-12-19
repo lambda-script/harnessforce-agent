@@ -5,6 +5,42 @@ let node_perf_hooks = require("node:perf_hooks");
 let node_crypto = require("node:crypto");
 let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
+// ../../packages/agent-core/src/url.ts
+const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
+	"localhost",
+	"127.0.0.1",
+	"[::1]"
+]);
+function parseAllowedUrl(value) {
+	if (!value) return void 0;
+	let url;
+	try {
+		url = new URL(value);
+	} catch {
+		return;
+	}
+	return url.protocol === "https:" || url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname) ? url : void 0;
+}
+function underBase(base, path) {
+	const url = new URL(base.origin);
+	url.pathname = `${base.pathname.replace(/\/+$/, "")}/${path}`;
+	return url;
+}
+// ../../packages/agent-core/src/cloud.ts
+const isClaudeCodeCloud = (env) => env.CLAUDE_CODE_REMOTE === "true";
+const PRODUCTION_HOST = "harnessforce.dev";
+/**
+* environments.md「接続先」: buildの接続先（`apps/web`）から、同じ環境の`apps/ingest`のbaseを導く。productionは
+* `harnessforce.dev`と`ingest.harnessforce.dev`、他の環境は`<環境>.harnessforce.dev`と`<環境>-ingest.harnessforce.dev`である。
+* cloudのsessionはこのbaseにだけ送る。導けない接続先（localhostなど、cloudのVMから届かないもの）ではundefined。
+*/
+function cloudIngestBaseFor(webUrl) {
+	const url = parseAllowedUrl(webUrl);
+	if (url?.protocol !== "https:") return void 0;
+	if (url.hostname === PRODUCTION_HOST) return new URL(`https://ingest.${PRODUCTION_HOST}`);
+	const environment = url.hostname.slice(0, -`.${PRODUCTION_HOST}`.length);
+	return url.hostname.endsWith(`.${PRODUCTION_HOST}`) && /^[a-z0-9-]+$/.test(environment) ? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`) : void 0;
+}
 const NO_WHITE_SPACE = new RegExp(`^[^\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$`);
 const isToken = (value, maxLength = 256) => {
 	const length = [...value].length;
@@ -253,6 +289,8 @@ const REVOKED_KEY_MESSAGES = {
 	workspace: "The Workspace's ingest key has been revoked. Contact a Workspace administrator",
 	plugin: "The ingest key in the harnessforce plugin settings has been revoked. Set a new one with `claude plugin configure harnessforce@harnessforce-agent --values-stdin`"
 };
+const CLOUD_NETWORK_SECRET_MISSING_WARNING = "Harnessforce did not record this cloud session because its environment has no network secret for the Harnessforce ingest. Add one in the environment settings";
+const CLOUD_INGEST_UNREACHABLE_WARNING = "Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
 const notConfiguredWarning = (agent) => agent === "claude_code" ? "Harnessforce sending is not configured. Run `/harnessforce:setup`" : "Harnessforce sending is not configured. Run `harnessforce login`";
 const stopped = (agent) => agent === "claude_code" ? "telemetry is not being sent" : "sessions are not being registered and telemetry is not being sent";
 const keyMissingWarning = (agent) => `Harnessforce cannot find your ingest key, so ${stopped(agent)}. Run \`harnessforce login\``;
@@ -661,6 +699,9 @@ function relaunchWithoutRuntimeVariables({ platform, env, stash, spawnSelf: star
 	if (Object.keys(removed).length === 0) return Promise.resolve({ kind: "not-needed" });
 	const childEnv = Object.fromEntries(Object.entries(clean).filter(([name]) => name !== STASH));
 	if (stash) childEnv[STASH] = JSON.stringify(removed);
+	return runSelf(childEnv, start);
+}
+function runSelf(childEnv, start) {
 	return new Promise((resolve) => {
 		let child;
 		try {
@@ -683,6 +724,24 @@ function relaunchWithoutRuntimeVariables({ platform, env, stash, spawnSelf: star
 			code: code ?? 128 + (signal ? node_os.constants.signals[signal] : 0)
 		}));
 	});
+}
+const PROXY_VARIABLES = [
+	"HTTPS_PROXY",
+	"https_proxy",
+	"HTTP_PROXY",
+	"http_proxy"
+];
+/**
+* agent-coverage.md「cloudの動作」: cloudのVMでは、proxyとCAの変数を残す。外への通信は環境のproxyしか通らず、network secretは
+* proxyを通る要求にだけ付くためである。Node.jsの`fetch`は既定でproxyの変数に従わないため、`NODE_USE_ENV_PROXY=1`で起動し直す。
+* `NODE_USE_ENV_PROXY`は起動時にだけ読まれる。
+*/
+function relaunchThroughEnvProxy({ env, spawnSelf: start }) {
+	if (env.NODE_USE_ENV_PROXY === "1" || !PROXY_VARIABLES.some((name) => env[name])) return Promise.resolve({ kind: "not-needed" });
+	return runSelf({
+		...Object.fromEntries(Object.entries(env).filter((entry) => entry[1] !== void 0)),
+		NODE_USE_ENV_PROXY: "1"
+	}, start);
 }
 // ../../packages/agent-core/src/self-count-guard.ts
 /** `off`にすると、この守りだけを止める。他の値と未設定は、守る。 */
@@ -917,27 +976,6 @@ async function otelHeadersHelperState(options) {
 	const form = helperFormOf((await readJsonObjectFile(options.userSettingsPath, noGuard$1).catch(() => void 0))?.otelHeadersHelper, options.context);
 	if (form === void 0) return void 0;
 	return (form === "fixed" ? await isFixedLauncherRunnable(options.context) : await findCommand("harnessforce", options.lookup) !== void 0) ? form : "unresolved";
-}
-// ../../packages/agent-core/src/url.ts
-const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
-	"localhost",
-	"127.0.0.1",
-	"[::1]"
-]);
-function parseAllowedUrl(value) {
-	if (!value) return void 0;
-	let url;
-	try {
-		url = new URL(value);
-	} catch {
-		return;
-	}
-	return url.protocol === "https:" || url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname) ? url : void 0;
-}
-function underBase(base, path) {
-	const url = new URL(base.origin);
-	url.pathname = `${base.pathname.replace(/\/+$/, "")}/${path}`;
-	return url;
 }
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
@@ -1292,6 +1330,7 @@ async function collectConfig(options) {
 const SEND_TIMEOUT_MS = 2e3;
 const INGEST_KEY_WORKSPACE = /^hf_ik_([A-Za-z0-9-]{1,128})_/;
 const workspaceIdOf = (key) => INGEST_KEY_WORKSPACE.exec(key)?.[1];
+const workspaceIdOfDestination = (destination) => destination.keyKind === "cloud" ? void 0 : workspaceIdOf(destination.key);
 function ingestBaseFrom(endpoint) {
 	const base = parseAllowedUrl(endpoint);
 	if (!base) return void 0;
@@ -1304,7 +1343,7 @@ async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_T
 		const response = await fetchImpl(underBase(destination.ingestBase, path), {
 			method: "POST",
 			headers: {
-				authorization: `Bearer ${destination.key}`,
+				...destination.keyKind === "cloud" ? {} : { authorization: `Bearer ${destination.key}` },
 				"content-type": "application/json"
 			},
 			body: JSON.stringify(items),
@@ -2134,7 +2173,7 @@ function buildSummary(sessionId, lines) {
 // src/usage/send.ts
 async function sendSessionUsage(store, destination, deadlineMs, deps) {
 	const state = await readState(store);
-	if (!state || state.workspaceId !== workspaceIdOf(destination.key)) return void 0;
+	if (!state || state.workspaceId !== workspaceIdOfDestination(destination)) return void 0;
 	const record = await readRecord(store);
 	const summary = record ? buildSummary(store.sessionId, record.lines) : void 0;
 	if (!record || !summary) return void 0;
@@ -2166,7 +2205,7 @@ async function pendingSessions(store, { workspaceId, requiresAllowed }, nowMs) {
 	return pending.sort((a, b) => a.mtimeMs - b.mtimeMs);
 }
 async function sendUnsentUsage(store, destination, deps) {
-	const workspaceId = workspaceIdOf(destination.key);
+	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return void 0;
 	const batch = [];
 	for (const pending of await pendingSessions(store, {
@@ -2259,6 +2298,36 @@ async function resolveUserDestination(deps, request, ingestBase) {
 	}
 	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
 }
+const CLOUD_SEND_CONFIGURATION = {
+	otlp: {
+		logs: false,
+		traces: false,
+		metrics: false
+	},
+	content: {
+		prompts: false,
+		model_and_tools: false
+	},
+	config_and_usage: false
+};
+/**
+* cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
+* agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
+* sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+*/
+function cloudResolved(deps) {
+	if (!deps.cloudIngest) return {};
+	return {
+		destination: {
+			ingestBase: deps.cloudIngest,
+			keyKind: "cloud"
+		},
+		omitsConfigAndUsage: true,
+		sendConfiguration: CLOUD_SEND_CONFIGURATION,
+		context: { level: "full" }
+	};
+}
+const sendsWithoutCli = async (deps) => isClaudeCodeCloud(deps.env) || await readFixedKey(deps.managedDir, deps.env) !== void 0;
 /**
 * Workspace用のkeyとその送信先はmanaged settingsのfileからだけ読む。processの環境変数はrepositoryのsettingsが書けるためである。
 * 無ければpluginの設定のkeyを使う（readFixedKey）。これらの固定のkeyの端末には判定を当てない。固定のkeyが無ければ、processの
@@ -2266,6 +2335,7 @@ async function resolveUserDestination(deps, request, ingestBase) {
 * withUserKeyが偽なら、固定のkeyが無いときは何も書かずに送らない。
 */
 async function resolveDestination(deps, request, withUserKey = true) {
+	if (isClaudeCodeCloud(deps.env)) return cloudResolved(deps);
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	if (!fixed && !withUserKey) return {};
 	const endpoint = fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT;
@@ -2323,7 +2393,7 @@ async function forgetRevokedUserKey(destination, input, deps) {
 	}).catch(logError(deps));
 }
 async function reportRevokedKey(destination, input, deps) {
-	const message = REVOKED_KEY_MESSAGES[destination.keyKind];
+	const message = destination.keyKind === "cloud" ? CLOUD_NETWORK_SECRET_MISSING_WARNING : REVOKED_KEY_MESSAGES[destination.keyKind];
 	deps.stderr(`${message}\n`);
 	if (input.scratchpad) await markUnauthorized(input.scratchpad).catch(logError(deps));
 	await forgetRevokedUserKey(destination, input, deps);
@@ -2369,7 +2439,7 @@ async function sendConfigSnapshot(input, components, destination, deps) {
 	}, "config snapshot", deps);
 }
 async function createUsageState(usage, destination, components) {
-	const workspaceId = workspaceIdOf(destination.key);
+	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
 		workspaceId,
@@ -2428,10 +2498,11 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	};
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
 	if (!helperRunnable) return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
-	if (registration?.kind === "failed") return sendingNotice(REGISTRATION_FAILED_WARNING);
+	if (registration?.kind === "failed") return sendingNotice(destination.keyKind === "cloud" ? CLOUD_INGEST_UNREACHABLE_WARNING : REGISTRATION_FAILED_WARNING);
 	return registers ? warning : void 0;
 }
 async function statusCheckBase(deps) {
+	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT);
 }
@@ -2459,7 +2530,7 @@ async function isPluginBlocked(deps, recheck) {
 * CLIと組で使うため判定しない。NO_UPDATE_NOTIFIERとCIでは抑止しない。新しい版の案内ではないためである。
 */
 async function cliVersionLine(input, deps) {
-	if (deps.client.dev) return void 0;
+	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return void 0;
 	const output = await deps.readCliVersion(input.cwd);
 	return output === void 0 ? void 0 : cliBelowRequiredLine(output, deps.requiredCliVersion);
 }
@@ -2599,7 +2670,7 @@ const onLocationEvent = (event) => async (input, deps) => {
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
-	if (await readFixedKey(deps.managedDir, deps.env)) {
+	if (await sendsWithoutCli(deps)) {
 		const workspace = await resolveDestination(deps, {
 			cwd: input.cwd,
 			sessionId: input.sessionId,
@@ -2901,7 +2972,10 @@ const readClaudeMcpNotReady = () => new Promise((resolve) => {
 	}, (_error, stdout) => resolve(isClaudeMcpNotReady(stdout)));
 });
 async function main() {
-	const relaunch = await relaunchWithoutRuntimeVariables({
+	const relaunch = isClaudeCodeCloud(process.env) ? await relaunchThroughEnvProxy({
+		env: process.env,
+		spawnSelf
+	}) : await relaunchWithoutRuntimeVariables({
 		platform: process.platform,
 		env: process.env,
 		stash: false,
@@ -2928,6 +3002,7 @@ async function main() {
 		env: process.env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
+		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),
 		git: createGitRunner({
 			platform: process.platform,
 			env: process.env,
@@ -2981,5 +3056,6 @@ async function main() {
 			homeDir: (0, node_os.homedir)()
 		})
 	});
+	if (isClaudeCodeCloud(process.env)) process.stdout.write("", () => process.exit(0));
 }
 main();

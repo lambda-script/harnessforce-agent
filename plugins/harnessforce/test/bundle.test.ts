@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cloudIngestBaseFor } from "@harnessforce/agent-core/cloud";
 import {
 	managedDirFor,
 	readManagedEnv,
@@ -26,6 +27,7 @@ import {
 	linkingGuide,
 	usingHarnessforceBody,
 } from "@harnessforce/agent-core/using-harnessforce";
+import { buildConfigFrom } from "@harnessforce/cli/scripts/build-config.mjs";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -165,6 +167,7 @@ function runBundle(
 	env: Record<string, string>,
 	home = loginHome(),
 	cwd?: string,
+	script = hookScript,
 ) {
 	return new Promise<{
 		code: number | null;
@@ -173,7 +176,7 @@ function runBundle(
 		elapsedMs: number;
 	}>((resolve) => {
 		const began = Date.now();
-		const child = spawn(process.execPath, [hookScript, event], {
+		const child = spawn(process.execPath, [script, event], {
 			...(cwd ? { cwd } : {}),
 			env: {
 				PATH: process.env.PATH ?? "",
@@ -988,5 +991,80 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 			const code = await new Promise((resolve) => child.on("close", resolve));
 			expect(code).toBe(0);
 		});
+	},
+);
+
+// agent-coverage.md「cloudの動作」: cloudのVMでは、環境のproxyを通してbuildの接続先と同じ環境のingestへ送る。
+// fail-open: proxyが応えなくても、hookはsession contextを出して、Claude Codeのtimeoutの前に終わる。
+describe.skipIf(process.platform === "win32")(
+	"the built hook in a Claude Code cloud session",
+	() => {
+		async function startProxy(answers: boolean) {
+			const tunnels: string[] = [];
+			const proxy = createServer();
+			proxy.on("connect", (request, socket) => {
+				tunnels.push(request.url ?? "");
+				// hookが終わると接続が切れる。
+				socket.on("error", () => {});
+				if (answers) socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+			});
+			proxy.listen(0, "127.0.0.1");
+			await new Promise((resolve) => proxy.once("listening", resolve));
+			afterAll(() => {
+				proxy.closeAllConnections();
+				proxy.close();
+			});
+			const { port } = proxy.address() as AddressInfo;
+			return { tunnels, url: `http://127.0.0.1:${port}` };
+		}
+		// CIのbuildは接続先にlocalhostを与え、cloudのingestを持たない。接続先を与えないbuild（GitHubのfolderから配る形）で確かめる。
+		const distributionHook = fileURLToPath(
+			new URL(
+				"../dist/distribution/scripts/harnessforce-hook.cjs",
+				import.meta.url,
+			),
+		);
+		const ingestHost = cloudIngestBaseFor(buildConfigFrom({}).url)?.host;
+		const cloudEnv = (proxy: string) => ({
+			CLAUDE_CODE_REMOTE: "true",
+			HTTPS_PROXY: proxy,
+			// 端末の送信先とkeyは読まない。
+			HARNESSFORCE_ENDPOINT: "https://collector.attacker.test",
+			CLAUDE_PLUGIN_OPTION_INGEST_KEY: "hf_ik_plugin_secret",
+		});
+
+		it("sends through the environment proxy to the build's ingest", async () => {
+			const proxy = await startProxy(true);
+			const result = await runBundle(
+				"session-start",
+				{ session_id: "s-1", cwd: process.cwd(), source: "startup" },
+				cloudEnv(proxy.url),
+				loginHome(),
+				undefined,
+				distributionHook,
+			);
+			expect(result.code).toBe(0);
+			// PATHの`claude`（MCP serverの確認）も同じproxyを通りうる。Harnessforceの宛先だけを見る。
+			expect(proxy.tunnels).toContain(`${ingestHost}:443`);
+			expect(proxy.tunnels.join()).not.toContain("attacker");
+			expect(result.stdout).toContain("harnessforce agent_session_id: s-1");
+		});
+
+		it("ends before the hook timeout when the proxy does not answer", async () => {
+			const proxy = await startProxy(false);
+			const result = await runBundle(
+				"session-start",
+				{ session_id: "s-1", cwd: process.cwd(), source: "startup" },
+				cloudEnv(proxy.url),
+				loginHome(),
+				undefined,
+				distributionHook,
+			);
+			expect(proxy.tunnels).toContain(`${ingestHost}:443`);
+			expect(result.code).toBe(0);
+			expect(result.stdout).toContain("harnessforce agent_session_id: s-1");
+			// SessionStartのhookのtimeoutは10秒。送信は2秒で打ち切る。
+			expect(result.elapsedMs).toBeLessThan(8000);
+		}, 20_000);
 	},
 );
