@@ -107,7 +107,8 @@ the [plugin README](plugins/harnessforce/README.md#session-registration-hooks).
 To record Claude Code cloud sessions (`claude --cloud`, claude.ai/code, routines), set up two things once: add the
 `lambda-script/harnessforce-agent` marketplace and the `harnessforce` plugin at claude.ai/customize/plugins, and add a
 network secret for `ingest.harnessforce.dev` with your ingest key to the cloud environment. Nothing is needed per
-session; see the [plugin README](plugins/harnessforce/README.md#claude-code-cloud-sessions).
+session; see the [plugin README](plugins/harnessforce/README.md#claude-code-cloud-sessions), which also says
+which Allowed domains the MCP server needs and how to point cloud sessions at staging.
 
 ## Privacy
 

@@ -23,3 +23,15 @@ export function cloudIngestBaseFor(webUrl: string): URL | undefined {
 		? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`)
 		: undefined;
 }
+
+/**
+ * agent-coverage.md「cloudの動作」: cloudのsessionの送信先。環境の`HARNESSFORCE_URL`がHarnessforceの環境を指せばその環境の
+ * ingest、指さなければundefined（buildの既定へ戻さない）、無ければbuildのingestとする。stagingの利用者が、productionのbuildの
+ * pluginのまま環境の変数でstagingへ送るためである。Harnessforceの環境に限るため、repositoryの設定が同じ変数を与えても、
+ * sessionのmetadataはHarnessforceの外へ出ない。
+ */
+export const cloudIngestBase = (
+	env: Env,
+	buildIngest: URL | undefined,
+): URL | undefined =>
+	env.HARNESSFORCE_URL ? cloudIngestBaseFor(env.HARNESSFORCE_URL) : buildIngest;

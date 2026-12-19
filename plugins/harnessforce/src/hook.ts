@@ -11,7 +11,10 @@ import {
 	unsupportedLine,
 	updateLine,
 } from "@harnessforce/agent-core/client-update";
-import { isClaudeCodeCloud } from "@harnessforce/agent-core/cloud";
+import {
+	cloudIngestBase,
+	isClaudeCodeCloud,
+} from "@harnessforce/agent-core/cloud";
 import {
 	COLLECT_BUDGET_MS,
 	collectConfig,
@@ -279,14 +282,15 @@ const CLOUD_SEND_CONFIGURATION: SendConfiguration = {
 };
 
 /**
- * cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
- * agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
- * sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+ * cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、Harnessforceの環境のingest（`cloudIngestBase`）へ
+ * `Authorization`無しで送る。agent proxyが、そのhostに置いたnetwork secretを付ける。`HARNESSFORCE_ENDPOINT`とsettingsを
+ * 読まないのは、repositoryの設定がsessionのmetadataをHarnessforceの外のhostへ出さないためである。送信先が無ければ何も送らない。
  */
 function cloudResolved(deps: Deps): Resolved {
-	if (!deps.cloudIngest) return {};
+	const ingestBase = cloudIngestBase(deps.env, deps.cloudIngest);
+	if (!ingestBase) return {};
 	return {
-		destination: { ingestBase: deps.cloudIngest, keyKind: "cloud" },
+		destination: { ingestBase, keyKind: "cloud" },
 		omitsConfigAndUsage: true,
 		sendConfiguration: CLOUD_SEND_CONFIGURATION,
 		context: { level: "full" },
@@ -633,7 +637,8 @@ async function sendResolved(
 
 // 送信先の判定と同じく、固定のkeyがあればその送信先、無ければprocessの環境変数の送信先へ確かめる。
 async function statusCheckBase(deps: Deps): Promise<URL | undefined> {
-	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
+	if (isClaudeCodeCloud(deps.env))
+		return cloudIngestBase(deps.env, deps.cloudIngest);
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(
 		fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT,
@@ -698,7 +703,10 @@ async function withUpdateLine(
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
-	const nodeLine = vulnerableNodeLine(deps.nodeVersion);
+	// cloudのVMのNode.jsは環境のimageが持ち、sessionの中のagentも利用者もhookを動かすNode.jsを変えられないため示さない。
+	const nodeLine = isClaudeCodeCloud(deps.env)
+		? undefined
+		: vulnerableNodeLine(deps.nodeVersion);
 	if (nodeLine || !state || !statePath) return nodeLine;
 	// Claude Codeが次のsessionまでに更新する間は、新しい版を示さない。
 	return noticeLine("claude-code-plugin", statePath, state, {

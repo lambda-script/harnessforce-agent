@@ -186,8 +186,11 @@ In a cloud session they:
 - read no key: not the keychain, the managed settings, nor the plugin's settings. They send without
   `Authorization`, and Anthropic's agent proxy adds the network secret outside the VM, so commands in the
   session cannot read the key.
-- send only to the ingest of the build (`https://ingest.harnessforce.dev`), ignoring `HARNESSFORCE_ENDPOINT`
-  and `ingest_endpoint`, so a repository's settings cannot send the session to another host.
+- send only to the ingest of a Harnessforce environment: the one `HARNESSFORCE_URL` names when the cloud
+  environment sets it (`https://stg.harnessforce.dev` sends to `https://stg-ingest.harnessforce.dev`), and
+  otherwise the ingest of the build (`https://ingest.harnessforce.dev`). They ignore `HARNESSFORCE_ENDPOINT` and
+  `ingest_endpoint`, and send nothing when `HARNESSFORCE_URL` names a host outside Harnessforce, so a
+  repository's settings cannot send the session out of Harnessforce.
 - keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
   VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
 - send the session registration (resent with the first prompt) and the work locations. Until Harnessforce
@@ -199,6 +202,31 @@ In a cloud session they:
   reaches the ingest, and the session start shows one line that points at the network secret.
 
 Sessions on your machine (no `CLAUDE_CODE_REMOTE=true`) send as before.
+
+In a cloud session the hooks do not show the warning about an outdated Node.js: the cloud environment's image
+provides the Node.js that runs them, and nothing in the session can change it.
+
+### The MCP server in cloud sessions
+
+The `harnessforce-mcp` plugin connects from the cloud VM to `https://harnessforce.dev/mcp`. Its OAuth metadata,
+sign-in and token endpoints are on the same host, so with the network access level `Limited`, add
+`harnessforce.dev` to the environment's Allowed domains. A claude.ai connector needs no Allowed domains, because
+its traffic goes through Anthropic's servers.
+
+### Staging
+
+To send cloud sessions to staging and use its MCP server, use the same plugin and set up the cloud environment:
+
+1. Add `HARNESSFORCE_URL=https://stg.harnessforce.dev` to the environment variables of the cloud environment.
+2. Put the network secret on the host `stg-ingest.harnessforce.dev` instead of `ingest.harnessforce.dev`, with an
+   ingest key issued on staging. With the network access level `Limited`, add `stg-ingest.harnessforce.dev` to
+   the Allowed domains.
+3. Turn off or uninstall the `harnessforce-mcp` plugin at claude.ai/customize/plugins. It always points at production, and
+   its session start check connects to `harnessforce.dev`, which a staging environment does not allow.
+4. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors), add a custom connector with the
+   URL `https://stg.harnessforce.dev/mcp` and sign in to staging.
+
+Production users change nothing, and `harnessforce login --url` on your machine works as before.
 
 ## Session registration hooks
 

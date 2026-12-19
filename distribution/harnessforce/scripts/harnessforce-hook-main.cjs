@@ -41,6 +41,13 @@ function cloudIngestBaseFor(webUrl) {
 	const environment = url.hostname.slice(0, -`.${PRODUCTION_HOST}`.length);
 	return url.hostname.endsWith(`.${PRODUCTION_HOST}`) && /^[a-z0-9-]+$/.test(environment) ? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`) : void 0;
 }
+/**
+* agent-coverage.md「cloudの動作」: cloudのsessionの送信先。環境の`HARNESSFORCE_URL`がHarnessforceの環境を指せばその環境の
+* ingest、指さなければundefined（buildの既定へ戻さない）、無ければbuildのingestとする。stagingの利用者が、productionのbuildの
+* pluginのまま環境の変数でstagingへ送るためである。Harnessforceの環境に限るため、repositoryの設定が同じ変数を与えても、
+* sessionのmetadataはHarnessforceの外へ出ない。
+*/
+const cloudIngestBase = (env, buildIngest) => env.HARNESSFORCE_URL ? cloudIngestBaseFor(env.HARNESSFORCE_URL) : buildIngest;
 const NO_WHITE_SPACE = new RegExp(`^[^\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$`);
 const isToken = (value, maxLength = 256) => {
 	const length = [...value].length;
@@ -2311,15 +2318,16 @@ const CLOUD_SEND_CONFIGURATION = {
 	config_and_usage: false
 };
 /**
-* cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
-* agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
-* sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+* cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、Harnessforceの環境のingest（`cloudIngestBase`）へ
+* `Authorization`無しで送る。agent proxyが、そのhostに置いたnetwork secretを付ける。`HARNESSFORCE_ENDPOINT`とsettingsを
+* 読まないのは、repositoryの設定がsessionのmetadataをHarnessforceの外のhostへ出さないためである。送信先が無ければ何も送らない。
 */
 function cloudResolved(deps) {
-	if (!deps.cloudIngest) return {};
+	const ingestBase = cloudIngestBase(deps.env, deps.cloudIngest);
+	if (!ingestBase) return {};
 	return {
 		destination: {
-			ingestBase: deps.cloudIngest,
+			ingestBase,
 			keyKind: "cloud"
 		},
 		omitsConfigAndUsage: true,
@@ -2502,7 +2510,7 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	return registers ? warning : void 0;
 }
 async function statusCheckBase(deps) {
-	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
+	if (isClaudeCodeCloud(deps.env)) return cloudIngestBase(deps.env, deps.cloudIngest);
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT);
 }
@@ -2543,7 +2551,7 @@ async function withUpdateLine(notice, cliLine, input, deps) {
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
-	const nodeLine = vulnerableNodeLine(deps.nodeVersion);
+	const nodeLine = isClaudeCodeCloud(deps.env) ? void 0 : vulnerableNodeLine(deps.nodeVersion);
 	if (nodeLine || !state || !statePath) return nodeLine;
 	return noticeLine("claude-code-plugin", statePath, state, {
 		now: deps.now(),
