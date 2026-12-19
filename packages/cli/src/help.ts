@@ -457,6 +457,49 @@ Examples:
   harnessforce import --codex-home /data/codex
 `,
 	},
+	collect: {
+		summary:
+			"Record a Codex cloud task (run by the environment's setup script)",
+		text: `Usage: harnessforce collect setup codex
+       harnessforce collect [--watch | --post-commit]
+
+When to use:
+  In a Codex cloud environment only. The environment's setup script runs
+  "harnessforce collect setup codex" once, and the repository's AGENTS.md asks
+  the agent to run "harnessforce collect" before it finishes the task. On any
+  other machine it does nothing: the hooks already record local sessions.
+
+What it does:
+  "setup codex" marks this machine as a Codex cloud VM (~/.harnessforce/cloud.json),
+  starts "harnessforce collect --watch" in the background, writes a BASH_ENV
+  script that restarts it from the agent's shell, and points git's
+  core.hooksPath at hooks that run the repository's own hooks and record each
+  commit. "--watch" sends the running totals every 30 seconds; with no option it
+  sends them once. It reads the Codex session records (CODEX_HOME, or ~/.codex)
+  and sends to the Harnessforce ingest of this build, through the environment's
+  proxy, with the value of HARNESSFORCE_INGEST_KEY (the placeholder of a
+  network secret) as the key. It never reads the keychain or
+  HARNESSFORCE_ENDPOINT.
+
+Sends:
+  Per session: agent, session ID, repository, branch, start commit, start and
+  end time, model, token counts, tool call counts, and the commits made in the
+  session.
+
+Does not send:
+  Prompt text, model responses, tool input or output, code diffs, and the host's
+  CPU, memory, and disk.
+
+Exit codes:
+  0  Finished, including when nothing was sent (no marker, no key, or the
+     ingest could not be reached), so the task never stops.
+  2  Bad arguments.
+
+Examples:
+  harnessforce collect setup codex
+  harnessforce collect
+`,
+	},
 	status: {
 		summary: "Show the Workspace setup steps that remain",
 		text: `Usage: harnessforce status [--json]
@@ -870,6 +913,7 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("allow"),
 	row("hook"),
 	row("session"),
+	row("collect"),
 	{
 		name: "insights record",
 		summary: "Store one suggestion (used by /harnessforce:insights)",

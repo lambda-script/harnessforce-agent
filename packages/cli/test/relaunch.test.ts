@@ -31,6 +31,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			const out: string[] = [];
 			const code = await relaunchHf(argv, {
 				platform: "linux",
+				isCodexCloud: () => false,
 				env: { HTTPS_PROXY: "http://p", PATH: "/usr/bin" },
 				spawnSelf: exitingWith(7, seen),
 				stdout: (text) => out.push(text),
@@ -54,6 +55,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		const seen: Record<string, string>[] = [];
 		const code = await relaunchHf(argv, {
 			platform: "linux",
+			isCodexCloud: () => false,
 			env: { NODE_OPTIONS: "--x" },
 			spawnSelf: exitingWith(0, seen),
 			stdout: () => {},
@@ -106,6 +108,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 			expect(
 				await relaunchHf(sendingArgv(command), {
 					platform: "linux",
+					isCodexCloud: () => false,
 					env: { NODE_OPTIONS: "--x" },
 					spawnSelf: exitingWith(0),
 					stdout: () => {},
@@ -119,6 +122,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		expect(
 			await relaunchHf(["check", "--issue", "ENG-42"], {
 				platform: "linux",
+				isCodexCloud: () => false,
 				env: { NODE_OPTIONS: "--x" },
 				spawnSelf: exitingWith(0),
 				stdout: () => {},
@@ -148,6 +152,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		expect(
 			await relaunchHf(argv.flat(), {
 				platform: "linux",
+				isCodexCloud: () => false,
 				env: { NODE_OPTIONS: "--x" },
 				spawnSelf: () => {
 					throw new Error("must not relaunch");
@@ -162,6 +167,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		expect(
 			await relaunchHf(["login"], {
 				platform: "linux",
+				isCodexCloud: () => false,
 				env: { PATH: "/usr/bin" },
 				spawnSelf: () => {
 					throw new Error("must not relaunch");
@@ -177,6 +183,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		const out: string[] = [];
 		const code = await relaunchHf(["import"], {
 			platform: "linux",
+			isCodexCloud: () => false,
 			env: { NODE_EXTRA_CA_CERTS: "/x.pem" },
 			spawnSelf: () => {
 				throw new Error("EAGAIN");
@@ -194,6 +201,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		const out: string[] = [];
 		const code = await relaunchHf(["hook", "session-start"], {
 			platform: "linux",
+			isCodexCloud: () => false,
 			env: { NODE_EXTRA_CA_CERTS: "/x.pem" },
 			spawnSelf: () => {
 				throw new Error("EAGAIN");
@@ -207,5 +215,61 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		]);
 		// correlation.md「hookの警告」: Codexのhookは平文の警告1行だけを出す。
 		expect(out).toEqual(["Could not restart the Harnessforce hook\n"]);
+	});
+});
+
+describe("relaunching harnessforce collect in a Codex cloud VM", () => {
+	const proxied = {
+		HTTPS_PROXY: "http://proxy.internal:8080",
+		NODE_EXTRA_CA_CERTS: "/etc/ssl/proxy-ca.crt",
+		HARNESSFORCE_INGEST_KEY: "placeholder",
+	};
+
+	it("keeps the proxy, CA, and key variables and turns on NODE_USE_ENV_PROXY", async () => {
+		const seen: Record<string, string>[] = [];
+		const code = await relaunchHf(["collect"], {
+			platform: "linux",
+			isCodexCloud: () => true,
+			env: proxied,
+			spawnSelf: exitingWith(0, seen),
+			stdout: () => {},
+			stderr: () => {},
+		});
+		expect(code).toBe(0);
+		expect(seen[0]).toMatchObject({ ...proxied, NODE_USE_ENV_PROXY: "1" });
+		expect(seen[0]?.HARNESSFORCE_RUNTIME_ENV).toBeUndefined();
+	});
+
+	it.each([
+		["a machine without the cloud marker", ["collect"], false],
+		["setup, which sends nothing", ["collect", "setup", "codex"], true],
+	])("does not relaunch on %s", async (_name, argv, isCloud) => {
+		const code = await relaunchHf(argv, {
+			platform: "linux",
+			isCodexCloud: () => isCloud,
+			env: proxied,
+			spawnSelf: () => {
+				throw new Error("must not relaunch");
+			},
+			stdout: () => {},
+			stderr: () => {},
+		});
+		expect(code).toBeUndefined();
+	});
+
+	it("ends with 0 so the task goes on when the relaunch fails", async () => {
+		const err: string[] = [];
+		const code = await relaunchHf(["collect", "--watch"], {
+			platform: "linux",
+			isCodexCloud: () => true,
+			env: proxied,
+			spawnSelf: () => {
+				throw new Error("spawn failed");
+			},
+			stdout: () => {},
+			stderr: (text) => err.push(text),
+		});
+		expect(code).toBe(0);
+		expect(err).toEqual([]);
 	});
 });

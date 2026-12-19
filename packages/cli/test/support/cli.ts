@@ -178,6 +178,10 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		readProcess: async () => undefined,
 		peerLookup: async () => undefined,
 		spawnBackground: () => {},
+		pid: 4242,
+		isAlive: () => false,
+		execGit: async () => ({ ok: true, stdout: "" }),
+		spawnWatcher: () => {},
 		agentProcess: async () => undefined,
 		isMcpNotReady: async () => false,
 		hookCli: async () => ({

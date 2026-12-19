@@ -17,6 +17,7 @@ import {
 	createProcessReader,
 	findAgentProcess,
 } from "./allow/agent-process.js";
+import { hasMarker } from "./collect/marker.js";
 import { managedFileFor } from "./config/managed-file.js";
 import type { Keychain } from "./credentials/keychain.js";
 import { createOsKeychain } from "./credentials/os-keychain.js";
@@ -47,6 +48,9 @@ const { url: defaultUrl, isDefault } = require("./build-config.json") as {
 };
 // correlation.md「CLI」: 待ち受けを始めてから5分以内にcallbackが来なければ終える。
 const CALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
+
+// `harnessforce collect setup codex`の`git config --global`の上限。
+const GIT_CONFIG_TIMEOUT_MS = 5000;
 
 // `codex mcp list --json`は設定済みのserverの認証の状態を、通信せずに返す。SessionStartのhookを待たせない上限で打ち切る。
 const MCP_STATUS_TIMEOUT_MS = 4000;
@@ -82,6 +86,7 @@ export async function main(
 		spawnSelf,
 		stdout: (text) => process.stdout.write(text),
 		stderr: (text) => process.stderr.write(text),
+		isCodexCloud: () => hasMarker(homedir()),
 	});
 
 	const fixedCli = {
@@ -215,6 +220,49 @@ export async function main(
 					process.argv[1] ?? "",
 				),
 			isMcpNotReady: () => readCodexMcpNotReady(process.env),
+			pid: process.pid,
+			isAlive: (pid) => {
+				try {
+					process.kill(pid, 0);
+					return true;
+				} catch (error) {
+					return (error as NodeJS.ErrnoException).code === "EPERM";
+				}
+			},
+			execGit: (args) =>
+				new Promise((resolve) => {
+					execFile(
+						"git",
+						[...args],
+						{
+							env: process.env,
+							timeout: GIT_CONFIG_TIMEOUT_MS,
+							windowsHide: true,
+						},
+						(error, stdout) => resolve({ ok: !error, stdout: String(stdout) }),
+					);
+				}),
+			spawnWatcher: () => {
+				try {
+					// agent-coverage.md「cloudの動作」: 常駐は環境のproxyを通して送る。起動し直さずに済むよう、最初から付ける。
+					spawn(
+						process.execPath,
+						[
+							...process.execArgv,
+							process.argv[1] as string,
+							"collect",
+							"--watch",
+						],
+						{
+							detached: true,
+							stdio: "ignore",
+							env: { ...process.env, NODE_USE_ENV_PROXY: "1" },
+						},
+					).unref();
+				} catch {
+					// 起動できなくても、BASH_ENVのscriptが起動し直す。
+				}
+			},
 			codexManagedDir: codexManagedDirFor(process.platform, process.env),
 			sleep: (ms) => delay(ms),
 			top: createProcessIo(),
