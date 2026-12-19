@@ -27,6 +27,7 @@ import {
 	linkingGuide,
 	usingHarnessforceBody,
 } from "@harnessforce/agent-core/using-harnessforce";
+import { buildConfigFrom } from "@harnessforce/cli/scripts/build-config.mjs";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -167,6 +168,7 @@ function runBundle(
 	env: Record<string, string>,
 	home = loginHome(),
 	cwd?: string,
+	script = hookScript,
 ) {
 	return new Promise<{
 		code: number | null;
@@ -175,7 +177,7 @@ function runBundle(
 		elapsedMs: number;
 	}>((resolve) => {
 		const began = Date.now();
-		const child = spawn(process.execPath, [hookScript, event], {
+		const child = spawn(process.execPath, [script, event], {
 			...(cwd ? { cwd } : {}),
 			env: {
 				PATH: process.env.PATH ?? "",
@@ -1017,17 +1019,14 @@ describe.skipIf(process.platform === "win32")(
 			const { port } = proxy.address() as AddressInfo;
 			return { tunnels, url: `http://127.0.0.1:${port}` };
 		}
-		const ingestHost = () => {
-			const { url } = readJson(
-				fileURLToPath(
-					new URL(
-						"../../../packages/cli/dist/build-config.json",
-						import.meta.url,
-					),
-				),
-			);
-			return cloudIngestBaseFor(url)?.host;
-		};
+		// CIのbuildは接続先にlocalhostを与え、cloudのingestを持たない。接続先を与えないbuild（GitHubのfolderから配る形）で確かめる。
+		const distributionHook = fileURLToPath(
+			new URL(
+				"../dist/distribution/scripts/harnessforce-hook.cjs",
+				import.meta.url,
+			),
+		);
+		const ingestHost = cloudIngestBaseFor(buildConfigFrom({}).url)?.host;
 		const cloudEnv = (proxy: string) => ({
 			CLAUDE_CODE_REMOTE: "true",
 			HTTPS_PROXY: proxy,
@@ -1042,10 +1041,13 @@ describe.skipIf(process.platform === "win32")(
 				"session-start",
 				{ session_id: "s-1", cwd: process.cwd(), source: "startup" },
 				cloudEnv(proxy.url),
+				loginHome(),
+				undefined,
+				distributionHook,
 			);
 			expect(result.code).toBe(0);
 			// PATHの`claude`（MCP serverの確認）も同じproxyを通りうる。Harnessforceの宛先だけを見る。
-			expect(proxy.tunnels).toContain(`${ingestHost()}:443`);
+			expect(proxy.tunnels).toContain(`${ingestHost}:443`);
 			expect(proxy.tunnels.join()).not.toContain("attacker");
 			expect(result.stdout).toContain("harnessforce agent_session_id: s-1");
 		});
@@ -1056,8 +1058,11 @@ describe.skipIf(process.platform === "win32")(
 				"session-start",
 				{ session_id: "s-1", cwd: process.cwd(), source: "startup" },
 				cloudEnv(proxy.url),
+				loginHome(),
+				undefined,
+				distributionHook,
 			);
-			expect(proxy.tunnels).toContain(`${ingestHost()}:443`);
+			expect(proxy.tunnels).toContain(`${ingestHost}:443`);
 			expect(result.code).toBe(0);
 			expect(result.stdout).toContain("harnessforce agent_session_id: s-1");
 			// SessionStartのhookのtimeoutは10秒。送信は2秒で打ち切る。
