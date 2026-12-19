@@ -1,8 +1,24 @@
 {
 	"name": "harnessforce",
+	"displayName": "Harnessforce Observability",
 	"description": "Harnessforce plugin for Claude Code and Codex",
 	"author": { "name": "Lambda Script" },
 	"homepage": "https://harnessforce.dev",
 	"repository": "https://github.com/lambda-script/harnessforce-agent",
-	"license": "Apache-2.0"
+	"license": "Apache-2.0",
+	"privacyPolicyUrl": "https://harnessforce.dev/en/legal/privacy",
+	"termsOfServiceUrl": "https://harnessforce.dev/en/legal/terms",
+	"userConfig": {
+		"ingest_key": {
+			"type": "string",
+			"title": "Harnessforce ingest key",
+			"description": "Optional. A Harnessforce ingest key for machines without `harnessforce login`, such as cloud sessions. When set, every session is sent to the key's Workspace. Leave it empty to use `harnessforce login`.",
+			"sensitive": true
+		},
+		"ingest_endpoint": {
+			"type": "string",
+			"title": "Harnessforce ingest URL",
+			"description": "Optional. Where the ingest key sends. Leave it empty for https://ingest.harnessforce.dev."
+		}
+	}
 }

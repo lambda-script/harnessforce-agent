@@ -115,9 +115,10 @@ describe("plugin versions", () => {
 		));
 
 	// publishはversion pull requestのcommitにtagを付けるため、そのcommitのmarketplaceが版を持つ。
-	it("writes the bumped versions into the marketplaces in the version pull request", () =>
+	// GitHubのfolderから配るpluginは版を埋め込むため、同じcommitで作り直す（scripts/write-distribution.mjs）。
+	it("writes the bumped versions into the marketplaces and the distributed plugins in the version pull request", () =>
 		expect(read("package.json").scripts["version-packages"]).toBe(
-			"changeset version && node scripts/write-marketplace-versions.mjs",
+			"changeset version && node scripts/write-marketplace-versions.mjs && pnpm build && node scripts/write-distribution.mjs",
 		));
 });
 

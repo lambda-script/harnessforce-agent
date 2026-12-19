@@ -204,7 +204,11 @@ changed). It ends with `Next: run \`harnessforce import\` to send your past sess
 repository assigned to a project, it instead ends with `Next: once repositories are assigned to a project at <url>, run
 \`harnessforce import\` to send your past sessions`, where `<url>` is the page that `harnessforce status` shows for
 connecting the GitHub App while it is not connected, and otherwise for assigning repositories. Without that page it says
-`in Harnessforce` instead of `at <url>`:
+`in Harnessforce` instead of `at <url>`.
+
+The Claude Code plugin's hooks use the key that `harnessforce login` stores only when no other key is set: a
+Workspace ingest key in the managed settings comes first, then an `ingest_key` set in the `harnessforce` plugin's
+settings, then this key (see [The ingest key](https://github.com/lambda-script/harnessforce-agent/tree/main/plugins/harnessforce#the-ingest-key)). The login itself:
 
 1. It checks the OS keychain first: macOS Keychain or the Windows Credential Manager (through
    [`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node)). On Linux it writes and deletes

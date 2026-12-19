@@ -3,23 +3,23 @@
 	"owner": {
 		"name": "Lambda Script"
 	},
-	"description": "The Harnessforce plugin for Claude Code and Codex, installed from npm",
+	"description": "The Harnessforce plugins for Claude Code and Codex. Claude Code installs them from the folders of this repository, Codex from npm",
 	"plugins": [
 		{
 			"name": "harnessforce",
 			"source": {
-				"source": "npm",
-				"package": "@harnessforce/claude-code-plugin",
-				"version": "0.14.0"
+				"source": "git-subdir",
+				"url": "https://github.com/lambda-script/harnessforce-agent.git",
+				"path": "distribution/harnessforce"
 			},
 			"description": "Link Claude Code and Codex sessions to your Harnessforce issues, and send Claude Code sessions to Harnessforce"
 		},
 		{
 			"name": "harnessforce-mcp",
 			"source": {
-				"source": "npm",
-				"package": "@harnessforce/claude-code-mcp-plugin",
-				"version": "0.14.0"
+				"source": "git-subdir",
+				"url": "https://github.com/lambda-script/harnessforce-agent.git",
+				"path": "distribution/harnessforce-mcp"
 			},
 			"description": "The Harnessforce MCP server for Claude Code, apart from the harnessforce plugin so that it can be turned off on its own"
 		}

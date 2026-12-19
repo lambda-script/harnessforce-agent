@@ -1,9 +1,24 @@
 # harnessforce-mcp plugin for Claude Code
 
-The `harnessforce-mcp` plugin gives Claude Code the Harnessforce MCP server `harnessforce`
-(`${HARNESSFORCE_URL:-<connection URL>}/mcp`, HTTP). It is distributed through the `harnessforce-agent`
-marketplace in this repository and as the npm package `@harnessforce/claude-code-mcp-plugin`, next to the
-`harnessforce` plugin (`@harnessforce/claude-code-plugin`) that has the hooks and the skills.
+The `harnessforce-mcp` plugin (shown as "Harnessforce") gives Claude Code the Harnessforce MCP server
+`harnessforce` (`${HARNESSFORCE_URL:-https://harnessforce.dev}/mcp`, HTTP). It is distributed through the
+`harnessforce-agent` marketplace in this repository, next to the `harnessforce` plugin that has the hooks and
+the skills. Claude Code installs it from the folder [`distribution/harnessforce-mcp`](../../distribution/harnessforce-mcp);
+Codex reads the npm package `@harnessforce/claude-code-mcp-plugin`.
+
+```text
+/plugin marketplace add lambda-script/harnessforce-agent
+/plugin install harnessforce-mcp@harnessforce-agent
+```
+
+## What it sends
+
+The plugin has no hooks and no scripts. It only declares the MCP server. Claude Code connects to
+`https://harnessforce.dev/mcp` (or to `HARNESSFORCE_URL` when you set it in the environment or the `env` of
+your user settings) when a session starts, logs in with your browser (OAuth) the first time, and sends the
+input of each tool the agent calls. The tools read and change the Issues, Sessions and other data of the
+Workspace and the Project you chose at login; what each one returns is subject to your role. Harnessforce keeps
+the data as described in the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 
 ## Turn it on
 

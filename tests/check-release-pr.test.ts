@@ -68,4 +68,80 @@ describe("releasePrProblems", () => {
 				{ status: "M", path: ".github/workflows/ci.yml" },
 			]),
 		).toHaveLength(4));
+
+	// GitHubのfolderのsourceは`ref`に版のtagを持つ（scripts/write-marketplace-versions.mjs）。
+	it("passes a new release tag in a GitHub folder source", () => {
+		const folder = (ref: string) =>
+			JSON.stringify({
+				plugins: [
+					{
+						name: "x",
+						source: { source: "git-subdir", path: "distribution/x", ref },
+					},
+				],
+			});
+		expect(
+			releasePrProblems([
+				{
+					status: "M",
+					path: ".claude-plugin/marketplace.json",
+					before: folder("@p/x@0.9.0"),
+					after: folder("@p/x@0.10.0"),
+				},
+			]),
+		).toEqual([]);
+	});
+
+	describe("a distributed plugin", () => {
+		const pluginPkg = {
+			status: "M",
+			path: "plugins/harnessforce/package.json",
+			before: JSON.stringify({ name: "p", version: "0.9.0" }),
+			after: JSON.stringify({ name: "p", version: "0.10.0" }),
+		};
+		const hook = (version: string, extra = "") =>
+			`const VERSION = ${JSON.stringify(version)};${extra}\n`;
+
+		it("passes a rebuild that changes only the embedded version", () =>
+			expect(
+				releasePrProblems([
+					pluginPkg,
+					{
+						status: "M",
+						path: "distribution/harnessforce/scripts/hook.cjs",
+						before: hook("0.9.0"),
+						after: hook("0.10.0"),
+					},
+				]),
+			).toEqual([]));
+
+		it("rejects a change other than the version", () =>
+			expect(
+				releasePrProblems([
+					pluginPkg,
+					{
+						status: "M",
+						path: "distribution/harnessforce/scripts/hook.cjs",
+						before: hook("0.9.0"),
+						after: hook("0.10.0", "send();"),
+					},
+				]),
+			).toEqual([
+				"distribution/harnessforce/scripts/hook.cjs: something other than the version changed",
+			]));
+
+		it("rejects a change without a version bump of its plugin, and an added file", () =>
+			expect(
+				releasePrProblems([
+					{
+						status: "M",
+						path: "distribution/harnessforce/scripts/hook.cjs",
+						before: hook("0.9.0"),
+						after: hook("0.9.0", "send();"),
+					},
+					pluginPkg,
+					{ status: "A", path: "distribution/harnessforce/scripts/new.cjs" },
+				]),
+			).toHaveLength(2));
+	});
 });

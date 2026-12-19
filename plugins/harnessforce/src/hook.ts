@@ -39,7 +39,6 @@ import {
 	workspaceIdOf,
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
-import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
@@ -70,6 +69,7 @@ import type {
 	SendConfiguration,
 	SessionRegistration,
 } from "@harnessforce/semconv";
+import { readFixedKey } from "./fixed-key.js";
 import { type HookInput, parseHookInput } from "./input.js";
 import {
 	claimFirstPrompt,
@@ -267,36 +267,30 @@ async function resolveUserDestination(
 
 /**
  * Workspace用のkeyとその送信先はmanaged settingsのfileからだけ読む。processの環境変数はrepositoryのsettingsが書けるためである。
- * Workspace用のkeyの端末には判定を当てない。Workspace用のkeyが無ければ、processの環境変数の送信先と、`harnessforce allow`が
- * 判定で決めたWorkspaceの利用者用のkeyを使う。送信先が無ければ、CLIを起動せずに未設定とする。
- * withUserKeyが偽なら、Workspace用のkeyが無いときは何も書かずに送らない。
+ * 無ければpluginの設定のkeyを使う（readFixedKey）。これらの固定のkeyの端末には判定を当てない。固定のkeyが無ければ、processの
+ * 環境変数の送信先と、`harnessforce allow`が判定で決めたWorkspaceの利用者用のkeyを使う。送信先が無ければ、CLIを起動せずに未設定とする。
+ * withUserKeyが偽なら、固定のkeyが無いときは何も書かずに送らない。
  */
 async function resolveDestination(
 	deps: Deps,
 	request: AllowRequest,
 	withUserKey = true,
 ): Promise<Resolved> {
-	const managed = await readManagedEnv(deps.managedDir, [
-		"HARNESSFORCE_INGEST_KEY",
-		"HARNESSFORCE_ENDPOINT",
-	]);
-	const workspaceKey = managed.HARNESSFORCE_INGEST_KEY;
-	if (!workspaceKey && !withUserKey) return {};
-	const endpoint = workspaceKey
-		? managed.HARNESSFORCE_ENDPOINT
-		: deps.env.HARNESSFORCE_ENDPOINT;
+	const fixed = await readFixedKey(deps.managedDir, deps.env);
+	if (!fixed && !withUserKey) return {};
+	const endpoint = fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT;
 	const ingestBase = ingestBaseFrom(endpoint);
 	if (!endpoint) {
 		report(deps, "session registration", "skipped (invalid endpoint)");
 		return NOT_CONFIGURED;
 	}
-	if (!workspaceKey) return resolveUserDestination(deps, request, ingestBase);
+	if (!fixed) return resolveUserDestination(deps, request, ingestBase);
 	if (!ingestBase) {
 		report(deps, "session registration", "skipped (invalid endpoint)");
 		return { warning: sendingNotice(INVALID_ENDPOINT_WARNING) };
 	}
 	return {
-		destination: { ingestBase, key: workspaceKey, keyKind: "workspace" },
+		destination: { ingestBase, key: fixed.key, keyKind: fixed.keyKind },
 	};
 }
 
@@ -596,16 +590,11 @@ async function sendResolved(
 	return registers ? warning : undefined;
 }
 
-// 送信先の判定と同じく、Workspace用のkeyがあればmanaged settingsの送信先、無ければprocessの環境変数の送信先へ確かめる。
+// 送信先の判定と同じく、固定のkeyがあればその送信先、無ければprocessの環境変数の送信先へ確かめる。
 async function statusCheckBase(deps: Deps): Promise<URL | undefined> {
-	const managed = await readManagedEnv(deps.managedDir, [
-		"HARNESSFORCE_INGEST_KEY",
-		"HARNESSFORCE_ENDPOINT",
-	]);
+	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(
-		managed.HARNESSFORCE_INGEST_KEY
-			? managed.HARNESSFORCE_ENDPOINT
-			: deps.env.HARNESSFORCE_ENDPOINT,
+		fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT,
 	);
 }
 
@@ -679,14 +668,11 @@ async function withUpdateLine(
 
 /**
  * CLIの答えが無い経路（送信先が無い、keyを読めない、401の印、対応外の版、開始の記録が無いresumeとcompact）の量。
- * 利用者が選んだ`none`や`minimal`を全文で上書きせず、Codexのhookと同じく`config.json`を読む。Workspace用のkeyの端末は
+ * 利用者が選んだ`none`や`minimal`を全文で上書きせず、Codexのhookと同じく`config.json`を読む。固定のkeyの端末は
  * 判定の対象外で、全文とする。読めない`config.json`は、鍵が無い端末と同じく全文と読む。
  */
 async function contextWithoutCli(deps: Deps): Promise<ContextChoice> {
-	const managed = await readManagedEnv(deps.managedDir, [
-		"HARNESSFORCE_INGEST_KEY",
-	]);
-	if (managed.HARNESSFORCE_INGEST_KEY) return { level: "full" };
+	if (await readFixedKey(deps.managedDir, deps.env)) return { level: "full" };
 	const text = await readFile(
 		join(deps.homeDir, ".harnessforce", "config.json"),
 		"utf8",
@@ -815,7 +801,7 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
-// SessionEndは`harnessforce allow`を起動せず、Workspace用のkeyを選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
+// SessionEndは`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
@@ -865,7 +851,7 @@ const locationStatePathOf = (input: HookInput) =>
 /**
  * correlation.md「sessionの作業位置」、session-scope.md「commit」: 観測した時点のworking treeのrepositoryとbranchと、そのworking tree
  * でsessionが作ったcommitを記録する。`Stop`は、観測したすべてのworking treeのcommitも読み、送っていないものがあれば送る。
- * Workspace用のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
+ * 固定のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
  * stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
  */
 const onLocationEvent =
@@ -886,16 +872,13 @@ const onLocationEvent =
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;
 		if (await isPluginBlocked(deps, false)) return;
-		const managed = await readManagedEnv(deps.managedDir, [
-			"HARNESSFORCE_INGEST_KEY",
-		]);
-		if (managed.HARNESSFORCE_INGEST_KEY) {
+		if (await readFixedKey(deps.managedDir, deps.env)) {
 			const workspace = await resolveDestination(
 				deps,
 				{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
 				false,
 			);
-			// Workspace用のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、組織が意図しないWorkspaceへ送らないためである。
+			// 固定のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、意図しないWorkspaceへ送らないためである。
 			if (!workspace.destination) return;
 			if (await isMarkedUnauthorized(input.scratchpad)) return;
 			const sent = await sendAllWork(

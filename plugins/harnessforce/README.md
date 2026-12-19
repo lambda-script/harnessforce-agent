@@ -1,10 +1,36 @@
 # harnessforce plugin for Claude Code and Codex
 
-The `harnessforce` plugin links your Claude Code and Codex sessions to
-[Harnessforce](https://harnessforce.dev) Issues. It is distributed through
-the `harnessforce-agent` marketplace in this repository and as the npm package
-`@harnessforce/claude-code-plugin`, which holds the plugin built against the production connection URL
-and does not bundle the CLI (`/harnessforce:setup` installs `@harnessforce/cli` from npm).
+The `harnessforce` plugin (shown as "Harnessforce Observability") links your Claude Code and Codex
+sessions to [Harnessforce](https://harnessforce.dev) Issues. It is distributed through the
+`harnessforce-agent` marketplace in this repository. Claude Code installs it from the folder
+[`distribution/harnessforce`](../../distribution/harnessforce), the plugin built against the production
+connection URL and committed to this repository; Codex installs the same build from the npm package
+`@harnessforce/claude-code-plugin`. Neither bundles the CLI (`/harnessforce:setup` installs
+`@harnessforce/cli` from npm).
+
+## What leaves your machine, where it goes, and how long it is kept
+
+| What | Where | When |
+| --- | --- | --- |
+| Session registration: agent, session ID, repository, branch, commit, start time, the first prompt ID, and the send configuration | `POST <ingest>/v1/sessions` | `SessionStart` and the first prompt |
+| Config snapshot: the kind, scope and name of each configured component, with a SHA-256 hash of its content | `POST <ingest>/v1/config-snapshots` | `SessionStart` |
+| Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
+| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests and compactions | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
+
+`<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
+destination. The hooks send only to it, with the ingest key described in
+[The ingest key](#the-ingest-key). The hooks also run `harnessforce` (the CLI, when it is installed) on
+your machine to decide whether a session is sent and to read the key, and run `git` to read the
+repository, branch and commits.
+
+The hooks never send prompts, responses, tool input or output, file contents, file paths, Bash
+commands or environment values. Prompts, responses and tool content reach Harnessforce only through
+Claude Code's own OpenTelemetry export, when `harnessforce login` or your organization turned it on; the
+hooks do not send them. The [`diagram` skill](#diagram-skill) and the `harnessforce-mcp` plugin reach
+other hosts, described in their sections.
+
+Harnessforce keeps session data for the retention period of the Workspace's plan (7 to 365 days), keeps prompt and response content for at most 30 days, and keeps
+backups for at most 30 days after deletion. See the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 
 ## What it contains
 
@@ -43,8 +69,10 @@ hooks, an MCP server URL it cannot expand, and the commands. Codex gets its hook
 
 The `codex/skills/` directory is not in `.claude-plugin/plugin.json`, so Claude Code does not list these skills.
 
-The hooks exist only in the build output, because their scripts come from the build. The copy of the
-plugin in this repository has no hooks. See
+The hooks exist only in the build output, because their scripts come from the build. The source of the
+plugin (`plugins/harnessforce`) has no hooks; the build output that Claude Code installs,
+`distribution/harnessforce`, has them. `scripts/harnessforce-hook-main.cjs` there is built, without
+minifying, from `src/` in `plugins/harnessforce` and `packages/agent-core`. See
 [Building the local marketplace](../../docs/runbooks/local-marketplace.md).
 
 The MCP server `harnessforce` (`<connection URL>/mcp`, HTTP), with the tools to start a session, read an
@@ -57,8 +85,8 @@ machine that had the `harnessforce` plugin on before the split.
 
 ## Install
 
-The marketplace installs the plugin from npm, with no version pinned, so you get the latest
-published version:
+Claude Code installs the plugin from `distribution/harnessforce` at the tag of the latest release
+(`@harnessforce/claude-code-plugin@<version>`), so you get the latest published version:
 
 ```text
 /plugin marketplace add lambda-script/harnessforce-agent
@@ -112,6 +140,32 @@ hook runs `harnessforce --version` (up to 1 second) and, when the CLI is older, 
 `npm install -g @harnessforce/cli@latest` at every start, even with `NO_UPDATE_NOTIFIER` or `CI` set.
 Neither the hook nor `/harnessforce:setup` updates the CLI for you, and sending does not stop.
 
+## The ingest key
+
+The hooks send with the first of these keys that is set:
+
+1. A Workspace ingest key that your organization distributes in managed settings (see below).
+2. An ingest key you set in the plugin's settings (`ingest_key`).
+3. The user ingest key that `harnessforce login` stored.
+
+The key in the plugin's settings is for machines where you do not run `harnessforce login`, such as
+cloud sessions and containers. Set it when you install the plugin, or later:
+
+```sh
+claude plugin install harnessforce@harnessforce-agent --config ingest_key=<key>
+echo '{"ingest_key":"<key>"}' | claude plugin configure harnessforce@harnessforce-agent --values-stdin
+```
+
+Claude Code keeps it in the OS keychain (or `~/.claude/.credentials.json`), not in `settings.json`.
+With it set, every session is sent to the key's Workspace without the checks `harnessforce login`
+makes on this machine (whether the repository is linked and allowed); Harnessforce keeps only the
+sessions of repositories assigned to a Project. It wins over `harnessforce login`, because setting it
+is a choice to send every session to that Workspace; remove it to go back to `harnessforce login`.
+It sends to `https://ingest.harnessforce.dev`, or to `ingest_endpoint` when you set one.
+The hook ignores an `ingest_key` or `ingest_endpoint` whose value a repository's
+`.claude/settings.json` or `.claude/settings.local.json` also writes in `env`, because Claude Code
+passes such a variable to the hook when the option is not set.
+
 ## Session registration hooks
 
 The `harnessforce` plugin registers each Claude Code session with Harnessforce so that runs can be
@@ -157,8 +211,9 @@ start; only commands that succeeded, and not on Windows), and `cwd` on `Stop`.
 At the end of each turn (`Stop`), when these pairs differ from the pairs sent last, it sends them to
 `POST <HARNESSFORCE_ENDPOINT>/v1/sessions/locations`.
 
-- It sends only the agent, the session ID and up to 10 pairs of repository and branch. Paths,
-  commits, file names, the content of edits and the rest of `Bash` commands are never sent. The record lives in
+- It sends only the agent, the session ID, up to 10 pairs of repository and branch, and the SHAs of
+  the commits the session made in them. Paths, commit messages, file names, the content of edits and
+  the rest of `Bash` commands are never sent. The record lives in
   `scratchpad_dir` (`locations-<session_id>.json`); without `scratchpad_dir` nothing is recorded.
 - The hooks run asynchronously and never delay a turn. A failure writes
   `harnessforce: session location failed (<reason>)` to stderr and is retried at the next turn; after a
