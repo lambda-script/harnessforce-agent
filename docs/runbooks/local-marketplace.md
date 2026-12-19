@@ -35,9 +35,10 @@ plugins in it contain:
 
 - `hooks/hooks.json` and `scripts/`: the session registration hooks (see the
   [plugin README](../../plugins/harnessforce/README.md)).
-- `plugins/harnessforce-mcp/.mcp.json` (the `harnessforce-mcp` plugin): the Harnessforce MCP server `harnessforce` at `${HARNESSFORCE_URL:-<HARNESSFORCE_BUILD_URL>}/mcp`
-  over HTTP. Claude Code expands it from the environment variable `HARNESSFORCE_URL` or the user settings
-  `env` (`harnessforce login --url` writes it), so a build can be pointed elsewhere without rebuilding. See
+- `plugins/harnessforce-mcp/.mcp.json` (the `harnessforce-mcp` plugin): the Harnessforce MCP server `harnessforce` at `<HARNESSFORCE_BUILD_URL>/mcp`
+  over HTTP. The URL has no variable: claude.ai copies it into a custom connector as it is and does not
+  expand `${...}`, so `HARNESSFORCE_URL` and `harnessforce login --url` do not move it. To use another
+  environment, build for it, or see
   [Pointing `harnessforce` at another environment](../development.md#pointing-harnessforce-at-another-environment).
   Claude Code asks you to log in with the browser and pick a Workspace the first time a tool is used.
 - `skills/record-session/SKILL.md`: the skill that records a session through the MCP tools.

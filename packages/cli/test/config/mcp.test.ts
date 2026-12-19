@@ -155,7 +155,10 @@ describe("harnessforce config set mcp on", () => {
 			code: 0,
 			out: [
 				"mcp is on",
-				`Claude Code: installed and turned on the harnessforce-mcp plugin for ${URL_A}/mcp`,
+				// pluginのMCP serverは、loginした接続先ではなくbuildの既定の接続先を指す。
+				"Claude Code: installed and turned on the harnessforce-mcp plugin for https://app.example.test/mcp",
+				// stagingのように、loginした接続先がpluginと違う端末には、Claude Codeでその接続先を使う手順を示す。
+				`Claude Code: the plugin connects to https://app.example.test/mcp, not to ${URL_A}/mcp that this machine is logged in to. To use ${URL_A}/mcp in Claude Code, run \`claude plugin disable ${MCP}\` and \`claude mcp add --scope user --transport http harnessforce ${URL_A}/mcp\``,
 				`Codex: wrote the harnessforce MCP server ${URL_A}/mcp in ~/.codex/config.toml`,
 				"The login and the ingest key of this machine did not change",
 				"Each agent connects to the MCP server when it starts, in any repository, and does not send the repository's name",
@@ -279,6 +282,18 @@ describe("harnessforce config set mcp on", () => {
 			"  1. Start Claude Code so that it installs the plugin, then restart it\n",
 		);
 		expect(machine.read().claude.enabledPlugins).toEqual({ [MCP]: true });
+	});
+
+	it("adds no step when the machine is logged in to the plugin's server", async () => {
+		const machine = device({
+			device: { url: "https://app.example.test" },
+			claudeEnv: { HARNESSFORCE_URL: "https://app.example.test" },
+		});
+		const result = await machine.set("on", fakeClaude(machine.home, {}).run);
+		expect(result.out).toContain(
+			"Claude Code: installed and turned on the harnessforce-mcp plugin for https://app.example.test/mcp\n",
+		);
+		expect(result.out).not.toContain("claude mcp add");
 	});
 
 	it("follows the connection that the last login saved", async () => {

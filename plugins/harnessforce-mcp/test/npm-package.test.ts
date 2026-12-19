@@ -73,8 +73,8 @@ describe("@harnessforce/claude-code-mcp-plugin", () => {
 			});
 	});
 
-	// 実行時のHARNESSFORCE_URLで上書きできる形のまま、CLIと同じbuildの既定の接続先を持つ。
-	it("points the MCP server at the CLI's default, overridable by HARNESSFORCE_URL", () => {
+	// claude.aiはpluginの`.mcp.json`の変数を展開しないため、CLIと同じbuildの既定の接続先をそのまま書く。
+	it("points the MCP server at the CLI's default, with nothing left to expand", () => {
 		const { url } = readJson(
 			fileURLToPath(
 				new URL(
@@ -87,10 +87,11 @@ describe("@harnessforce/claude-code-mcp-plugin", () => {
 			mcpServers: {
 				harnessforce: {
 					type: "http",
-					url: `\${HARNESSFORCE_URL:-${url.replace(/\/+$/, "")}}/mcp`,
+					url: `${url.replace(/\/+$/, "")}/mcp`,
 				},
 			},
 		});
+		expect(readFileSync(join(npmDir, ".mcp.json"), "utf8")).not.toContain("${");
 	});
 
 	// CodexのMCP serverは`harnessforce login`が`config.toml`へ書く。Codexに`.mcp.json`を読ませない。

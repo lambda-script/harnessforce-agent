@@ -800,6 +800,8 @@ describe("harnessforce status and what this machine sends", () => {
 	describe("the MCP server", () => {
 		const MCP = "harnessforce-mcp@harnessforce-agent";
 		const URL_A = "https://a.example.test";
+		// `runCli`の既定の接続先。buildはpluginのMCP serverのURLを同じ値から作る。
+		const PLUGIN_URL = "https://default.example.test";
 		const listing =
 			(isInstalled: boolean): AgentRun =>
 			async (_, args) =>
@@ -857,8 +859,9 @@ describe("harnessforce status and what this machine sends", () => {
 			};
 		}
 
+		// pluginの`.mcp.json`はbuildの既定の接続先を書いたものであり、loginした接続先（`env.HARNESSFORCE_URL`）では変わらない。
 		it("shows the server each agent uses, and how to check what the CLI cannot see", async () => {
-			const { lines, json, url } = await machine({
+			const { lines, json } = await machine({
 				mcp: true,
 				entry: true,
 				// 利用者が書いたURLのuserinfoとqueryは示さない。
@@ -867,7 +870,7 @@ describe("harnessforce status and what this machine sends", () => {
 			});
 			expect(lines).toEqual([
 				"mcp: on (this machine's choice)",
-				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${url}/mcp`,
+				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${PLUGIN_URL}/mcp`,
 				`  Codex: the harnessforce MCP server is configured, server ${URL_A}/mcp`,
 				"  Each agent connects to the MCP server when it starts, in any repository, and does not send the repository's name",
 				"  This command cannot see whether an agent is logged in to the MCP server, or which Project it reads:",
@@ -882,7 +885,7 @@ describe("harnessforce status and what this machine sends", () => {
 				source: "device",
 				claude_code_plugin: "enabled",
 				claude_code_plugin_installed: true,
-				claude_code_server_url: `${url}/mcp`,
+				claude_code_server_url: `${PLUGIN_URL}/mcp`,
 				codex_server_url: `${URL_A}/mcp`,
 			});
 		});
@@ -913,9 +916,9 @@ describe("harnessforce status and what this machine sends", () => {
 		});
 
 		it("does not claim that the plugin is installed when it could not check", async () => {
-			const { lines, json, url } = await machine({ mcp: true, entry: true });
+			const { lines, json } = await machine({ mcp: true, entry: true });
 			expect(lines).toContain(
-				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${url}/mcp (could not check that it is installed)`,
+				`  Claude Code: the harnessforce-mcp plugin is enabled, server ${PLUGIN_URL}/mcp (could not check that it is installed)`,
 			);
 			expect(json.claude_code_plugin_installed).toBeNull();
 		});

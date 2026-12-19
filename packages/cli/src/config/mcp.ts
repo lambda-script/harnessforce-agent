@@ -49,6 +49,8 @@ export type McpConfigDeps = {
 	env: Env;
 	homeDir: string;
 	agentRun: AgentRun;
+	// buildの既定の接続先。Claude CodeのpluginのMCP serverは、loginした接続先ではなく、これをそのまま書いたURLを指す。
+	defaultUrl: string;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
 };
@@ -95,7 +97,6 @@ type ClaudePlan = {
 	entry: unknown;
 	// 導入の前の設定。導入のcommandがmarketplaceのentryから落とす値を書き戻す。
 	before: Readonly<Record<string, unknown>>;
-	url: string | undefined;
 	isInstalling: boolean;
 };
 
@@ -178,7 +179,6 @@ export async function setMcp(
 				path: claudePath,
 				entry: mcpPluginEntry(settings),
 				before: settings,
-				url: claudeUrl,
 				isInstalling: false,
 			};
 	}
@@ -264,6 +264,7 @@ export async function setMcp(
 		(dir) =>
 			`Not applied to ${printable(dir)}, which has its own settings. Run the command again with CLAUDE_CONFIG_DIR or CODEX_HOME set to it`,
 	);
+	const pluginServer = `${urlOf(deps.defaultUrl)}/mcp`;
 	const lines = isOn
 		? onLines()
 		: [
@@ -279,6 +280,16 @@ export async function setMcp(
 	deps.stdout(`${[`mcp is ${onOff(isOn)}`, ...lines].join("\n")}\n`);
 	return 0;
 
+	// claude.aiが変数を展開しないため、pluginのURLはbuildの接続先に固定した。loginで別の接続先（stagingなど）を選んだ端末には、
+	// Claude Codeでその接続先を使う手順を示す。
+	function otherServerLines(): string[] {
+		const server = `${claudeUrl}/mcp`;
+		if (claudeUrl === undefined || server === pluginServer) return [];
+		return [
+			`Claude Code: the plugin connects to ${pluginServer}, not to ${server} that this machine is logged in to. To use ${server} in Claude Code, run \`claude plugin disable ${MCP_PLUGIN_ID}\` and \`claude mcp add --scope user --transport http harnessforce ${server}\``,
+		];
+	}
+
 	function onLines(): string[] {
 		if (!isLoggedIn) return [LINES.notLoggedIn];
 		if (chosen.size === 0) return [LINES.noAgent];
@@ -291,8 +302,9 @@ export async function setMcp(
 			...(claude
 				? [
 						claude.isInstalling
-							? `Claude Code: turned on the ${PLUGIN} for ${claude.url}/mcp. It is not installed yet: Claude Code installs it when it starts`
-							: `Claude Code: installed and turned on the ${PLUGIN} for ${claude.url}/mcp`,
+							? `Claude Code: turned on the ${PLUGIN} for ${pluginServer}. It is not installed yet: Claude Code installs it when it starts`
+							: `Claude Code: installed and turned on the ${PLUGIN} for ${pluginServer}`,
+						...otherServerLines(),
 					]
 				: []),
 			...(isClaudeSkipped ? [LINES.claudeNotSetUp] : []),

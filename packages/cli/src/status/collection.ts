@@ -21,7 +21,6 @@ import {
 } from "../config/presets.js";
 import { sendContentOf } from "../config/scopes.js";
 import { claudeCodeContent, hasWorkspaceKey } from "../config/send-content.js";
-import { readSettingsEnv } from "../destinations.js";
 import { foundAgents } from "../login/choices.js";
 import { type AgentRun, claudePluginVersion } from "../shared/agent-plugins.js";
 import {
@@ -154,9 +153,6 @@ async function readMcpState(deps: CollectionStatusDeps, isOn: boolean) {
 	const entry = read.kind === "ok" ? mcpPluginEntry(read.settings) : undefined;
 	const plugin =
 		entry === true ? "enabled" : entry === false ? "disabled" : "absent";
-	// pluginの`.mcp.json`は、user settingsの`HARNESSFORCE_URL`、無ければbuildの接続先を指す。
-	const claudeBase =
-		(await readSettingsEnv(settingsPath)).HARNESSFORCE_URL ?? deps.defaultUrl;
 	const codexText = await readExistingCodexConfig(
 		codexConfigPath(deps.env, deps.homeDir),
 	).catch(() => undefined);
@@ -169,7 +165,8 @@ async function readMcpState(deps: CollectionStatusDeps, isOn: boolean) {
 		claude_code_plugin_installed:
 			version === undefined ? null : version !== null,
 		claude_code_server_url:
-			plugin === "enabled" ? shownUrl(`${claudeBase}/mcp`) : null,
+			// pluginの`.mcp.json`は、buildの接続先をそのまま書いたURLを指す。loginした接続先では変わらない。
+			plugin === "enabled" ? shownUrl(`${deps.defaultUrl}/mcp`) : null,
 		codex_server_url: codexText ? shownUrl(codexMcpUrl(codexText)) : null,
 	} as const;
 }

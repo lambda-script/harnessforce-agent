@@ -8,8 +8,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
+import { parseAllowedUrl } from "@harnessforce/agent-core/url";
 import { buildConfigFrom } from "@harnessforce/cli/scripts/build-config.mjs";
+import { mcpJson } from "./mcp-server.mjs";
 
 // client-collection-control.md「MCP serverの切り替え」: Claude Codeのpluginの`.mcp.json`は条件付きにできないため、
 // MCP serverだけを持つpluginに分け、利用者がplugin単位で切れるようにする。
@@ -33,18 +34,6 @@ function connectionUrl() {
 		);
 	return parseAllowedUrl(url);
 }
-
-// correlation.md「接続先」: buildし直さずに、環境変数HARNESSFORCE_URL（user settingsのenvを含む）で宛先を上書きできる形にする。
-const MCP_URL_OVERRIDE = "${HARNESSFORCE_URL:-";
-
-const mcpJson = (connection) => ({
-	mcpServers: {
-		harnessforce: {
-			type: "http",
-			url: `${MCP_URL_OVERRIDE}${withoutExtras(connection)}}/mcp`,
-		},
-	},
-});
 
 const writeJson = (path, value, indent = 2) =>
 	writeFileSync(path, `${JSON.stringify(value, null, indent)}\n`);
