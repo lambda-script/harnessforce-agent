@@ -23,6 +23,8 @@ import {
 	readCliUpdateState,
 	updateStatePath,
 } from "./client-update.js";
+import { collectCommand, parseCollectArgs } from "./collect/command.js";
+import type { ExecGit } from "./collect/setup.js";
 import {
 	collectionConfig,
 	parseCollectionConfigArgs,
@@ -117,6 +119,11 @@ export type CliDeps = LoginDeps &
 		// 転送口が、processの開始の時刻と接続の相手のprocessを読む。
 		readProcess: ReadProcess;
 		peerLookup: PeerLookup;
+		// `harnessforce collect`: このprocessのpid、pidのprocessが動いているか、`git config --global`の読み書き、常駐の起動。
+		pid: number;
+		isAlive: (pid: number) => boolean;
+		execGit: ExecGit;
+		spawnWatcher: () => void;
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -445,6 +452,18 @@ export async function run(
 		await noticeUpdate(updateDeps);
 		return code;
 	};
+	// agent-coverage.md「cloudの動作」: 端末の設定の移行より前に分ける。cloudの動作の印が無い端末では何も変えない。
+	if (command === "collect") {
+		const collectArgs = parseCollectArgs(rest);
+		if ("error" in collectArgs)
+			return fail(usageError(command, collectArgs.error));
+		return collectCommand(collectArgs, {
+			...cli,
+			git: cli.hookGit,
+			self: cli.forwardSelf,
+			isUnsupported: unsupported,
+		});
+	}
 	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
 	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。
 	await migrateDeviceSettings(deps.env, deps.homeDir).catch(() => undefined);

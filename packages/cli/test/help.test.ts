@@ -42,7 +42,12 @@ describe("harnessforce --help", () => {
 			"top",
 		])
 			expect(yours).toMatch(new RegExp(`^  ${command} {2,}\\S`, "m"));
-		for (const command of ["otel-headers", "hook", "insights record"]) {
+		for (const command of [
+			"otel-headers",
+			"hook",
+			"collect",
+			"insights record",
+		]) {
 			expect(yours).not.toMatch(new RegExp(`^  ${command} {2,}\\S`, "m"));
 			expect(agents).toMatch(new RegExp(`^  ${command} {2,}\\S`, "m"));
 		}
@@ -50,8 +55,8 @@ describe("harnessforce --help", () => {
 
 	it("keeps the overview short enough to scan", async () => {
 		const r = await runCli(["--help"]);
-		// 1つのcommandが1行。`link`を足して31行になった。
-		expect(r.out.split("\n").length).toBeLessThan(32);
+		// 1つのcommandが1行。`collect`を足して32行になった。
+		expect(r.out.split("\n").length).toBeLessThan(33);
 	});
 });
 

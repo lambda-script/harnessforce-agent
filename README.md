@@ -109,6 +109,11 @@ To record Claude Code cloud sessions (`claude --cloud`, claude.ai/code, routines
 network secret for `ingest.harnessforce.dev` with your ingest key to the cloud environment. Nothing is needed per
 session; see the [plugin README](plugins/harnessforce/README.md#claude-code-cloud-sessions).
 
+To record Codex cloud tasks, add a network secret `HARNESSFORCE_INGEST_KEY` for `ingest.harnessforce.dev` to the
+environment, run `npm install -g @harnessforce/cli@<version>` and `harnessforce collect setup codex` in its setup
+script, and add one line to `AGENTS.md`; see the
+[CLI README](packages/cli/README.md#codex-cloud-tasks-harnessforce-collect).
+
 ## Privacy
 
 The settings a preset decides, and the value each shows with `harnessforce config get <setting>` (generated from the code; `harnessforce config preset metadata|team` writes the preset column, and `require-link`, `omit-config-and-usage` and `plugin-auto-update` only on the first choice, so choosing again keeps a value you set):

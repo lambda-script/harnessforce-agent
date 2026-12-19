@@ -40,6 +40,7 @@ harnessforce login
 | `harnessforce otel-headers [--agent codex]` | Prints the `Authorization` header for Claude Code's `otelHeadersHelper`, or with `--agent codex` for Codex's `[otel].headers_helper`. Exits 3 when there is no key, 4 when the destination differs from the pinned origin, 5 while the CLI version is unsupported, and 1 on other failures. On Linux, after printing a key read from the kernel keyring, it moves that Workspace's items to an unlocked Secret Service (not when the hook starts it), so a reboot does not lose them |
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
+| `harnessforce collect setup codex` / `harnessforce collect [--watch]` | Records a Codex cloud task from inside its VM. Does nothing on any other machine. See [Codex cloud tasks](#codex-cloud-tasks-harnessforce-collect). Always exits 0, except 2 for bad arguments |
 | `harnessforce status [--json]` | Says in one line (`Sent from here`) what this machine sends from the repository of the current directory, where, and why: the preset it chose, an excluded repository, managed settings. Then shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read. On a machine that is not logged in, or where it cannot read the keychain, it prints that one line, says why the rest is missing on stderr, and exits 0; `--json` exits 1 there |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
@@ -503,6 +504,51 @@ so that work done before the plugin was installed can be linked to issues too. R
 The Workspace, the connection URL and the ingest endpoint come from `HARNESSFORCE_WORKSPACE_ID`,
 `HARNESSFORCE_URL` and `HARNESSFORCE_ENDPOINT` in the environment, and otherwise from the `env` that
 `harnessforce login` wrote to the Claude Code user settings.
+
+## Codex cloud tasks (`harnessforce collect`)
+
+Codex cloud tasks run neither plugin hooks nor OpenTelemetry, so the CLI in the task's VM reads the Codex session
+records itself and sends them. On a machine without the cloud marker (`~/.harnessforce/cloud.json`), `harnessforce
+collect` sends nothing, writes nothing, and exits 0, so a local Codex that reads the same `AGENTS.md` line is recorded
+by its hooks as before and is not counted twice.
+
+Set up the Codex cloud environment once:
+
+1. **Network secret.** In the environment settings (or your Personal vault), add a network secret named
+   `HARNESSFORCE_INGEST_KEY` whose value is your Harnessforce ingest key and whose allowed domain is
+   `ingest.harnessforce.dev`. The VM only sees a placeholder; the environment's proxy puts the real key on requests to
+   that host. Use a user ingest key issued for the cloud in a Personal vault, and a Workspace ingest key in a shared
+   environment (sessions sent with a Workspace key have no member, and their token counts are not imported).
+2. **Environment variable.** Add `BASH_ENV=/root/.harnessforce/cloud/bash-env.sh` (the path `harnessforce collect
+   setup codex` prints, for the VM's user) so each shell command of the agent restarts the collector if it stopped.
+3. **Setup script.** Paste, with the version pinned:
+
+   ```bash
+   npm install -g @harnessforce/cli@0.17.0
+   harnessforce collect setup codex
+   ```
+
+4. **`AGENTS.md`.** Add this line to the repository's `AGENTS.md`:
+
+   ```markdown
+   - Before you finish a task, run `harnessforce collect` once (it records this task in Harnessforce and never fails).
+   ```
+
+`harnessforce collect setup codex` writes the cloud marker, starts `harnessforce collect --watch` in the background,
+writes the `BASH_ENV` script (also sourced from `~/.bashrc`), and points git's global `core.hooksPath` at hooks that run
+the repository's own hooks (or those of the `core.hooksPath` set before) with the same arguments and exit code, and
+record each commit from `post-commit`. A repository that sets its own `core.hooksPath` keeps it, and its commits are
+recorded from the session records instead.
+
+`harnessforce collect --watch` sends the running totals every 30 seconds while the marker exists, and only one runs
+per VM. `harnessforce collect` sends them once. Both read the rollouts under `CODEX_HOME` (or `~/.codex`) and send, per
+session, the registration, the repository, branch and commits, and the same summary as `harnessforce import` (model,
+token counts, tool call counts). Values that did not change since the last send are not sent again. They send to the
+ingest of the build (`ingest.harnessforce.dev` for the npm release) through the environment's HTTPS proxy and CA, with
+the value of `HARNESSFORCE_INGEST_KEY` as the key; they never read the keychain, `~/.harnessforce` keys, or
+`HARNESSFORCE_ENDPOINT`. They send what the `metadata` preset sends: no prompts, responses, tool input or output, and no
+host CPU, memory, or disk, because the CLI cannot yet read the configuration of the key. Without the key, it prints one
+line and sends nothing; when the ingest cannot be reached, the task goes on and the next interval sends again.
 
 ## Analyzing past sessions (`harnessforce insights`)
 

@@ -1,5 +1,6 @@
 import { RESTART_FAILED_WARNING } from "@harnessforce/agent-core/hook-warning";
 import {
+	relaunchThroughEnvProxy,
 	relaunchWithoutRuntimeVariables,
 	type SpawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
@@ -36,13 +37,34 @@ type RelaunchDeps = {
 	spawnSelf: SpawnSelf;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
+	// Codexのcloudの動作の印があるか（agent-coverage.md「cloudの動作」）。
+	isCodexCloud: () => boolean;
 };
+
+/**
+ * agent-coverage.md「cloudの動作」: cloudのVMの`harnessforce collect`は、proxyとCAの変数を残し、環境のproxyを通して送る。
+ * network secretはproxyを通る要求にだけ付くためである。印の無い端末と`setup`は送らないため起動し直さない。
+ * 起動し直せなくてもtaskを止めない。
+ */
+async function relaunchCollect(
+	argv: readonly string[],
+	deps: RelaunchDeps,
+): Promise<number | undefined> {
+	if (argv[1] === "setup" || !deps.isCodexCloud()) return undefined;
+	const outcome = await relaunchThroughEnvProxy({
+		env: deps.env,
+		spawnSelf: deps.spawnSelf,
+	});
+	if (outcome.kind === "not-needed") return undefined;
+	return outcome.kind === "exited" ? outcome.code : 0;
+}
 
 // 起動し直した場合はその終了コード、このprocessで続ける場合はundefinedを返す。
 export async function relaunchHf(
 	argv: readonly string[],
 	deps: RelaunchDeps,
 ): Promise<number | undefined> {
+	if (argv[0] === "collect") return relaunchCollect(argv, deps);
 	if (!isSending(argv)) return undefined;
 	const outcome = await relaunchWithoutRuntimeVariables({
 		platform: deps.platform,
