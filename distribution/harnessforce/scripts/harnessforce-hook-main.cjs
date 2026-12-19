@@ -2921,7 +2921,7 @@ async function main() {
 		processCwd: process.cwd(),
 		homeDir: (0, node_os.homedir)(),
 		execPath: process.execPath,
-		pluginVersion: "0.14.0"
+		pluginVersion: "0.15.0"
 	};
 	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
 	await runHook(process.argv[2] ?? "", raw, {
@@ -2966,7 +2966,7 @@ async function main() {
 		}) !== "unresolved",
 		client: {
 			component: "claude-code-plugin",
-			version: "0.14.0",
+			version: "0.15.0",
 			dev: false
 		},
 		isPluginAutoUpdateEffective: (cwd) => isPluginAutoUpdateEffective({
