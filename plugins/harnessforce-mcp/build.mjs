@@ -70,6 +70,14 @@ function writePlugin(plugin, connection, version) {
 }
 
 const manifest = readJson(join(pluginDir, "package.json"));
+// GitHubのfolderから配る形（repositoryの`distribution/harnessforce-mcp`）。接続先を与えたbuildでも、既定の接続先で書く。
+const distributionDir = join(pluginDir, "dist/distribution");
+writePlugin(
+	distributionDir,
+	parseAllowedUrl(buildConfigFrom({}).url),
+	manifest.version,
+);
+copyFileSync(join(pluginDir, "README.md"), join(distributionDir, "README.md"));
 const outDir = join(pluginDir, "dist/npm");
 writePlugin(outDir, connectionUrl(), manifest.version);
 copyFileSync(join(pluginDir, "README.md"), join(outDir, "README.md"));

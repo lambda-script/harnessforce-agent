@@ -1,0 +1,8 @@
+{
+  "name": "harnessforce-mcp",
+  "skills": [],
+  "hooks": "./codex/hooks.json",
+  "mcpServers": "./codex/mcp.json",
+  "commands": [],
+  "version": "0.14.0"
+}

@@ -12,7 +12,8 @@ export type IngestItem =
 	| ConfigSnapshot
 	| SessionUsageSummary
 	| SessionWorkLocation;
-export type KeyKind = "user" | "workspace";
+// pluginはClaude Codeのpluginの設定（userConfig）に利用者が置いたkey。
+export type KeyKind = "user" | "workspace" | "plugin";
 export type Destination = { ingestBase: URL; key: string; keyKind: KeyKind };
 export type IngestPath =
 	| "v1/sessions"

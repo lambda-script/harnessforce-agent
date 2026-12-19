@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { releaseTag } from "../scripts/write-marketplace-versions.mjs";
 
 const read = (p: string) =>
 	JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
@@ -15,16 +16,16 @@ describe("plugin skeleton", () => {
 			expect.objectContaining({
 				name: "harnessforce",
 				source: expect.objectContaining({
-					source: "npm",
-					package: "@harnessforce/claude-code-plugin",
+					source: "git-subdir",
+					path: "distribution/harnessforce",
 				}),
 			}),
 			// client-collection-control.md「MCP serverの切り替え」: MCP serverだけを持つplugin。
 			expect.objectContaining({
 				name: "harnessforce-mcp",
 				source: expect.objectContaining({
-					source: "npm",
-					package: "@harnessforce/claude-code-mcp-plugin",
+					source: "git-subdir",
+					path: "distribution/harnessforce-mcp",
 				}),
 			}),
 		]);
@@ -34,13 +35,29 @@ describe("plugin skeleton", () => {
 		).toBe("harnessforce-mcp");
 	});
 
-	// client-collection-control.md「Claude Codeのplugin」: 版を持たないnpmのsourceは置かない。releaseの
-	// `version-packages`が、changesetsの上げたpackageの版をここへ写す（scripts/write-marketplace-versions.mjs）。
-	it("installs each plugin from npm at the version of its package", () => {
+	// Claude Codeは、build の出力をcommitしたGitHubのfolder（scripts/write-distribution.mjs）から導入する。
+	// 公式の一覧と組織の配布（Sync from GitHub）がnpmのsourceを受け付けないためである。
+	// client-collection-control.md「Claude Codeのplugin」: releaseの`version-packages`が、changesetsの上げた版のtagを`ref`へ
+	// 書く（scripts/write-marketplace-versions.mjs）。`distribution/`を持つ最初のreleaseまでは`ref`を置かず、既定のbranchを読む。
+	it("installs each plugin for Claude Code from its folder at the release tag of its package", () => {
 		for (const entry of marketplace.plugins) {
-			const dir =
-				entry.name === "harnessforce-mcp" ? "harnessforce-mcp" : "harnessforce";
-			const pkg = read(`plugins/${dir}/package.json`);
+			const pkg = read(`plugins/${entry.name}/package.json`);
+			const { ref, ...source } = entry.source;
+			expect(source).toEqual({
+				source: "git-subdir",
+				url: "https://github.com/lambda-script/harnessforce-agent.git",
+				path: `distribution/${entry.name}`,
+			});
+			if (ref !== undefined)
+				expect(ref).toBe(releaseTag(pkg.name, pkg.version));
+			expect(entry).not.toHaveProperty("version");
+		}
+	});
+
+	// 版を持たないnpmのsourceは置かない。Codexは引き続きnpmから導入する。
+	it("installs each plugin for Codex from npm at the version of its package", () => {
+		for (const entry of read(".agents/plugins/marketplace.json").plugins) {
+			const pkg = read(`plugins/${entry.name}/package.json`);
 			expect(entry.source).toEqual({
 				source: "npm",
 				package: pkg.name,
@@ -78,9 +95,16 @@ describe("plugin skeleton", () => {
 		expect(marketplace.description).toEqual(expect.any(String)));
 
 	// correlation.md「Codexのplugin」: CodexはrepositoryのmarketplaceとしてこのfileをClaude Code向けのfileより先に読む。
-	// 2つのagentが同じmarketplaceの名前、plugin、npmのsourceを読むよう、同じ値に保つ。
-	it("gives Codex the same marketplace in .agents/plugins/marketplace.json", () =>
-		expect(read(".agents/plugins/marketplace.json")).toEqual(marketplace));
+	// 2つのagentが同じmarketplaceの名前とpluginを読むよう、sourceと説明の他は同じ値に保つ。
+	it("gives Codex the same marketplace in .agents/plugins/marketplace.json", () => {
+		const names = (value: {
+			plugins: { name: string; description: string }[];
+		}) => value.plugins.map(({ name, description }) => ({ name, description }));
+		const codex = read(".agents/plugins/marketplace.json");
+		expect(codex.name).toBe(marketplace.name);
+		expect(codex.owner).toEqual(marketplace.owner);
+		expect(names(codex)).toEqual(names(marketplace));
+	});
 
 	// 同じpluginを2つのagentへ配る。
 	it("describes the marketplace and the plugin for both Claude Code and Codex", () => {

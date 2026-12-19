@@ -1,7 +1,7 @@
 # Building the local marketplace
 
-The marketplace in this repository installs the plugin from npm, built against the production
-connection URL. Internal testers and developers who need a staging or local `apps/web` build the plugin
+The marketplace in this repository installs the plugins built against the production connection URL:
+Claude Code from the folders `distribution/harnessforce` and `distribution/harnessforce-mcp`, Codex from npm. Internal testers and developers who need a staging or local `apps/web` build the plugin
 and the CLI from this repository and install the build output instead. Staging builds are never
 published to npm or committed to the marketplace in this repository.
 
@@ -24,9 +24,12 @@ Give the exact origin `apps/web` serves, not merely an equivalent one: `http://1
 does not match the URL in `.mcp.json` (`Failed to connect — Protected resource … does not match
 expected …`). Read the host from the running `apps/web` instead of assuming it.
 
-The build writes two outputs: `plugins/harnessforce/dist/npm`, the package published to npm as
-`@harnessforce/claude-code-plugin` (no CLI tarballs), and the marketplace directory
-`plugins/harnessforce/dist/marketplace` described below. It also copies `plugins/harnessforce-mcp/dist/npm`, the
+The build writes three outputs: `plugins/harnessforce/dist/npm`, the package published to npm as
+`@harnessforce/claude-code-plugin` (no CLI tarballs), the marketplace directory
+`plugins/harnessforce/dist/marketplace` described below, and `plugins/harnessforce/dist/distribution` (and
+`plugins/harnessforce-mcp/dist/distribution`), the plugin built for the production connection URL whatever
+`HARNESSFORCE_BUILD_URL` says. After changing a plugin, run `node scripts/write-distribution.mjs` to copy
+the last one into `distribution/` and commit the result; the plugin tests fail while they differ. It also copies `plugins/harnessforce-mcp/dist/npm`, the
 `harnessforce-mcp` plugin published as `@harnessforce/claude-code-mcp-plugin`, into the marketplace. The
 plugins in it contain:
 

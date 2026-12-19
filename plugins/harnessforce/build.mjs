@@ -183,8 +183,9 @@ function writeCodexManifest(plugin, version) {
  * pluginの本体（plugin.json、skill、command、hook）を`plugin`に書く。MCP serverは`harnessforce-mcp`のpluginが持つ。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
  * repositoryのhooks/hooks.jsonは空のままにし、scriptを持つこの出力にだけhookを配線する。
+ * devは、接続先を与えたbuildか（`__HF_DEV_BUILD__`）。
  */
-async function writePlugin(plugin, version) {
+async function writePlugin(plugin, version, dev = isDevBuild) {
 	rmSync(plugin, { recursive: true, force: true });
 	// changesetsが上げるのはpackage.jsonのversionだけであるため、配るpluginのversionをそれに合わせる。
 	mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
@@ -221,7 +222,7 @@ async function writePlugin(plugin, version) {
 		// client-updates.md「版の申告」: hookの`User-Agent`に載せる版と、接続先を与えたbuildか。
 		define: {
 			__HF_PLUGIN_VERSION__: JSON.stringify(version),
-			__HF_DEV_BUILD__: JSON.stringify(isDevBuild),
+			__HF_DEV_BUILD__: JSON.stringify(dev),
 		},
 		dts: false,
 		logLevel: "warn",
@@ -239,7 +240,7 @@ async function writePlugin(plugin, version) {
 		target: "node18",
 		dts: false,
 		define: {
-			__HF_DEV_BUILD__: JSON.stringify(isDevBuild),
+			__HF_DEV_BUILD__: JSON.stringify(dev),
 		},
 		logLevel: "warn",
 	});
@@ -331,5 +332,20 @@ async function buildMarketplace() {
 	);
 }
 
+/**
+ * GitHubのfolderから配る形（repositoryの`distribution/harnessforce`）。接続先を与えたbuildでも、接続先を与えないbuildの内容を書き、
+ * testがcommitした`distribution/`と比べる（`node scripts/write-distribution.mjs`が写す）。
+ */
+async function buildDistribution() {
+	const outDir = join(pluginDir, "dist/distribution");
+	await writePlugin(
+		outDir,
+		readJson(join(pluginDir, "package.json")).version,
+		false,
+	);
+	copy(join(pluginDir, "README.md"), join(outDir, "README.md"));
+}
+
 await buildNpmPackage();
 await buildMarketplace();
+await buildDistribution();

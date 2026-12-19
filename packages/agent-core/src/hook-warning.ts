@@ -15,6 +15,8 @@ export const REVOKED_KEY_MESSAGES: Record<KeyKind, string> = {
 	user: "Your ingest key has been revoked. Run `harnessforce login`",
 	workspace:
 		"The Workspace's ingest key has been revoked. Contact a Workspace administrator",
+	plugin:
+		"The ingest key in the harnessforce plugin settings has been revoked. Set a new one with `claude plugin configure harnessforce@harnessforce-agent --values-stdin`",
 };
 
 // 送信が未設定のときの案内は、Claude Codeのpluginではsetup、Codexのhookではloginとする。
