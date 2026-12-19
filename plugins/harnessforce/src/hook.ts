@@ -11,6 +11,7 @@ import {
 	unsupportedLine,
 	updateLine,
 } from "@harnessforce/agent-core/client-update";
+import { isClaudeCodeCloud } from "@harnessforce/agent-core/cloud";
 import {
 	COLLECT_BUDGET_MS,
 	collectConfig,
@@ -19,6 +20,8 @@ import type { ConfigComponent } from "@harnessforce/agent-core/config/component"
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import {
 	CLI_NOT_FOUND_WARNING,
+	CLOUD_INGEST_UNREACHABLE_WARNING,
+	CLOUD_NETWORK_SECRET_MISSING_WARNING,
 	DESTINATION_MISMATCH_WARNING,
 	INVALID_ENDPOINT_WARNING,
 	keyMissingWarning,
@@ -36,7 +39,7 @@ import {
 	ingestBaseFrom,
 	postItems,
 	type SendOutcome,
-	workspaceIdOf,
+	workspaceIdOfDestination,
 } from "@harnessforce/agent-core/ingest";
 import { isIssueIdentifier } from "@harnessforce/agent-core/issue";
 import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
@@ -106,6 +109,8 @@ export type HookDeps = {
 	// hookのprocessが始まった時刻（ms）。SessionEndの送信の予算はここから数える。
 	processStartMs: number;
 	git: RunGit;
+	// buildの接続先と同じ環境のingest。cloudのsessionはここへだけ送る（agent-coverage.md「cloudの動作」）。
+	cloudIngest: URL | undefined;
 	fetch: Fetch;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
@@ -265,6 +270,34 @@ async function resolveUserDestination(
 	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
 }
 
+// agent-coverage.md「cloudの動作」、cli-collection.md「cloudでの構成」: keyの構成を読む経路がまだ無いため、`metadata`として扱う。
+// OTLPと本文は送らず、config snapshotと利用の要約も送らない。
+const CLOUD_SEND_CONFIGURATION: SendConfiguration = {
+	otlp: { logs: false, traces: false, metrics: false },
+	content: { prompts: false, model_and_tools: false },
+	config_and_usage: false,
+};
+
+/**
+ * cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
+ * agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
+ * sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+ */
+function cloudResolved(deps: Deps): Resolved {
+	if (!deps.cloudIngest) return {};
+	return {
+		destination: { ingestBase: deps.cloudIngest, keyKind: "cloud" },
+		omitsConfigAndUsage: true,
+		sendConfiguration: CLOUD_SEND_CONFIGURATION,
+		context: { level: "full" },
+	};
+}
+
+// CLIを起動せず、hookが自分で送る端末: cloudのsessionと、固定のkeyの端末。
+const sendsWithoutCli = async (deps: Deps) =>
+	isClaudeCodeCloud(deps.env) ||
+	(await readFixedKey(deps.managedDir, deps.env)) !== undefined;
+
 /**
  * Workspace用のkeyとその送信先はmanaged settingsのfileからだけ読む。processの環境変数はrepositoryのsettingsが書けるためである。
  * 無ければpluginの設定のkeyを使う（readFixedKey）。これらの固定のkeyの端末には判定を当てない。固定のkeyが無ければ、processの
@@ -276,6 +309,7 @@ async function resolveDestination(
 	request: AllowRequest,
 	withUserKey = true,
 ): Promise<Resolved> {
+	if (isClaudeCodeCloud(deps.env)) return cloudResolved(deps);
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	if (!fixed && !withUserKey) return {};
 	const endpoint = fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT;
@@ -358,7 +392,10 @@ async function reportRevokedKey(
 	input: Pick<HookInput, "cwd" | "sessionId" | "scratchpad">,
 	deps: Deps,
 ): Promise<string> {
-	const message = REVOKED_KEY_MESSAGES[destination.keyKind];
+	const message =
+		destination.keyKind === "cloud"
+			? CLOUD_NETWORK_SECRET_MISSING_WARNING
+			: REVOKED_KEY_MESSAGES[destination.keyKind];
 	deps.stderr(`${message}\n`);
 	if (input.scratchpad)
 		await markUnauthorized(input.scratchpad).catch(logError(deps));
@@ -454,7 +491,7 @@ async function createUsageState(
 	destination: Destination,
 	components: readonly ConfigComponent[],
 ): Promise<void> {
-	const workspaceId = workspaceIdOf(destination.key);
+	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === undefined) return;
 	await createState(usage, {
 		workspaceId,
@@ -585,13 +622,18 @@ async function sendResolved(
 	if (!helperRunnable)
 		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
 	if (registration?.kind === "failed")
-		return sendingNotice(REGISTRATION_FAILED_WARNING);
+		return sendingNotice(
+			destination.keyKind === "cloud"
+				? CLOUD_INGEST_UNREACHABLE_WARNING
+				: REGISTRATION_FAILED_WARNING,
+		);
 	// 送る端末への通知（この仕様より前の端末の、選び直す手順の1行）。
 	return registers ? warning : undefined;
 }
 
 // 送信先の判定と同じく、固定のkeyがあればその送信先、無ければprocessの環境変数の送信先へ確かめる。
 async function statusCheckBase(deps: Deps): Promise<URL | undefined> {
+	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(
 		fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT,
@@ -629,7 +671,8 @@ async function cliVersionLine(
 	input: HookInput,
 	deps: Deps,
 ): Promise<string | undefined> {
-	if (deps.client.dev) return undefined;
+	// cloudのsessionはCLIを使わない。
+	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return undefined;
 	const output = await deps.readCliVersion(input.cwd);
 	return output === undefined
 		? undefined
@@ -872,13 +915,13 @@ const onLocationEvent =
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;
 		if (await isPluginBlocked(deps, false)) return;
-		if (await readFixedKey(deps.managedDir, deps.env)) {
+		if (await sendsWithoutCli(deps)) {
 			const workspace = await resolveDestination(
 				deps,
 				{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
 				false,
 			);
-			// 固定のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、意図しないWorkspaceへ送らないためである。
+			// cloudの送信先を持たないbuildと、固定のkeyの送信先が壊れた端末は送らない。利用者用のkeyで、意図しないWorkspaceへ送らないためである。
 			if (!workspace.destination) return;
 			if (await isMarkedUnauthorized(input.scratchpad)) return;
 			const sent = await sendAllWork(

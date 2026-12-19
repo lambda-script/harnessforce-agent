@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import type { Destination } from "@harnessforce/agent-core/ingest";
+import type { KeyedDestination as Destination } from "@harnessforce/agent-core/ingest";
 import { isObject } from "@harnessforce/agent-core/object";
 import { isToken } from "@harnessforce/semconv";
 import { isSendingBlocked } from "../client-update.js";

@@ -1,7 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
+	relaunchThroughEnvProxy,
 	relaunchWithoutRuntimeVariables,
 	splitRuntimeEnv,
 	takeStashedRuntimeEnv,
@@ -194,5 +197,82 @@ describe("taking the stashed runtime variables", () => {
 	])("returns nothing for %s", (_name, env: NodeJS.ProcessEnv) => {
 		expect(takeStashedRuntimeEnv(env, "linux")).toEqual({});
 		expect(env.HARNESSFORCE_RUNTIME_ENV).toBeUndefined();
+	});
+});
+
+// agent-coverage.md「cloudの動作」: cloudのVMでは、proxyとCAの変数を残し、Node.jsの`fetch`に環境のproxyを使わせる。
+describe("relaunching through the environment proxy", () => {
+	const CLOUD = {
+		PATH: "/usr/bin",
+		HTTPS_PROXY: "http://127.0.0.1:3128",
+		NO_PROXY: "registry.npmjs.org",
+		NODE_EXTRA_CA_CERTS: "/root/.ccr/ca-bundle.crt",
+		SSL_CERT_FILE: "/root/.ccr/ca-bundle.crt",
+	};
+
+	it("keeps the proxy and the CA and turns on NODE_USE_ENV_PROXY", async () => {
+		const envs: Record<string, string>[] = [];
+		const child = fakeChild();
+		const outcome = relaunchThroughEnvProxy({
+			env: CLOUD,
+			spawnSelf: (env) => {
+				envs.push(env);
+				return child;
+			},
+		});
+		child.emit("exit", 0, null);
+		expect(await outcome).toEqual({ kind: "exited", code: 0 });
+		expect(envs).toEqual([{ ...CLOUD, NODE_USE_ENV_PROXY: "1" }]);
+	});
+
+	it.each([
+		["NODE_USE_ENV_PROXY is already on", { ...CLOUD, NODE_USE_ENV_PROXY: "1" }],
+		["no proxy is set", { PATH: "/usr/bin" }],
+	])("does not relaunch when %s", async (_name, env) => {
+		const outcome = await relaunchThroughEnvProxy({
+			env,
+			spawnSelf: () => {
+				throw new Error("must not relaunch");
+			},
+		});
+		expect(outcome).toEqual({ kind: "not-needed" });
+	});
+
+	it("makes the fetch of a real Node.js process go through the proxy", async () => {
+		const tunnels: string[] = [];
+		const proxy = createServer();
+		proxy.on("connect", (request, socket) => {
+			tunnels.push(request.url ?? "");
+			socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+		});
+		proxy.listen(0, "127.0.0.1");
+		await once(proxy, "listening");
+		const { port } = proxy.address() as AddressInfo;
+		let exited: Promise<unknown> = Promise.resolve();
+		try {
+			const outcome = relaunchThroughEnvProxy({
+				env: {
+					PATH: process.env.PATH ?? "",
+					HTTPS_PROXY: `http://127.0.0.1:${port}`,
+				},
+				spawnSelf: (env) => {
+					const child = spawn(
+						process.execPath,
+						[
+							"-e",
+							"fetch('https://ingest.harnessforce.invalid/v1/sessions').catch(() => {})",
+						],
+						{ env, stdio: "ignore" },
+					);
+					exited = once(child, "exit");
+					return child;
+				},
+			});
+			await exited;
+			expect(await outcome).toEqual({ kind: "exited", code: 0 });
+			expect(tunnels).toEqual(["ingest.harnessforce.invalid:443"]);
+		} finally {
+			proxy.close();
+		}
 	});
 });

@@ -19,6 +19,14 @@ export const REVOKED_KEY_MESSAGES: Record<KeyKind, string> = {
 		"The ingest key in the harnessforce plugin settings has been revoked. Set a new one with `claude plugin configure harnessforce@harnessforce-agent --values-stdin`",
 };
 
+// agent-coverage.md「cloudの動作」: cloudのsessionの送信が401を受けた。agent proxyが付けるnetwork secretが環境に無い。
+export const CLOUD_NETWORK_SECRET_MISSING_WARNING =
+	"Harnessforce did not record this cloud session because its environment has no network secret for the Harnessforce ingest. Add one in the environment settings";
+
+// network secretが無い環境では、agent proxyが宛先を許さずCONNECTを断り、要求はingestへ届かない（401にならない）。
+export const CLOUD_INGEST_UNREACHABLE_WARNING =
+	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
+
 // 送信が未設定のときの案内は、Claude Codeのpluginではsetup、Codexのhookではloginとする。
 export const notConfiguredWarning = (agent: Agent): string =>
 	agent === "claude_code"

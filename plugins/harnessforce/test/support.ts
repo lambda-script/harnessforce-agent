@@ -92,6 +92,8 @@ export type HarnessOptions = {
 	dev?: boolean;
 	// `harnessforce allow --work-state`の結果。既定はCLIを起動できない場合とする。
 	workDelivered?: WorkDelivered;
+	// buildの、cloudのsessionの送信先（agent-coverage.md「cloudの動作」）。既定は無い。
+	cloudIngest?: string;
 };
 
 // testのpluginが必要とするCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
@@ -135,6 +137,10 @@ export function harness(options: HarnessOptions = {}) {
 				: { env: withoutUndefined({ ...MANAGED_ENV, ...options.managed }) },
 		),
 		git: options.git ?? fakeGit(),
+		cloudIngest:
+			options.cloudIngest === undefined
+				? undefined
+				: new URL(options.cloudIngest),
 		fetch: async (url, init) => {
 			requests.push({ url: url.href, init });
 			if (options.fetchError) throw options.fetchError;
