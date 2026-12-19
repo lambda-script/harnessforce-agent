@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 // packages/cli/scripts/build-config.mjsの既定値と同じ。releaseの確認はbuildの実装を信用せず、出力を独立に照合する。
 const PRODUCTION_URL = "https://harnessforce.dev";
-const PRODUCTION_MCP_URL = `\${HARNESSFORCE_URL:-${PRODUCTION_URL}}/mcp`;
+const PRODUCTION_MCP_URL = `${PRODUCTION_URL}/mcp`;
 
 /**
  * environments.md「接続先」: npmへpublishするのは、接続先の値を与えないbuild（既定値がproduction）だけである。

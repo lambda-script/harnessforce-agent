@@ -2,7 +2,7 @@
   "mcpServers": {
     "harnessforce": {
       "type": "http",
-      "url": "${HARNESSFORCE_URL:-https://harnessforce.dev}/mcp"
+      "url": "https://harnessforce.dev/mcp"
     }
   }
 }

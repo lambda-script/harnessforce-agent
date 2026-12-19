@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkPublishBuild } from "../scripts/check-publish-build.mjs";
 
-const mcp = (base: string) => `\${HARNESSFORCE_URL:-${base}}/mcp`;
+const mcp = (base: string) => `${base}/mcp`;
 const production = {
 	cliBuildConfig: { url: "https://harnessforce.dev", isDefault: true },
 	pluginMcpUrl: mcp("https://harnessforce.dev"),
@@ -38,4 +38,14 @@ describe("checkPublishBuild", () => {
 				pluginMcpUrl: mcp("http://127.0.0.1:3000"),
 			}),
 		).toThrow("http://127.0.0.1:3000"));
+
+	// claude.aiは変数を展開しないため、変数を残したURLのpluginを配らない。
+	it("rejects a plugin whose MCP server URL is left for the agent to expand", () =>
+		expect(() =>
+			checkPublishBuild({
+				...production,
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Codeが展開する変数の形であり、JSのtemplateではない。
+				pluginMcpUrl: "${HARNESSFORCE_URL:-https://harnessforce.dev}/mcp",
+			}),
+		).toThrow("HARNESSFORCE_URL"));
 });

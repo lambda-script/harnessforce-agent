@@ -1,14 +1,14 @@
 import { withoutExtras } from "@harnessforce/agent-core/url";
 
-// correlation.md「接続先」: buildし直さずに、環境変数HARNESSFORCE_URL（user settingsのenvを含む）で宛先を上書きできる形にする。
-const MCP_URL_OVERRIDE = "${HARNESSFORCE_URL:-";
-
-/** pluginの`.mcp.json`。connectionはbuildの接続先。 */
+/**
+ * pluginの`.mcp.json`。connectionはbuildの接続先で、URLへ変数を書かない。claude.aiはpluginを入れるとき、このURLを
+ * カスタムコネクタのURLへそのまま写し、`${HARNESSFORCE_URL:-…}`のような変数を展開しないためである。
+ */
 export const mcpJson = (connection) => ({
 	mcpServers: {
 		harnessforce: {
 			type: "http",
-			url: `${MCP_URL_OVERRIDE}${withoutExtras(connection)}}/mcp`,
+			url: `${withoutExtras(connection)}/mcp`,
 		},
 	},
 });
