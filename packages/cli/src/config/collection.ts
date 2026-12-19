@@ -66,6 +66,8 @@ export type CollectionConfigDeps = {
 	homeDir: string;
 	// `mcp`を`on`にしたとき、Claude Codeのpluginを入れる。
 	agentRun: AgentRun;
+	// buildの既定の接続先。Claude CodeのpluginのMCP serverは、これをそのまま書いたURLを指す。
+	defaultUrl: string;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
 };

@@ -17,8 +17,12 @@ import { runCli } from "../support/cli.js";
 // 通信もkeychainの読み出しもしない（`runCli`の既定のkeychainは使うと失敗する）。
 
 const MCP = "harnessforce-mcp@harnessforce-agent";
-const URL_A = "https://a.example.test";
+// URL_Aはbuildの既定の接続先で、pluginの`.mcp.json`が指す。URL_Bはstagingのような別の接続先。
+const URL_A = "https://app.example.test";
 const URL_B = "https://b.example.test";
+const REMOVE_SERVER = "claude mcp remove --scope user harnessforce";
+const addServer = (url: string) =>
+	`claude mcp add --scope user --transport http harnessforce ${url}`;
 const MARKETPLACE = {
 	source: { source: "github", repo: "lambda-script/harnessforce-agent" },
 	autoUpdate: true,
@@ -39,6 +43,9 @@ type Claude = {
 	// 端末が取得済みのmarketplaceの写しがあるか。
 	hasMarketplace?: boolean;
 	offline?: boolean;
+	// user scopeのMCP server `harnessforce`のURL。無ければundefined。
+	userServer?: string;
+	mcpAddFails?: boolean;
 };
 
 const INSTALLING =
@@ -59,6 +66,16 @@ function fakeClaude(home: string, state: Claude) {
 		calls.push([command, ...args].join(" "));
 		const failed = { ok: false, stdout: "" };
 		const ok = { ok: true, stdout: "" };
+		if (args[0] === "mcp") {
+			if (args[1] === "remove") {
+				const existed = state.userServer !== undefined;
+				state.userServer = undefined;
+				return existed ? ok : failed;
+			}
+			if (state.mcpAddFails || state.userServer !== undefined) return failed;
+			state.userServer = args.at(-1);
+			return ok;
+		}
 		if (args[1] === "list")
 			return {
 				ok: true,
@@ -189,6 +206,7 @@ describe("harnessforce config set mcp on", () => {
 		expect(claude.calls).toEqual([
 			"claude plugin list --json",
 			`claude plugin install ${MCP}`,
+			REMOVE_SERVER,
 		]);
 	});
 
@@ -200,7 +218,7 @@ describe("harnessforce config set mcp on", () => {
 		const claude = fakeClaude(machine.home, { installed: true });
 		expect((await machine.set("on", claude.run)).code).toBe(0);
 		expect(machine.read().claude.enabledPlugins).toEqual({ [MCP]: true });
-		expect(claude.calls).toEqual(["claude plugin list --json"]);
+		expect(claude.calls).toEqual(["claude plugin list --json", REMOVE_SERVER]);
 	});
 
 	it("writes nothing again when it is already on", async () => {
@@ -222,7 +240,7 @@ describe("harnessforce config set mcp on", () => {
 		const machine = device();
 		const claude = fakeClaude(machine.home, { hasMarketplace: false });
 		expect((await machine.set("on", claude.run)).code).toBe(0);
-		expect(claude.calls.slice(-2)).toEqual([
+		expect(claude.calls.slice(-3, -1)).toEqual([
 			"claude plugin marketplace add lambda-script/harnessforce-agent",
 			`claude plugin install ${MCP}`,
 		]);
@@ -281,6 +299,88 @@ describe("harnessforce config set mcp on", () => {
 		expect(machine.read().claude.enabledPlugins).toEqual({ [MCP]: true });
 	});
 
+	// stagingのように、loginした接続先をpluginが指さない端末。pluginの`.mcp.json`は変数を持たないため、user scopeのserverで指す。
+	it("adds a user scope server for a connection the plugin does not point to, instead of the plugin", async () => {
+		const machine = device({
+			device: { url: URL_B, agents: ["claude_code"] },
+			claudeEnv: { HARNESSFORCE_URL: URL_B },
+			claude: { enabledPlugins: { [MCP]: true } },
+		});
+		const state: Claude = {};
+		const claude = fakeClaude(machine.home, state);
+		expect(await machine.set("on", claude.run)).toEqual({
+			code: 0,
+			out: [
+				"mcp is on",
+				`Claude Code: added the MCP server harnessforce for ${URL_B}/mcp to the user scope, because the harnessforce-mcp plugin connects only to ${URL_A}/mcp`,
+				"Claude Code: turned off the harnessforce-mcp plugin",
+				"The login and the ingest key of this machine did not change",
+				"Each agent connects to the MCP server when it starts, in any repository, and does not send the repository's name",
+				"Next, in Claude Code:",
+				"  1. Restart Claude Code",
+				"  2. Log in to the MCP server: run /mcp and choose harnessforce, or run `claude mcp login harnessforce` in a terminal",
+				"  3. In the browser, choose the Workspace and the one Project the tools read",
+				"",
+			].join("\n"),
+			err: "",
+		});
+		expect(state.userServer).toBe(`${URL_B}/mcp`);
+		expect(claude.calls).toEqual([REMOVE_SERVER, addServer(`${URL_B}/mcp`)]);
+		expect(machine.read().claude.enabledPlugins).toEqual({});
+		expect(machine.read().device.mcp).toBe(true);
+	});
+
+	it("points the user scope server at the connection of the last login", async () => {
+		const machine = device({
+			device: { url: URL_B },
+			claudeEnv: { HARNESSFORCE_URL: URL_B },
+		});
+		const state: Claude = { userServer: "https://old.example.test/mcp" };
+		await machine.set("on", fakeClaude(machine.home, state).run);
+		expect(state.userServer).toBe(`${URL_B}/mcp`);
+	});
+
+	it("removes the user scope server when the connection comes back to the plugin's", async () => {
+		const machine = device();
+		const state: Claude = { userServer: `${URL_B}/mcp` };
+		const result = await machine.set("on", fakeClaude(machine.home, state).run);
+		expect(result.out).toContain(
+			`Claude Code: installed and turned on the harnessforce-mcp plugin for ${URL_A}/mcp\nClaude Code: removed the MCP server harnessforce that this command added to the user scope for another endpoint\n`,
+		);
+		expect(state.userServer).toBeUndefined();
+		expect(machine.read().claude.enabledPlugins).toEqual({ [MCP]: true });
+	});
+
+	it.each([
+		[
+			"`claude mcp add` fails",
+			{ mcpAddFails: true },
+			"`claude mcp add` failed. Check that `claude mcp list` works, then run `harnessforce config set mcp on` again",
+		],
+		[
+			"the claude command is not found",
+			{ missing: true },
+			"`claude` was not found. Install Claude Code, then run `harnessforce config set mcp on` again",
+		],
+	])(
+		"changes nothing and says what to do when %s for the user scope server",
+		async (_, state, next) => {
+			const machine = device({
+				device: { url: URL_B },
+				claudeEnv: { HARNESSFORCE_URL: URL_B },
+			});
+			const before = machine.texts();
+			expect(
+				await machine.set("on", fakeClaude(machine.home, state).run),
+			).toEqual({
+				code: 1,
+				out: "",
+				err: `Could not add the MCP server harnessforce for ${URL_B}/mcp to Claude Code, so nothing was changed: mcp is still off\n${next}\n`,
+			});
+			expect(machine.texts()).toEqual(before);
+		},
+	);
+
 	it("follows the connection that the last login saved", async () => {
 		const machine = device({
 			device: { url: URL_B },
@@ -290,7 +390,7 @@ describe("harnessforce config set mcp on", () => {
 		const result = await machine.set("on", fakeClaude(machine.home, {}).run, {
 			HARNESSFORCE_URL: URL_A,
 		});
-		expect(result.out).not.toContain(URL_A);
+		expect(result.out).not.toContain(`for ${URL_A}/mcp`);
 		expect(machine.read().codex.mcp_servers).toEqual({
 			harnessforce: { url: `${URL_B}/mcp`, startup_timeout_sec: 30 },
 		});
@@ -411,7 +511,20 @@ describe("harnessforce config set mcp off", () => {
 		expect(after.codex.mcp_servers).toEqual({
 			other: { url: "https://other.example.test/mcp" },
 		});
-		expect(claude.calls).toEqual([]);
+		expect(claude.calls).toEqual([REMOVE_SERVER]);
+	});
+
+	it("removes the user scope server added for another connection", async () => {
+		const machine = onMachine({ url: URL_B });
+		const state: Claude = { userServer: `${URL_B}/mcp` };
+		const result = await machine.set(
+			"off",
+			fakeClaude(machine.home, state).run,
+		);
+		expect(result.out).toContain(
+			"Claude Code: removed the MCP server harnessforce that this command added to the user scope for another endpoint\n",
+		);
+		expect(state.userServer).toBeUndefined();
 	});
 
 	// 対象から外したagentと、logoutした端末にも、前に書いた値が残りうる。

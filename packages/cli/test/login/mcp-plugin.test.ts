@@ -20,6 +20,7 @@ const MCP = "harnessforce-mcp@harnessforce-agent";
 const FAILED =
 	"The MCP server is on, but the harnessforce-mcp plugin could not be installed in Claude Code, so Claude Code has no MCP tools yet. Claude Code downloads the plugin from GitHub and npm. Check the network and proxy of this machine, then run `harnessforce config set mcp on`";
 const CLAUDE_STEPS = "Next, in Claude Code:\n  1. Run /reload-plugins";
+const REMOVE_SERVER = "claude mcp remove --scope user harnessforce";
 
 function fakeClaude(options: { listed?: object[]; installs?: boolean }) {
 	const calls: string[] = [];
@@ -33,7 +34,8 @@ function fakeClaude(options: { listed?: object[]; installs?: boolean }) {
 	return { run, calls };
 }
 
-async function login(mcp: boolean, run: AgentRun) {
+// defaultUrlを与えると、buildの既定の接続先をそれにし、`--url`で受け口へloginする（stagingへloginした端末）。
+async function login(mcp: boolean, run: AgentRun, defaultUrl?: string) {
 	const server = await startCredentialsServer();
 	const home = makeHome();
 	mergeDeviceConfig(home.home, {
@@ -42,16 +44,16 @@ async function login(mcp: boolean, run: AgentRun) {
 		send_content: mcp,
 		mcp,
 	});
-	const result = await runLogin([], {
+	const result = await runLogin(defaultUrl ? ["--url", server.base] : [], {
 		homeDir: home.home,
-		defaultUrl: server.base,
+		defaultUrl: defaultUrl ?? server.base,
 		keychain: fakeKeychain().keychain,
 		openBrowser: fakeBrowser().open,
 		selectsAgents: false,
 		agentRun: run,
 	});
 	const settings = JSON.parse(readFileSync(home.path, "utf8"));
-	return { result, settings };
+	return { result, settings, server: server.base };
 }
 
 describe("harnessforce login and the harnessforce-mcp plugin", () => {
@@ -61,6 +63,7 @@ describe("harnessforce login and the harnessforce-mcp plugin", () => {
 		expect(result.code).toBe(0);
 		expect(settings.enabledPlugins[MCP]).toBe(true);
 		expect(claude.calls).toEqual([
+			REMOVE_SERVER,
 			"claude plugin list --json",
 			`claude plugin install ${MCP}`,
 		]);
@@ -71,7 +74,7 @@ describe("harnessforce login and the harnessforce-mcp plugin", () => {
 	it("does not install it again", async () => {
 		const claude = fakeClaude({ listed: [{ id: MCP, version: "0.9.0" }] });
 		await login(true, claude.run);
-		expect(claude.calls).toEqual(["claude plugin list --json"]);
+		expect(claude.calls).toEqual([REMOVE_SERVER, "claude plugin list --json"]);
 	});
 
 	// 接続と鍵の保存は済んでいるため、loginは失敗にしない。使えないagentの残りの手順は示さない。
@@ -80,6 +83,29 @@ describe("harnessforce login and the harnessforce-mcp plugin", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toContain(`${FAILED}\n`);
 		expect(result.out).not.toContain("Next, in Claude Code:");
+	});
+
+	// pluginの`.mcp.json`はbuildの接続先を変数なしで書くため、別の接続先へloginした端末ではuser scopeのserverで指す。
+	it("adds a user scope server for a connection the plugin does not point to, instead of the plugin", async () => {
+		const claude = fakeClaude({});
+		const { result, settings, server } = await login(
+			true,
+			claude.run,
+			"https://app.example.test",
+		);
+		expect(result.code).toBe(0);
+		expect(settings.env.HARNESSFORCE_URL).toBe(server);
+		expect(settings.enabledPlugins).not.toHaveProperty(MCP);
+		expect(claude.calls).toEqual([
+			REMOVE_SERVER,
+			`claude mcp add --scope user --transport http harnessforce ${server}/mcp`,
+		]);
+		expect(result.out).toContain(
+			`Claude Code: added the MCP server harnessforce for ${server}/mcp to the user scope`,
+		);
+		expect(result.out).toContain(
+			"Next, in Claude Code:\n  1. Restart Claude Code\n  2. Log in to the MCP server: run /mcp and choose harnessforce, or run `claude mcp login harnessforce` in a terminal",
+		);
 	});
 
 	it("installs nothing when the MCP server is off", async () => {

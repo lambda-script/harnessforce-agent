@@ -119,6 +119,8 @@ export type PlanArgs = {
 	decidePluginPin: DecidePluginPin;
 	// `--mcp on`か`--preset`でMCP serverを選んだlogin。`/plugin`で外された`false`も`true`へ戻す。
 	isMcpRequested: boolean;
+	// loginした接続先のMCP serverをpluginが指すか。偽なら、MCP serverを選んでもpluginを有効にせず、user scopeのserverを足す。
+	isMcpPluginServer: boolean;
 	// `--dry-run`は、statusLineの修復のbackupも書かない。
 	isDryRun: boolean;
 };
@@ -299,7 +301,7 @@ async function planClaudeCode(
 		env,
 		otelHeadersHelper,
 		merge,
-		choices.mcp,
+		choices.mcp && args.isMcpPluginServer,
 		args.isMcpRequested,
 	);
 	const decided = await args.decidePluginPin(

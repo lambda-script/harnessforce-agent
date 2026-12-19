@@ -1,7 +1,7 @@
 # harnessforce-mcp plugin for Claude Code
 
 The `harnessforce-mcp` plugin (shown as "Harnessforce") gives Claude Code the Harnessforce MCP server
-`harnessforce` (`${HARNESSFORCE_URL:-https://harnessforce.dev}/mcp`, HTTP). It is distributed through the
+`harnessforce` (`https://harnessforce.dev/mcp`, HTTP). It is distributed through the
 `harnessforce-agent` marketplace in this repository, next to the `harnessforce` plugin that has the hooks and
 the skills. Claude Code installs it from the folder [`distribution/harnessforce-mcp`](../../distribution/harnessforce-mcp);
 Codex reads the npm package `@harnessforce/claude-code-mcp-plugin`.
@@ -14,8 +14,7 @@ Codex reads the npm package `@harnessforce/claude-code-mcp-plugin`.
 ## What it sends
 
 The plugin has no hooks and no scripts. It only declares the MCP server. Claude Code connects to
-`https://harnessforce.dev/mcp` (or to `HARNESSFORCE_URL` when you set it in the environment or the `env` of
-your user settings) when a session starts, logs in with your browser (OAuth) the first time, and sends the
+`https://harnessforce.dev/mcp` when a session starts, logs in with your browser (OAuth) the first time, and sends the
 input of each tool the agent calls. The tools read and change the Issues, Sessions and other data of the
 Workspace and the Project you chose at login; what each one returns is subject to your role. Harnessforce keeps
 the data as described in the [privacy policy](https://harnessforce.dev/en/legal/privacy).
@@ -84,6 +83,23 @@ claude mcp login harnessforce-ops
 
 `harnessforce config set mcp off` does not remove servers you added yourself. Remove them with
 `claude mcp remove --scope user <name>` and `codex mcp remove <name>`.
+
+## Use it in claude.ai
+
+When you install the plugin in claude.ai, the custom connector it adds has the server URL
+`https://harnessforce.dev/mcp`. Keep the URL as it is and add the connector.
+
+To use another Harnessforce environment, such as staging, change the server URL of the connector to that
+environment's URL followed by `/mcp` (for example `https://stg.harnessforce.dev/mcp`), or add a custom
+connector with that URL yourself.
+
+The plugin itself always connects to `https://harnessforce.dev/mcp`. On a machine logged in to another
+environment (`harnessforce login --url https://stg.harnessforce.dev`), `harnessforce login` and
+`harnessforce config set mcp on` do not turn the plugin on in Claude Code. They add the MCP server
+`harnessforce` for that environment to the user scope instead
+(`claude mcp add --scope user --transport http harnessforce https://stg.harnessforce.dev/mcp`), and remove it
+again when the machine logs in to `https://harnessforce.dev` or turns the MCP server off. Codex uses the
+environment that `harnessforce login` wrote to `config.toml`.
 
 ## Why it is a plugin of its own
 

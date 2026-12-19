@@ -44,8 +44,15 @@ Customers only use the production Harnessforce, so the override below is not in 
   `Connecting to <URL> (not the default production endpoint)` before its success message; it prints nothing extra when the
   connection is the build default.
 - `HARNESSFORCE_URL` in the environment overrides the recorded Read API base URL for `harnessforce run` and
-  `harnessforce import`, and the MCP server URL of the plugin. The API token is still sent only to the
-  origin pinned by `harnessforce login`.
+  `harnessforce import`. The API token is still sent only to the origin pinned by `harnessforce login`.
+- Neither moves the MCP server of the `harnessforce-mcp` plugin, which is `<HARNESSFORCE_BUILD_URL>/mcp`
+  with no variable, because claude.ai does not expand variables in a plugin's `.mcp.json`. Instead, on a
+  machine where `harnessforce login --url` chose another environment, `harnessforce login` and
+  `harnessforce config set mcp on` leave the plugin off in Claude Code and add the MCP server `harnessforce`
+  at `<base URL>/mcp` to the user scope with `claude mcp add --scope user`. They remove that server when the
+  machine logs in to the build default again or turns the MCP server off. Codex already uses the URL
+  `harnessforce login` writes to `config.toml`. A plugin built for the environment (see
+  [Building the local marketplace](runbooks/local-marketplace.md)) points at it without the user scope server.
 - The default connection is a build input: `HARNESSFORCE_BUILD_URL=<apps/web base URL> pnpm build`
   (`https://harnessforce.dev` when unset). The plugin build uses the same value for its MCP server URL. See
   [Building the local marketplace](runbooks/local-marketplace.md).

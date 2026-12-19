@@ -44,6 +44,12 @@ import {
 } from "../import/read-api.js";
 import { type AgentRun, installClaudePlugin } from "../shared/agent-plugins.js";
 import { applyClaudeMarketplace } from "../shared/claude-marketplace.js";
+import {
+	addClaudeUserServer,
+	isPluginServer,
+	mcpServerUrl,
+	removeClaudeUserServer,
+} from "../shared/claude-mcp-server.js";
 import { collectionLimits } from "../shared/collection-limits.js";
 import { formatChanges } from "../shared/config-diff.js";
 import { fixedCliContext } from "../shared/fixed-cli.js";
@@ -501,6 +507,7 @@ async function plan(
 					chosen.choices.mcp &&
 					args.target === undefined &&
 					(args.choices.mcp === true || args.choices.preset !== undefined),
+				isMcpPluginServer: isPluginServer(connection, deps.defaultUrl),
 				isDryRun: args.isDryRun || isRehearsal,
 			},
 			loggedIn.filter((id) => id !== DRY_RUN_WORKSPACE),
@@ -852,7 +859,7 @@ async function apply(
 		))
 	)
 		deps.stderr(`${LOGIN_MESSAGES.claudeMarketplaceNotSynced}\n`);
-	const mcpSetup = await installMcpPlugin(chosen, deps);
+	const mcpSetup = await installMcpPlugin(chosen, recordedUrl, deps);
 	const codexPinVersion = chosen.choices.agents.has("codex")
 		? await pinCodexAtLogin(args, deps)
 		: undefined;
@@ -985,6 +992,7 @@ async function pinCodexAtLogin(
 // 入れられなくても接続と鍵の保存は済んでいるため、loginを失敗にせず、残る手順を示す。返すのは、残りの手順を示すagent。
 async function installMcpPlugin(
 	chosen: Chosen,
+	connection: string,
 	deps: LoginDeps,
 ): Promise<McpSetup> {
 	const none: McpSetup = { agents: [], isInstalling: false };
@@ -992,6 +1000,10 @@ async function installMcpPlugin(
 	const codex: Agent[] = chosen.choices.agents.has("codex") ? ["codex"] : [];
 	if (!chosen.choices.agents.has("claude_code"))
 		return { agents: codex, isInstalling: false };
+	if (!isPluginServer(connection, deps.defaultUrl))
+		return addUserServer(mcpServerUrl(connection), codex, deps);
+	// 前に別の接続先へloginしたときに足したserverを消し、pluginのserverと並べない。
+	await removeClaudeUserServer(deps.agentRun);
 	const read = await readUserSettings(userSettingsPath(deps.env, deps.homeDir));
 	const settings = read.kind === "ok" ? read.settings : {};
 	const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID, {
@@ -1008,7 +1020,35 @@ async function installMcpPlugin(
 	};
 }
 
-type McpSetup = { agents: Agent[]; isInstalling: boolean };
+const userServerAddedLine = (server: string) =>
+	`Claude Code: added the MCP server harnessforce for ${server} to the user scope, because the harnessforce-mcp plugin connects only to the default endpoint`;
+const userServerFailedLine = (server: string) =>
+	`The MCP server is on, but \`claude mcp add\` could not add the MCP server harnessforce for ${server} to Claude Code, so Claude Code has no MCP tools yet. Run \`harnessforce config set mcp on\` once \`claude\` works on this machine`;
+
+// buildと別の接続先へloginした端末: pluginはbuildの接続先を指すため、loginした接続先のserverをuser scopeに足す。
+async function addUserServer(
+	server: string,
+	codex: Agent[],
+	deps: LoginDeps,
+): Promise<McpSetup> {
+	const added = await addClaudeUserServer(deps.agentRun, server);
+	if (added !== "added") {
+		deps.stdout(`${userServerFailedLine(server)}\n`);
+		return { agents: codex, isInstalling: false };
+	}
+	deps.stdout(`${userServerAddedLine(server)}\n`);
+	return {
+		agents: ["claude_code", ...codex],
+		isInstalling: false,
+		isClaudeUserServer: true,
+	};
+}
+
+type McpSetup = {
+	agents: Agent[];
+	isInstalling: boolean;
+	isClaudeUserServer?: boolean;
+};
 
 async function isImportingPreset(homeDir: string): Promise<boolean> {
 	const settings = await readDeviceSettings(homeDir);
