@@ -819,6 +819,8 @@ describe("harnessforce status and what this machine sends", () => {
 			entry?: boolean;
 			codexUrl?: string;
 			agentRun?: AgentRun;
+			// loginした接続先をbuildの既定の接続先にし、pluginが指す端末にする。省けば、pluginの接続先（PLUGIN_URL）と違う。
+			isPluginUrl?: boolean;
 		}) {
 			const { run, home } = await setup();
 			const edit = (path: string, change: object) =>
@@ -845,7 +847,10 @@ describe("harnessforce status and what this machine sends", () => {
 					`[mcp_servers.harnessforce]\nurl = "${options.codexUrl}"\n`,
 				);
 			}
-			const deps = { agentRun: options.agentRun ?? (async () => undefined) };
+			const deps = {
+				agentRun: options.agentRun ?? (async () => undefined),
+				...(options.isPluginUrl ? { defaultUrl: env.HARNESSFORCE_URL } : {}),
+			};
 			const text = linesOf((await run([], deps)).out);
 			const start = text.findIndex((line) => line.startsWith("mcp: "));
 			return {
@@ -908,11 +913,31 @@ describe("harnessforce status and what this machine sends", () => {
 				"the harnessforce-mcp plugin is turned on but not installed. Run `harnessforce config set mcp on` to install it",
 			],
 		])("says when the plugin is %s", async (_, options, message) => {
-			const { lines } = await machine({ mcp: true, ...options });
+			const { lines } = await machine({
+				mcp: true,
+				isPluginUrl: true,
+				...options,
+			});
 			expect(lines).toContain(`  Claude Code: ${message}`);
 			expect(lines).toContain(
 				"  Codex: the harnessforce MCP server is not configured. Run `harnessforce config set mcp on`",
 			);
+		});
+
+		// stagingのように、loginした接続先をpluginが指さない端末では、loginと`config set mcp on`がuser scopeのserverを足す。
+		it("shows the user scope server on a machine logged in to a connection the plugin does not point to", async () => {
+			const { lines, json, url } = await machine({ mcp: true });
+			expect(lines.slice(0, 2)).toEqual([
+				"mcp: on (this machine's choice)",
+				`  Claude Code: uses the MCP server harnessforce in the user scope, server ${url}/mcp, in place of the harnessforce-mcp plugin, which connects only to the default endpoint. This command does not check it: run \`claude mcp get harnessforce\`, or \`harnessforce config set mcp on\` to add it again`,
+			]);
+			expect(lines).toContain(
+				"    - To read another Project in Claude Code: run `claude mcp login harnessforce` again, choose it in the browser, and restart Claude Code",
+			);
+			expect(json).toMatchObject({
+				claude_code_plugin: "absent",
+				claude_code_server_url: `${url}/mcp`,
+			});
 		});
 
 		it("does not claim that the plugin is installed when it could not check", async () => {
