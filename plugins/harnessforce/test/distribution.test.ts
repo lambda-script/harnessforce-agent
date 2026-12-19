@@ -14,9 +14,12 @@ function filesUnder(dir: string): string[] {
 		.sort();
 }
 
-// Windowsのcheckoutはcommitした改行をCRLFへ変える。
+// Windowsのcheckoutはcommitした改行をCRLFへ変え、bundleはそのmarkdownを`\r\n`のescapeで文字列に埋める。
+// hookは埋めた文字列の改行を読む前にLFへ揃える（agent-coreのusing-harnessforce.ts）。
 const readText = (path: string) =>
-	readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+	readFileSync(path, "utf8")
+		.replace(/\r\n/g, "\n")
+		.replace(/\\r\\n/g, "\\n");
 
 describe.each(["harnessforce", "harnessforce-mcp"])(
 	"the committed %s plugin",
