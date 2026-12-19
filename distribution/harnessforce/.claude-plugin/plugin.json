@@ -23,5 +23,5 @@
       "description": "Optional. Where the ingest key sends. Leave it empty for https://ingest.harnessforce.dev."
     }
   },
-  "version": "0.14.0"
+  "version": "0.15.0"
 }
