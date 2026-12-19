@@ -38,9 +38,8 @@ const SESSION_CONTEXT = `${JSON.stringify({
 		additionalContext: `harnessforce agent_session_id: s-1\n\n${usingHarnessforceBody}`,
 	},
 })}\n`;
-// Claude Codeが展開する`${HARNESSFORCE_URL:-<既定の接続先>}`の形。
-const mcpUrl = (base: string) =>
-	`\${HARNESSFORCE_URL:-${base.replace(/\/+$/, "")}}/mcp`;
+// claude.aiは変数を展開しないため、既定の接続先をそのまま書く。
+const mcpUrl = (base: string) => `${base.replace(/\/+$/, "")}/mcp`;
 // buildの出力をnode_modulesの無い場所へ写し、bundleが依存packageを実行時に解決しないことも確かめる。
 let marketplace: string;
 let hookScript: string;
@@ -332,9 +331,8 @@ describe("built marketplace", () => {
 		]);
 	});
 
-	// correlation.md「接続先」: MCP serverのURLはCLIの既定の接続先と同じbuildの入力を既定値とし、実行時に環境変数HARNESSFORCE_URLで上書きできる。
-	// biome-ignore lint/suspicious/noTemplateCurlyInString: 題名に書くのはClaude Codeの環境変数の展開であり、JSのtemplateではない。
-	it("declares the MCP server at ${HARNESSFORCE_URL:-<connection>}/mcp over HTTP, from the CLI's build input", () => {
+	// correlation.md「接続先」: MCP serverのURLはCLIの既定の接続先と同じbuildの入力から作る。
+	it("declares the MCP server at <connection>/mcp over HTTP, from the CLI's build input", () => {
 		const { url } = readJson(
 			fileURLToPath(
 				new URL(

@@ -155,7 +155,8 @@ describe("harnessforce config set mcp on", () => {
 			code: 0,
 			out: [
 				"mcp is on",
-				`Claude Code: installed and turned on the harnessforce-mcp plugin for ${URL_A}/mcp`,
+				// pluginのMCP serverは、loginした接続先ではなくbuildの既定の接続先を指す。
+				"Claude Code: installed and turned on the harnessforce-mcp plugin for https://app.example.test/mcp",
 				`Codex: wrote the harnessforce MCP server ${URL_A}/mcp in ~/.codex/config.toml`,
 				"The login and the ingest key of this machine did not change",
 				"Each agent connects to the MCP server when it starts, in any repository, and does not send the repository's name",
