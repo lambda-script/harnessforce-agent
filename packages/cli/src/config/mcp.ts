@@ -12,6 +12,12 @@ import { readDeviceDestinations, readSettingsEnv } from "../destinations.js";
 import { withAdditions } from "../login/choices.js";
 import { tilde } from "../login/plan.js";
 import { type AgentRun, installClaudePlugin } from "../shared/agent-plugins.js";
+import {
+	addClaudeUserServer,
+	isPluginServer,
+	mcpServerUrl,
+	removeClaudeUserServer,
+} from "../shared/claude-mcp-server.js";
 import { codexConfigPath, withCodexMcpServer } from "../shared/codex-config.js";
 import { MCP_CONNECTS_LINE, mcpNextSteps } from "../shared/mcp-guide.js";
 import {
@@ -49,7 +55,8 @@ export type McpConfigDeps = {
 	env: Env;
 	homeDir: string;
 	agentRun: AgentRun;
-	// buildの既定の接続先。Claude CodeのpluginのMCP serverは、loginした接続先ではなく、これをそのまま書いたURLを指す。
+	// buildの既定の接続先。Claude CodeのpluginのMCP serverは、これをそのまま書いたURLを指す。loginした接続先が違えば、
+	// pluginの代わりにuser scopeのserverを足す。
 	defaultUrl: string;
 	stdout: (text: string) => void;
 	stderr: (text: string) => void;
@@ -91,6 +98,21 @@ const installFailedLines = (wasOn: boolean) => [
 	"Claude Code downloads the plugin from GitHub and npm. Check the network and proxy of this machine, then run `harnessforce config set mcp on` again",
 ];
 
+const USER_SERVER_REMOVED =
+	"Claude Code: removed the MCP server harnessforce that this command added to the user scope for another endpoint";
+
+// 足せなかったときは、何も書いていない。
+const userServerFailedLines = (
+	server: string,
+	wasOn: boolean,
+	added: "no-agent" | "failed",
+) => [
+	`Could not add the MCP server harnessforce for ${server} to Claude Code, so nothing was changed: mcp is still ${onOff(wasOn)}`,
+	added === "no-agent"
+		? "`claude` was not found. Install Claude Code, then run `harnessforce config set mcp on` again"
+		: "`claude mcp add` failed. Check that `claude mcp list` works, then run `harnessforce config set mcp on` again",
+];
+
 type ClaudePlan = {
 	path: string;
 	// 書く前の`enabledPlugins`のentry。導入の後で書けなかったときに戻す。
@@ -98,6 +120,8 @@ type ClaudePlan = {
 	// 導入の前の設定。導入のcommandがmarketplaceのentryから落とす値を書き戻す。
 	before: Readonly<Record<string, unknown>>;
 	isInstalling: boolean;
+	// pluginの代わりに足すuser scopeのserverのURL。loginした接続先をpluginが指すならundefined。
+	userServer: string | undefined;
 };
 
 const urlOf = (value: string | undefined): string | undefined => {
@@ -180,6 +204,12 @@ export async function setMcp(
 				entry: mcpPluginEntry(settings),
 				before: settings,
 				isInstalling: false,
+				userServer:
+					isOn &&
+					claudeUrl !== undefined &&
+					!isPluginServer(claudeUrl, deps.defaultUrl)
+						? mcpServerUrl(claudeUrl)
+						: undefined,
 			};
 	}
 	const editCodex = (text: string | null) =>
@@ -196,7 +226,11 @@ export async function setMcp(
 		}
 
 	// 設定を書く前に導入する。導入できなければ何も書かずに終え、`mcp`の値と実際の状態を食い違わせない。
-	if (isOn && claude) {
+	if (claude?.userServer !== undefined) {
+		const added = await addClaudeUserServer(deps.agentRun, claude.userServer);
+		if (added !== "added")
+			return fail(...userServerFailedLines(claude.userServer, wasOn, added));
+	} else if (isOn && claude) {
 		const installed = await installClaudePlugin(deps.agentRun, MCP_PLUGIN_ID, {
 			marketplaceSource: marketplaceSourceArg(claude.before),
 			onInstall: () => deps.stderr(`${MCP_PLUGIN_INSTALLING}\n`),
@@ -218,7 +252,12 @@ export async function setMcp(
 			files.push(
 				...(await stage(claudePath, await modeOf(claudePath), (text) => {
 					const before = parsed(text);
-					const after = withMcpPlugin(before, isOn, beforeInstall);
+					// user scopeのserverを足した端末では、pluginのserverを並べないよう、pluginのentryを消す。
+					const after = withMcpPlugin(
+						before,
+						isOn && claude?.userServer === undefined,
+						beforeInstall,
+					);
 					return isSame(before, after)
 						? text
 						: `${JSON.stringify(after, null, 2)}\n`;
@@ -251,7 +290,9 @@ export async function setMcp(
 		written = error instanceof ChangedMeanwhile ? error : "failed";
 	}
 	if (written !== "ok") {
-		if (isOn && claude) await restoreEntry(claude);
+		if (claude?.userServer !== undefined)
+			await removeClaudeUserServer(deps.agentRun);
+		else if (isOn && claude) await restoreEntry(claude);
 		if (written === "busy") return fail(DEVICE_SETTINGS_BUSY);
 		return fail(
 			written === "failed"
@@ -264,13 +305,19 @@ export async function setMcp(
 		(dir) =>
 			`Not applied to ${printable(dir)}, which has its own settings. Run the command again with CLAUDE_CONFIG_DIR or CODEX_HOME set to it`,
 	);
-	const pluginServer = `${urlOf(deps.defaultUrl)}/mcp`;
+	// 前に別の接続先で足したserverを、pluginに戻すときとoffにするときに消す。
+	const isUserServerRemoved =
+		claude !== undefined &&
+		claude.userServer === undefined &&
+		(await removeClaudeUserServer(deps.agentRun));
+	const pluginServer = mcpServerUrl(deps.defaultUrl);
 	const lines = isOn
 		? onLines()
 		: [
 				claude?.entry === undefined
 					? `Claude Code: the ${PLUGIN} was already off`
 					: `Claude Code: turned off the ${PLUGIN}. Run /reload-plugins in an open session, or restart Claude Code`,
+				...(isUserServerRemoved ? [USER_SERVER_REMOVED] : []),
 				isCodexChanged
 					? `Codex: removed the harnessforce MCP server from ${label(codexPath)}. Restart Codex`
 					: "Codex: the harnessforce MCP server was already off",
@@ -280,13 +327,19 @@ export async function setMcp(
 	deps.stdout(`${[`mcp is ${onOff(isOn)}`, ...lines].join("\n")}\n`);
 	return 0;
 
-	// claude.aiが変数を展開しないため、pluginのURLはbuildの接続先に固定した。loginで別の接続先（stagingなど）を選んだ端末には、
-	// Claude Codeでその接続先を使う手順を示す。
-	function otherServerLines(): string[] {
-		const server = `${claudeUrl}/mcp`;
-		if (claudeUrl === undefined || server === pluginServer) return [];
+	function claudeLines(plan: ClaudePlan): string[] {
+		if (plan.userServer !== undefined)
+			return [
+				`Claude Code: added the MCP server harnessforce for ${plan.userServer} to the user scope, because the ${PLUGIN} connects only to ${pluginServer}`,
+				...(plan.entry === undefined
+					? []
+					: [`Claude Code: turned off the ${PLUGIN}`]),
+			];
 		return [
-			`Claude Code: the plugin connects to ${pluginServer}, not to ${server} that this machine is logged in to. To use ${server} in Claude Code, run \`claude plugin disable ${MCP_PLUGIN_ID}\` and \`claude mcp add --scope user --transport http harnessforce ${server}\``,
+			plan.isInstalling
+				? `Claude Code: turned on the ${PLUGIN} for ${pluginServer}. It is not installed yet: Claude Code installs it when it starts`
+				: `Claude Code: installed and turned on the ${PLUGIN} for ${pluginServer}`,
+			...(isUserServerRemoved ? [USER_SERVER_REMOVED] : []),
 		];
 	}
 
@@ -299,14 +352,7 @@ export async function setMcp(
 			...(writesCodex ? (["codex"] as const) : []),
 		];
 		return [
-			...(claude
-				? [
-						claude.isInstalling
-							? `Claude Code: turned on the ${PLUGIN} for ${pluginServer}. It is not installed yet: Claude Code installs it when it starts`
-							: `Claude Code: installed and turned on the ${PLUGIN} for ${pluginServer}`,
-						...otherServerLines(),
-					]
-				: []),
+			...(claude ? claudeLines(claude) : []),
 			...(isClaudeSkipped ? [LINES.claudeNotSetUp] : []),
 			...(writesCodex
 				? [
@@ -316,7 +362,10 @@ export async function setMcp(
 			LINES.keysUnchanged,
 			...skipped,
 			MCP_CONNECTS_LINE,
-			...mcpNextSteps(agents, { isInstalling: claude?.isInstalling ?? false }),
+			...mcpNextSteps(agents, {
+				isInstalling: claude?.isInstalling ?? false,
+				isClaudeUserServer: claude?.userServer !== undefined,
+			}),
 		];
 	}
 }

@@ -93,16 +93,13 @@ To use another Harnessforce environment, such as staging, change the server URL 
 environment's URL followed by `/mcp` (for example `https://stg.harnessforce.dev/mcp`), or add a custom
 connector with that URL yourself.
 
-In Claude Code on a machine logged in to another environment (`harnessforce login --url`), the plugin still
-connects to `https://harnessforce.dev/mcp`. `harnessforce config set mcp on` prints the two commands that turn
-the plugin off and add the server of that environment instead:
-
-```sh
-claude plugin disable harnessforce-mcp@harnessforce-agent
-claude mcp add --scope user --transport http harnessforce https://stg.harnessforce.dev/mcp
-```
-
-Codex uses the environment that `harnessforce login` wrote to `config.toml`.
+The plugin itself always connects to `https://harnessforce.dev/mcp`. On a machine logged in to another
+environment (`harnessforce login --url https://stg.harnessforce.dev`), `harnessforce login` and
+`harnessforce config set mcp on` do not turn the plugin on in Claude Code. They add the MCP server
+`harnessforce` for that environment to the user scope instead
+(`claude mcp add --scope user --transport http harnessforce https://stg.harnessforce.dev/mcp`), and remove it
+again when the machine logs in to `https://harnessforce.dev` or turns the MCP server off. Codex uses the
+environment that `harnessforce login` wrote to `config.toml`.
 
 ## Why it is a plugin of its own
 

@@ -1,6 +1,6 @@
 import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
-import { withoutExtras } from "@harnessforce/agent-core/url";
+import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
@@ -21,8 +21,10 @@ import {
 } from "../config/presets.js";
 import { sendContentOf } from "../config/scopes.js";
 import { claudeCodeContent, hasWorkspaceKey } from "../config/send-content.js";
+import { readSettingsEnv } from "../destinations.js";
 import { foundAgents } from "../login/choices.js";
 import { type AgentRun, claudePluginVersion } from "../shared/agent-plugins.js";
+import { isPluginServer, mcpServerUrl } from "../shared/claude-mcp-server.js";
 import {
 	codexConfigPath,
 	codexMcpUrl,
@@ -160,13 +162,24 @@ async function readMcpState(deps: CollectionStatusDeps, isOn: boolean) {
 		isOn && plugin === "enabled"
 			? await claudePluginVersion(deps.agentRun, MCP_PLUGIN_ID)
 			: undefined;
+	// pluginの`.mcp.json`はbuildの接続先を指す。別の接続先へloginした端末では、loginと`config set mcp on`がpluginの代わりに
+	// user scopeのserverを足すため、loginした接続先を示す。
+	async function claudeServerUrl(): Promise<string | null> {
+		if (plugin === "enabled") return shownUrl(mcpServerUrl(deps.defaultUrl));
+		const loggedIn = parseAllowedUrl(
+			(await readSettingsEnv(settingsPath)).HARNESSFORCE_URL,
+		);
+		return isOn &&
+			loggedIn !== undefined &&
+			!isPluginServer(loggedIn.href, deps.defaultUrl)
+			? shownUrl(mcpServerUrl(loggedIn.href))
+			: null;
+	}
 	return {
 		claude_code_plugin: plugin,
 		claude_code_plugin_installed:
 			version === undefined ? null : version !== null,
-		claude_code_server_url:
-			// pluginの`.mcp.json`は、buildの接続先をそのまま書いたURLを指す。loginした接続先では変わらない。
-			plugin === "enabled" ? shownUrl(`${deps.defaultUrl}/mcp`) : null,
+		claude_code_server_url: await claudeServerUrl(),
 		codex_server_url: codexText ? shownUrl(codexMcpUrl(codexText)) : null,
 	} as const;
 }
@@ -351,7 +364,12 @@ function mcpLines(
 					]
 				: []),
 		];
+	// pluginを有効にしていない端末にserverのURLがあれば、loginした接続先をpluginが指さず、user scopeのserverで指す端末である。
+	const isClaudeUserServer =
+		mcp.claude_code_plugin !== "enabled" && claudeUrl !== null;
 	const claudeLine = () => {
+		if (isClaudeUserServer)
+			return `uses the MCP server harnessforce in the user scope, server ${printable(claudeUrl)}, in place of the harnessforce-mcp plugin, which connects only to the default endpoint. This command does not check it: run \`claude mcp get harnessforce\`, or \`harnessforce config set mcp on\` to add it again`;
 		if (mcp.claude_code_plugin === "disabled")
 			return `the harnessforce-mcp plugin is disabled. ${MCP_ON} to turn it on again, or \`harnessforce config set mcp off\` so the choice matches`;
 		if (mcp.claude_code_plugin === "absent")
@@ -371,7 +389,9 @@ function mcpLines(
 						: `  Codex: the harnessforce MCP server is not configured. ${MCP_ON}`,
 				]
 			: []),
-		...[MCP_CONNECTS_LINE, ...mcpCheckLines(agents)].map((line) => `  ${line}`),
+		...[MCP_CONNECTS_LINE, ...mcpCheckLines(agents, isClaudeUserServer)].map(
+			(line) => `  ${line}`,
+		),
 	];
 }
 
