@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline/promises";
@@ -20,7 +20,12 @@ import {
 import { hasMarker } from "./collect/marker.js";
 import { managedFileFor } from "./config/managed-file.js";
 import type { Keychain } from "./credentials/keychain.js";
-import { createSystemKeychain } from "./credentials/system-keychain.js";
+import { createOsKeychain } from "./credentials/os-keychain.js";
+import {
+	createSecretServiceLock,
+	sessionBusAddress,
+} from "./credentials/secret-service-lock.js";
+import { createSecretServiceProcess } from "./credentials/secret-service-process.js";
 import { createPeerLookup } from "./forward/peer.js";
 import { isPortFree } from "./forward/port.js";
 import { codexManagedDirFor } from "./hook/codex-config.js";
@@ -106,11 +111,19 @@ export async function main(
 			env: process.env,
 			keychain:
 				overrides.keychain ??
-				createSystemKeychain({
+				createOsKeychain({
 					platform: process.platform,
-					env: process.env,
-					processCwd: process.cwd(),
-					uid: process.getuid?.() ?? 0,
+					// native moduleは使う時だけ読み込み、読めない端末ではkeychainが使えないものとして扱う。
+					load: () => import("@napi-rs/keyring"),
+					secretService: createSecretServiceProcess({
+						execPath: process.execPath,
+						resolveKeyring: () => require.resolve("@napi-rs/keyring"),
+						lock: createSecretServiceLock({
+							address: sessionBusAddress(process.env),
+							uid: process.getuid?.() ?? 0,
+							readComm: (pid) => readFile(`/proc/${pid}/comm`, "utf8"),
+						}),
+					}),
 				}),
 			stdout: (text) => process.stdout.write(text),
 			stderr: (text) => process.stderr.write(text),

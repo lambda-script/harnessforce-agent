@@ -28,12 +28,9 @@ export type SecretServiceStore = CredentialStore & {
 };
 
 type Options = {
-	kernel: CredentialStore & { isCommandMissing?(): Promise<boolean> };
+	kernel: CredentialStore;
 	secretService: SecretServiceStore;
 	unavailableHint: string;
-	// 両方の保存先を使えない理由に`keyctl`の欠如を含むときに、unavailableHintへ続ける案内
-	// （correlation.md「keychainの読み書きの手段」）。
-	keyctlHint?: string;
 };
 
 // correlation.md「実行環境」: ロックされたSecret Serviceは解錠の確認を待ち、画面の無いsessionでは終わらない。
@@ -103,22 +100,13 @@ function build(
 	const storeAt = (location: Location) =>
 		location === "kernel" ? kernel : secretService;
 
-	let unavailableHint = options.unavailableHint;
 	return {
-		get unavailableHint() {
-			return unavailableHint;
-		},
+		unavailableHint: options.unavailableHint,
 		async isAvailable() {
-			const isAvailable =
+			return (
 				(await succeeds(() => kernel.get(PROBE_ACCOUNT, timeoutMs))) ||
-				(await succeeds(() => secretService.get(PROBE_ACCOUNT, timeoutMs)));
-			if (
-				!isAvailable &&
-				options.keyctlHint &&
-				(await kernel.isCommandMissing?.())
-			)
-				unavailableHint = `${options.unavailableHint}. ${options.keyctlHint}`;
-			return isAvailable;
+				(await succeeds(() => secretService.get(PROBE_ACCOUNT, timeoutMs)))
+			);
 		},
 		async get(account) {
 			const { location, isKernelBroken } = await locate(workspaceOf(account));

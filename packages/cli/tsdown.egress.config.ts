@@ -12,7 +12,7 @@ export default defineConfig({
 	plugins: [rawPlugin()],
 	dts: false,
 	deps: {
-		neverBundle: ["@harnessforce/semconv"],
+		neverBundle: ["@napi-rs/keyring", "@harnessforce/semconv"],
 		alwaysBundle: [/^@harnessforce\/agent-core\//],
 	},
 });
