@@ -1,8 +1,8 @@
 import { connect } from "node:net";
 
 // D-Busのsession busへのmethod callに使う最小の実装（D-Bus Specificationの"Message Protocol"）。
-// Secret Serviceの項目と解錠の状態だけを読むため、使う型（y b u s o g a v struct dict）だけを扱い、
-// unixのsocketとEXTERNAL認証だけに対応する。秘密を運ぶmethod（GetSecretsなど）には使わない。
+// Secret Serviceの項目を読み書きするため（correlation.md「keychainの読み書きの手段」）、使う型（y b u s o g a v struct dict）
+// だけを扱い、unixのsocketとEXTERNAL認証だけに対応する。
 
 export type DBusMessage = {
 	type: "method_call" | "method_return" | "error" | "signal";
@@ -292,8 +292,12 @@ type DBusCall = {
 	body?: unknown[];
 };
 
+type DBusSignal = { path: string; interface: string; member: string };
+
 export type DBusConnection = {
 	call(call: DBusCall): Promise<unknown[]>;
+	// 次に届く一致するsignalのbody。接続が閉じるか上限時間を超えれば失敗する。受けるにはAddMatchを先に呼ぶ。
+	nextSignal(signal: DBusSignal): Promise<unknown[]>;
 	close(): void;
 };
 
@@ -327,6 +331,11 @@ export function openBus(
 			number,
 			{ resolve: (body: unknown[]) => void; reject: (error: Error) => void }
 		>();
+		const signals = new Set<{
+			signal: DBusSignal;
+			resolve: (body: unknown[]) => void;
+			reject: (error: Error) => void;
+		}>();
 		let serial = 0;
 		let pending: Buffer = Buffer.alloc(0);
 		let isAuthenticated = false;
@@ -335,6 +344,8 @@ export function openBus(
 			reject(error);
 			for (const call of waiting.values()) call.reject(error);
 			waiting.clear();
+			for (const waiter of signals) waiter.reject(error);
+			signals.clear();
 		};
 		const timer = setTimeout(
 			() => fail(new Error("D-Bus timed out")),
@@ -351,6 +362,10 @@ export function openBus(
 				socket.write(
 					encodeMessage({ type: "method_call", serial, ...request }),
 				);
+			});
+		const nextSignal = (signal: DBusSignal) =>
+			new Promise<unknown[]>((resolveSignal, rejectSignal) => {
+				signals.add({ signal, resolve: resolveSignal, reject: rejectSignal });
 			});
 		socket.on("error", fail);
 		socket.on("close", () => fail(new Error("D-Bus connection closed")));
@@ -374,11 +389,25 @@ export function openBus(
 					path: "/org/freedesktop/DBus",
 					interface: "org.freedesktop.DBus",
 					member: "Hello",
-				}).then(() => resolve({ call, close }), fail);
+				}).then(() => resolve({ call, nextSignal, close }), fail);
 			}
 			const { messages, rest } = decodeMessages(pending);
 			pending = rest;
 			for (const message of messages) {
+				if (message.type === "signal") {
+					for (const waiter of signals) {
+						const { signal } = waiter;
+						if (
+							signal.path !== message.path ||
+							signal.interface !== message.interface ||
+							signal.member !== message.member
+						)
+							continue;
+						signals.delete(waiter);
+						waiter.resolve(message.body ?? []);
+					}
+					continue;
+				}
 				const replied =
 					message.replySerial === undefined
 						? undefined
