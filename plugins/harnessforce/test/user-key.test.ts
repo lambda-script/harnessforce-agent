@@ -890,7 +890,7 @@ process.stdout.write(JSON.stringify({ authorization: "Bearer " + key, omit_confi
 		it("does not retry after the time limit", async () => {
 			const began = Date.now();
 			expect(
-				await allow(shimDir("sleep 5"), homeWithFixedCli(), false),
+				await allow(shimDir("/bin/sleep 5"), homeWithFixedCli(), false),
 			).toEqual({ kind: "unreadable" });
 			expect(Date.now() - began).toBeLessThan(3000);
 		});

@@ -5,6 +5,7 @@ import {
 	commandLineFor,
 	findCommand,
 	type LookupFileSystem,
+	nodeScriptFor,
 } from "@harnessforce/agent-core/process/lookup";
 import {
 	type SessionContextLevel,
@@ -59,11 +60,17 @@ export type AllowRequest = {
 export type UnauthorizedReport = { cwd: string; sessionId: string };
 
 // 終了コード0で上限時間内に終わったときだけokとする。exitCodeは上限時間内に0以外で終わったときの終了コード。
+// timedOutは上限時間で止めたとき。
 export type ExecHf = (
 	file: string,
 	args: readonly string[],
 	options: { timeoutMs: number; windowsVerbatimArguments: boolean; env: Env },
-) => Promise<{ ok: boolean; stdout: string; exitCode?: number }>;
+) => Promise<{
+	ok: boolean;
+	stdout: string;
+	exitCode?: number;
+	timedOut?: boolean;
+}>;
 
 const EXIT_KEY_MISSING = 3;
 const EXIT_NOT_ALLOWED = 6;
@@ -75,6 +82,8 @@ const HF_TIMEOUT_MS = 1000;
 const SESSION_START_TIMEOUT_MS = 7000;
 const HF_OUTPUT_LIMIT_BYTES = 64 * 1024;
 const BEARER = /^Bearer (\S+)$/;
+// CLIが答えとして返す終了コード。これ以外で終わったPATHのharnessforceは、CLIでないものとして起動し直す。
+const ANSWER_EXIT_CODES: readonly number[] = [3, 4, 5, EXIT_NOT_ALLOWED];
 const FAILURES: Record<number, AllowRead> = {
 	[EXIT_KEY_MISSING]: { kind: "absent" },
 	4: { kind: "withheld" },
@@ -218,18 +227,37 @@ function createHfRunner({
 					await commandLineFor(file, args, context, {
 						quoteArgs: args.length > 1,
 					});
-		const command = fromPath ?? (await fixedCommandLine(args));
-		if (!command) return undefined;
 		// hookの上限時間を、kernelのkeyringからSecret Serviceへ移す処理で使わせない（correlation.md「CLI」）。
-		return exec(command.file, command.args, {
-			timeoutMs,
-			windowsVerbatimArguments: command.verbatim,
-			env: {
-				...env,
-				HARNESSFORCE_NO_MIGRATE: "1",
-				HARNESSFORCE_PLUGIN_VERSION: pluginVersion,
-			},
-		});
+		const start = (command: {
+			file: string;
+			args: string[];
+			verbatim: boolean;
+		}) =>
+			exec(command.file, command.args, {
+				timeoutMs,
+				windowsVerbatimArguments: command.verbatim,
+				env: {
+					...env,
+					HARNESSFORCE_NO_MIGRATE: "1",
+					HARNESSFORCE_PLUGIN_VERSION: pluginVersion,
+				},
+			});
+		if (!fromPath) {
+			const fixed = await fixedCommandLine(args);
+			return fixed && start(fixed);
+		}
+		const result = await start(fromPath);
+		// correlation.md「実行環境」: miseのshimのように、PATHで見つけたものがNode.jsのscriptでなく、起動に失敗するかCLIの答えでない
+		// 終了コードで終わったら、固定の場所のCLIで1回だけ起動し直す。上限時間で止めた起動は、hookの上限時間を超えるため起動し直さない。
+		const keepsResult =
+			result.ok ||
+			result.timedOut === true ||
+			(result.exitCode !== undefined &&
+				ANSWER_EXIT_CODES.includes(result.exitCode));
+		if (keepsResult || file === undefined) return result;
+		if ((await nodeScriptFor(file, context)) !== undefined) return result;
+		const fixed = await fixedCommandLine(args);
+		return fixed ? start(fixed) : result;
 	};
 }
 
@@ -401,6 +429,7 @@ export const execHf: ExecHf = (file, args, options) =>
 					...(error && !error.killed && typeof error.code === "number"
 						? { exitCode: error.code }
 						: {}),
+					...(error?.killed ? { timedOut: true } : {}),
 				}),
 		);
 	});
