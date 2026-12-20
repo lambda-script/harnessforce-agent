@@ -275,3 +275,49 @@ export const ISSUE_SESSION_REQUESTS = {
 } as const;
 
 export type IssueSessionRequestName = keyof typeof ISSUE_SESSION_REQUESTS;
+
+// correlation.md「送り直し」: `harnessforce import --resend`が、送信済みとしたsessionがHarnessforceに有るかを判定する
+// 一覧の要求の正本。要求のqueryは閉じたobjectとし、本体が受け付ける形の部分集合（CLIが送る名前）とする。応答はCLIが
+// 判定に読む`agent`と`agent_session_id`だけを持ち、本体の検査では`openResult`で開く。
+
+// 本体は1〜100の10進の整数だけを受け付ける。先頭の0は拒否する。
+const PageLimit = Type.String({ pattern: "^(?:[1-9][0-9]?|100)$" });
+// 本体が受け付けるoffset付きの日時。秒と小数（millisecondまで）は任意。存在しない日付は本体が拒否する。
+const OffsetDateTime = Type.String({
+	pattern:
+		"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$",
+});
+
+export const SESSION_RESEND_REQUESTS = {
+	list_sessions: {
+		method: "GET",
+		path: "/api/v1/sessions",
+		query: Type.Object(
+			{
+				from: Type.Optional(OffsetDateTime),
+				to: Type.Optional(OffsetDateTime),
+				limit: Type.Optional(PageLimit),
+				cursor: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]+$" })),
+			},
+			closed,
+		),
+		body: null,
+		statuses: [200],
+		/** `agent`は文字列のまま比べる。telemetryから導いたSessionは`claude_code`と`codex`以外のagentも持ちうる。 */
+		response: Type.Object(
+			{
+				items: Type.Array(
+					Type.Object(
+						{ agent: Type.String(), agent_session_id: Type.String() },
+						closed,
+					),
+				),
+				next_cursor: Type.Union([Type.String(), Type.Null()]),
+			},
+			closed,
+		),
+		errorCodes: ["invalid_request", "not_found"],
+	},
+} as const;
+
+export type SessionResendRequestName = keyof typeof SESSION_RESEND_REQUESTS;
