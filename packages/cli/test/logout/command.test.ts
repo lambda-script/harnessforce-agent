@@ -596,8 +596,8 @@ describe("harnessforce logout", () => {
 		expect(files.settings()).toEqual(loggedInSettings());
 	});
 
-	// WindowsはPOSIXのpermission bitを持たず、directoryを書けなくできない。
-	it.skipIf(process.platform === "win32")(
+	// WindowsはPOSIXのpermission bitを持たず、rootは権限bitを無視するため、どちらもdirectoryを書けなくできない。
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		"ends with the settings removal message when the settings cannot be written",
 		async () => {
 			const files = logoutHome({
