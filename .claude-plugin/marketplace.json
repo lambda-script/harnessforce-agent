@@ -10,7 +10,8 @@
 			"source": {
 				"source": "git-subdir",
 				"url": "https://github.com/lambda-script/harnessforce-agent.git",
-				"path": "distribution/harnessforce"
+				"path": "distribution/harnessforce",
+				"ref": "@harnessforce/claude-code-plugin@0.15.0"
 			},
 			"description": "Link Claude Code and Codex sessions to your Harnessforce issues, and send Claude Code sessions to Harnessforce"
 		},
@@ -19,7 +20,8 @@
 			"source": {
 				"source": "git-subdir",
 				"url": "https://github.com/lambda-script/harnessforce-agent.git",
-				"path": "distribution/harnessforce-mcp"
+				"path": "distribution/harnessforce-mcp",
+				"ref": "@harnessforce/claude-code-mcp-plugin@0.15.0"
 			},
 			"description": "The Harnessforce MCP server for Claude Code, apart from the harnessforce plugin so that it can be turned off on its own"
 		}

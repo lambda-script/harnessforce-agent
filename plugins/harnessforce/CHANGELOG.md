@@ -1,5 +1,24 @@
 # @harnessforce/claude-code-plugin
 
+## 0.15.0
+
+### Minor Changes
+
+- d82cea3: Record Claude Code cloud sessions (`claude --cloud`, claude.ai/code, routines) without installing the CLI in the VM.
+  When `CLAUDE_CODE_REMOTE=true`, the hooks read no key, send without `Authorization` to the build's ingest through
+  the environment's proxy and CA, so the network secret of the environment authenticates them, and send only what
+  the metadata preset sends. Without the network secret, the first hook that gets 401 shows one line and the session
+  goes on. Sessions on a machine send as before.
+- 180ed31: Claude Code now installs the `harnessforce` and `harnessforce-mcp` plugins from the folders `distribution/harnessforce` and `distribution/harnessforce-mcp` of the repository, at the tag of the release, instead of from npm. The folders hold the same build that npm has, so a machine that installed the plugins from npm keeps its sessions sent after the update. Codex still installs them from npm.
+  
+  The plugins are shown as "Harnessforce Observability" (`harnessforce`) and "Harnessforce" (`harnessforce-mcp`). Their identifiers do not change.
+  
+  The `harnessforce` plugin takes an optional ingest key in its settings (`ingest_key`, kept in the OS keychain, and `ingest_endpoint`), for machines without `harnessforce login` such as cloud sessions. The hooks use a Workspace key from managed settings first, then this key, then the key of `harnessforce login`. A value that a repository's `.claude/settings.json` or `.claude/settings.local.json` also writes in `env` is ignored.
+
+### Patch Changes
+
+- 384a409: Register the session and send work locations when `harnessforce` on `PATH` is a version manager's shim that cannot start the CLI, such as mise's `No version is set for shim: harnessforce`. When the `harnessforce` found on `PATH` is not a Node.js script and fails to start or ends with an exit code other than 0, 3, 4, 5 or 6, the hooks run the CLI that `cli.json` in the CLI's fixed location points at once, with the same arguments, and use that result.
+
 ## 0.14.0
 
 ### Minor Changes
