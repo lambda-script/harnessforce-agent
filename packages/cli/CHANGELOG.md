@@ -1,5 +1,31 @@
 # @harnessforce/cli
 
+## 0.17.0
+
+### Minor Changes
+
+- 00165f8: Record Codex cloud tasks with `harnessforce collect`. Run `harnessforce collect setup codex` in the environment's setup
+  script: it marks the VM, starts `harnessforce collect --watch`, writes a `BASH_ENV` script that restarts it, and points
+  git's `core.hooksPath` at hooks that keep running the repository's own hooks and record each commit. The collector
+  reads the Codex rollouts and sends the registration, work locations and commits, and the session summary (model,
+  tokens, tool calls) to the build's ingest through the environment's proxy, with `HARNESSFORCE_INGEST_KEY` (a network
+  secret placeholder) as the key. It never reads the keychain or `HARNESSFORCE_ENDPOINT`, sends what the metadata preset
+  sends, and never stops the task. On a machine without the cloud marker it does nothing.
+- ce6250b: Read and write the OS keychain without a native module. The CLI no longer depends on `@napi-rs/keyring`: it uses
+  `/usr/bin/security` on macOS, Windows PowerShell (`CredReadW`, `CredWriteW`, `CredDeleteW`) on Windows, and on Linux
+  the Secret Service over D-Bus and `keyctl` (keyutils) for the kernel keyring. Keys saved by earlier versions are read
+  as they are, so you do not log in again. On macOS the first read of such a key may ask you once to allow `security`;
+  `harnessforce login`, `run`, `import` and `status` then save it again so later reads do not ask. On Linux without the
+  Secret Service, install keyutils for `keyctl`.
+
+### Patch Changes
+
+- f19e7f3: The `harnessforce-mcp` plugin can now be installed in claude.ai: its MCP server URL is `https://harnessforce.dev/mcp` with nothing to replace, instead of `${HARNESSFORCE_URL:-https://harnessforce.dev}/mcp`, which claude.ai showed as a placeholder in the custom connector.
+  
+  The plugin no longer follows `HARNESSFORCE_URL` in Claude Code. On a machine logged in to another environment with `harnessforce login --url`, `harnessforce login` and `harnessforce config set mcp on` keep Claude Code connected to that environment: they leave the plugin off and add the MCP server `harnessforce` for that environment to the user scope, and remove it when the machine comes back to the default endpoint or turns the MCP server off. `harnessforce status` shows that server. Codex is not affected.
+- Updated dependencies [28fc8ef]
+  - @harnessforce/semconv@0.10.0
+
 ## 0.16.0
 
 ### Minor Changes
