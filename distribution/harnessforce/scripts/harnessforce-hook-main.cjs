@@ -2747,6 +2747,12 @@ const HF_TIMEOUT_MS = 1e3;
 const SESSION_START_TIMEOUT_MS = 7e3;
 const HF_OUTPUT_LIMIT_BYTES = 65536;
 const BEARER = /^Bearer (\S+)$/;
+const ANSWER_EXIT_CODES = [
+	3,
+	4,
+	5,
+	EXIT_NOT_ALLOWED
+];
 const FAILURES = {
 	[EXIT_KEY_MISSING]: { kind: "absent" },
 	4: { kind: "withheld" },
@@ -2829,9 +2835,8 @@ function createHfRunner({ platform, env, exec, processCwd, fs, homeDir, execPath
 			...fs ? { fs } : {}
 		};
 		const file = await findCommand("harnessforce", context);
-		const command = (file === void 0 ? void 0 : await commandLineFor(file, args, context, { quoteArgs: args.length > 1 })) ?? await fixedCommandLine(args);
-		if (!command) return void 0;
-		return exec(command.file, command.args, {
+		const fromPath = file === void 0 ? void 0 : await commandLineFor(file, args, context, { quoteArgs: args.length > 1 });
+		const start = (command) => exec(command.file, command.args, {
 			timeoutMs,
 			windowsVerbatimArguments: command.verbatim,
 			env: {
@@ -2840,6 +2845,15 @@ function createHfRunner({ platform, env, exec, processCwd, fs, homeDir, execPath
 				HARNESSFORCE_PLUGIN_VERSION: pluginVersion
 			}
 		});
+		if (!fromPath) {
+			const fixed = await fixedCommandLine(args);
+			return fixed && start(fixed);
+		}
+		const result = await start(fromPath);
+		if (result.ok || result.timedOut === true || result.exitCode !== void 0 && ANSWER_EXIT_CODES.includes(result.exitCode) || file === void 0) return result;
+		if (await nodeScriptFor(file, context) !== void 0) return result;
+		const fixed = await fixedCommandLine(args);
+		return fixed ? start(fixed) : result;
 	};
 }
 function createAllowReader(options) {
@@ -2947,7 +2961,8 @@ const execHf = (file, args, options) => new Promise((resolve) => {
 	}, (error, stdout) => resolve({
 		ok: !error,
 		stdout,
-		...error && !error.killed && typeof error.code === "number" ? { exitCode: error.code } : {}
+		...error && !error.killed && typeof error.code === "number" ? { exitCode: error.code } : {},
+		...error?.killed ? { timedOut: true } : {}
 	}));
 });
 // src/main.ts
