@@ -26,6 +26,8 @@ export {
 	type RepositoryLinkRequestName,
 	type RepositoryStatusResponse,
 	RepositoryStatusResponseSchema,
+	SESSION_RESEND_REQUESTS,
+	type SessionResendRequestName,
 	type WorkspaceResponse,
 	WorkspaceResponseSchema,
 } from "./contracts/read-api.js";
