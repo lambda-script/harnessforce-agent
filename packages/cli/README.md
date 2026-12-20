@@ -211,8 +211,10 @@ The Claude Code plugin's hooks use the key that `harnessforce login` stores only
 Workspace ingest key in the managed settings comes first, then an `ingest_key` set in the `harnessforce` plugin's
 settings, then this key (see [The ingest key](https://github.com/lambda-script/harnessforce-agent/tree/main/plugins/harnessforce#the-ingest-key)). The login itself:
 
-1. It checks the OS keychain first: macOS Keychain or the Windows Credential Manager (through
-   [`@napi-rs/keyring`](https://github.com/Brooooooklyn/keyring-node)). On Linux it writes and deletes
+1. It checks the OS keychain first: macOS Keychain (through `/usr/bin/security`) or the Windows
+   Credential Manager (through Windows PowerShell). The CLI has no native module, and reads the keys
+   that earlier versions saved without logging in again; on macOS the first read of such a key may ask
+   you once to allow `security`. On Linux it writes and deletes
    a non-secret `availability-probe` item in the Secret Service (GNOME Keyring or KWallet), waiting at
    most 60 seconds for you to unlock it, and saves there when that works. With KWallet it also says
    which window asks for the password: KWallet shows one unlock window at a time, so an earlier
