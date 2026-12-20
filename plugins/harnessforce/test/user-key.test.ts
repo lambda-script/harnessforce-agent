@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
 	createAllowReader,
 	createCliVersionReader,
+	createWorkDeliverer,
 	type ExecHf,
 	execHf,
 } from "../src/user-key.js";
@@ -757,3 +758,141 @@ describe("falling back to the fixed location (correlation.md「実行環境」)"
 		expect(calls[0]?.file).toBe("/bin/harnessforce");
 	});
 });
+
+// correlation.md「実行環境」: PATHのharnessforceがNode.jsのscriptでなく（miseのshimなど）、起動に失敗するか、0、3〜6以外で
+// 終わったら、`cli.json`のentryを同じ引数で1回だけ起動し直す。
+describe.skipIf(process.platform === "win32")(
+	"retrying with the fixed location after a non-Node.js harnessforce fails",
+	() => {
+		const SHIM_FAILURE =
+			'echo "mise ERROR No version is set for shim: harnessforce" >&2\nexit 1';
+
+		function pathWith(script: string): string {
+			const dir = tempDir("hf-shim-");
+			const hf = join(dir, "harnessforce");
+			writeFileSync(hf, script);
+			chmodSync(hf, 0o755);
+			return dir;
+		}
+		const shimDir = (body: string) => pathWith(`#!/bin/sh\n${body}\n`);
+
+		// cli.jsonと、受けた引数を鍵に入れて返すNode.jsのentry。entryExistsが偽なら、entryを消した後の状態にする。
+		function homeWithFixedCli({ entryExists = true } = {}) {
+			const homeDir = tempDir("hf-home-");
+			const entry = join(homeDir, "cli", "bin.js");
+			if (entryExists) {
+				mkdirSync(dirname(entry), { recursive: true });
+				writeFileSync(
+					entry,
+					`const args = process.argv.slice(2);
+if (args[0] === "--version") { process.stdout.write("9.9.9\\n"); process.exit(0); }
+if (args.includes("--work-state")) { process.stdout.write(JSON.stringify({ result: "sent" })); process.exit(0); }
+const key = "fixed_" + (args.includes("--session-start") ? "start" : "later");
+process.stdout.write(JSON.stringify({ authorization: "Bearer " + key, omit_config_and_usage: false, repositories: [] }));
+`,
+				);
+			}
+			const dir = fixedCliDir({ platform: process.platform, env: {}, homeDir });
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "cli.json"), JSON.stringify({ entry }));
+			return homeDir;
+		}
+
+		const options = (pathDir: string, homeDir: string) => ({
+			pluginVersion: PLUGIN_VERSION,
+			platform: process.platform,
+			env: { PATH: pathDir },
+			exec: execHf,
+			processCwd: "/nonexistent-cwd",
+			homeDir,
+			execPath: process.execPath,
+		});
+		const allow = (pathDir: string, homeDir: string, starts: boolean) =>
+			createAllowReader(options(pathDir, homeDir))({
+				cwd: "/nonexistent-session",
+				sessionId: "s-1",
+				starts,
+			});
+
+		it.each([
+			[true, "fixed_start"],
+			[false, "fixed_later"],
+		])(
+			"uses the CLI in cli.json when the shim on PATH fails (session start: %s)",
+			async (starts, key) =>
+				expect(
+					await allow(shimDir(SHIM_FAILURE), homeWithFixedCli(), starts),
+				).toEqual(found(key)),
+		);
+
+		it("uses the CLI in cli.json when the harnessforce on PATH cannot start", async () =>
+			expect(
+				await allow(
+					pathWith("#!/nonexistent/interpreter\n"),
+					homeWithFixedCli(),
+					true,
+				),
+			).toEqual(found("fixed_start")));
+
+		it("delivers the work and reads the version through the same retry", async () => {
+			const pathDir = shimDir(SHIM_FAILURE);
+			const homeDir = homeWithFixedCli();
+			expect(
+				await createWorkDeliverer(options(pathDir, homeDir))({
+					cwd: "/nonexistent-session",
+					sessionId: "s-1",
+					statePath: "/nonexistent-state",
+				}),
+			).toBe("sent");
+			expect(
+				await createCliVersionReader(options(pathDir, homeDir))(
+					"/nonexistent-session",
+				),
+			).toBe("9.9.9\n");
+		});
+
+		it("keeps the first result when there is no cli.json", async () =>
+			expect(
+				await allow(shimDir(SHIM_FAILURE), tempDir("hf-home-"), true),
+			).toEqual({ kind: "unreadable" }));
+
+		it("keeps the first result when the entry in cli.json was removed", async () =>
+			expect(
+				await allow(
+					shimDir(SHIM_FAILURE),
+					homeWithFixedCli({ entryExists: false }),
+					true,
+				),
+			).toEqual({ kind: "unreadable" }));
+
+		it.each([
+			["0", "unreadable"],
+			["3", "absent"],
+			["4", "withheld"],
+			["5", "cliUnsupported"],
+			["6", "notAllowed"],
+		])("does not retry after exit code %s", async (code, kind) =>
+			expect(
+				await allow(shimDir(`exit ${code}`), homeWithFixedCli(), true),
+			).toEqual({ kind }),
+		);
+
+		it("does not retry when the harnessforce on PATH is a Node.js script", async () =>
+			expect(
+				await allow(
+					pathWith("#!/usr/bin/env node\nprocess.exit(1);\n"),
+					homeWithFixedCli(),
+					true,
+				),
+			).toEqual({ kind: "unreadable" }));
+
+		// 上限時間で止めた起動をやり直すと、SessionStartのhookの上限時間を超える。
+		it("does not retry after the time limit", async () => {
+			const began = Date.now();
+			expect(
+				await allow(shimDir("sleep 5"), homeWithFixedCli(), false),
+			).toEqual({ kind: "unreadable" });
+			expect(Date.now() - began).toBeLessThan(3000);
+		});
+	},
+);
