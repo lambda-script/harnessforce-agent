@@ -317,8 +317,8 @@ describe("scanSessions", () => {
 		expect(result).toMatchObject({ skippedLines: 3, skippedFiles: 0 });
 	});
 
-	// Windowsではchmod 0o000がreadを拒否せず、開けないfileを作れない。
-	it.skipIf(process.platform === "win32")(
+	// Windowsではchmod 0o000がreadを拒否せず、rootは権限bitを無視して読めるため、どちらも開けないfileを作れない。
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		"counts unreadable files as skipped",
 		async () => {
 			const dir = projects({

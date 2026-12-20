@@ -400,8 +400,8 @@ describe("parseTranscript", () => {
 			),
 		).toMatchObject({ kind: "session", skippedLines: 2 }));
 
-	// Windowsではchmod 0o000がreadを拒否せず、開けないfileを作れない。
-	it.skipIf(process.platform === "win32")(
+	// Windowsではchmod 0o000がreadを拒否せず、rootは権限bitを無視して読めるため、どちらも開けないfileを作れない。
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		"reports a file it cannot open as unreadable",
 		async () => {
 			const file = transcript(

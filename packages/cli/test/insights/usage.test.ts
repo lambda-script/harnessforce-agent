@@ -186,8 +186,8 @@ describe("usage of a session (terminal-only values)", () => {
 			(await usageOf(projects(main).projectsDir))?.subagent_models,
 		).toEqual([]));
 
-	// WindowsはPOSIXのpermission bitを持たず、chmodでfileを読めなくできない。
-	it.skipIf(process.platform === "win32")(
+	// WindowsはPOSIXのpermission bitを持たず、rootは権限bitを無視するため、どちらもchmodでfileを読めなくできない。
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		"gives null subagent models when a subagent transcript cannot be read",
 		async () => {
 			const { projectsDir, dir } = projects(main, {
