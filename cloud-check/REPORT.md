@@ -57,3 +57,6 @@ turbo を介さず、同じ script を直接実行した結果（原因の切り
 | `pnpm run test:root` | 0 | 13 file、765 test が通過 |
 
 ## 4. push と PR
+
+- branch `claude/cloud-check-harnessforce-agent` の push: 成功（`[new branch]`）
+- PR の作成（`gh api -X POST repos/lambda-script/harnessforce-agent/pulls`）: 成功 https://github.com/lambda-script/harnessforce-agent/pull/292
