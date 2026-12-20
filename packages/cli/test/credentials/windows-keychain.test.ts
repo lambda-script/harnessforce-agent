@@ -6,18 +6,23 @@ import {
 } from "../../src/credentials/os-command.js";
 import {
 	createWindowsStore,
-	POWERSHELL_ARGS,
-	powershellInput,
+	powershellArgs,
 	windowsTarget,
 } from "../../src/credentials/windows-keychain.js";
 import { loadLegacyKeyring, testWorkspace } from "./legacy-keyring.js";
+
+const encodedScript = (args: readonly string[]) =>
+	Buffer.from(
+		args[args.indexOf("-EncodedCommand") + 1] ?? "",
+		"base64",
+	).toString("utf16le");
 
 describe("Windows Credential Manager through PowerShell", () => {
 	it("uses the target name the previous version wrote", () => {
 		expect(windowsTarget("ws1:ingest-key")).toBe("ws1:ingest-key.harnessforce");
 	});
 
-	it("passes the script and the secret on stdin, not as arguments", async () => {
+	it("passes the script as an argument and only the secret on stdin", async () => {
 		const calls: { args: readonly string[]; input: string }[] = [];
 		const run: RunCommand = async (_file, args, options) => {
 			calls.push({ args, input: String(options.input) });
@@ -29,10 +34,22 @@ describe("Windows Credential Manager through PowerShell", () => {
 			run,
 		});
 		await store.set("ws1:ingest-key", "hf_ik_secret", 1_000);
-		expect(calls[0]?.args).toEqual(POWERSHELL_ARGS);
-		expect(calls[0]?.args.join(" ")).not.toContain("hf_ik_secret");
-		// 1行で評価させる。PowerShellは`-Command -`の標準入力を行ごとに実行する。
-		expect(calls[0]?.input.trimEnd().split("\n")).toHaveLength(1);
+		const args = calls[0]?.args ?? [];
+		// `-Command -`で標準入力からscriptを読ませると、CIのWindows PowerShell 5.1で操作が終わらなかった。
+		expect(args.slice(0, 3)).toEqual([
+			"-NoProfile",
+			"-NonInteractive",
+			"-EncodedCommand",
+		]);
+		expect(args).not.toContain("-");
+		expect(encodedScript(args)).toContain("CredWriteW");
+		expect(encodedScript(args)).not.toContain("hf_ik_secret");
+		expect(encodedScript(args)).not.toContain(
+			Buffer.from("hf_ik_secret").toString("base64"),
+		);
+		expect(Buffer.from(calls[0]?.input ?? "", "base64").toString("utf8")).toBe(
+			"hf_ik_secret",
+		);
 	});
 
 	it("reads a missing item as no key, and other failures as a failure", async () => {
@@ -62,10 +79,7 @@ describe("Windows Credential Manager through PowerShell", () => {
 
 	it("does not compile C# on each start", () => {
 		// `Add-Type`はPowerShellの起動ごとにcompileし、CIのWindowsで1回の操作が30秒を超えた。
-		const payload = /FromBase64String\('([^']+)'\)\)\)\s*$/.exec(
-			powershellInput("get", "ws1:ingest-key"),
-		)?.[1];
-		const script = Buffer.from(payload ?? "", "base64").toString("utf8");
+		const script = encodedScript(powershellArgs("get", "ws1:ingest-key"));
 		expect(script).toContain("CredReadW");
 		expect(script).not.toContain("Add-Type");
 	});
@@ -91,9 +105,8 @@ describe("Windows Credential Manager through PowerShell", () => {
 	});
 
 	it("embeds every value as base64", () => {
-		const input = powershellInput("set", "ws1:ingest-key", "hf_ik_secret");
-		expect(input).not.toContain("hf_ik_secret");
-		expect(input).not.toContain("ws1:ingest-key");
+		const script = encodedScript(powershellArgs("get", "ws1:ingest-key"));
+		expect(script).not.toContain("ws1:ingest-key");
 	});
 });
 

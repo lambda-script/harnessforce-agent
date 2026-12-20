@@ -17,7 +17,8 @@ export const windowsTarget = (account: string) =>
 // PowerShellの終了コード。項目が無い（ERROR_NOT_FOUND）。
 const NOT_FOUND = 3;
 
-// scriptは$Op、$Target、$User、$Secret（base64のUTF-8）を受け取り、結果を`>`に続くbase64のUTF-8で1行ずつ書く。
+// scriptは$Op、$Target、$Userを受け取り、setでは標準入力の1行目から秘密（base64のUTF-8）を読む。
+// 結果は`>`に続くbase64のUTF-8で1行ずつ書く。
 // `>`は、hostが同じ行の前に書く制御文字と、空の値の行を、値と見分けるためである。
 // `Add-Type`は起動のたびにC#をcompileし、CIのWindowsでは1回の操作が30秒を超えた。compileを要さない
 // Reflection.EmitでP/Invokeを定義し、CREDENTIALWはmarshalせずにoffsetで読み書きする。
@@ -70,7 +71,7 @@ switch ($Op) {
     $Native::CredFree($ptr)
   }
   'set' {
-    $bytes = [Text.Encoding]::Unicode.GetBytes([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Secret)))
+    $bytes = [Text.Encoding]::Unicode.GetBytes([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine())))
     $cred = $Marshal::AllocHGlobal($O.Size)
     $blob = $Marshal::AllocHGlobal([Math]::Max($bytes.Length, 1))
     $target = $Marshal::StringToHGlobalUni($Target)
@@ -120,28 +121,28 @@ const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 const fromBase64 = (line: string) =>
 	Buffer.from(line, "base64").toString("utf8");
 
-// 標準入力へ渡す1行。PowerShellは`-Command -`の標準入力を行ごとに実行するため、scriptをbase64にして1行で評価させる。
-// 値はscriptの変数としてbase64で埋め込み、引用符の扱いに依らない。秘密は引数に載らない。
-export function powershellInput(
+// scriptは`-EncodedCommand`で引数に載せ、秘密だけを標準入力で渡す。秘密はargvに載らない。
+// `-Command -`で標準入力からscriptを読ませると、CIのWindows PowerShell 5.1ではscriptの中身に依らず1回の操作が
+// 10秒を超えて終わらなかった。引数でscriptを渡す他の起動（agent-process.ts、forward/launch.ts）は同じrunnerで数秒内に終わる。
+// 値はscriptの変数としてbase64で埋め込み、引用符の扱いに依らない。
+export function powershellArgs(
 	op: "get" | "set" | "delete" | "list",
 	account: string,
-	secret = "",
-): string {
+): string[] {
 	const preamble = [
 		`$Op = '${op}'`,
 		`$Target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(windowsTarget(account))}'))`,
 		`$User = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(account)}'))`,
-		`$Secret = '${base64(secret)}'`,
 	].join("\n");
-	return `Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(`${preamble}\n${SCRIPT}`)}')))\n`;
+	return [
+		"-NoProfile",
+		"-NonInteractive",
+		"-EncodedCommand",
+		Buffer.from(`${preamble}\n${SCRIPT}`, "utf16le").toString("base64"),
+	];
 }
 
-export const POWERSHELL_ARGS = [
-	"-NoProfile",
-	"-NonInteractive",
-	"-Command",
-	"-",
-];
+const powershellInput = (secret: string) => `${base64(secret)}\n`;
 
 export function createWindowsStore(options: {
 	// PowerShellの絶対path。使えなければundefined（correlation.md「keychainの読み書きの手段」）。
@@ -156,9 +157,9 @@ export function createWindowsStore(options: {
 	) => {
 		const file = await options.powershell();
 		if (!file) throw new Error("PowerShell is unavailable");
-		const result = await options.run(file, POWERSHELL_ARGS, {
+		const result = await options.run(file, powershellArgs(op, account), {
 			timeoutMs,
-			input: powershellInput(op, account, secret),
+			input: secret === undefined ? "" : powershellInput(secret),
 		});
 		if (result.code !== 0 && !(op === "get" && result.code === NOT_FOUND))
 			throw new Error(`credential ${op} failed: ${result.stderr.trim()}`);
