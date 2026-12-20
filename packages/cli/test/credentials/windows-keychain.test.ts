@@ -104,6 +104,21 @@ describe("Windows Credential Manager through PowerShell", () => {
 		);
 	});
 
+	it("calls no cmdlet and turns module autoloading off", () => {
+		// 最初のcmdletはmoduleの自動読み込みを起こし、CIのWindowsでは1回の操作ごとに約17秒かかった。
+		const script = encodedScript(powershellArgs("set", "ws1:ingest-key"));
+		const functions = new Set(
+			[...script.matchAll(/function ([A-Za-z]+-[A-Za-z]+)/g)].map(
+				(match) => match[1],
+			),
+		);
+		const commands = [
+			...script.matchAll(/(?<![\w.$'-])[A-Z][a-z]+-[A-Z][A-Za-z]+\b/g),
+		].map((match) => match[0]);
+		expect(commands.filter((name) => !functions.has(name))).toEqual([]);
+		expect(script).toContain("$PSModuleAutoLoadingPreference = 'None'");
+	});
+
 	it("embeds every value as base64", () => {
 		const script = encodedScript(powershellArgs("get", "ws1:ingest-key"));
 		expect(script).not.toContain("ws1:ingest-key");
@@ -117,7 +132,7 @@ describe.runIf(process.platform === "win32" && legacy !== undefined)(
 	"Credential Manager shared with the previous version",
 	() => {
 		// 1回の操作を数秒以内に収める。上限を超えたらrunCommandが失敗にする。
-		const OPERATION_LIMIT_MS = 10_000;
+		const OPERATION_LIMIT_MS = 5_000;
 		const store = createWindowsStore({
 			powershell: async () => powershellPath(process.env),
 			run: (file, args, options) =>

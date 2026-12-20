@@ -22,12 +22,16 @@ const NOT_FOUND = 3;
 // `>`は、hostが同じ行の前に書く制御文字と、空の値の行を、値と見分けるためである。
 // `Add-Type`は起動のたびにC#をcompileし、CIのWindowsでは1回の操作が30秒を超えた。compileを要さない
 // Reflection.EmitでP/Invokeを定義し、CREDENTIALWはmarshalせずにoffsetで読み書きする。
+// cmdletは1つも呼ばない。最初のcmdlet（`New-Object`も含む）はmoduleの自動読み込みを起こし、CIのWindowsでは
+// その準備（"Preparing modules for first use."）に毎回約17秒かかった。PowerShellの起動とCredential Managerの
+// 呼び出しは合わせて1秒に満たない。自動読み込みは止め、cmdletが紛れ込めば遅くならずに失敗させる。
 // CRED_PERSIST_ENTERPRISEは前の版と同じ保存の範囲。
 const SCRIPT = `
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 $Dll = 'Advapi32.dll'
 $Marshal = [Runtime.InteropServices.Marshal]
-$name = New-Object Reflection.AssemblyName 'HarnessforceCred'
+$name = [Reflection.AssemblyName]::new('HarnessforceCred')
 $module = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($name, 'Run').DefineDynamicModule('HarnessforceCred')
 $builder = $module.DefineType('HarnessforceCred', 'Public,Class')
 $dllImport = [Runtime.InteropServices.DllImportAttribute]
@@ -52,7 +56,7 @@ else { $O = @{ Type = 4; Target = 8; BlobSize = 24; Blob = 28; Persist = 32; Use
 function Out-Text([string]$text) { [Console]::Out.WriteLine('>' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))) }
 function Read-Blob([IntPtr]$cred) {
   $size = $Marshal::ReadInt32($cred, $O.BlobSize)
-  $bytes = New-Object byte[] $size
+  $bytes = [byte[]]::new($size)
   if ($size -gt 0) { $Marshal::Copy($Marshal::ReadIntPtr($cred, $O.Blob), $bytes, 0, $size) }
   [Text.Encoding]::Unicode.GetString($bytes)
 }
