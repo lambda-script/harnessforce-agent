@@ -24,9 +24,8 @@ import { FORWARD_ATTRIBUTES } from "../src/forward/attributes.js";
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(packageDir, "dist");
 const binSource = () => readFileSync(join(dist, "bin.js"), "utf8");
-// 実行時に解決させる依存。利用者が型と共に読む公開packageである。native moduleは持たない
-// （correlation.md「CLIの固定の場所」）。
-const EXTERNALS = ["@harnessforce/semconv"];
+// 実行時に解決させる依存。native moduleと、利用者が型と共に読む公開packageである。
+const EXTERNALS = ["@harnessforce/semconv", "@napi-rs/keyring"];
 
 const importedSpecifiers = (source: string) =>
 	[...source.matchAll(/(?:\bfrom|\bimport\s*\()\s*["']([^"']+)["']/g)].map(

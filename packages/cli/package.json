@@ -46,13 +46,13 @@
 		"@decimalturn/toml-patch": "3.3.6",
 		"@harnessforce/agent-core": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",
-		"@napi-rs/keyring": "^2.1.0",
 		"@types/node": "^26.0.0",
 		"tsdown": "^0.23.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.0.0"
 	},
 	"dependencies": {
-		"@harnessforce/semconv": "workspace:*"
+		"@harnessforce/semconv": "workspace:*",
+		"@napi-rs/keyring": "^2.1.0"
 	}
 }

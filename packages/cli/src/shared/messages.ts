@@ -63,9 +63,6 @@ export const LOGIN_MESSAGES = {
 	// Linuxで両方の保存先が使えなかったときだけ、keychainを使えない文言に続ける。
 	linuxKeychainUnavailable:
 		"Neither the Secret Service (GNOME Keyring or KWallet) nor the kernel keyring is available. In containers and CI, ask an Owner or Admin to distribute a Workspace ingest key through managed settings",
-	// Linuxで両方の保存先を使えない理由に`keyctl`の欠如を含むとき、上の文言に続ける。
-	installKeyutils:
-		"Install keyutils (keyctl) or start a Secret Service provider such as GNOME Keyring",
 	waitingForSecretService:
 		"Waiting for the Secret Service unlock prompt (up to 60 seconds)",
 	savedToKernelKeyring:

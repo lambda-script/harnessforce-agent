@@ -237,6 +237,9 @@ importers:
       '@harnessforce/semconv':
         specifier: workspace:*
         version: link:../semconv
+      '@napi-rs/keyring':
+        specifier: ^2.1.0
+        version: 2.1.3
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.11
@@ -250,9 +253,6 @@ importers:
       '@harnessforce/test-support':
         specifier: workspace:*
         version: link:../test-support
-      '@napi-rs/keyring':
-        specifier: ^2.1.0
-        version: 2.1.3
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.12
