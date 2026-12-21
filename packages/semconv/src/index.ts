@@ -47,6 +47,7 @@ export * from "./schemas/analysis-report.js";
 export { AGENTS, SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
 export * from "./schemas/config-snapshot.js";
 export * from "./schemas/ingest-items.js";
+export * from "./schemas/repository-rules.js";
 export * from "./schemas/session-import.js";
 export {
 	REGISTRATION_SOURCES,

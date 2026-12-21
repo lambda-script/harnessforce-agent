@@ -1,5 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { Agent, closed, Sha256Hex, schemaId, Token } from "./common.js";
+import { RepositoryRulesSchema } from "./repository-rules.js";
 
 export const COMPONENT_KINDS = [
 	"skill",
@@ -39,6 +40,8 @@ export const ConfigSnapshotSchema = Type.Object(
 		agent: Agent,
 		agent_session_id: Token(),
 		components: Type.Array(Component, { minItems: 1 }),
+		// 規則がまだ無いrepositoryでは省略。snapshotのIDの計算に含めない。
+		repository_rules: Type.Optional(RepositoryRulesSchema),
 	},
 	{ $id: schemaId("config-snapshot"), ...closed },
 );
