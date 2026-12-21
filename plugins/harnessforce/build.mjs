@@ -34,26 +34,38 @@ const EVENTS = {
 	SessionStart: [{ arg: "session-start" }],
 	// 過去の仕事を自前で数えるBashのcommandを拒む。拒否はstdoutで返すため、agentを待たせる同期のhookとする。
 	PreToolUse: [{ arg: "pre-tool-use", matcher: "^Bash$" }],
-	UserPromptSubmit: [{ arg: "user-prompt-submit" }],
+	UserPromptSubmit: [
+		{ arg: "user-prompt-submit" },
+		{ arg: "session-wait", async: true },
+	],
 	SessionEnd: [{ arg: "session-end" }],
 	// 数えるhookと作業位置のhookはagentを待たせない。
 	PostToolUse: [
 		{ arg: "post-tool-use", matcher: COUNTED_TOOLS, async: true },
 		{ arg: "work-location", matcher: WORK_LOCATION_TOOLS, async: true },
+		// correlation.md「agentの待ち」: 許可の確認はどのtoolにも出るため、matcherを付けない。
+		{ arg: "session-wait", async: true },
 	],
 	PostToolUseFailure: [
 		{ arg: "post-tool-use-failure", matcher: COUNTED_TOOLS, async: true },
+		{ arg: "session-wait", async: true },
 	],
 	UserPromptExpansion: [{ arg: "user-prompt-expansion", async: true }],
-	PermissionRequest: [{ arg: "permission-request", async: true }],
+	PermissionRequest: [
+		{ arg: "permission-request", async: true },
+		{ arg: "session-wait", async: true },
+	],
 	PostCompact: [{ arg: "post-compact", async: true }],
 	CwdChanged: [{ arg: "cwd-changed", async: true }],
-	Stop: [{ arg: "stop", async: true }],
+	Stop: [
+		{ arg: "stop", async: true },
+		{ arg: "session-wait", async: true },
+	],
 };
 
 const hooksJson = () => ({
 	description:
-		"Register Claude Code sessions with Harnessforce and send their usage summaries and work locations",
+		"Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
 	hooks: Object.fromEntries(
 		Object.entries(EVENTS).map(([event, groups]) => [
 			event,

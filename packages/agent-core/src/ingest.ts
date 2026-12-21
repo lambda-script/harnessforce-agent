@@ -4,6 +4,7 @@ import type {
 	SessionRegistration,
 	SessionTurn,
 	SessionUsageSummary,
+	SessionWait,
 	SessionWorkLocation,
 } from "@harnessforce/semconv";
 import type { Fetch } from "./types.js";
@@ -15,6 +16,7 @@ export type IngestItem =
 	| SessionUsageSummary
 	| SessionWorkLocation
 	| SessionImport
+	| SessionWait
 	| SessionTurn;
 // pluginはClaude Codeのpluginの設定（userConfig）に利用者が置いたkey。
 export type KeyKind = "user" | "workspace" | "plugin";
@@ -29,6 +31,7 @@ export type Destination = KeyedDestination | CloudDestination;
 export type IngestPath =
 	| "v1/sessions"
 	| "v1/sessions/locations"
+	| "v1/sessions/waits"
 	| "v1/sessions/turns"
 	| "v1/config-snapshots"
 	| "v1/session-usage"

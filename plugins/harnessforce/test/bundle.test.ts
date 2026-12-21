@@ -270,7 +270,6 @@ describe("built marketplace", () => {
 
 	it.each([
 		["SessionStart", "session-start"],
-		["UserPromptSubmit", "user-prompt-submit"],
 		["SessionEnd", "session-end"],
 	])("runs the bundled hook for %s in exec form", (event, arg) => {
 		const { hooks } = readJson(
@@ -282,6 +281,21 @@ describe("built marketplace", () => {
 		expect(existsSync(hookScript)).toBe(true);
 	});
 
+	// correlation.md「agentの待ち」: hookは送信を待たずに返すため、asyncのgroupで動かす。
+	const waitGroup = () => ({
+		hooks: [{ ...hookCommand("session-wait"), async: true }],
+	});
+
+	it("runs the prompt hook and the wait hook for UserPromptSubmit", () => {
+		const { hooks } = readJson(
+			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
+		);
+		expect(hooks.UserPromptSubmit).toEqual([
+			{ hooks: [{ ...hookCommand("user-prompt-submit"), timeout: 10 }] },
+			waitGroup(),
+		]);
+	});
+
 	// correlation.md「数えるhook」: agentを待たせないようasyncで動かす。
 	it.each([
 		[
@@ -290,7 +304,6 @@ describe("built marketplace", () => {
 			"^(Skill|Agent|Task)$|^mcp__",
 		],
 		["UserPromptExpansion", "user-prompt-expansion", undefined],
-		["PermissionRequest", "permission-request", undefined],
 		["PostCompact", "post-compact", undefined],
 	])("counts %s with an async hook", (event, arg, matcher) => {
 		const { hooks } = readJson(
@@ -301,11 +314,22 @@ describe("built marketplace", () => {
 				...(matcher === undefined ? {} : { matcher }),
 				hooks: [{ ...hookCommand(arg), async: true }],
 			},
+			...(event === "PostToolUseFailure" ? [waitGroup()] : []),
+		]);
+	});
+
+	it("counts PermissionRequest and sends its wait in separate groups", () => {
+		const { hooks } = readJson(
+			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
+		);
+		expect(hooks.PermissionRequest).toEqual([
+			{ hooks: [{ ...hookCommand("permission-request"), async: true }] },
+			waitGroup(),
 		]);
 	});
 
 	// correlation.md「数えるhook」「sessionの作業位置」: PostToolUseは数えるgroupと作業位置のgroupを分ける。
-	it("runs PostToolUse in a counting group and a work location group", () => {
+	it("runs PostToolUse in a counting, a work location and a wait group", () => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
 		);
@@ -318,6 +342,7 @@ describe("built marketplace", () => {
 				matcher: "^(Write|Edit|Bash)$",
 				hooks: [{ ...hookCommand("work-location"), async: true }],
 			},
+			waitGroup(),
 		]);
 	});
 
@@ -331,6 +356,7 @@ describe("built marketplace", () => {
 		);
 		expect(hooks[event]).toEqual([
 			{ hooks: [{ ...hookCommand(arg), async: true }] },
+			...(event === "Stop" ? [waitGroup()] : []),
 		]);
 	});
 
