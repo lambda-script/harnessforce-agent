@@ -1,0 +1,7 @@
+{
+	"name": "harnessforce",
+	"displayName": "Harnessforce Observability",
+	"description": "Harnessforce plugin for Antigravity",
+	"author": { "name": "Lambda Script" },
+	"logo": "assets/logo.svg"
+}
