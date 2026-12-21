@@ -14,6 +14,8 @@ export type CodexHookSpec = Readonly<{
 	matcher?: string;
 	// 作業位置と登録の再送のhookはagentを待たせない（correlation.md「Codex」「sessionの作業位置」）。
 	isAsync?: boolean;
+	// 無ければloginの共通の値を書く。
+	timeoutSeconds?: number;
 }>;
 
 export const CODEX_HOOKS: readonly CodexHookSpec[] = [
@@ -40,5 +42,6 @@ export const CODEX_HOOKS: readonly CodexHookSpec[] = [
 	{ event: "PostToolUse", subcommand: "session-wait", isAsync: true },
 	{ event: "UserPromptSubmit", subcommand: "session-wait", isAsync: true },
 	{ event: "Stop", subcommand: "session-wait", isAsync: true },
-	{ event: "SessionEnd", subcommand: "session-wait" },
+	// Codexは`SessionEnd`の上限を超える値を丸め、起動のたびに警告する。
+	{ event: "SessionEnd", subcommand: "session-wait", timeoutSeconds: 3 },
 ];
