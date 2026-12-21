@@ -107,7 +107,8 @@ describe.each(EGRESS_SCENARIOS)(
 						scratchpad_dir: pad,
 						...input,
 					}),
-					deps,
+					// hookは1回ごとに別のprocessである。SessionEndの予算は、そのprocessの開始から数える。
+					{ ...deps, processStartMs: Date.now() },
 				);
 
 			await hook("session-start", { source: "startup" });
