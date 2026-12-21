@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { releaseTag } from "../scripts/write-marketplace-versions.mjs";
 
 const read = (p: string) =>
 	JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
@@ -15,18 +14,12 @@ describe("plugin skeleton", () => {
 		expect(marketplace.plugins).toEqual([
 			expect.objectContaining({
 				name: "harnessforce",
-				source: expect.objectContaining({
-					source: "git-subdir",
-					path: "distribution/harnessforce",
-				}),
+				source: "./distribution/harnessforce",
 			}),
 			// client-collection-control.md「MCP serverの切り替え」: MCP serverだけを持つplugin。
 			expect.objectContaining({
 				name: "harnessforce-mcp",
-				source: expect.objectContaining({
-					source: "git-subdir",
-					path: "distribution/harnessforce-mcp",
-				}),
+				source: "./distribution/harnessforce-mcp",
 			}),
 		]);
 		expect(plugin.name).toBe("harnessforce");
@@ -36,20 +29,12 @@ describe("plugin skeleton", () => {
 	});
 
 	// Claude Codeは、build の出力をcommitしたGitHubのfolder（scripts/write-distribution.mjs）から導入する。
-	// 公式の一覧と組織の配布（Sync from GitHub）がnpmのsourceを受け付けないためである。
-	// client-collection-control.md「Claude Codeのplugin」: releaseの`version-packages`が、changesetsの上げた版のtagを`ref`へ
-	// 書く（scripts/write-marketplace-versions.mjs）。`distribution/`を持つ最初のreleaseまでは`ref`を置かず、既定のbranchを読む。
-	it("installs each plugin for Claude Code from its folder at the release tag of its package", () => {
+	// 公式の一覧と組織の配布（Sync from GitHub）がnpmのsourceを受け付けないためである。claude.aiの同期は
+	// `git-subdir`と版のtagの`ref`のsourceを検証で落としたため、marketplaceと同じrepositoryの相対pathで指す
+	// （docs/specs/claude-code-marketplace.md）。相対pathはmarketplaceと同じcommitを読むので、tagのmarketplaceはその版を配る。
+	it("installs each plugin for Claude Code from its folder in the same commit as the marketplace", () => {
 		for (const entry of marketplace.plugins) {
-			const pkg = read(`plugins/${entry.name}/package.json`);
-			const { ref, ...source } = entry.source;
-			expect(source).toEqual({
-				source: "git-subdir",
-				url: "https://github.com/lambda-script/harnessforce-agent.git",
-				path: `distribution/${entry.name}`,
-			});
-			if (ref !== undefined)
-				expect(ref).toBe(releaseTag(pkg.name, pkg.version));
+			expect(entry.source).toBe(`./distribution/${entry.name}`);
 			expect(entry).not.toHaveProperty("version");
 		}
 	});
