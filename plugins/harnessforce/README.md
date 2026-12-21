@@ -29,6 +29,15 @@ Claude Code's own OpenTelemetry export, when `harnessforce login` or your organi
 hooks do not send them. The [`diagram` skill](#diagram-skill) and the `harnessforce-mcp` plugin reach
 other hosts, described in their sections.
 
+The plugin declares every host it reaches in `network.hosts` of its `plugin.json`, so that
+`claude plugin validate` and a marketplace review list them. The field is information only: it does not
+allow or block a host. The hosts are `ingest.harnessforce.dev` (the hooks), `harnessforce.dev` (the CLI
+and the `harnessforce-mcp` plugin), and the hosts the experimental [`diagram` skill](#diagram-skill)
+uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` and
+`googlechromelabs.github.io` (mermaid-cli and Chromium), `api.svgl.app`, `svgl.app`, `cdn.jsdelivr.net` and
+`raw.githubusercontent.com` (logos), and `aws.amazon.com`, `*.awsstatic.com`, `services.google.com`,
+`learn.microsoft.com` and `arch-center.azureedge.net` (the cloud providers' icon packages).
+
 Harnessforce keeps session data for the retention period of the Workspace's plan (7 to 365 days), keeps prompt and response content for at most 30 days, and keeps
 backups for at most 30 days after deletion. See the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 

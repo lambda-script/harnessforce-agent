@@ -64,6 +64,22 @@ describe("plugin skeleton", () => {
 			existsSync(new URL("../plugins/harnessforce/.mcp.json", import.meta.url)),
 		).toBe(false));
 
+	// `network`は情報の欄で、hostを許可も遮断もしない。宣言が無いと申請の審査が「宣言の無い送り先」と読む。
+	// hookが送る先と、READMEが「leaves your machine」に書く先は、必ずここに載せる。
+	it("declares the hosts the hooks, the CLI and the diagram skill reach in network.hosts", () => {
+		const hosts: string[] = plugin.network.hosts;
+		expect(hosts).toEqual(
+			expect.arrayContaining(["ingest.harnessforce.dev", "harnessforce.dev"]),
+		);
+		expect(new Set(hosts).size).toBe(hosts.length);
+		for (const host of hosts) expect(host).toMatch(/^(\*\.)?[a-z0-9.-]+$/);
+		const readme = readFileSync(
+			new URL("../plugins/harnessforce/README.md", import.meta.url),
+			"utf8",
+		);
+		for (const host of hosts) expect(readme).toContain(host);
+	});
+
 	// buildがpackage.jsonの版を書く。sourceに版を置くと、sourceを直接読む開発とevalに古い版が見える。
 	it("leaves the version to the build", () =>
 		expect(plugin).not.toHaveProperty("version"));
