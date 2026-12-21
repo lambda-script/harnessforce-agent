@@ -110,7 +110,7 @@ const SESSION_END_HANDLER = {
 	type: "command",
 	command: "harnessforce hook session-wait",
 	commandWindows: "harnessforce.cmd hook session-wait",
-	timeout: 10,
+	timeout: 3,
 };
 const WAIT_GROUP = { hooks: [SESSION_WAIT_HANDLER] };
 // correlation.md「sessionの作業位置」: apply_patchとBashのtoolとturnの終わりを観測するhandler。

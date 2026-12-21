@@ -1488,7 +1488,7 @@ describe("harnessforce login", () => {
 									type: "command",
 									command: "harnessforce hook session-wait",
 									commandWindows: "harnessforce.cmd hook session-wait",
-									timeout: 10,
+									timeout: 3,
 								},
 							],
 						},
