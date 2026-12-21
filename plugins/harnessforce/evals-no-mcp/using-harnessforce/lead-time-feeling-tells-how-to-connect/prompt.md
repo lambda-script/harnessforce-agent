@@ -71,6 +71,8 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
 
+  | PermissionRequest, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. Never the prompt or the command. At SessionEnd, the open waits are ended |
+
   | PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |
 
   | Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent |

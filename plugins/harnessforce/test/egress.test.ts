@@ -7,6 +7,7 @@ import {
 	egressDevice,
 } from "@harnessforce/cli/test/egress/device.js";
 import { fixtureRepository } from "@harnessforce/cli/test/egress/fixture.js";
+import type { SessionWait } from "@harnessforce/semconv";
 import {
 	SECOND,
 	secondWorkspace,
@@ -68,7 +69,11 @@ function claudeHookDeps(device: EgressDevice): HookDeps {
 	};
 	return {
 		...harness({ managed: null }).deps,
-		env: { ...settings.env, ...env },
+		env: {
+			...settings.env,
+			...env,
+			CLAUDE_PLUGIN_DATA: tempDir("hf-egress-data-"),
+		},
 		homeDir: device.home,
 		now: () => new Date(),
 		processStartMs: Date.now(),
@@ -124,9 +129,22 @@ describe.each(EGRESS_SCENARIOS)(
 					},
 					tool_response: CONTENT_MARKERS.toolOutput,
 				});
+			// correlation.md「agentの待ち」: 許可の確認の入力のうち、toolの名前だけを送る。
+			const wait = (hook_event_name: string) =>
+				hook("session-wait", {
+					hook_event_name,
+					tool_name: "Bash",
+					tool_input: {
+						command: `${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.password}`,
+					},
+					prompt: CONTENT_MARKERS.prompt,
+				});
+			await wait("PermissionRequest");
+			await wait("PostToolUse");
 			await hook("stop", {
 				last_assistant_message: CONTENT_MARKERS.response,
 			});
+			await wait("Stop");
 			await hook("session-end");
 
 			const requests = device.sessionRequests();
@@ -175,6 +193,17 @@ describe.each(EGRESS_SCENARIOS)(
 			expect(paths.includes("/v1/config-snapshots")).toBe(isConfigAndUsageSent);
 			expect(sentLocations()).toEqual([
 				{ repository: CONTEXT.repository, branch: "main" },
+			]);
+			expect(
+				ingest
+					.filter((request) => request.path === "/v1/sessions/waits")
+					.flatMap((request) => JSON.parse(request.body) as SessionWait[])
+					.map((item) => `${item.kind} ${item.edge}`),
+			).toEqual([
+				"permission start",
+				"permission end",
+				"turn start",
+				"turn end",
 			]);
 		});
 	},

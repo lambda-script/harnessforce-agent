@@ -98,12 +98,25 @@ const PRE_TOOL_USE_HANDLER = {
 	commandWindows: "harnessforce.cmd hook pre-tool-use",
 	timeout: 10,
 };
+// correlation.md「agentの待ち」: 待ちの始まりと終わりを送るhandler。
+const SESSION_WAIT_HANDLER = {
+	type: "command",
+	command: "harnessforce hook session-wait",
+	commandWindows: "harnessforce.cmd hook session-wait",
+	timeout: 10,
+	async: true,
+};
+const SESSION_END_HANDLER = {
+	type: "command",
+	command: "harnessforce hook session-wait",
+	commandWindows: "harnessforce.cmd hook session-wait",
+	timeout: 10,
+};
+const WAIT_GROUP = { hooks: [SESSION_WAIT_HANDLER] };
 // correlation.md「sessionの作業位置」: apply_patchとBashのtoolとturnの終わりを観測するhandler。
-const WORK_LOCATION_HOOKS = {
-	PostToolUse: [
-		{ matcher: "^(apply_patch|Bash)$", hooks: [POST_TOOL_USE_HANDLER] },
-	],
-	Stop: [{ hooks: [STOP_HANDLER] }],
+const WORK_LOCATION_GROUP = {
+	matcher: "^(apply_patch|Bash)$",
+	hooks: [POST_TOOL_USE_HANDLER],
 };
 
 const merged = (text: string, overrides: Partial<typeof input> = {}) =>
@@ -137,10 +150,13 @@ describe("merging the harnessforce items into config.toml", () => {
 			},
 			hooks: {
 				SessionStart: [{ hooks: [HANDLER] }],
-				UserPromptSubmit: [{ hooks: [USER_PROMPT_SUBMIT_HANDLER] }],
+				UserPromptSubmit: [{ hooks: [USER_PROMPT_SUBMIT_HANDLER] }, WAIT_GROUP],
 				SubagentStart: [{ hooks: [SUBAGENT_START_HANDLER] }],
 				PreToolUse: [{ matcher: "^Bash$", hooks: [PRE_TOOL_USE_HANDLER] }],
-				...WORK_LOCATION_HOOKS,
+				PostToolUse: [WORK_LOCATION_GROUP, WAIT_GROUP],
+				Stop: [{ hooks: [STOP_HANDLER] }, WAIT_GROUP],
+				PermissionRequest: [WAIT_GROUP],
+				SessionEnd: [{ hooks: [SESSION_END_HANDLER] }],
 			},
 			mcp_servers: { harnessforce: { url: "https://hf.example.test/mcp" } },
 		});
@@ -209,6 +225,7 @@ command = "my-prompt-hook"
 		expect(config.hooks.UserPromptSubmit).toEqual([
 			{ hooks: [{ type: "command", command: "my-prompt-hook" }] },
 			{ hooks: [USER_PROMPT_SUBMIT_HANDLER] },
+			WAIT_GROUP,
 		]);
 	});
 
@@ -346,9 +363,10 @@ command = "harnessforce hook post-tool-use"
 timeout = 10
 async = true
 `;
-		expect(merged(text).hooks.PostToolUse).toEqual(
-			WORK_LOCATION_HOOKS.PostToolUse,
-		);
+		expect(merged(text).hooks.PostToolUse).toEqual([
+			WORK_LOCATION_GROUP,
+			WAIT_GROUP,
+		]);
 	});
 
 	it("replaces the earlier matcher of a group it shares with a handler of the user", () => {
@@ -367,6 +385,7 @@ command = "mine"
 				matcher: "^(apply_patch|Bash)$",
 				hooks: [POST_TOOL_USE_HANDLER, { type: "command", command: "mine" }],
 			},
+			WAIT_GROUP,
 		]);
 	});
 
@@ -380,6 +399,7 @@ timeout = 10
 `;
 		expect(merged(text).hooks.PostToolUse).toEqual([
 			{ matcher: "^(apply_patch|Write)$", hooks: [POST_TOOL_USE_HANDLER] },
+			WAIT_GROUP,
 		]);
 	});
 

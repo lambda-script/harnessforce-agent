@@ -61,6 +61,7 @@ import {
 	sessionContext,
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
+import { recordWaits } from "@harnessforce/agent-core/session-wait";
 import {
 	parseTranscript,
 	transcriptSessionImport,
@@ -180,7 +181,8 @@ type Subject =
 	| "session registration"
 	| "config snapshot"
 	| "session usage"
-	| "session import";
+	| "session import"
+	| "session wait";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
@@ -882,11 +884,74 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 		});
 }
 
+/**
+ * correlation.md「agentの待ち」: hookのeventで終わる待ちと始まる待ちを送る。送れなくても再送しない。本文を含まないため、
+ * 本文と構成を送らない端末でも送る。deadlineMsがあれば、その時刻までに送り終える。stdoutへ何も書かない。
+ */
+async function sendSessionWaits(
+	event: unknown,
+	input: HookInput,
+	deps: Deps,
+	deadlineMs?: number,
+): Promise<void> {
+	const store = usageStoreOf(input.sessionId, deps.env);
+	if (!store) return;
+	const waits = await recordWaits(event, {
+		agent: "claude_code",
+		sessionId: input.sessionId,
+		toolName: input.fields.tool_name,
+		// 利用の記録と同じdirectoryに置き、残った印を同じ保持期間で消す。
+		markOf: (kind) => join(store.dir, `${input.sessionId}.wait-${kind}`),
+		now: deps.now(),
+	});
+	if (waits.length === 0) return;
+	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
+		return;
+	if (await isPluginBlocked(deps, false)) return;
+	// 送信先が無い理由は、SessionStartのhookが警告する。
+	const { destination } = await resolveDestination(
+		{ ...deps, stderr: () => {} },
+		{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
+	);
+	if (!destination) return;
+	const remainingMs =
+		deadlineMs === undefined
+			? undefined
+			: Math.ceil(deadlineMs - deps.now().getTime());
+	if (remainingMs !== undefined && remainingMs <= 0) return;
+	const outcome = await postItems(
+		destination,
+		"v1/sessions/waits",
+		waits,
+		deps.fetch,
+		remainingMs,
+	);
+	if (outcome.kind === "failed")
+		report(deps, "session wait", `failed (${outcome.reason})`);
+	if (outcome.kind === "unauthorized")
+		await reportRevokedKey(destination, input, deps);
+}
+
+const onWaitEvent = (input: HookInput, deps: Deps) =>
+	sendSessionWaits(input.fields.hook_event_name, input, deps);
+
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
-// SessionEndは`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
+// 利用の要約は`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
+	await Promise.all([
+		sendSessionWaits(
+			"SessionEnd",
+			input,
+			deps,
+			deps.processStartMs + SESSION_END_BUDGET_MS,
+		).catch(logError(deps)),
+		sendUsageAtEnd(input, deps),
+	]);
+}
+
+async function sendUsageAtEnd(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
@@ -1066,6 +1131,7 @@ const HANDLERS = new Map<string, Handler>([
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
 	["stop", onLocationEvent("stop")],

@@ -1,5 +1,5 @@
 {
-  "description": "Register Claude Code sessions with Harnessforce and send their usage summaries and work locations",
+  "description": "Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
   "hooks": {
     "SessionStart": [
       {
@@ -43,6 +43,19 @@
               "user-prompt-submit"
             ],
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
+            "async": true
           }
         ]
       }
@@ -90,6 +103,19 @@
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
+            "async": true
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -102,6 +128,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "post-tool-use-failure"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }
@@ -132,6 +171,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "permission-request"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }
@@ -177,6 +229,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "stop"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }
