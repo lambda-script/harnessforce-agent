@@ -56,12 +56,20 @@ describe("session registration", () => {
 		).toBe(false),
 	);
 
+	// agent-coverage.md「他の仕様への影響」: Antigravity、opencode、Grok Buildのsessionを区別して送る。
+	it.each(["claude_code", "codex", "antigravity", "opencode", "grok_build"])(
+		"accepts the agent %s",
+		(agent) => expect(check({ ...sessionRegistration, agent })).toBe(true),
+	);
+
 	it.each([
 		["a 301-character issue identifier", { issue_identifier: "x".repeat(301) }],
 		["an issue identifier with spaces", { issue_identifier: "ENG 42" }],
 		["offset-less started_at", { started_at: "2026-09-26T09:00:00" }],
 		["unknown source", { source: "webhook" }],
+		["the import-only source cloud", { source: "cloud" }],
 		["unknown agent", { agent: "cursor" }],
+		["an agent spelled with a hyphen", { agent: "grok-build" }],
 		["repository without host", { repository: "acme/web" }],
 		["unknown field", { prompt: "please fix login" }],
 	])("rejects %s", (_, patch) =>

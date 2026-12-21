@@ -30,8 +30,12 @@ export const SemVer = Type.String({
 export const Token = (maxLength = 256) =>
 	Type.String({ pattern: tokenPattern(maxLength) });
 export const Count = Type.Integer({ minimum: 0 });
-export const Agent = Type.Union([
-	Type.Literal("claude_code"),
-	Type.Literal("codex"),
-]);
+export const AGENTS = [
+	"claude_code",
+	"codex",
+	"antigravity",
+	"opencode",
+	"grok_build",
+] as const;
+export const Agent = Type.Union(AGENTS.map((a) => Type.Literal(a)));
 export const closed = { additionalProperties: false } as const;

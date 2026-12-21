@@ -45,6 +45,10 @@ Each schema is a plain JSON Schema object (built with TypeBox) with a static Typ
 | `session-usage-summary` | `SessionUsageSummarySchema` | `SessionUsageSummary` |
 | `ingest-event` | `IngestEventSchema` | `IngestEvent` |
 
+Every schema's `agent` is one of `AGENTS`: `claude_code`, `codex`, `antigravity`, `opencode` and `grok_build`.
+A session import's `source` is one of `IMPORT_SOURCES`: `import` for a session read on the machine, and `cloud` for
+a session imported from a cloud agent.
+
 A session registration and a session import may carry `send_configuration` (`SendConfigurationSchema`, type
 `SendConfiguration`): what the machine sends for that session.
 
