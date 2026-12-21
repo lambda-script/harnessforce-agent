@@ -308,12 +308,17 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
+   - `[[hooks.PermissionRequest]]`, `[[hooks.PostToolUse]]`, `[[hooks.UserPromptSubmit]]`, `[[hooks.Stop]]` and
+     `[[hooks.SessionEnd]]`: a handler that runs `harnessforce hook session-wait`, asynchronously except at
+     `SessionEnd`. It sends when the agent starts and stops waiting for you (a permission prompt, or the end of a
+     turn) to `/v1/sessions/waits`: the agent, session ID, kind, start or end, time, and for a permission the name
+     of the tool. A wait that could not be sent is not sent again
    - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`, written only while the device's `mcp` choice is on
      (`harnessforce config set mcp on`); when it is off, an existing entry is removed
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
-   trust the five hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
+   trust the hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
    `codex mcp login harnessforce` when the MCP server is on. It also shows the two commands that install the plugin's
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`, followed by how to pin the plugin: remove the marketplace with
