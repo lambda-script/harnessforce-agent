@@ -62,6 +62,11 @@ import {
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
 import {
+	queueTurn,
+	readClaudeTurn,
+	sendPendingTurns,
+} from "@harnessforce/agent-core/session-turn";
+import {
 	parseTranscript,
 	transcriptSessionImport,
 } from "@harnessforce/agent-core/transcript";
@@ -180,7 +185,8 @@ type Subject =
 	| "session registration"
 	| "config snapshot"
 	| "session usage"
-	| "session import";
+	| "session import"
+	| "session turn";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
@@ -1043,6 +1049,66 @@ const onLocationEvent =
 		);
 	};
 
+/**
+ * catch-layers.md「Context、圧縮、添付」: turnの終わりごとに、contextの量、圧縮、添付の数を送る。数だけで本文を持たないため、
+ * 本文やconfig snapshotと利用の要約を送らない端末も送る。送れなかったturnは、次の`Stop`が合わせて送る。
+ */
+async function sendTurn(input: HookInput, deps: Deps): Promise<void> {
+	const { scratchpad: pad, promptId } = input;
+	const transcriptPath = input.fields.transcript_path;
+	if (
+		!promptId ||
+		typeof transcriptPath !== "string" ||
+		!isAbsolute(transcriptPath)
+	)
+		return;
+	if (pad && (await isMarkedUnauthorized(pad))) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const contextWindow = input.fields.context_window;
+	const size = isObject(contextWindow)
+		? contextWindow.context_window_size
+		: undefined;
+	const windowTokens =
+		typeof size === "number" && Number.isSafeInteger(size) && size >= 0
+			? size
+			: undefined;
+	const source = {
+		sessionId: input.sessionId,
+		turnId: promptId,
+		endedAt: deps.now().toISOString(),
+	};
+	const read = (from: typeof source) =>
+		readClaudeTurn(transcriptPath, from, windowTokens);
+	// scratchpadの無いsession（Claude Code 2.1.354の`-p`で観測した）のturnは、保存せずに1回だけ送る。
+	const statePath = pad && join(pad.dir, `turns-${pad.sessionId}.json`);
+	let send: (to: Destination) => Promise<SendOutcome | undefined>;
+	if (statePath) {
+		await queueTurn(statePath, source, read);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+	} else {
+		const turn = await read(source);
+		if (!turn) return;
+		send = (to) => postItems(to, "v1/sessions/turns", [turn], deps.fetch);
+	}
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false,
+	});
+	if (!destination) return;
+	const outcome = await send(destination);
+	if (outcome?.kind === "unauthorized")
+		await reportRevokedKey(destination, input, deps);
+	else if (outcome?.kind === "failed")
+		report(deps, "session turn", `failed (${outcome.reason})`);
+}
+
+// 作業位置の送信とturnの送信は、一方の失敗で他方を止めない。
+async function onStop(input: HookInput, deps: Deps): Promise<void> {
+	await onLocationEvent("stop")(input, deps).catch(logError(deps));
+	await sendTurn(input, deps);
+}
+
 // CwdChangedのstderrは利用者に示される（claude-code.md「作業位置に使うhook」）ため、失敗も書かない。
 const silently =
 	(handler: Handler): Handler =>
@@ -1068,7 +1134,7 @@ const HANDLERS = new Map<string, Handler>([
 	["session-end", onSessionEnd],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
-	["stop", onLocationEvent("stop")],
+	["stop", onStop],
 	...COUNTING_EVENTS.map(
 		(event) => [event, onCountingEvent(event)] as [string, Handler],
 	),

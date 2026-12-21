@@ -1414,7 +1414,7 @@ function vulnerableNodeLine(nodeVersion) {
 // skills/using-harnessforce/linking.md?raw
 var linking_default = "Harnessforce links work to Issues. Use the `record-session` skill; an agent that cannot load skills runs the `harnessforce session` commands (`start`, `candidates`, `complete`; see `harnessforce session --help`) with the session ID above:\n- The user names an Issue (such as `ENG-42`) or `HARNESSFORCE_ISSUE` is set: run `harnessforce session start` then, even mid-session.\n- The work commits changes and no Issue is named: run `harnessforce session start` with the Issue in the branch name if it resolves; otherwise run `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue.\nWhichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends. Otherwise record nothing. A delegated subagent does not record; its parent does. Never pass prompts, code, or secrets to these commands.\n";
 // skills/using-harnessforce/SKILL.md?raw
-var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
+var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent. Also sends the turn's numbers: the context used and its window, compactions, and the kind and size of attachments, without their contents or names |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
 // ../../packages/agent-core/src/using-harnessforce.ts
 const normalized = (text) => text.replace(/\r\n/g, "\n");
 const usingHarnessforceBody = normalized(SKILL_default).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd();
@@ -1434,6 +1434,175 @@ function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 		hookEventName: "SessionStart",
 		additionalContext: level === "full" ? `${head}\n\n${usingHarnessforceBody}` : `${[head, ...statusLine ? [statusLine] : []].join("\n")}\n\n${linkingGuide}`
 	} };
+}
+// ../../packages/agent-core/src/session-turn.ts
+const objectOf = (value) => isObject(value) ? value : {};
+const count$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+const instantOf = (value) => typeof value === "string" && isInstant(value) ? value : void 0;
+const isAfter = (instant, since) => Date.parse(instant) > Date.parse(since);
+const blocksOf = (content) => Array.isArray(content) ? content.filter(isObject) : [];
+const base64Bytes = (data) => Buffer.byteLength(data, "base64");
+async function eachRow(path, visit) {
+	try {
+		const lines = (0, node_readline.createInterface)({
+			input: (0, node_fs.createReadStream)(path, { encoding: "utf8" }),
+			crlfDelay: Number.POSITIVE_INFINITY
+		});
+		for await (const line of lines) {
+			let row;
+			try {
+				row = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (isObject(row)) visit(row);
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+const turnOf = (agent, source, { context, compactions, attachments }) => ({
+	agent,
+	agent_session_id: source.sessionId,
+	turn_id: source.turnId,
+	ended_at: source.endedAt,
+	...context ? { context } : {},
+	compactions: compactions.slice(-20),
+	attachments: attachments.slice(0, 100),
+	usage_limits: []
+});
+const PASTED = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g;
+function promptAttachments(content) {
+	const texts = typeof content === "string" ? [content] : [];
+	const attachments = [];
+	for (const block of blocksOf(content)) {
+		if (block.type === "text" && typeof block.text === "string") {
+			texts.push(block.text);
+			continue;
+		}
+		const source = objectOf(block.source);
+		if (typeof source.data !== "string") continue;
+		if (block.type !== "image" && block.type !== "document") continue;
+		attachments.push({
+			kind: block.type === "image" ? "image" : "file",
+			size_bytes: source.type === "base64" ? base64Bytes(source.data) : Buffer.byteLength(source.data)
+		});
+	}
+	return [...texts.flatMap((text) => [...text.matchAll(PASTED)].map((match) => ({
+		kind: "pasted_text",
+		size_bytes: Buffer.byteLength(match[2] ?? "")
+	}))), ...attachments];
+}
+function fileAttachment(attachment) {
+	if (attachment.type !== "file") return void 0;
+	const content = objectOf(attachment.content);
+	const file = objectOf(content.file);
+	const size = count$1(file.originalSize) ?? (typeof file.content === "string" ? Buffer.byteLength(file.content) : void 0);
+	return size === void 0 ? void 0 : {
+		kind: content.type === "image" ? "image" : "file",
+		size_bytes: size
+	};
+}
+function claudeCompaction(row) {
+	const metadata = objectOf(row.compactMetadata);
+	const occurredAt = instantOf(row.timestamp);
+	const pre = count$1(metadata.preTokens);
+	const post = count$1(metadata.postTokens);
+	const { trigger } = metadata;
+	if (!occurredAt || pre === void 0 || post === void 0) return void 0;
+	return {
+		occurred_at: occurredAt,
+		pre_tokens: pre,
+		post_tokens: post,
+		...trigger === "auto" || trigger === "manual" ? { trigger } : {}
+	};
+}
+function claudeUsedTokens(message) {
+	const usage = objectOf(message.usage);
+	const input = count$1(usage.input_tokens);
+	if (input === void 0 || message.model === "<synthetic>") return void 0;
+	return input + (count$1(usage.cache_read_input_tokens) ?? 0) + (count$1(usage.cache_creation_input_tokens) ?? 0);
+}
+/**
+* Claude Codeのtranscriptから、`turnId`（prompt ID）のturnを読む。窓の大きさはtranscriptに無いため、`Stop`の入力の
+* `context_window.context_window_size`を受け取る。記録を読めない、turnが無い場合はundefinedを返す。
+*/
+async function readClaudeTurn(path, source, windowTokens) {
+	const { since } = source;
+	let isStarted = false;
+	let isAnswered = false;
+	let used;
+	let compactions = [];
+	const attachments = [];
+	if (!await eachRow(path, (row) => {
+		if (row.isSidechain === true) return;
+		const message = objectOf(row.message);
+		if (row.type === "system" && row.subtype === "compact_boundary") {
+			const compaction = claudeCompaction(row);
+			if (compaction && (!since || isAfter(compaction.occurred_at, since))) compactions.push(compaction);
+		} else if (row.type === "assistant") {
+			if (isStarted) {
+				isAnswered = true;
+				used = claudeUsedTokens(message) ?? used;
+			} else if (!since) compactions = [];
+		} else if (row.type === "user" && row.promptId === source.turnId) {
+			isStarted = true;
+			if (row.isMeta === true || row.isCompactSummary === true) return;
+			if (blocksOf(message.content).some((b) => b.type === "tool_result")) return;
+			attachments.push(...promptAttachments(message.content));
+		} else if (row.type === "attachment" && isStarted && !isAnswered) {
+			const attachment = fileAttachment(objectOf(row.attachment));
+			if (attachment) attachments.push(attachment);
+		}
+	}) || !isStarted) return void 0;
+	return turnOf("claude_code", source, {
+		context: used === void 0 || windowTokens === void 0 ? void 0 : {
+			used_tokens: used,
+			window_tokens: windowTokens
+		},
+		compactions,
+		attachments
+	});
+}
+async function readState$1(path) {
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) && typeof value.turnId === "string" && isToken$1(value.turnId) && typeof value.endedAt === "string" && Array.isArray(value.pending) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+const writeState = (path, state) => (0, node_fs_promises.writeFile)(path, JSON.stringify(state), { mode: 384 });
+/**
+* turnを読み、送っていないturnの列へ足す。同じturnの`Stop`がもう一度来た場合は、同じ起点から読み直して置き換える。
+*/
+async function queueTurn(statePath, source, read) {
+	const state = await readState$1(statePath);
+	const since = state?.turnId === source.turnId ? state.since : state?.endedAt;
+	const turn = await read({
+		...source,
+		since
+	});
+	if (!turn) return;
+	const others = (state?.pending ?? []).filter((pending) => pending.turn_id !== turn.turn_id);
+	await writeState(statePath, {
+		turnId: source.turnId,
+		since,
+		endedAt: source.endedAt,
+		pending: [...others, turn].slice(-100)
+	});
+}
+/** 送っていないturnをまとめて送る。受け付けられなければ残し、次の`Stop`が送る。 */
+async function sendPendingTurns(statePath, destination, fetchImpl) {
+	const state = await readState$1(statePath);
+	if (!state || state.pending.length === 0) return void 0;
+	const outcome = await postItems(destination, "v1/sessions/turns", state.pending, fetchImpl);
+	if (outcome.kind === "accepted") await writeState(statePath, {
+		...state,
+		pending: []
+	});
+	return outcome;
 }
 // ../../packages/agent-core/src/transcript-evidence.ts
 const SUMMARY = /^\[(detached HEAD|[^\s\]]+)(?: \(root-commit\))? ([0-9a-f]{7,64})\](?: |$)/;
@@ -3118,6 +3287,49 @@ const onLocationEvent = (event) => async (input, deps) => {
 	const cliLine = delivered === "unreadable" ? await cliVersionLine(input, deps) : void 0;
 	deps.stderr(`harnessforce: session location failed (${delivered})${cliLine ? `. ${cliLine}` : ""}\n`);
 };
+/**
+* catch-layers.md「Context、圧縮、添付」: turnの終わりごとに、contextの量、圧縮、添付の数を送る。数だけで本文を持たないため、
+* 本文やconfig snapshotと利用の要約を送らない端末も送る。送れなかったturnは、次の`Stop`が合わせて送る。
+*/
+async function sendTurn(input, deps) {
+	const { scratchpad: pad, promptId } = input;
+	const transcriptPath = input.fields.transcript_path;
+	if (!promptId || typeof transcriptPath !== "string" || !(0, node_path.isAbsolute)(transcriptPath)) return;
+	if (pad && await isMarkedUnauthorized(pad)) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const contextWindow = input.fields.context_window;
+	const size = isObject(contextWindow) ? contextWindow.context_window_size : void 0;
+	const windowTokens = typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : void 0;
+	const source = {
+		sessionId: input.sessionId,
+		turnId: promptId,
+		endedAt: deps.now().toISOString()
+	};
+	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens);
+	const statePath = pad && (0, node_path.join)(pad.dir, `turns-${pad.sessionId}.json`);
+	let send;
+	if (statePath) {
+		await queueTurn(statePath, source, read);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+	} else {
+		const turn = await read(source);
+		if (!turn) return;
+		send = (to) => postItems(to, "v1/sessions/turns", [turn], deps.fetch);
+	}
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await send(destination);
+	if (outcome?.kind === "unauthorized") await reportRevokedKey(destination, input, deps);
+	else if (outcome?.kind === "failed") report(deps, "session turn", `failed (${outcome.reason})`);
+}
+async function onStop(input, deps) {
+	await onLocationEvent("stop")(input, deps).catch(logError(deps));
+	await sendTurn(input, deps);
+}
 const silently = (handler) => (input, deps) => handler(input, {
 	...deps,
 	stderr: () => {}
@@ -3137,7 +3349,7 @@ const HANDLERS = new Map([
 	["session-end", onSessionEnd],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
-	["stop", onLocationEvent("stop")],
+	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
 async function runHook(event, rawInput, hookDeps) {
