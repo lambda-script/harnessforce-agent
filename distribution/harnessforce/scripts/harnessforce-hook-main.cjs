@@ -291,6 +291,7 @@ const REVOKED_KEY_MESSAGES = {
 };
 const CLOUD_NETWORK_SECRET_MISSING_WARNING = "Harnessforce did not record this cloud session because its environment has no network secret for the Harnessforce ingest. Add one in the environment settings";
 const CLOUD_INGEST_UNREACHABLE_WARNING = "Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
+const CLOUD_INGEST_TIMED_OUT_WARNING = "Harnessforce's ingest did not answer in time at the start of this cloud session. The hooks send the session again with the first prompt";
 const CLOUD_URL_NOT_HARNESSFORCE_WARNING = "Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
 const notConfiguredWarning = (agent) => agent === "claude_code" ? "Harnessforce sending is not configured. Run `/harnessforce:setup`" : "Harnessforce sending is not configured. Run `harnessforce login`";
 const stopped = (agent) => agent === "claude_code" ? "telemetry is not being sent" : "sessions are not being registered and telemetry is not being sent";
@@ -2513,7 +2514,7 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	};
 	if (!configured) return sendingNotice(TELEMETRY_NOT_CONFIGURED_WARNING);
 	if (!helperRunnable) return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
-	if (registration?.kind === "failed") return sendingNotice(destination.keyKind === "cloud" ? CLOUD_INGEST_UNREACHABLE_WARNING : REGISTRATION_FAILED_WARNING);
+	if (registration?.kind === "failed") return sendingNotice(destination.keyKind !== "cloud" ? REGISTRATION_FAILED_WARNING : registration.reason === "TimeoutError" ? CLOUD_INGEST_TIMED_OUT_WARNING : CLOUD_INGEST_UNREACHABLE_WARNING);
 	return registers ? warning : void 0;
 }
 async function statusCheckBase(deps) {

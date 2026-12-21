@@ -23,6 +23,7 @@ import type { ConfigComponent } from "@harnessforce/agent-core/config/component"
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import {
 	CLI_NOT_FOUND_WARNING,
+	CLOUD_INGEST_TIMED_OUT_WARNING,
 	CLOUD_INGEST_UNREACHABLE_WARNING,
 	CLOUD_NETWORK_SECRET_MISSING_WARNING,
 	CLOUD_URL_NOT_HARNESSFORCE_WARNING,
@@ -646,9 +647,11 @@ async function sendResolved(
 		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
 	if (registration?.kind === "failed")
 		return sendingNotice(
-			destination.keyKind === "cloud"
-				? CLOUD_INGEST_UNREACHABLE_WARNING
-				: REGISTRATION_FAILED_WARNING,
+			destination.keyKind !== "cloud"
+				? REGISTRATION_FAILED_WARNING
+				: registration.reason === "TimeoutError"
+					? CLOUD_INGEST_TIMED_OUT_WARNING
+					: CLOUD_INGEST_UNREACHABLE_WARNING,
 		);
 	// 送る端末への通知（この仕様より前の端末の、選び直す手順の1行）。
 	return registers ? warning : undefined;

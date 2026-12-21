@@ -27,6 +27,10 @@ export const CLOUD_NETWORK_SECRET_MISSING_WARNING =
 export const CLOUD_INGEST_UNREACHABLE_WARNING =
 	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
 
+// VMの起動直後は、network secretがあっても登録が送信の上限時間に間に合わないことがある。最初のpromptのhookが送り直す。
+export const CLOUD_INGEST_TIMED_OUT_WARNING =
+	"Harnessforce's ingest did not answer in time at the start of this cloud session. The hooks send the session again with the first prompt";
+
 // 環境の`HARNESSFORCE_URL`がHarnessforceの環境の接続先でない。sessionのmetadataをその宛先へ出さない。
 export const CLOUD_URL_NOT_HARNESSFORCE_WARNING =
 	"Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";

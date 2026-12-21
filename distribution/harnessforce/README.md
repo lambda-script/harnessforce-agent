@@ -203,7 +203,9 @@ In a cloud session they:
 - never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it
   shows one line saying the environment has no network secret; nothing more is sent in that session. When
   the environment has no network secret for the host at all, the agent proxy refuses the request before it
-  reaches the ingest, and the session start shows one line that points at the network secret. A cloud
+  reaches the ingest, and the session start shows one line that points at the network secret. Right after
+  the VM starts, the registration can miss the 2-second limit even with the network secret; the session
+  start then says so in one line, and the first prompt sends the registration again. A cloud
   session does not show the session start's warning on screen, so the hooks also put that line in the
   session's context, after the `harnessforce agent_session_id:` line, for Claude to tell you.
 
