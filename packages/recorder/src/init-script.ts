@@ -32,19 +32,26 @@ ${readFileSync(path, "utf8")}
 })();`;
 }
 
-const loadPlugin = (packageName: string, name: string) =>
-	loadUmd(
-		join(
-			dirname(require.resolve(`@rrweb/${packageName}`)),
-			`${packageName}.umd.min.cjs`,
-		),
-		name,
-	);
+// package名は、knipが依存の利用を追えるようにliteralで書く。
+const umdBeside = (entry: string, packageName: string) =>
+	join(dirname(entry), `${packageName}.umd.min.cjs`);
 
 const librarySource = [
 	loadUmd(join(recordDir, "record.umd.min.cjs"), "recordModule"),
-	loadPlugin("rrweb-plugin-console-record", "consoleModule"),
-	loadPlugin("rrweb-plugin-network-record", "networkModule"),
+	loadUmd(
+		umdBeside(
+			require.resolve("@rrweb/rrweb-plugin-console-record"),
+			"rrweb-plugin-console-record",
+		),
+		"consoleModule",
+	),
+	loadUmd(
+		umdBeside(
+			require.resolve("@rrweb/rrweb-plugin-network-record"),
+			"rrweb-plugin-network-record",
+		),
+		"networkModule",
+	),
 ].join("\n");
 
 /**
