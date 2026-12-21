@@ -61,6 +61,10 @@ import {
 	sessionContext,
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
+import {
+	parseTranscript,
+	transcriptSessionImport,
+} from "@harnessforce/agent-core/transcript";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveProjectRoot, resolveVcs } from "@harnessforce/agent-core/vcs";
 import {
@@ -172,7 +176,11 @@ const logError = (deps: Deps) => (error: unknown) =>
 		`harnessforce: ${error instanceof Error ? error.message : String(error)}\n`,
 	);
 
-type Subject = "session registration" | "config snapshot" | "session usage";
+type Subject =
+	| "session registration"
+	| "config snapshot"
+	| "session usage"
+	| "session import";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
@@ -930,6 +938,41 @@ const locationStatePathOf = (input: HookInput) =>
  * 固定のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
  * stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
  */
+/**
+ * agent-coverage.md「Claude Codeのcloud」: 一覧のSessionは登録からは作られず、OTLPかsession importの要素から作られる。
+ * cloudのsessionはOTLPを送れないため、turnの終わりごとに会話の記録からtokenとmodelを読み、sessionの始めからの累積として
+ * session importの要素を送る。serverは同じsessionの後から受けた要素を正とする。repositoryとbranchはSessionStartの登録と
+ * 同じ値とし、登録が無いsessionと、別のsessionの記録は送らない。
+ */
+async function sendCloudSessionImport(
+	input: HookInput,
+	deps: Deps,
+): Promise<void> {
+	const pad = input.scratchpad;
+	const transcriptPath = input.fields.transcript_path;
+	if (!pad || typeof transcriptPath !== "string" || !isAbsolute(transcriptPath))
+		return;
+	if (await isMarkedUnauthorized(pad)) return;
+	const registration = await loadRegistration(pad);
+	if (!registration?.repository) return;
+	const { destination } = cloudResolved(deps);
+	if (!destination) return;
+	const parsed = await parseTranscript(transcriptPath);
+	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId)
+		return;
+	await send(
+		destination,
+		"v1/imports/sessions",
+		transcriptSessionImport(
+			parsed.session,
+			registration.repository,
+			registration.branch ?? parsed.session.branch,
+		),
+		"session import",
+		deps,
+	);
+}
+
 const onLocationEvent =
 	(event: LocationEvent) =>
 	async (input: HookInput, deps: Deps): Promise<void> => {
@@ -944,6 +987,8 @@ const onLocationEvent =
 		const state = await recordObservedWork(statePath, directories, deps, {
 			includeAllTrees: event === "stop",
 		});
+		if (event === "stop" && isClaudeCodeCloud(deps.env))
+			await sendCloudSessionImport(input, deps).catch(logError(deps));
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;

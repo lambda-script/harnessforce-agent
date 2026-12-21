@@ -197,7 +197,12 @@ In a cloud session they:
   nothing and the session start shows one line saying so.
 - keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
   VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
-- send the session registration (resent with the first prompt) and the work locations. Until Harnessforce
+- send the session registration (resent with the first prompt) and the work locations, and at the end of
+  each turn read the session's conversation record and send its tokens and models since the start of the
+  session, the same items `harnessforce import` sends. Harnessforce lists a session from these, not from the
+  registration, and takes the latest. Harnessforce accepts them only with a user ingest key, so an
+  environment whose network secret is a Workspace ingest key gets the registration and work locations
+  but no tokens or models. Until Harnessforce
   can tell the hooks the configuration of the key, they send what the metadata preset sends: no config
   snapshot, no session usage summary, no content.
 - never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it

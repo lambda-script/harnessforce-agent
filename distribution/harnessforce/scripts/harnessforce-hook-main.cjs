@@ -5,6 +5,7 @@ let node_perf_hooks = require("node:perf_hooks");
 let node_crypto = require("node:crypto");
 let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
+let node_readline = require("node:readline");
 // ../../packages/agent-core/src/url.ts
 const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"localhost",
@@ -42,17 +43,17 @@ function cloudIngestBaseFor(webUrl) {
 	return url.hostname.endsWith(`.${PRODUCTION_HOST}`) && /^[a-z0-9-]+$/.test(environment) ? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`) : void 0;
 }
 const NO_WHITE_SPACE = new RegExp(`^[^\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$`);
-const isToken = (value, maxLength = 256) => {
+const isToken$1 = (value, maxLength = 256) => {
 	const length = [...value].length;
 	return length >= 1 && length <= maxLength && NO_WHITE_SPACE.test(value);
 };
 const INSTANT_PATTERN = `^(?:1(?:6(?:7[7-9]|[89]\\d)|[7-9]\\d\\d)|2(?:[01]\\d\\d|2(?:[0-5]\\d|6[0-2])))-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`;
 const INSTANT_PARTS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
-const INSTANT = new RegExp(INSTANT_PATTERN);
+const INSTANT$1 = new RegExp(INSTANT_PATTERN);
 const MIN_INSTANT_MS = Date.UTC(1677, 8, 21, 0, 12, 44);
 const MAX_INSTANT_MS = Date.UTC(2262, 3, 11, 23, 47, 16);
 function isInstant(value) {
-	const parts = INSTANT.test(value) ? INSTANT_PARTS.exec(value) : null;
+	const parts = INSTANT$1.test(value) ? INSTANT_PARTS.exec(value) : null;
 	if (!parts) return false;
 	const [, ...fields] = parts;
 	const [year, month, day, hour, minute, second] = fields.slice(0, 6).map(Number);
@@ -234,7 +235,7 @@ var Sink = class {
 		this.guard = guard;
 	}
 	add(component) {
-		if (!isToken(component.id)) return;
+		if (!isToken$1(component.id)) return;
 		if (this.components.length >= MAX_COMPONENTS) throw new TooManyComponents();
 		this.components.push(component);
 	}
@@ -1183,7 +1184,7 @@ async function collectPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
 		const version = await liveVersion(pluginDir, guard);
 		if (version === void 0) continue;
 		const root = (0, node_path.join)(pluginDir, version);
-		const s = scope("plugin", `${id}:`, isToken(version, 64) ? version : void 0);
+		const s = scope("plugin", `${id}:`, isToken$1(version, 64) ? version : void 0);
 		await collectLayout(s, {
 			skills: (0, node_path.join)(root, "skills"),
 			agents: (0, node_path.join)(root, "agents"),
@@ -1366,7 +1367,7 @@ async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_T
 	}
 }
 // ../../packages/agent-core/src/issue.ts
-const isIssueIdentifier = (value) => isToken(value, 300);
+const isIssueIdentifier = (value) => isToken$1(value, 300);
 // ../../packages/agent-core/src/node-security.ts
 const PATCHED_NODE_VERSIONS = [
 	"22.24.0",
@@ -1431,6 +1432,377 @@ function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 		hookEventName: "SessionStart",
 		additionalContext: level === "full" ? `${head}\n\n${usingHarnessforceBody}` : `${[head, ...statusLine ? [statusLine] : []].join("\n")}\n\n${linkingGuide}`
 	} };
+}
+// ../../packages/agent-core/src/transcript-evidence.ts
+const SUMMARY = /^\[(detached HEAD|[^\s\]]+)(?: \(root-commit\))? ([0-9a-f]{7,64})\](?: |$)/;
+/** commandの出力のうち、行頭の`git commit`の要約の行だけを読み、短いSHAとbranchを返す。他の行は読まない。 */
+function commitSummaries(output) {
+	const commits = [];
+	for (const line of output.split("\n")) {
+		const match = SUMMARY.exec(line);
+		if (!match) continue;
+		const [, branch, shortSha] = match;
+		if (branch === void 0 || shortSha === void 0) continue;
+		commits.push(branch === "detached HEAD" ? { shortSha } : {
+			shortSha,
+			branch
+		});
+	}
+	return commits;
+}
+/**
+* 作業の証拠の行を、同じ内容が続く行を1つにまとめながら集める。cwdを移した直後の行は、移る前のworktreeの`gitBranch`を
+* 持つことがある（claude-code.md「各行のbranch」）ため、移った後は、branchが移る前の値から変わるまで、その値を使わない。
+*/
+var EvidenceRows = class {
+	rows = [];
+	lastCwd;
+	lastBranch;
+	staleBranch;
+	addLocation(cwd, ms, branch) {
+		if (this.lastCwd !== void 0 && cwd !== this.lastCwd) this.staleBranch = this.lastBranch;
+		this.lastCwd = cwd;
+		this.lastBranch = branch;
+		const isStale = branch !== void 0 && branch === this.staleBranch;
+		if (branch !== this.staleBranch) this.staleBranch = void 0;
+		const usable = isStale ? void 0 : branch;
+		const last = this.rows.at(-1);
+		if (last && last.commit === void 0 && last.cwd === cwd && last.branch === usable) return;
+		this.rows.push({
+			cwd,
+			ms,
+			...usable === void 0 ? {} : { branch: usable }
+		});
+	}
+	addCommit(cwd, ms, commit) {
+		this.rows.push({
+			cwd,
+			ms,
+			commit
+		});
+	}
+};
+// ../../packages/agent-core/src/transcript.ts
+const PARSER_VERSION = "1.2.0";
+const isToken = (value, maxLength = 256) => typeof value === "string" && value.length >= 1 && value.length <= maxLength && /^\S+$/.test(value);
+const MAX_TOOL_NAME = 128;
+const MAX_MODEL = 128;
+const SYNTHETIC_MODEL = "<synthetic>";
+const MAX_OUTPUT_LENGTH = 8192;
+const NON_HUMAN_PREFIXES = [
+	"<local-command-stdout>",
+	"<local-command-stderr>",
+	"<local-command-caveat>",
+	"<task-notification>",
+	"<system-reminder>",
+	"<bash-stdout>",
+	"<bash-stderr>",
+	"[Request interrupted by user"
+];
+const NON_HUMAN_SOURCES = /* @__PURE__ */ new Set(["system", "sdk"]);
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const DETACHED = "HEAD";
+const tokens = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+const count = (value) => tokens(value) ?? 0;
+function toInstantMs(value) {
+	if (typeof value !== "string" || !INSTANT.test(value)) return void 0;
+	const ms = Date.parse(value);
+	return Number.isNaN(ms) ? void 0 : ms;
+}
+const textOf = (content) => {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return void 0;
+	const texts = content.filter((block) => isObject(block) && block.type === "text").map((block) => block.text).filter((text) => typeof text === "string");
+	return texts.length > 0 ? texts.join("\n") : void 0;
+};
+function humanPromptText(row, message) {
+	if (row.isMeta === true || row.isCompactSummary === true) return void 0;
+	if (isObject(row.origin) && row.origin.kind !== "human") return void 0;
+	if (typeof row.promptSource === "string" && NON_HUMAN_SOURCES.has(row.promptSource)) return void 0;
+	const text = textOf(message.content)?.trim();
+	if (!text || NON_HUMAN_PREFIXES.some((prefix) => text.startsWith(prefix))) return void 0;
+	return text;
+}
+const outputText = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map((block) => isObject(block) && typeof block.text === "string" ? block.text : "").join("\n") : "";
+const outputOf = (content) => outputText(content).slice(0, MAX_OUTPUT_LENGTH);
+const SHELL_TOOL = "Bash";
+var Accumulator = class {
+	events;
+	sessionId;
+	firstPromptId;
+	cwd;
+	branch;
+	evidence = new EvidenceRows();
+	firstMs = Number.POSITIVE_INFINITY;
+	lastMs = Number.NEGATIVE_INFINITY;
+	inputTokens = 0;
+	outputTokens = 0;
+	cacheReadTokens = 0;
+	cacheCreationTokens = 0;
+	modelUsages = /* @__PURE__ */ new Map();
+	responses = /* @__PURE__ */ new Map();
+	toolNames = /* @__PURE__ */ new Map();
+	failedToolUses = /* @__PURE__ */ new Set();
+	compactionsAuto = 0;
+	compactionsManual = 0;
+	usages = /* @__PURE__ */ new Map();
+	constructor(events) {
+		this.events = events;
+	}
+	add(row) {
+		if (this.sessionId === void 0 && isToken(row.sessionId)) this.sessionId = row.sessionId;
+		const ms = toInstantMs(row.timestamp);
+		if (ms !== void 0) {
+			this.firstMs = Math.min(this.firstMs, ms);
+			this.lastMs = Math.max(this.lastMs, ms);
+		}
+		if (row.type === "system" && row.subtype === "compact_boundary") this.addCompaction(row);
+		if (row.type !== "user" && row.type !== "assistant") return;
+		if (this.cwd === void 0 && typeof row.cwd === "string") this.cwd = row.cwd;
+		if (this.branch === void 0 && isToken(row.gitBranch)) this.branch = row.gitBranch;
+		const message = isObject(row.message) ? row.message : {};
+		if (row.type === "user") this.addUser(row, message);
+		else this.addResponse(message);
+		if (ms !== void 0) this.addEvidence(row, message, ms);
+		if (ms !== void 0 && row.isSidechain !== true) this.addEvents(row, message, ms);
+	}
+	addEvidence(row, message, ms) {
+		if (typeof row.cwd !== "string") return;
+		const branch = isToken(row.gitBranch) && row.gitBranch !== DETACHED ? row.gitBranch : void 0;
+		this.evidence.addLocation(row.cwd, ms, branch);
+		if (row.type !== "user" || !Array.isArray(message.content)) return;
+		for (const block of message.content) {
+			if (!isObject(block) || block.type !== "tool_result" || block.is_error === true || typeof block.tool_use_id !== "string" || this.toolNames.get(block.tool_use_id) !== SHELL_TOOL) continue;
+			for (const commit of commitSummaries(outputText(block.content))) this.evidence.addCommit(row.cwd, ms, commit);
+		}
+	}
+	addEvents(row, message, ms) {
+		const events = this.events;
+		if (!events) return;
+		if (row.type === "assistant") {
+			events.push({
+				type: "response",
+				ms
+			});
+			if (!Array.isArray(message.content)) return;
+			for (const block of message.content) {
+				if (!isObject(block) || block.type !== "tool_use" || typeof block.id !== "string" || typeof block.name !== "string") continue;
+				const input = isObject(block.input) ? block.input : {};
+				events.push({
+					type: "tool_use",
+					ms,
+					id: block.id,
+					name: block.name,
+					...typeof input.command === "string" ? { command: input.command } : {}
+				});
+			}
+			return;
+		}
+		if (Array.isArray(message.content)) {
+			const results = message.content.filter((block) => isObject(block) && block.type === "tool_result" && typeof block.tool_use_id === "string");
+			for (const block of results) events.push({
+				type: "tool_result",
+				ms,
+				toolUseId: block.tool_use_id,
+				isError: block.is_error === true,
+				isDenied: typeof row.toolDenialKind === "string",
+				...typeof row.toolDenialKind === "string" ? { denialKind: row.toolDenialKind } : {},
+				output: outputOf(block.content)
+			});
+			if (results.length > 0) return;
+		}
+		const text = humanPromptText(row, message);
+		if (text !== void 0) events.push({
+			type: "prompt",
+			ms,
+			text
+		});
+	}
+	addUser(row, message) {
+		if (this.firstPromptId === void 0 && isToken(row.promptId)) this.firstPromptId = row.promptId;
+		if (!Array.isArray(message.content)) return;
+		for (const block of message.content) if (isObject(block) && block.type === "tool_result" && block.is_error === true && typeof block.tool_use_id === "string") this.failedToolUses.add(block.tool_use_id);
+	}
+	addCompaction(row) {
+		const trigger = isObject(row.compactMetadata) ? row.compactMetadata.trigger : void 0;
+		if (trigger === "auto") this.compactionsAuto += 1;
+		if (trigger === "manual") this.compactionsManual += 1;
+	}
+	addUsage(message) {
+		if (typeof message.id !== "string" || this.usages.has(message.id) || !isToken(message.model, MAX_MODEL) || message.model === SYNTHETIC_MODEL || !isObject(message.usage)) return;
+		const { usage } = message;
+		this.usages.set(message.id, {
+			model: message.model,
+			inputTokens: tokens(usage.input_tokens),
+			outputTokens: tokens(usage.output_tokens),
+			cacheReadTokens: tokens(usage.cache_read_input_tokens),
+			cacheCreationTokens: tokens(usage.cache_creation_input_tokens)
+		});
+	}
+	usage() {
+		return {
+			compactionsAuto: this.compactionsAuto,
+			compactionsManual: this.compactionsManual,
+			responses: [...this.usages.values()]
+		};
+	}
+	addResponse(message) {
+		this.addUsage(message);
+		if (Array.isArray(message.content)) {
+			for (const block of message.content) if (isObject(block) && block.type === "tool_use" && typeof block.id === "string" && isToken(block.name, MAX_TOOL_NAME)) this.toolNames.set(block.id, block.name);
+		}
+		if (typeof message.id !== "string" || this.responses.has(message.id) || !isToken(message.model, MAX_MODEL) || message.model === SYNTHETIC_MODEL) return;
+		this.responses.set(message.id, message.model);
+		const usage = isObject(message.usage) ? message.usage : {};
+		this.inputTokens += count(usage.input_tokens);
+		this.outputTokens += count(usage.output_tokens);
+		this.cacheReadTokens += count(usage.cache_read_input_tokens);
+		this.cacheCreationTokens += count(usage.cache_creation_input_tokens);
+		const known = this.modelUsages.get(message.model) ?? {
+			model: message.model,
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheReadTokens: 0,
+			cacheCreationTokens: 0
+		};
+		this.modelUsages.set(message.model, {
+			model: message.model,
+			inputTokens: known.inputTokens + count(usage.input_tokens),
+			outputTokens: known.outputTokens + count(usage.output_tokens),
+			cacheReadTokens: known.cacheReadTokens + count(usage.cache_read_input_tokens),
+			cacheCreationTokens: known.cacheCreationTokens + count(usage.cache_creation_input_tokens)
+		});
+	}
+	mostUsedModel() {
+		const counts = /* @__PURE__ */ new Map();
+		let best;
+		for (const model of this.responses.values()) {
+			const next = (counts.get(model) ?? 0) + 1;
+			counts.set(model, next);
+			if (best === void 0 || next >= (counts.get(best) ?? 0)) best = model;
+		}
+		return best;
+	}
+	summarizeTools() {
+		const summaries = /* @__PURE__ */ new Map();
+		for (const [id, tool] of this.toolNames) {
+			const summary = summaries.get(tool) ?? {
+				tool,
+				calls: 0,
+				failures: 0
+			};
+			summaries.set(tool, {
+				tool,
+				calls: summary.calls + 1,
+				failures: summary.failures + (this.failedToolUses.has(id) ? 1 : 0)
+			});
+		}
+		return [...summaries.values()].sort((a, b) => a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0);
+	}
+	result() {
+		const model = this.mostUsedModel();
+		if (!this.sessionId || !model || !Number.isFinite(this.firstMs)) return void 0;
+		return {
+			sessionId: this.sessionId,
+			...this.firstPromptId ? { firstPromptId: this.firstPromptId } : {},
+			...this.cwd ? { cwd: this.cwd } : {},
+			...this.branch && this.branch !== DETACHED ? { branch: this.branch } : {},
+			evidence: this.evidence.rows,
+			startedAt: new Date(this.firstMs).toISOString(),
+			endedAt: new Date(this.lastMs).toISOString(),
+			model,
+			inputTokens: this.inputTokens,
+			outputTokens: this.outputTokens,
+			cacheReadTokens: this.cacheReadTokens,
+			cacheCreationTokens: this.cacheCreationTokens,
+			models: [...this.modelUsages.values()],
+			toolCalls: this.summarizeTools()
+		};
+	}
+};
+async function readTranscript(path, accumulator) {
+	let lines = 0;
+	let skippedLines = 0;
+	try {
+		const reader = (0, node_readline.createInterface)({
+			input: (0, node_fs.createReadStream)(path, { encoding: "utf8" }),
+			crlfDelay: Number.POSITIVE_INFINITY
+		});
+		for await (const text of reader) {
+			lines += 1;
+			let row;
+			try {
+				row = JSON.parse(text);
+			} catch {
+				skippedLines += 1;
+				continue;
+			}
+			if (isObject(row)) accumulator.add(row);
+			else skippedLines += 1;
+		}
+	} catch {
+		return {
+			session: void 0,
+			usage: accumulator.usage(),
+			isReadable: false,
+			lines,
+			skippedLines
+		};
+	}
+	return {
+		session: accumulator.result(),
+		usage: accumulator.usage(),
+		isReadable: true,
+		lines,
+		skippedLines
+	};
+}
+async function parseTranscript(path) {
+	const { session, isReadable, skippedLines } = await readTranscript(path, new Accumulator());
+	if (!isReadable) return {
+		kind: "unreadable",
+		skippedLines
+	};
+	return session ? {
+		kind: "session",
+		session,
+		skippedLines
+	} : {
+		kind: "empty",
+		skippedLines
+	};
+}
+const claudeModels = (session) => session.models.length > 0 && session.models.length <= 32 ? session.models.map((m) => ({
+	model: m.model,
+	input_tokens: m.inputTokens,
+	output_tokens: m.outputTokens,
+	cache_read_tokens: m.cacheReadTokens,
+	cache_write_tokens: m.cacheCreationTokens
+})) : void 0;
+/**
+* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
+* 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+*/
+function transcriptSessionImport(session, repository, branch) {
+	const models = claudeModels(session);
+	return {
+		agent: "claude_code",
+		source: "import",
+		agent_session_id: session.sessionId,
+		...session.firstPromptId ? { first_prompt_id: session.firstPromptId } : {},
+		repository,
+		...branch ? { branch } : {},
+		started_at: session.startedAt,
+		ended_at: session.endedAt,
+		model: session.model,
+		input_tokens: session.inputTokens,
+		output_tokens: session.outputTokens,
+		cache_read_tokens: session.cacheReadTokens,
+		cache_write_tokens: session.cacheCreationTokens,
+		...models ? { models } : {},
+		tool_calls: session.toolCalls,
+		parser_version: PARSER_VERSION
+	};
 }
 // ../../packages/agent-core/src/vcs.ts
 async function selectRemote(cwd, git) {
@@ -1835,7 +2207,7 @@ async function readFixedKey(managedDir, env) {
 // src/input.ts
 const FILE_SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
 const isFileSafeSessionId = (sessionId) => FILE_SAFE_SESSION_ID.test(sessionId);
-const token = (value) => typeof value === "string" && isToken(value) ? value : void 0;
+const token = (value) => typeof value === "string" && isToken$1(value) ? value : void 0;
 const absolutePath = (value) => typeof value === "string" && (0, node_path.isAbsolute)(value) ? value : void 0;
 function parseJsonObject(raw) {
 	try {
@@ -2018,7 +2390,7 @@ async function createState(store, state) {
 		if (error.code !== "EEXIST") throw error;
 	});
 }
-const isIdentifier = (value) => isObject(value) && typeof value.id === "string" && isToken(value.id) && typeof value.plugin === "boolean";
+const isIdentifier = (value) => isObject(value) && typeof value.id === "string" && isToken$1(value.id) && typeof value.plugin === "boolean";
 function parseState(value) {
 	if (!isObject(value) || !isObject(value.identifiers)) return void 0;
 	const { workspaceId, identifiers, sentLength } = value;
@@ -2055,7 +2427,7 @@ const RECORD_KINDS = [
 ];
 const appendRecord = (store, line) => (0, node_fs_promises.appendFile)(recordFile(store, store.sessionId), `${JSON.stringify(line)}\n`);
 const isOptional = (value, check) => value === void 0 || check(value);
-const isTokenValue = (value) => typeof value === "string" && isToken(value);
+const isTokenValue = (value) => typeof value === "string" && isToken$1(value);
 function parseLine(text) {
 	let value;
 	try {
@@ -2682,10 +3054,30 @@ const locationStatePathOf = (input) => input.scratchpad ? claudeLocationStatePat
 * 固定のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
 * stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
 */
+/**
+* agent-coverage.md「Claude Codeのcloud」: 一覧のSessionは登録からは作られず、OTLPかsession importの要素から作られる。
+* cloudのsessionはOTLPを送れないため、turnの終わりごとに会話の記録からtokenとmodelを読み、sessionの始めからの累積として
+* session importの要素を送る。serverは同じsessionの後から受けた要素を正とする。repositoryとbranchはSessionStartの登録と
+* 同じ値とし、登録が無いsessionと、別のsessionの記録は送らない。
+*/
+async function sendCloudSessionImport(input, deps) {
+	const pad = input.scratchpad;
+	const transcriptPath = input.fields.transcript_path;
+	if (!pad || typeof transcriptPath !== "string" || !(0, node_path.isAbsolute)(transcriptPath)) return;
+	if (await isMarkedUnauthorized(pad)) return;
+	const registration = await loadRegistration(pad);
+	if (!registration?.repository) return;
+	const { destination } = cloudResolved(deps);
+	if (!destination) return;
+	const parsed = await parseTranscript(transcriptPath);
+	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
+	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+}
 const onLocationEvent = (event) => async (input, deps) => {
 	const statePath = locationStatePathOf(input);
 	if (!statePath) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
+	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;

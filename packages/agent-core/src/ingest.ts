@@ -1,5 +1,6 @@
 import type {
 	ConfigSnapshot,
+	SessionImport,
 	SessionRegistration,
 	SessionUsageSummary,
 	SessionWorkLocation,
@@ -11,7 +12,8 @@ export type IngestItem =
 	| SessionRegistration
 	| ConfigSnapshot
 	| SessionUsageSummary
-	| SessionWorkLocation;
+	| SessionWorkLocation
+	| SessionImport;
 // pluginはClaude Codeのpluginの設定（userConfig）に利用者が置いたkey。
 export type KeyKind = "user" | "workspace" | "plugin";
 export type KeyedDestination = {
@@ -26,7 +28,8 @@ export type IngestPath =
 	| "v1/sessions"
 	| "v1/sessions/locations"
 	| "v1/config-snapshots"
-	| "v1/session-usage";
+	| "v1/session-usage"
+	| "v1/imports/sessions";
 export type SendOutcome =
 	| { kind: "accepted" }
 	| { kind: "unauthorized" }
