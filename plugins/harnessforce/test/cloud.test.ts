@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
