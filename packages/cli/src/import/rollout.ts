@@ -4,13 +4,17 @@ import { pipeline, type Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
+	commitSummaries,
+	type EvidenceRow,
+	EvidenceRows,
+} from "@harnessforce/agent-core/transcript-evidence";
+import {
 	isToken,
 	MAX_MODEL,
 	MAX_TOOL_NAME,
 	toInstantMs,
 	tokens,
 } from "../top/session.js";
-import { commitSummaries, type EvidenceRow, EvidenceRows } from "./evidence.js";
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 export const COMPRESSED_ROLLOUT = ".jsonl.zst";

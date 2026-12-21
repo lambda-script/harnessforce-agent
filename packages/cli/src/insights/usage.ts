@@ -1,4 +1,7 @@
-import type { ResponseUsage, TranscriptUsage } from "../import/transcript.js";
+import type {
+	ResponseUsage,
+	TranscriptUsage,
+} from "@harnessforce/agent-core/transcript";
 import type { RolloutResponse, RolloutUsage } from "./codex-rollout.js";
 import type { ToolFailure, ToolStops } from "./tool-stops.js";
 

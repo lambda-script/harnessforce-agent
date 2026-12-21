@@ -1,7 +1,16 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { isObject } from "@harnessforce/agent-core/object";
-import { commitSummaries, type EvidenceRow, EvidenceRows } from "./evidence.js";
+import {
+	MAX_IMPORT_MODELS,
+	type ModelTokens,
+	type SessionImport,
+} from "@harnessforce/semconv";
+import { isObject } from "./object.js";
+import {
+	commitSummaries,
+	type EvidenceRow,
+	EvidenceRows,
+} from "./transcript-evidence.js";
 
 // Claude Codeのtranscript（~/.claude/projects/<project>/<session>.jsonl）の形式は公式に文書化されていない
 // （claude-code.md）。解釈を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。
@@ -532,4 +541,47 @@ export async function parseTranscriptUsage(
 ): Promise<TranscriptUsage | undefined> {
 	const { usage, isReadable } = await readTranscript(path, new Accumulator());
 	return isReadable ? usage : undefined;
+}
+
+const claudeModels = (session: TranscriptSession): ModelTokens[] | undefined =>
+	session.models.length > 0 && session.models.length <= MAX_IMPORT_MODELS
+		? session.models.map((m) => ({
+				model: m.model,
+				input_tokens: m.inputTokens,
+				output_tokens: m.outputTokens,
+				cache_read_tokens: m.cacheReadTokens,
+				cache_write_tokens: m.cacheCreationTokens,
+			}))
+		: undefined;
+
+/**
+ * correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
+ * 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+ */
+export function transcriptSessionImport(
+	session: TranscriptSession,
+	repository: string,
+	branch: string | undefined,
+): SessionImport {
+	const models = claudeModels(session);
+	return {
+		agent: "claude_code",
+		source: "import",
+		agent_session_id: session.sessionId,
+		...(session.firstPromptId
+			? { first_prompt_id: session.firstPromptId }
+			: {}),
+		repository,
+		...(branch ? { branch } : {}),
+		started_at: session.startedAt,
+		ended_at: session.endedAt,
+		model: session.model,
+		input_tokens: session.inputTokens,
+		output_tokens: session.outputTokens,
+		cache_read_tokens: session.cacheReadTokens,
+		cache_write_tokens: session.cacheCreationTokens,
+		...(models ? { models } : {}),
+		tool_calls: session.toolCalls,
+		parser_version: PARSER_VERSION,
+	};
 }

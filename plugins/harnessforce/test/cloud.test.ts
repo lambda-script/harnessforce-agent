@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
@@ -24,6 +25,27 @@ const NO_SECRET =
 
 const UNREACHABLE =
 	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
+
+const TIMED_OUT =
+	"Harnessforce's ingest did not answer in time at the start of this cloud session. The hooks send the session again with the first prompt";
+
+const URL_NOT_HARNESSFORCE =
+	"Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
+
+// cloudのsessionの画面はSessionStartの`systemMessage`を示さないため、同じ1行をsession IDの行の次にcontextへも入れる。
+const cloudWarning = (message: string) => {
+	const expected = sessionContext({ systemMessage: message });
+	return {
+		...expected,
+		hookSpecificOutput: {
+			...expected.hookSpecificOutput,
+			additionalContext: expected.hookSpecificOutput.additionalContext.replace(
+				"harnessforce agent_session_id: s-1\n",
+				`harnessforce agent_session_id: s-1\n${message}\n`,
+			),
+		},
+	};
+};
 
 // userのrule 1つだけを持つhome directory。端末ならconfig snapshotを送る。
 function homeWithRule() {
@@ -161,9 +183,7 @@ describe("the Claude Code cloud session", () => {
 		const repo = realRepository();
 		const { h, run } = cloud({ status: 401, git: repo.git });
 		await run("session-start", { source: "startup", cwd: repo.root });
-		expect(JSON.parse(h.out())).toEqual(
-			sessionContext({ systemMessage: NO_SECRET }),
-		);
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(NO_SECRET));
 		await run("user-prompt-submit", { prompt_id: "p-1", cwd: repo.root });
 		await run("work-location", { cwd: repo.root, ...repo.edit });
 		await run("stop", { cwd: repo.root });
@@ -177,10 +197,98 @@ describe("the Claude Code cloud session", () => {
 	it("points at the network secret in one line when the ingest cannot be reached", async () => {
 		const { h, start } = cloud({ fetchError: new TypeError("fetch failed") });
 		await start();
-		expect(JSON.parse(h.out())).toEqual(
-			sessionContext({ systemMessage: UNREACHABLE }),
-		);
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(UNREACHABLE));
 		expect(h.err()).toContain("session registration failed");
+	});
+
+	// VMの起動直後は、network secretがあっても登録が送信の上限時間に間に合わないことがある。届かない原因を名指さない。
+	it("says the ingest did not answer in time, not that the network secret is missing, on a timeout", async () => {
+		const timeout = new Error("The operation was aborted due to timeout");
+		timeout.name = "TimeoutError";
+		const { h, start } = cloud({ fetchError: timeout });
+		await start();
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(TIMED_OUT));
+	});
+
+	// 一覧のSessionは登録からは作られず、session importの要素かOTLPから作られる。cloudはOTLPを送れないため、会話の記録から
+	// tokenとmodelを、sessionの始めからの累積として、turnの終わりごとに送る（agent-coverage.md「Claude Codeのcloud」）。
+	it("sends the tokens and models of the conversation record at the end of each turn", async () => {
+		const record = join(tempDir("hf-record-"), "s-1.jsonl");
+		const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+		writeFileSync(
+			record,
+			line({
+				type: "user",
+				sessionId: "s-1",
+				promptId: "p-1",
+				cwd: REPO.cwd,
+				gitBranch: REPO.branch,
+				timestamp: "2026-12-21T15:00:00Z",
+				message: { role: "user", content: "x" },
+			}) +
+				line({
+					type: "assistant",
+					sessionId: "s-1",
+					cwd: REPO.cwd,
+					timestamp: "2026-12-21T15:00:05Z",
+					message: {
+						id: "m1",
+						model: "claude-opus-5-5",
+						content: [{ type: "text", text: "x" }],
+						usage: { input_tokens: 10, output_tokens: 20 },
+					},
+				}),
+		);
+		const { h, start, run } = cloud();
+		await start();
+		await run("stop", { transcript_path: record });
+		expect(
+			h.requests
+				.filter((r) => r.url.endsWith("/v1/imports/sessions"))
+				.map((r) => r.url),
+		).toEqual([`${CLOUD_INGEST}/v1/imports/sessions`]);
+		expect(h.bodiesTo("/v1/imports/sessions")[0]).toEqual([
+			{
+				agent: "claude_code",
+				source: "import",
+				agent_session_id: "s-1",
+				first_prompt_id: "p-1",
+				repository: "github.com/acme/web",
+				branch: REPO.branch,
+				started_at: "2026-12-21T15:00:00.000Z",
+				ended_at: "2026-12-21T15:00:05.000Z",
+				model: "claude-opus-5-5",
+				input_tokens: 10,
+				output_tokens: 20,
+				cache_read_tokens: 0,
+				cache_write_tokens: 0,
+				models: [
+					{
+						model: "claude-opus-5-5",
+						input_tokens: 10,
+						output_tokens: 20,
+						cache_read_tokens: 0,
+						cache_write_tokens: 0,
+					},
+				],
+				tool_calls: [],
+				parser_version: PARSER_VERSION,
+			},
+		]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
+	});
+
+	// 会話の記録が別のsessionのものなら送らない。
+	it("does not send the record of another session", async () => {
+		const record = join(tempDir("hf-record-"), "other.jsonl");
+		writeFileSync(
+			record,
+			`${JSON.stringify({ type: "assistant", sessionId: "other", timestamp: "2026-12-21T15:00:05Z", message: { id: "m1", model: "claude-opus-5-5", content: [], usage: { input_tokens: 1, output_tokens: 1 } } })}\n`,
+		);
+		const { h, start, run } = cloud();
+		await start();
+		await run("stop", { transcript_path: record });
+		expect(h.bodiesTo("/v1/imports/sessions")).toEqual([]);
 	});
 
 	it("sends the work locations at the end of the turn without the CLI", async () => {
@@ -197,6 +305,47 @@ describe("the Claude Code cloud session", () => {
 			`${CLOUD_INGEST}/v1/sessions/locations`,
 		]);
 		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
+	});
+
+	// 環境の`HARNESSFORCE_URL`が指すHarnessforceの環境の、ingestへ送る。stagingを向けた環境のsessionをstagingへ記録する。
+	it("sends to the ingest of the environment HARNESSFORCE_URL names", async () => {
+		const { h, start, run } = cloud({
+			cloudIngest: "https://ingest.harnessforce.dev",
+			env: { HARNESSFORCE_URL: "https://stg.harnessforce.dev" },
+		});
+		await start();
+		await run("user-prompt-submit", { prompt_id: "p-1" });
+		expect(h.requests.map((r) => r.url)).toEqual([
+			"https://stg-ingest.harnessforce.dev/v1/sessions",
+			"https://stg-ingest.harnessforce.dev/v1/sessions",
+		]);
+		expect(authorizationsOf(h)).toEqual([null, null]);
+		expect(JSON.parse(h.out())).toEqual(sessionContext());
+	});
+
+	it("sends to the production ingest when HARNESSFORCE_URL names production", async () => {
+		const { h, start } = cloud({
+			env: { HARNESSFORCE_URL: "https://harnessforce.dev/" },
+		});
+		await start();
+		expect(h.requests.map((r) => r.url)).toEqual([
+			"https://ingest.harnessforce.dev/v1/sessions",
+		]);
+	});
+
+	// Harnessforceの環境でない宛先へはsessionのmetadataを出さず、送らなかったことを1行で示す。
+	it("sends nothing and says so in one line when HARNESSFORCE_URL is not a Harnessforce address", async () => {
+		for (const url of [
+			"https://collector.attacker.test",
+			"http://stg.harnessforce.dev",
+			"https://stg.harnessforce.dev.attacker.test",
+			"not a url",
+		]) {
+			const { h, start } = cloud({ env: { HARNESSFORCE_URL: url } });
+			await start();
+			expect(h.requests).toEqual([]);
+			expect(JSON.parse(h.out())).toEqual(cloudWarning(URL_NOT_HARNESSFORCE));
+		}
 	});
 
 	// cloudのVMから届かない接続先のbuildは、cloudのsessionで何も送らず、何も示さない。

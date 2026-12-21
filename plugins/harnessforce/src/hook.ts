@@ -11,7 +11,10 @@ import {
 	unsupportedLine,
 	updateLine,
 } from "@harnessforce/agent-core/client-update";
-import { isClaudeCodeCloud } from "@harnessforce/agent-core/cloud";
+import {
+	cloudIngestBaseFor,
+	isClaudeCodeCloud,
+} from "@harnessforce/agent-core/cloud";
 import {
 	COLLECT_BUDGET_MS,
 	collectConfig,
@@ -20,8 +23,10 @@ import type { ConfigComponent } from "@harnessforce/agent-core/config/component"
 import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import {
 	CLI_NOT_FOUND_WARNING,
+	CLOUD_INGEST_TIMED_OUT_WARNING,
 	CLOUD_INGEST_UNREACHABLE_WARNING,
 	CLOUD_NETWORK_SECRET_MISSING_WARNING,
+	CLOUD_URL_NOT_HARNESSFORCE_WARNING,
 	DESTINATION_MISMATCH_WARNING,
 	INVALID_ENDPOINT_WARNING,
 	keyMissingWarning,
@@ -56,6 +61,10 @@ import {
 	sessionContext,
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
+import {
+	parseTranscript,
+	transcriptSessionImport,
+} from "@harnessforce/agent-core/transcript";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { resolveProjectRoot, resolveVcs } from "@harnessforce/agent-core/vcs";
 import {
@@ -167,7 +176,11 @@ const logError = (deps: Deps) => (error: unknown) =>
 		`harnessforce: ${error instanceof Error ? error.message : String(error)}\n`,
 	);
 
-type Subject = "session registration" | "config snapshot" | "session usage";
+type Subject =
+	| "session registration"
+	| "config snapshot"
+	| "session usage"
+	| "session import";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
@@ -278,15 +291,31 @@ const CLOUD_SEND_CONFIGURATION: SendConfiguration = {
 	config_and_usage: false,
 };
 
+const NOT_HARNESSFORCE = "not-harnessforce";
+
 /**
- * cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
- * agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
- * sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+ * cloudのsessionの送信先。環境の`HARNESSFORCE_URL`があれば、それが指すHarnessforceの環境のingest（stagingを向けた環境の
+ * sessionをstagingへ記録する）、無ければbuildの既定のingestとする。`HARNESSFORCE_URL`からは`*.harnessforce.dev`の
+ * ingestしか導かず、`HARNESSFORCE_ENDPOINT`は読まない。repositoryの設定がsessionのmetadataをHarnessforceの外のhostへ
+ * 出さないためである。Harnessforceの環境を指さない`HARNESSFORCE_URL`は、buildの既定へ黙って戻さず、送らない。
+ */
+function cloudIngestOf(deps: Deps): URL | typeof NOT_HARNESSFORCE | undefined {
+	const url = deps.env.HARNESSFORCE_URL;
+	if (!url) return deps.cloudIngest;
+	return cloudIngestBaseFor(url) ?? NOT_HARNESSFORCE;
+}
+
+/**
+ * cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、`cloudIngestOf`のingestへ`Authorization`無しで送る。
+ * agent proxyが、そのhostに置いたnetwork secretを付ける。cloudの送信先を持たないbuildは、何も送らない。
  */
 function cloudResolved(deps: Deps): Resolved {
-	if (!deps.cloudIngest) return {};
+	const ingest = cloudIngestOf(deps);
+	if (ingest === NOT_HARNESSFORCE)
+		return { warning: sendingNotice(CLOUD_URL_NOT_HARNESSFORCE_WARNING) };
+	if (!ingest) return {};
 	return {
-		destination: { ingestBase: deps.cloudIngest, keyKind: "cloud" },
+		destination: { ingestBase: ingest, keyKind: "cloud" },
 		omitsConfigAndUsage: true,
 		sendConfiguration: CLOUD_SEND_CONFIGURATION,
 		context: { level: "full" },
@@ -402,6 +431,9 @@ async function reportRevokedKey(
 	await forgetRevokedUserKey(destination, input, deps);
 	return message;
 }
+
+const contextNoticeLines = (...lines: (string | undefined)[]) =>
+	lines.filter((line) => line !== undefined).join("\n") || undefined;
 
 // stdoutはJSONのobject1つだけとする（correlation.md「hook」）。JSONの出力はstdoutがそのobjectだけのときに解釈される。
 const writeJson = (deps: Deps, output: object) =>
@@ -623,9 +655,11 @@ async function sendResolved(
 		return sendingNotice(OTEL_HEADERS_HELPER_UNRUNNABLE_WARNING);
 	if (registration?.kind === "failed")
 		return sendingNotice(
-			destination.keyKind === "cloud"
-				? CLOUD_INGEST_UNREACHABLE_WARNING
-				: REGISTRATION_FAILED_WARNING,
+			destination.keyKind !== "cloud"
+				? REGISTRATION_FAILED_WARNING
+				: registration.reason === "TimeoutError"
+					? CLOUD_INGEST_TIMED_OUT_WARNING
+					: CLOUD_INGEST_UNREACHABLE_WARNING,
 		);
 	// 送る端末への通知（この仕様より前の端末の、選び直す手順の1行）。
 	return registers ? warning : undefined;
@@ -633,7 +667,10 @@ async function sendResolved(
 
 // 送信先の判定と同じく、固定のkeyがあればその送信先、無ければprocessの環境変数の送信先へ確かめる。
 async function statusCheckBase(deps: Deps): Promise<URL | undefined> {
-	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
+	if (isClaudeCodeCloud(deps.env)) {
+		const ingest = cloudIngestOf(deps);
+		return ingest === NOT_HARNESSFORCE ? undefined : ingest;
+	}
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(
 		fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT,
@@ -795,7 +832,11 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			input.sessionId,
 			context.level,
 			context.statusLine,
-			(await mcpNotReady) ? mcpNotReadyLine("claude_code") : undefined,
+			contextNoticeLines(
+				(await mcpNotReady) ? mcpNotReadyLine("claude_code") : undefined,
+				// cloudのsessionの画面は`systemMessage`を示さない。送れなかったことを、agentが利用者へ伝えられるようにする。
+				isClaudeCodeCloud(deps.env) ? message : undefined,
+			),
 		),
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
@@ -897,6 +938,41 @@ const locationStatePathOf = (input: HookInput) =>
  * 固定のkeyの端末は判定を当てずにそのWorkspaceへ送り、利用者用のkeyの端末はCLIにrepositoryごとのWorkspaceへ送らせる。
  * stdoutへ何も書かず、`CwdChanged`ではstderrにも書かない。
  */
+/**
+ * agent-coverage.md「Claude Codeのcloud」: 一覧のSessionは登録からは作られず、OTLPかsession importの要素から作られる。
+ * cloudのsessionはOTLPを送れないため、turnの終わりごとに会話の記録からtokenとmodelを読み、sessionの始めからの累積として
+ * session importの要素を送る。serverは同じsessionの後から受けた要素を正とする。repositoryとbranchはSessionStartの登録と
+ * 同じ値とし、登録が無いsessionと、別のsessionの記録は送らない。
+ */
+async function sendCloudSessionImport(
+	input: HookInput,
+	deps: Deps,
+): Promise<void> {
+	const pad = input.scratchpad;
+	const transcriptPath = input.fields.transcript_path;
+	if (!pad || typeof transcriptPath !== "string" || !isAbsolute(transcriptPath))
+		return;
+	if (await isMarkedUnauthorized(pad)) return;
+	const registration = await loadRegistration(pad);
+	if (!registration?.repository) return;
+	const { destination } = cloudResolved(deps);
+	if (!destination) return;
+	const parsed = await parseTranscript(transcriptPath);
+	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId)
+		return;
+	await send(
+		destination,
+		"v1/imports/sessions",
+		transcriptSessionImport(
+			parsed.session,
+			registration.repository,
+			registration.branch ?? parsed.session.branch,
+		),
+		"session import",
+		deps,
+	);
+}
+
 const onLocationEvent =
 	(event: LocationEvent) =>
 	async (input: HookInput, deps: Deps): Promise<void> => {
@@ -911,6 +987,8 @@ const onLocationEvent =
 		const state = await recordObservedWork(statePath, directories, deps, {
 			includeAllTrees: event === "stop",
 		});
+		if (event === "stop" && isClaudeCodeCloud(deps.env))
+			await sendCloudSessionImport(input, deps).catch(logError(deps));
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;

@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import {
 	SessionImportSchema,
 	SessionWorkLocationSchema,
@@ -15,7 +16,6 @@ import {
 	workLocationElements,
 } from "../../src/import/attribution.js";
 import { scanSessions } from "../../src/import/sessions.js";
-import { PARSER_VERSION } from "../../src/import/transcript.js";
 
 const NOW = Date.parse("2026-09-27T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;

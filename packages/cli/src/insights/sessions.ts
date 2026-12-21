@@ -1,19 +1,19 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import type { RolloutSession } from "../import/rollout.js";
-import {
-	cachedRepositoryOf,
-	listRollouts,
-	listTranscripts,
-} from "../import/sessions.js";
 import {
 	parseTranscriptEvents,
 	parseTranscriptUsage,
 	type TranscriptEvent,
 	type TranscriptSession,
 	type TranscriptUsage,
-} from "../import/transcript.js";
+} from "@harnessforce/agent-core/transcript";
+import type { RolloutSession } from "../import/rollout.js";
+import {
+	cachedRepositoryOf,
+	listRollouts,
+	listTranscripts,
+} from "../import/sessions.js";
 import { runtimeZstd, type ZstdRuntime } from "../import/zstd.js";
 import { parseRolloutEvents, type RolloutUsage } from "./codex-rollout.js";
 import { countToolStops } from "./tool-stops.js";

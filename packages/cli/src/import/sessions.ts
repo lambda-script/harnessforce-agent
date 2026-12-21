@@ -2,12 +2,14 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
-import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import {
-	MAX_IMPORT_MODELS,
-	type ModelTokens,
-	type SessionImport,
-} from "@harnessforce/semconv";
+	parseTranscript,
+	type TranscriptSession,
+	transcriptSessionImport,
+} from "@harnessforce/agent-core/transcript";
+import type { EvidenceRow } from "@harnessforce/agent-core/transcript-evidence";
+import { resolveRepository } from "@harnessforce/agent-core/vcs";
+import { MAX_IMPORT_MODELS, type SessionImport } from "@harnessforce/semconv";
 import type { Agent } from "../allow/choices.js";
 import type { Decision } from "../allow/decide.js";
 import type { Identified } from "../allow/state.js";
@@ -17,18 +19,12 @@ import {
 	type Locator,
 	type WorkspaceEvidence,
 } from "./attribution.js";
-import type { EvidenceRow } from "./evidence.js";
 import {
 	CODEX_PARSER_VERSION,
 	COMPRESSED_ROLLOUT,
 	parseRollout,
 	type RolloutSession,
 } from "./rollout.js";
-import {
-	PARSER_VERSION,
-	parseTranscript,
-	type TranscriptSession,
-} from "./transcript.js";
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 // correlation.md「session import」: 取り込まなかったsessionの理由別の件数。1つのsessionは最初に当たる1つで数える。
@@ -97,17 +93,6 @@ export async function listTranscripts(projectsDir: string): Promise<string[]> {
 	return files.flat();
 }
 
-const claudeModels = (session: TranscriptSession): ModelTokens[] | undefined =>
-	session.models.length > 0 && session.models.length <= MAX_IMPORT_MODELS
-		? session.models.map((m) => ({
-				model: m.model,
-				input_tokens: m.inputTokens,
-				output_tokens: m.outputTokens,
-				cache_read_tokens: m.cacheReadTokens,
-				cache_write_tokens: m.cacheCreationTokens,
-			}))
-		: undefined;
-
 /** 開始時のrepositoryのsession importの要素。帰属先が別のrepositoryなら、`attribution`でrepositoryとbranchを置き換える。 */
 export function toSessionImport(
 	session: TranscriptSession,
@@ -116,27 +101,7 @@ export function toSessionImport(
 ): SessionImport {
 	const branch =
 		attribution && !attribution.isStart ? attribution.branch : session.branch;
-	const models = claudeModels(session);
-	return {
-		agent: "claude_code",
-		source: "import",
-		agent_session_id: session.sessionId,
-		...(session.firstPromptId
-			? { first_prompt_id: session.firstPromptId }
-			: {}),
-		repository,
-		...(branch ? { branch } : {}),
-		started_at: session.startedAt,
-		ended_at: session.endedAt,
-		model: session.model,
-		input_tokens: session.inputTokens,
-		output_tokens: session.outputTokens,
-		cache_read_tokens: session.cacheReadTokens,
-		cache_write_tokens: session.cacheCreationTokens,
-		...(models ? { models } : {}),
-		tool_calls: session.toolCalls,
-		parser_version: PARSER_VERSION,
-	};
+	return transcriptSessionImport(session, repository, branch);
 }
 
 // 同じ入力からは同じ順で送り、途中で止まった後も同じsessionから続ける。

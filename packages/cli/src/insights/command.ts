@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
 import { withoutExtras } from "@harnessforce/agent-core/url";
 import type { AnalysisReport, SessionImport } from "@harnessforce/semconv";
@@ -23,7 +24,6 @@ import {
 	recordSentSessions,
 	sessionStateKey,
 } from "../import/state.js";
-import { PARSER_VERSION } from "../import/transcript.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
 import { ANALYZER_VERSION, analyzeInsights } from "./analyze.js";
 import { detectApplied } from "./applied.js";
