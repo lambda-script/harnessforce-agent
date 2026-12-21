@@ -101,6 +101,17 @@ environment (`harnessforce login --url https://stg.harnessforce.dev`), `harnessf
 again when the machine logs in to `https://harnessforce.dev` or turns the MCP server off. Codex uses the
 environment that `harnessforce login` wrote to `config.toml`.
 
+### Cloud sessions
+
+The plugin does not follow `HARNESSFORCE_URL`, in cloud sessions either: claude.ai copies the URL of the
+plugin's `.mcp.json` into the connector as it is and does not expand variables, so the URL has none. A cloud
+session (`claude --cloud`, claude.ai/code, routines) uses the connectors of your claude.ai account, and
+`HARNESSFORCE_URL` in the cloud environment moves only where the `harnessforce` plugin's hooks send the
+session (see the `harnessforce` plugin's README), not this server. To read staging from a cloud session,
+change the server URL of the connector to `https://stg.harnessforce.dev/mcp`, or add a custom connector with
+that URL, as above. The cloud environment's network settings must allow the host of the URL you choose; the
+agent proxy refuses the others with 403, and the server then shows as not connected.
+
 ## Why it is a plugin of its own
 
 Claude Code cannot load a plugin's `.mcp.json` on a condition: a user can only turn off a whole plugin, or one

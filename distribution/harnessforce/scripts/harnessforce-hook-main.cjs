@@ -291,6 +291,7 @@ const REVOKED_KEY_MESSAGES = {
 };
 const CLOUD_NETWORK_SECRET_MISSING_WARNING = "Harnessforce did not record this cloud session because its environment has no network secret for the Harnessforce ingest. Add one in the environment settings";
 const CLOUD_INGEST_UNREACHABLE_WARNING = "Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
+const CLOUD_URL_NOT_HARNESSFORCE_WARNING = "Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
 const notConfiguredWarning = (agent) => agent === "claude_code" ? "Harnessforce sending is not configured. Run `/harnessforce:setup`" : "Harnessforce sending is not configured. Run `harnessforce login`";
 const stopped = (agent) => agent === "claude_code" ? "telemetry is not being sent" : "sessions are not being registered and telemetry is not being sent";
 const keyMissingWarning = (agent) => `Harnessforce cannot find your ingest key, so ${stopped(agent)}. Run \`harnessforce login\``;
@@ -1420,7 +1421,7 @@ const sessionContextLevelOf = (value) => value === "none" || value === "minimal"
 /**
 * SessionStartのhookの出力のうちcontextの部分。`none`は何も注入しない（送らない理由の1行は`systemMessage`で別に示す）。
 * `minimal`はsession IDの行、送信の状態の1行（分からなければ省く）、道案内。`full`はsession IDの行と全文。
-* `mcpLine`はMCP serverを使えない状態の1行で、`none`以外の量で、session IDの行の次に足す。
+* `mcpLine`はMCP serverを使えない状態などの行で、`none`以外の量で、session IDの行の次に足す。
 */
 function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 	if (level === "none") return {};
@@ -2310,16 +2311,29 @@ const CLOUD_SEND_CONFIGURATION = {
 	},
 	config_and_usage: false
 };
+const NOT_HARNESSFORCE = "not-harnessforce";
 /**
-* cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、buildの既定のingestへ`Authorization`無しで送る。
-* agent proxyが、そのhostに置いたnetwork secretを付ける。送信先を環境変数とsettingsから読まないのは、repositoryの設定が
-* sessionのmetadataを別のhostへ出さないためである。cloudの送信先を持たないbuildは、何も送らない。
+* cloudのsessionの送信先。環境の`HARNESSFORCE_URL`があれば、それが指すHarnessforceの環境のingest（stagingを向けた環境の
+* sessionをstagingへ記録する）、無ければbuildの既定のingestとする。`HARNESSFORCE_URL`からは`*.harnessforce.dev`の
+* ingestしか導かず、`HARNESSFORCE_ENDPOINT`は読まない。repositoryの設定がsessionのmetadataをHarnessforceの外のhostへ
+* 出さないためである。Harnessforceの環境を指さない`HARNESSFORCE_URL`は、buildの既定へ黙って戻さず、送らない。
+*/
+function cloudIngestOf(deps) {
+	const url = deps.env.HARNESSFORCE_URL;
+	if (!url) return deps.cloudIngest;
+	return cloudIngestBaseFor(url) ?? NOT_HARNESSFORCE;
+}
+/**
+* cloudのsessionは、keyを読まず、`harnessforce allow`の判定を当てず、`cloudIngestOf`のingestへ`Authorization`無しで送る。
+* agent proxyが、そのhostに置いたnetwork secretを付ける。cloudの送信先を持たないbuildは、何も送らない。
 */
 function cloudResolved(deps) {
-	if (!deps.cloudIngest) return {};
+	const ingest = cloudIngestOf(deps);
+	if (ingest === NOT_HARNESSFORCE) return { warning: sendingNotice(CLOUD_URL_NOT_HARNESSFORCE_WARNING) };
+	if (!ingest) return {};
 	return {
 		destination: {
-			ingestBase: deps.cloudIngest,
+			ingestBase: ingest,
 			keyKind: "cloud"
 		},
 		omitsConfigAndUsage: true,
@@ -2399,6 +2413,7 @@ async function reportRevokedKey(destination, input, deps) {
 	await forgetRevokedUserKey(destination, input, deps);
 	return message;
 }
+const contextNoticeLines = (...lines) => lines.filter((line) => line !== void 0).join("\n") || void 0;
 const writeJson = (deps, output) => deps.stdout(`${JSON.stringify(output)}\n`);
 async function registerSession(input, destination, deps, sendConfiguration) {
 	const vcs = await resolveVcs(input.cwd, deps.git);
@@ -2502,7 +2517,10 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	return registers ? warning : void 0;
 }
 async function statusCheckBase(deps) {
-	if (isClaudeCodeCloud(deps.env)) return deps.cloudIngest;
+	if (isClaudeCodeCloud(deps.env)) {
+		const ingest = cloudIngestOf(deps);
+		return ingest === NOT_HARNESSFORCE ? void 0 : ingest;
+	}
 	const fixed = await readFixedKey(deps.managedDir, deps.env);
 	return ingestBaseFrom(fixed ? fixed.endpoint : deps.env.HARNESSFORCE_ENDPOINT);
 }
@@ -2600,7 +2618,7 @@ async function onSessionStart(input, deps) {
 	}).catch(logError(deps));
 	const context = started.context ?? await contextWithoutCli(deps).catch(() => ({ level: "full" }));
 	writeJson(deps, {
-		...sessionContext(input.sessionId, context.level, context.statusLine, await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0),
+		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) ? message : void 0)),
 		...message === void 0 ? {} : { systemMessage: message }
 	});
 	if (sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({

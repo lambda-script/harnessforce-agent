@@ -27,6 +27,10 @@ export const CLOUD_NETWORK_SECRET_MISSING_WARNING =
 export const CLOUD_INGEST_UNREACHABLE_WARNING =
 	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
 
+// 環境の`HARNESSFORCE_URL`がHarnessforceの環境の接続先でない。sessionのmetadataをその宛先へ出さない。
+export const CLOUD_URL_NOT_HARNESSFORCE_WARNING =
+	"Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
+
 // 送信が未設定のときの案内は、Claude Codeのpluginではsetup、Codexのhookではloginとする。
 export const notConfiguredWarning = (agent: Agent): string =>
 	agent === "claude_code"

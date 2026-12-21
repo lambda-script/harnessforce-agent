@@ -177,6 +177,9 @@ set up two things once and do nothing per session:
    plans, an Owner may have to allow this, or can sync the marketplace for the whole organization.
 2. In the settings of the cloud environment the sessions use, add a network secret for the host
    `ingest.harnessforce.dev` whose value is a Harnessforce ingest key, sent as an `Authorization` Bearer.
+   To record in another Harnessforce environment, such as staging, also set the environment variable
+   `HARNESSFORCE_URL` to its URL (`https://stg.harnessforce.dev`) and put the network secret on that
+   environment's ingest host (`stg-ingest.harnessforce.dev`) with a key that environment issued.
    Use a user ingest key for your own environment, and a Workspace ingest key for an environment you share,
    because a shared environment adds the secret to everyone's sessions.
 
@@ -186,8 +189,12 @@ In a cloud session they:
 - read no key: not the keychain, the managed settings, nor the plugin's settings. They send without
   `Authorization`, and Anthropic's agent proxy adds the network secret outside the VM, so commands in the
   session cannot read the key.
-- send only to the ingest of the build (`https://ingest.harnessforce.dev`), ignoring `HARNESSFORCE_ENDPOINT`
-  and `ingest_endpoint`, so a repository's settings cannot send the session to another host.
+- send only to a Harnessforce ingest, ignoring `HARNESSFORCE_ENDPOINT` and `ingest_endpoint`, so a
+  repository's settings cannot send the session to a host outside Harnessforce. That ingest is the one of the
+  environment `HARNESSFORCE_URL` names (`https://stg.harnessforce.dev` sends to
+  `https://stg-ingest.harnessforce.dev`), and without `HARNESSFORCE_URL` the one of the build
+  (`https://ingest.harnessforce.dev`). When `HARNESSFORCE_URL` is not a Harnessforce address, they send
+  nothing and the session start shows one line saying so.
 - keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
   VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
 - send the session registration (resent with the first prompt) and the work locations. Until Harnessforce
@@ -196,7 +203,9 @@ In a cloud session they:
 - never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it
   shows one line saying the environment has no network secret; nothing more is sent in that session. When
   the environment has no network secret for the host at all, the agent proxy refuses the request before it
-  reaches the ingest, and the session start shows one line that points at the network secret.
+  reaches the ingest, and the session start shows one line that points at the network secret. A cloud
+  session does not show the session start's warning on screen, so the hooks also put that line in the
+  session's context, after the `harnessforce agent_session_id:` line, for Claude to tell you.
 
 Sessions on your machine (no `CLAUDE_CODE_REMOTE=true`) send as before.
 
