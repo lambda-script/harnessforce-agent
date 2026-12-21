@@ -25,6 +25,9 @@ const NO_SECRET =
 const UNREACHABLE =
 	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
 
+const TIMED_OUT =
+	"Harnessforce's ingest did not answer in time at the start of this cloud session. The hooks send the session again with the first prompt";
+
 const URL_NOT_HARNESSFORCE =
 	"Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
 
@@ -195,6 +198,15 @@ describe("the Claude Code cloud session", () => {
 		await start();
 		expect(JSON.parse(h.out())).toEqual(cloudWarning(UNREACHABLE));
 		expect(h.err()).toContain("session registration failed");
+	});
+
+	// VMの起動直後は、network secretがあっても登録が送信の上限時間に間に合わないことがある。届かない原因を名指さない。
+	it("says the ingest did not answer in time, not that the network secret is missing, on a timeout", async () => {
+		const timeout = new Error("The operation was aborted due to timeout");
+		timeout.name = "TimeoutError";
+		const { h, start } = cloud({ fetchError: timeout });
+		await start();
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(TIMED_OUT));
 	});
 
 	it("sends the work locations at the end of the turn without the CLI", async () => {
