@@ -42,7 +42,7 @@ export {
 } from "./redaction.js";
 export { normalizeRepository } from "./repository.js";
 export * from "./schemas/analysis-report.js";
-export { SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
+export { AGENTS, SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
 export * from "./schemas/config-snapshot.js";
 export * from "./schemas/ingest-items.js";
 export * from "./schemas/repository-rules.js";

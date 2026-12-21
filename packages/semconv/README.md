@@ -45,6 +45,10 @@ Each schema is a plain JSON Schema object (built with TypeBox) with a static Typ
 | `session-usage-summary` | `SessionUsageSummarySchema` | `SessionUsageSummary` |
 | `ingest-event` | `IngestEventSchema` | `IngestEvent` |
 
+Every schema's `agent` is one of `AGENTS`: `claude_code`, `codex`, `antigravity`, `opencode` and `grok_build`.
+A session import's `source` is one of `IMPORT_SOURCES`: `import` for a session read on the machine, and `cloud` for
+a session imported from a cloud agent.
+
 A config snapshot may carry `repository_rules` (`RepositoryRulesSchema`, type `RepositoryRules`): the rules that
 `harnessforce rules build` made for the session's repository. They hold globs, regular expressions, counts and
 identifiers only, never a file name, a rule's text or code. JSON Schema cannot count bytes, so check that the

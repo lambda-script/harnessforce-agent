@@ -8,9 +8,19 @@ const check = compileSchema(SessionImportSchema);
 describe("session import", () => {
 	it("accepts the example", () => expect(check(sessionImport)).toBe(true));
 
+	// agent-coverage.md「Codexのcloud」: cloudから取り込んだsessionは、端末で読んだsessionと区別して送る。
+	it("accepts a session imported from the cloud", () =>
+		expect(check({ ...sessionImport, source: "cloud" })).toBe(true));
+
+	it.each(["antigravity", "opencode", "grok_build"])(
+		"accepts a session of %s",
+		(agent) => expect(check({ ...sessionImport, agent })).toBe(true),
+	);
+
 	it.each([
 		["offset-less ended_at", { ended_at: "2026-09-26T01:30:00" }],
-		["a source other than import", { source: "hook" }],
+		["a source other than import and cloud", { source: "hook" }],
+		["an unknown source", { source: "web" }],
 		["negative tokens", { input_tokens: -1 }],
 		["prompt body", { first_prompt: "fix the login" }],
 		[
