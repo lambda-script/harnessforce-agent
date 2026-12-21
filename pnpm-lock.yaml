@@ -271,6 +271,12 @@ importers:
       '@rrweb/record':
         specifier: 2.4.1
         version: 2.4.1
+      '@rrweb/rrweb-plugin-console-record':
+        specifier: 2.4.1
+        version: 2.4.1(@rrweb/utils@2.4.1)(rrweb@2.4.1)
+      '@rrweb/rrweb-plugin-network-record':
+        specifier: 2.4.1
+        version: 2.4.1(@rrweb/types@2.4.1)(@rrweb/utils@2.4.1)(rrweb@2.4.1)
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.11
@@ -1097,6 +1103,19 @@ packages:
 
   '@rrweb/record@2.4.1':
     resolution: {integrity: sha512-Iq4sIzyXrU1FtRVBngtqQFXkJ7q6Wgmtl9jyB42Q19UtlYIMtmt9758neQNmqk5PvpavEVA83eAzXP16bfyISA==}
+
+  '@rrweb/rrweb-plugin-console-record@2.4.1':
+    resolution: {integrity: sha512-ijuBWTT5EXGPq4ik/bjoM8RpTkZvkAGzVppIvybn/oD56Xv10LXvkAkovEyiUyF/85PPItKfI3ARuFTULI0HWA==}
+    peerDependencies:
+      '@rrweb/utils': ^2.1.1
+      rrweb: ^2.1.1
+
+  '@rrweb/rrweb-plugin-network-record@2.4.1':
+    resolution: {integrity: sha512-2Vf98jCFTchwT6qrrA4orFygn5sio1OMXU9H/hh+PPYF42ef8+Ad2LnC8TXhR8Q5QlHor9u6+y8slPt2M4e12Q==}
+    peerDependencies:
+      '@rrweb/types': ^2.1.1
+      '@rrweb/utils': ^2.1.1
+      rrweb: ^2.1.1
 
   '@rrweb/types@2.4.1':
     resolution: {integrity: sha512-RRjPtRY0dd7Bmk9aXisFGSG31KePRDNnD0/jA5M4es107CK4z50OXunZ1Ujp9i+objWJTsUtm6si0J4/H98EwQ==}
@@ -2348,6 +2367,17 @@ snapshots:
   '@rolldown/pluginutils@1.0.1': {}
 
   '@rrweb/record@2.4.1':
+    dependencies:
+      '@rrweb/types': 2.4.1
+      '@rrweb/utils': 2.4.1
+      rrweb: 2.4.1
+
+  '@rrweb/rrweb-plugin-console-record@2.4.1(@rrweb/utils@2.4.1)(rrweb@2.4.1)':
+    dependencies:
+      '@rrweb/utils': 2.4.1
+      rrweb: 2.4.1
+
+  '@rrweb/rrweb-plugin-network-record@2.4.1(@rrweb/types@2.4.1)(@rrweb/utils@2.4.1)(rrweb@2.4.1)':
     dependencies:
       '@rrweb/types': 2.4.1
       '@rrweb/utils': 2.4.1
