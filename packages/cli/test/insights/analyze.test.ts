@@ -1,10 +1,10 @@
-import { type AnalysisReport, SCHEMAS } from "@harnessforce/semconv";
-import { compileSchema } from "@harnessforce/test-support/validator";
-import { describe, expect, it } from "vitest";
 import type {
 	TranscriptEvent,
 	TranscriptSession,
-} from "../../src/import/transcript.js";
+} from "@harnessforce/agent-core/transcript";
+import { type AnalysisReport, SCHEMAS } from "@harnessforce/semconv";
+import { compileSchema } from "@harnessforce/test-support/validator";
+import { describe, expect, it } from "vitest";
 import {
 	ANALYZER_VERSION,
 	analyzeSession,

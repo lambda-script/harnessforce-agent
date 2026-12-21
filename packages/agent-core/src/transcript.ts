@@ -1,7 +1,11 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { isObject } from "@harnessforce/agent-core/object";
-import { commitSummaries, type EvidenceRow, EvidenceRows } from "./evidence.js";
+import { isObject } from "./object.js";
+import {
+	commitSummaries,
+	type EvidenceRow,
+	EvidenceRows,
+} from "./transcript-evidence.js";
 
 // Claude Codeのtranscript（~/.claude/projects/<project>/<session>.jsonl）の形式は公式に文書化されていない
 // （claude-code.md）。解釈を変えたらこのversionを上げ、送るsessionにparser_versionとして付ける。

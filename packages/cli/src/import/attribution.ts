@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import type { EvidenceRow } from "@harnessforce/agent-core/transcript-evidence";
 import {
 	MAX_WORK_COMMITS,
 	MAX_WORK_LOCATIONS,
@@ -11,7 +12,6 @@ import {
 import type { Agent } from "../allow/choices.js";
 import type { Decision } from "../allow/decide.js";
 import { type Identified, identifyRepository } from "../allow/state.js";
-import type { EvidenceRow } from "./evidence.js";
 
 // session-scope.md「import」: 記録の各行のcwdのrepositoryを取り込む時点で求め、同意済みのrepositoryの行だけから作業位置と
 // commitを取り出し、帰属先を「帰属先」の順で決める。

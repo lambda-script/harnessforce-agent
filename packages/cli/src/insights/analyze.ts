@@ -1,11 +1,14 @@
 import {
+	PARSER_VERSION,
+	type TranscriptEvent,
+} from "@harnessforce/agent-core/transcript";
+import {
 	type AnalysisReport,
 	INTERVENTION_KINDS,
 	LOOP_KINDS,
 	PROPOSAL_KINDS,
 } from "@harnessforce/semconv";
 import { CODEX_PARSER_VERSION } from "../import/rollout.js";
-import { PARSER_VERSION, type TranscriptEvent } from "../import/transcript.js";
 import { isMcpTool, type McpConfig, UNLISTED } from "./mcp-config.js";
 import type { InsightsSession } from "./sessions.js";
 import {

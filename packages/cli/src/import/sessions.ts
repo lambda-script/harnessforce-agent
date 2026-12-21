@@ -2,6 +2,12 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
+import {
+	PARSER_VERSION,
+	parseTranscript,
+	type TranscriptSession,
+} from "@harnessforce/agent-core/transcript";
+import type { EvidenceRow } from "@harnessforce/agent-core/transcript-evidence";
 import { resolveRepository } from "@harnessforce/agent-core/vcs";
 import {
 	MAX_IMPORT_MODELS,
@@ -17,18 +23,12 @@ import {
 	type Locator,
 	type WorkspaceEvidence,
 } from "./attribution.js";
-import type { EvidenceRow } from "./evidence.js";
 import {
 	CODEX_PARSER_VERSION,
 	COMPRESSED_ROLLOUT,
 	parseRollout,
 	type RolloutSession,
 } from "./rollout.js";
-import {
-	PARSER_VERSION,
-	parseTranscript,
-	type TranscriptSession,
-} from "./transcript.js";
 import { runtimeZstd, type ZstdRuntime } from "./zstd.js";
 
 // correlation.md「session import」: 取り込まなかったsessionの理由別の件数。1つのsessionは最初に当たる1つで数える。

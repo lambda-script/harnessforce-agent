@@ -1,4 +1,4 @@
-import type { TranscriptEvent } from "../import/transcript.js";
+import type { TranscriptEvent } from "@harnessforce/agent-core/transcript";
 
 // improvement-loop.md「止められた操作と失敗」: 端末で数えて表示し、提案の対象にするが、送らない値。
 // hookのeventとtool名と回数だけを持ち、command、path、hookや失敗の文を持たない。

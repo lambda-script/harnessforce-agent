@@ -1,13 +1,13 @@
 import { isObject } from "@harnessforce/agent-core/object";
 import {
+	MAX_OUTPUT_LENGTH,
+	type TranscriptEvent,
+} from "@harnessforce/agent-core/transcript";
+import {
 	parseRollout,
 	type RolloutResult,
 	type Row,
 } from "../import/rollout.js";
-import {
-	MAX_OUTPUT_LENGTH,
-	type TranscriptEvent,
-} from "../import/transcript.js";
 import type { ZstdRuntime } from "../import/zstd.js";
 import { type ToolFailure, toToolFailures } from "./tool-stops.js";
 

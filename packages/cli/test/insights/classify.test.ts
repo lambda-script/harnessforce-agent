@@ -1,5 +1,5 @@
+import type { TranscriptEvent } from "@harnessforce/agent-core/transcript";
 import { describe, expect, it } from "vitest";
-import type { TranscriptEvent } from "../../src/import/transcript.js";
 import {
 	analyzeSession,
 	classifyPrompt,
