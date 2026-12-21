@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -292,7 +293,14 @@ describe("recorder", () => {
 		expect(recordingPath.endsWith("journey.rrweb.ndjson.gz")).toBe(true);
 		expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual(metadata);
 		expect(metadata.eventCount).toBe(events.length);
-		expect(metadata.rrwebVersion).toBe("2.4.0");
+		const installedPackageJson = join(
+			dirname(createRequire(import.meta.url).resolve("@rrweb/record")),
+			"..",
+			"package.json",
+		);
+		expect(metadata.rrwebVersion).toBe(
+			JSON.parse(await readFile(installedPackageJson, "utf8")).version,
+		);
 		expect(metadata.tooLarge).toBe(false);
 	});
 });
