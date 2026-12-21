@@ -1,7 +1,11 @@
 {
+	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
 	"name": "harnessforce",
 	"displayName": "Harnessforce Observability",
-	"description": "Harnessforce plugin for Antigravity",
+	"description": "Skills from Harnessforce that draw diagrams of your project from its sources and link agent work to Harnessforce Issues through its CLI.",
 	"author": { "name": "Lambda Script" },
-	"logo": "assets/logo.svg"
+	"logo": "assets/logo.svg",
+	"homepage": "https://harnessforce.dev",
+	"repository": "https://github.com/lambda-script/harnessforce-agent",
+	"license": "Apache-2.0"
 }

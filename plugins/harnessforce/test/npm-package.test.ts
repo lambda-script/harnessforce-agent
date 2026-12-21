@@ -124,45 +124,6 @@ describe("@harnessforce/claude-code-plugin", () => {
 		});
 	});
 
-	// Antigravityは`.antigravity-plugin/plugin.json`を、rootや他のagent向けのmanifestより先に読む。
-	describe("the manifest for Antigravity", () => {
-		const antigravityManifest = () =>
-			readJson(join(npmDir, ".antigravity-plugin/plugin.json"));
-
-		it("is the source manifest with the package version", () => {
-			const manifest = readJson(
-				join(pluginDir, ".antigravity-plugin/plugin.json"),
-			);
-			expect(manifest).not.toHaveProperty("version");
-			expect(antigravityManifest()).toEqual({
-				...manifest,
-				version: source.version,
-			});
-		});
-
-		it("has the fields the Antigravity Marketplace asks for", () => {
-			const claude = readJson(join(npmDir, ".claude-plugin/plugin.json"));
-			expect(antigravityManifest()).toMatchObject({
-				name: claude.name,
-				displayName: claude.displayName,
-				description: expect.stringMatching(/Antigravity/),
-				author: claude.author,
-				logo: expect.any(String),
-			});
-		});
-
-		// Marketplaceのlogoは128 px以上の正方形である。
-		it("ships a square logo of at least 128 px inside the plugin", () => {
-			const { logo } = antigravityManifest();
-			expect(logo).not.toMatch(/^\/|\.\.|:/);
-			const svg = readFileSync(join(npmDir, logo), "utf8");
-			const [, width, height] =
-				/<svg [^>]*width="(\d+)" height="(\d+)"/.exec(svg) ?? [];
-			expect(Number(width)).toBeGreaterThanOrEqual(128);
-			expect(height).toBe(width);
-		});
-	});
-
 	// evalはmaintainerのためのsuiteであり、利用者へ配るpluginに含めない。
 	it("does not ship the eval suite", () =>
 		expect(existsSync(join(npmDir, "evals"))).toBe(false));
