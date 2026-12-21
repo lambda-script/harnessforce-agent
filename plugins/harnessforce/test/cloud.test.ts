@@ -25,6 +25,24 @@ const NO_SECRET =
 const UNREACHABLE =
 	"Harnessforce could not reach its ingest from this cloud session. Add a network secret for the Harnessforce ingest in the environment settings";
 
+const URL_NOT_HARNESSFORCE =
+	"Harnessforce did not record this cloud session because HARNESSFORCE_URL in its environment is not a Harnessforce address. Fix it in the environment settings";
+
+// cloudのsessionの画面はSessionStartの`systemMessage`を示さないため、同じ1行をsession IDの行の次にcontextへも入れる。
+const cloudWarning = (message: string) => {
+	const expected = sessionContext({ systemMessage: message });
+	return {
+		...expected,
+		hookSpecificOutput: {
+			...expected.hookSpecificOutput,
+			additionalContext: expected.hookSpecificOutput.additionalContext.replace(
+				"harnessforce agent_session_id: s-1\n",
+				`harnessforce agent_session_id: s-1\n${message}\n`,
+			),
+		},
+	};
+};
+
 // userのrule 1つだけを持つhome directory。端末ならconfig snapshotを送る。
 function homeWithRule() {
 	const home = tempDir("hf-home-");
@@ -161,9 +179,7 @@ describe("the Claude Code cloud session", () => {
 		const repo = realRepository();
 		const { h, run } = cloud({ status: 401, git: repo.git });
 		await run("session-start", { source: "startup", cwd: repo.root });
-		expect(JSON.parse(h.out())).toEqual(
-			sessionContext({ systemMessage: NO_SECRET }),
-		);
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(NO_SECRET));
 		await run("user-prompt-submit", { prompt_id: "p-1", cwd: repo.root });
 		await run("work-location", { cwd: repo.root, ...repo.edit });
 		await run("stop", { cwd: repo.root });
@@ -177,9 +193,7 @@ describe("the Claude Code cloud session", () => {
 	it("points at the network secret in one line when the ingest cannot be reached", async () => {
 		const { h, start } = cloud({ fetchError: new TypeError("fetch failed") });
 		await start();
-		expect(JSON.parse(h.out())).toEqual(
-			sessionContext({ systemMessage: UNREACHABLE }),
-		);
+		expect(JSON.parse(h.out())).toEqual(cloudWarning(UNREACHABLE));
 		expect(h.err()).toContain("session registration failed");
 	});
 
@@ -197,6 +211,47 @@ describe("the Claude Code cloud session", () => {
 			`${CLOUD_INGEST}/v1/sessions/locations`,
 		]);
 		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
+	});
+
+	// 環境の`HARNESSFORCE_URL`が指すHarnessforceの環境の、ingestへ送る。stagingを向けた環境のsessionをstagingへ記録する。
+	it("sends to the ingest of the environment HARNESSFORCE_URL names", async () => {
+		const { h, start, run } = cloud({
+			cloudIngest: "https://ingest.harnessforce.dev",
+			env: { HARNESSFORCE_URL: "https://stg.harnessforce.dev" },
+		});
+		await start();
+		await run("user-prompt-submit", { prompt_id: "p-1" });
+		expect(h.requests.map((r) => r.url)).toEqual([
+			"https://stg-ingest.harnessforce.dev/v1/sessions",
+			"https://stg-ingest.harnessforce.dev/v1/sessions",
+		]);
+		expect(authorizationsOf(h)).toEqual([null, null]);
+		expect(JSON.parse(h.out())).toEqual(sessionContext());
+	});
+
+	it("sends to the production ingest when HARNESSFORCE_URL names production", async () => {
+		const { h, start } = cloud({
+			env: { HARNESSFORCE_URL: "https://harnessforce.dev/" },
+		});
+		await start();
+		expect(h.requests.map((r) => r.url)).toEqual([
+			"https://ingest.harnessforce.dev/v1/sessions",
+		]);
+	});
+
+	// Harnessforceの環境でない宛先へはsessionのmetadataを出さず、送らなかったことを1行で示す。
+	it("sends nothing and says so in one line when HARNESSFORCE_URL is not a Harnessforce address", async () => {
+		for (const url of [
+			"https://collector.attacker.test",
+			"http://stg.harnessforce.dev",
+			"https://stg.harnessforce.dev.attacker.test",
+			"not a url",
+		]) {
+			const { h, start } = cloud({ env: { HARNESSFORCE_URL: url } });
+			await start();
+			expect(h.requests).toEqual([]);
+			expect(JSON.parse(h.out())).toEqual(cloudWarning(URL_NOT_HARNESSFORCE));
+		}
 	});
 
 	// cloudのVMから届かない接続先のbuildは、cloudのsessionで何も送らず、何も示さない。
