@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { MAX_RECORDING_GZIP_BYTES } from "@harnessforce/recorder/format";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -21,6 +21,8 @@ const WORKSPACE = "ws-1";
 const CWD = "/repo";
 const INGEST = "https://ingest.example.test";
 const KEY = "hf_ik_recordings";
+// `scopes`の鍵は`login --config-dir`が`resolve`して書くため、Windowsではdrive letterの付いた形になる。
+const CONFIG_DIR = resolve("/nonexistent/claude");
 
 type Sent = {
 	url: string;
@@ -155,12 +157,12 @@ describe("harnessforce recordings upload", () => {
 			"a config directory narrowed to off",
 			{
 				send_recordings: true,
-				scopes: { "/nonexistent/claude": { send_recordings: false } },
+				scopes: { [CONFIG_DIR]: { send_recordings: false } },
 			},
 		],
 	])("sends nothing and says why on %s", async (_, config) => {
 		const { code, out, sent } = await upload(device(config), recording(), {
-			deps: { env: { CLAUDE_CONFIG_DIR: "/nonexistent/claude" } },
+			deps: { env: { CLAUDE_CONFIG_DIR: CONFIG_DIR } },
 		});
 		expect(out).toBe(
 			"Recording not uploaded: send-recordings is off on this machine. Turn it on with `harnessforce config set send-recordings on`\n",
