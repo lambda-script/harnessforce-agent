@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { MINUTE_INSTANT_PATTERN } from "../values.js";
+import { instantPattern } from "../values.js";
 import {
 	Agent,
 	Count,
@@ -24,6 +24,11 @@ export const MAX_HOST_CPU_CORES = 1024;
 export const MAX_HOST_DISKS = 32;
 export const MAX_HOST_NETWORKS = 32;
 
+// minuteは計測した分の始まり。offsetは分の単位なので、秒が0ならUTCの秒も0である。
+const MinuteInstant = Type.String({
+	format: "date-time",
+	pattern: instantPattern("00(?:\\.0+)?"),
+});
 // 割合は0から1までの数とする（0.25は25%）。
 const Ratio = Type.Number({ minimum: 0, maximum: 1 });
 // load averageは割合ではなく、実行を待つprocessの平均の数であり、coreの数を超えうる。
@@ -127,10 +132,7 @@ export type HostNetwork = Static<typeof HostNetworkSchema>;
 export const HostMetricSchema = Type.Object(
 	{
 		host_id: Token(),
-		minute: Type.String({
-			format: "date-time",
-			pattern: MINUTE_INSTANT_PATTERN,
-		}),
+		minute: MinuteInstant,
 		sessions: Type.Array(HostMetricSessionSchema, {
 			minItems: MIN_HOST_METRIC_SESSIONS,
 			maxItems: MAX_HOST_METRIC_SESSIONS,
