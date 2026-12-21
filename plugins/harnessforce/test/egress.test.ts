@@ -180,6 +180,71 @@ describe.each(EGRESS_SCENARIOS)(
 	},
 );
 
+// agent-coverage.md「Grok Build」: 同じhookに、Terminal UIの入力と環境変数を渡す。判定は本物のCLIが`grok_build`として行う。
+describe.each(EGRESS_SCENARIOS)(
+	"egress of the hooks in the Grok Build terminal UI: $name",
+	(scenario) => {
+		it("sends only what the decision of the CLI allows, as grok_build", async () => {
+			const device = await egressDevice(scenario);
+			const claude = claudeHookDeps(device);
+			const deps = {
+				...claude,
+				env: {
+					...claude.env,
+					GROK_SESSION_ID: "egress-grok-1",
+					CLAUDE_PLUGIN_DATA: tempDir("hf-data-"),
+				},
+			};
+			const hook = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						hookEventName: event,
+						sessionId: "egress-grok-1",
+						cwd: device.sessionCwd,
+						user_email: SECRET_SHAPED.password,
+						...input,
+					}),
+					deps,
+				);
+
+			await hook("session-start", { source: "new" });
+			await hook("user-prompt-submit", {
+				promptId: "prompt-1",
+				prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+			});
+			for (const cwd of [device.sessionCwd, device.otherCwd])
+				await hook("work-location", {
+					toolName: "search_replace",
+					toolInput: {
+						file_path: join(cwd, "src/a.ts"),
+						old_string: `${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
+					},
+					toolResult: CONTENT_MARKERS.toolOutput,
+				});
+			await hook("stop", { lastAssistantMessage: CONTENT_MARKERS.response });
+
+			expect(
+				findLeaks(device.sessionRequests(), [
+					...SECRET_MARKERS,
+					...BODY_MARKERS,
+					...DISALLOWED_MARKERS,
+				]),
+			).toEqual([]);
+			const agents = device.hf
+				.allIngestRequests()
+				.flatMap((request) => JSON.parse(request.body) as { agent: string }[])
+				.map((item) => item.agent);
+			// 開始の判定が`send`でなくても、許可したrepositoryで作業した分は送る。
+			const sendsAnything =
+				scenario.expects.isSessionSent || scenario.location !== "allowed";
+			expect(new Set(agents)).toEqual(
+				new Set(sendsAnything ? ["grok_build"] : []),
+			);
+		});
+	},
+);
+
 // client-collection-control.md「Workspaceと端末」: 2つのWorkspaceが割り当てたrepositoryのsessionは、どこへも送らない。
 // 片方のWorkspaceの写しが無い間も、もう片方へ送らない。
 describe("egress of the Claude Code hooks: a repository two workspaces assigned", () => {

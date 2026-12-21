@@ -982,6 +982,63 @@ async function otelHeadersHelperState(options) {
 	if (form === void 0) return void 0;
 	return (form === "fixed" ? await isFixedLauncherRunnable(options.context) : await findCommand("harnessforce", options.lookup) !== void 0) ? form : "unresolved";
 }
+// src/grok.ts
+/**
+* Grok BuildのTerminal UIのhookか。`GROK_SESSION_ID`はGrok Buildのshellの中で起動したClaude Codeにも引き継がれうるため、
+* 入力がGrok Buildの形（`hookEventName`）であることも確かめる。
+*/
+const isGrokHook = (fields, env) => Boolean(env.GROK_SESSION_ID) && typeof fields.hookEventName === "string";
+/**
+* Claude Codeは`settings.json`の`env`をhookへ渡すが、Grok Buildはtoolのshellにだけ渡す。`harnessforce login`が書く送信先を
+* ここで読み、hookとCLIの両方の環境にする。CLIは、環境の送信先がkeyを発行した送信先と同じことを確かめてkeyを返すためである。
+* repositoryの`.claude/settings.json`は読まない。repositoryが送信先を変えられないようにする。
+*/
+async function grokHookEnv(env, { userSettingsPath, managedDir }) {
+	const name = "HARNESSFORCE_ENDPOINT";
+	const managed = await readManagedEnv(managedDir, [name]);
+	const settings = await readJsonObjectFile(userSettingsPath, () => {}).catch(() => void 0);
+	const user = isObject(settings?.env) ? settings.env[name] : void 0;
+	const endpoint = managed[name] ?? (typeof user === "string" ? user : void 0);
+	return endpoint ? {
+		...env,
+		[name]: endpoint
+	} : env;
+}
+const grokScratchDir = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "grok") : void 0;
+const TOOL_NAMES = {
+	run_terminal_command: "Bash",
+	search_replace: "Edit",
+	hashline_edit: "Edit",
+	write: "Write",
+	spawn_subagent: "Agent"
+};
+function toolNameOf(name) {
+	if (typeof name !== "string") return void 0;
+	return (Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : void 0) ?? (name.includes("__") ? `mcp__${name}` : name);
+}
+const sourceOf = (source) => source === "load" ? "resume" : source === "new" ? "startup" : source;
+/**
+* Claude Codeの形の入力。作業位置と数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文は
+* 持ち込まない。fileの相対pathは`cwd`を基点にする（Grok Buildの`file_path`は相対でもよい）。
+*/
+function claudeFieldsOfGrok(fields) {
+	const input = isObject(fields.toolInput) ? fields.toolInput : {};
+	const { cwd } = fields;
+	const filePath = typeof input.file_path === "string" && typeof cwd === "string" ? (0, node_path.resolve)(cwd, input.file_path) : void 0;
+	return {
+		session_id: fields.sessionId,
+		cwd,
+		prompt_id: fields.promptId,
+		source: sourceOf(fields.source),
+		trigger: fields.trigger,
+		tool_name: toolNameOf(fields.toolName),
+		tool_input: {
+			command: input.command,
+			file_path: filePath,
+			subagent_type: input.subagent_type
+		}
+	};
+}
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
 const UPDATE_COMMANDS = {
@@ -2219,13 +2276,16 @@ function parseJsonObject(raw) {
 		return;
 	}
 }
-function parseHookInput(raw) {
-	const fields = parseJsonObject(raw);
+function parseHookInput(raw, env = {}) {
+	const received = parseJsonObject(raw);
+	const isGrok = received !== void 0 && isGrokHook(received, env);
+	const fields = isGrok ? claudeFieldsOfGrok(received) : received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
 	if (!fields || !sessionId || !cwd) return void 0;
-	const scratchpadDir = absolutePath(fields.scratchpad_dir);
+	const scratchpadDir = isGrok ? grokScratchDir(env) : absolutePath(fields.scratchpad_dir);
 	return {
+		agent: isGrok ? "grok_build" : "claude_code",
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
@@ -2396,7 +2456,7 @@ const isIdentifier = (value) => isObject(value) && typeof value.id === "string" 
 function parseState(value) {
 	if (!isObject(value) || !isObject(value.identifiers)) return void 0;
 	const { workspaceId, identifiers, sentLength } = value;
-	return typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
+	return (value.agent === void 0 || value.agent === "grok_build") && typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
 		const list = identifiers[kind];
 		return Array.isArray(list) && list.every(isIdentifier);
 	}) ? value : void 0;
@@ -2522,14 +2582,14 @@ const byTime = (lines) => lines.map((line, order) => ({
 	ms: Date.parse(line.at),
 	order
 })).sort((a, b) => a.ms - b.ms || a.order - b.order).map(({ line }) => line);
-function buildSummary(sessionId, lines) {
+function buildSummary(sessionId, lines, agent = "claude_code") {
 	const ordered = byTime(lines);
 	const first = ordered[0];
 	const last = ordered.at(-1);
 	if (!first || !last) return void 0;
 	const firstPromptId = ordered.find((line) => line.promptId)?.promptId;
 	return {
-		agent: "claude_code",
+		agent,
 		agent_session_id: sessionId,
 		...firstPromptId === void 0 ? {} : { first_prompt_id: firstPromptId },
 		started_at: first.at,
@@ -2551,7 +2611,7 @@ async function sendSessionUsage(store, destination, deadlineMs, deps) {
 	const state = await readState(store);
 	if (!state || state.workspaceId !== workspaceIdOfDestination(destination)) return void 0;
 	const record = await readRecord(store);
-	const summary = record ? buildSummary(store.sessionId, record.lines) : void 0;
+	const summary = record ? buildSummary(store.sessionId, record.lines, state.agent) : void 0;
 	if (!record || !summary) return void 0;
 	const remainingMs = deadlineMs - deps.now().getTime();
 	if (remainingMs <= 0) return {
@@ -2591,7 +2651,7 @@ async function sendUnsentUsage(store, destination, deps) {
 		if (batch.length === PENDING_PER_REQUEST) break;
 		const record = await readRecord(store, pending.sessionId);
 		if (!record || record.length <= pending.state.sentLength) continue;
-		const summary = buildSummary(pending.sessionId, record.lines);
+		const summary = buildSummary(pending.sessionId, record.lines, pending.state.agent);
 		if (summary) batch.push({
 			...pending,
 			record,
@@ -2794,7 +2854,7 @@ async function registerSession(input, destination, deps, sendConfiguration) {
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return void 0;
 	const registration = {
-		agent: "claude_code",
+		agent: input.agent,
 		agent_session_id: input.sessionId,
 		...vcs,
 		...registrationSource(destination, deps.env),
@@ -2828,10 +2888,11 @@ async function sendConfigSnapshot(input, components, destination, deps) {
 		components
 	}, "config snapshot", deps);
 }
-async function createUsageState(usage, destination, components) {
+async function createUsageState(usage, agent, destination, components) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
+		...agent === "grok_build" ? { agent } : {},
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
@@ -2842,8 +2903,8 @@ async function appendIfRecording(usage, line) {
 	if (await readState(usage)) await appendRecord(usage, line);
 }
 const promptIdOf = (input) => input.promptId === void 0 ? {} : { promptId: input.promptId };
-async function startUsage(usage, destination, collected, deps) {
-	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, destination, components ?? [])).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
+async function startUsage(usage, agent, destination, collected, deps) {
+	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, agent, destination, components ?? [])).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
 	if (unsent?.kind === "failed") report(deps, "session usage", `failed (${unsent.reason})`);
 	return unsent ?? void 0;
 }
@@ -2866,15 +2927,16 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	const { destination, warning, omitsConfigAndUsage, sendConfiguration } = resolved;
 	if (!destination) return registers ? warning : void 0;
 	const recordsUsage = omitsConfigAndUsage ? void 0 : usage;
-	const sendsSnapshot = registers && !omitsConfigAndUsage;
+	const isGrok = input.agent === "grok_build";
+	const sendsSnapshot = registers && !omitsConfigAndUsage && !isGrok;
 	const collected = sendsSnapshot || recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
-	const checksSettings = registers && destination.keyKind === "user";
+	const checksSettings = registers && destination.keyKind === "user" && !isGrok;
 	const isConfigured = checksSettings ? deps.isTelemetryConfigured() : Promise.resolve(true);
 	const isHelperRunnable = checksSettings ? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true) : Promise.resolve(true);
 	const [registration, snapshot, unsent, configured, helperRunnable] = await Promise.all([
 		registers ? registerSession(input, destination, deps, sendConfiguration).catch(logError(deps)) : void 0,
 		sendsSnapshot ? collected.then((components) => components ? sendConfigSnapshot(input, components, destination, deps) : void 0).catch(logError(deps)) : void 0,
-		recordsUsage ? startUsage(recordsUsage, destination, collected, deps) : void 0,
+		recordsUsage ? startUsage(recordsUsage, input.agent, destination, collected, deps) : void 0,
 		isConfigured,
 		isHelperRunnable
 	]);
@@ -2971,15 +3033,16 @@ const CONTEXT_ORDER = [
 	"full"
 ];
 async function onSessionStart(input, deps) {
-	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
+	const isClaude = input.agent === "claude_code";
+	const mcpNotReady = isClaude ? deps.isMcpNotReady().catch(() => false) : Promise.resolve(false);
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
 	const locationStatePath = locationStatePathOf(input);
 	if (locationStatePath) await recordSessionStart(locationStatePath, startedAt).catch(logError(deps));
 	const registers = input.source === void 0 || REGISTERING_SOURCES.has(input.source);
-	const cliLine = registers ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
-	if (registers) await deps.enableLegacyMcpPlugin().catch(logError(deps));
+	const cliLine = registers && isClaude ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
+	if (registers && isClaude) await deps.enableLegacyMcpPlugin().catch(logError(deps));
 	const started = await isPluginBlocked(deps, true).catch(() => false) ? {} : await sendSessionStart(input, usage, deps).catch((error) => {
 		logError(deps)(error);
 		return {};
@@ -2996,7 +3059,7 @@ async function onSessionStart(input, deps) {
 		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) ? message : void 0)),
 		...message === void 0 ? {} : { systemMessage: message }
 	});
-	if (sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
+	if (isClaude && sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
 		cwd: input.cwd,
 		sessionId: input.sessionId
 	}).catch(logError(deps));
@@ -3075,11 +3138,30 @@ async function sendCloudSessionImport(input, deps) {
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
 	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
 }
+const STOP_USAGE_BUDGET_MS = 5e3;
+async function sendGrokUsage(input, deps) {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	if (!usage) return;
+	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
+	const state = await readState(usage);
+	const record = state && await readRecord(usage);
+	if (!state || !record || record.length <= state.sentLength) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await sendSessionUsage(usage, destination, deps.now().getTime() + STOP_USAGE_BUDGET_MS, deps);
+	if (outcome && outcome.kind !== "accepted") report(deps, "session usage", `failed (${outcome.kind === "failed" ? outcome.reason : "HTTP 401"})`);
+}
 const onLocationEvent = (event) => async (input, deps) => {
 	const statePath = locationStatePathOf(input);
 	if (!statePath) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
 	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
+	if (event === "stop" && input.agent === "grok_build") await sendGrokUsage(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
@@ -3092,7 +3174,7 @@ const onLocationEvent = (event) => async (input, deps) => {
 		if (!workspace.destination) return;
 		if (await isMarkedUnauthorized(input.scratchpad)) return;
 		const sent = await sendAllWork(statePath, state, {
-			agent: "claude_code",
+			agent: input.agent,
 			sessionId: input.sessionId
 		}, workspace.destination, deps.fetch);
 		if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
@@ -3140,16 +3222,47 @@ const HANDLERS = new Map([
 	["stop", onLocationEvent("stop")],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
+/**
+* agent-coverage.md「Grok Build」: stdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
+* Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
+*/
+async function forGrok(deps) {
+	const agent = "grok_build";
+	const dir = grokScratchDir(deps.env);
+	if (dir) {
+		await (0, node_fs_promises.mkdir)(dir, { recursive: true }).catch(logError(deps));
+		await removeExpiredFiles({
+			dir,
+			sessionId: ""
+		}, deps.now()).catch(logError(deps));
+	}
+	return {
+		...deps,
+		stdout: () => {},
+		readAllowance: (request) => deps.readAllowance({
+			...request,
+			agent
+		}),
+		reportUnauthorized: (report) => deps.reportUnauthorized({
+			...report,
+			agent
+		}),
+		deliverWork: (delivery) => deps.deliverWork({
+			...delivery,
+			agent
+		})
+	};
+}
 async function runHook(event, rawInput, hookDeps) {
 	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput);
+	const input = parseHookInput(rawInput, hookDeps.env);
 	if (!handler || !input) return;
 	const deps = {
 		...hookDeps,
 		baseFetch: hookDeps.fetch,
 		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(hookDeps.env), hookDeps.now)
 	};
-	await handler(input, deps).catch(logError(deps));
+	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps)).then((own) => handler(input, own)).catch(logError(deps));
 }
 // src/required-cli-version.ts
 const REQUIRED_CLI_VERSION = "0.13.0";
@@ -3272,12 +3385,12 @@ function createHfRunner({ platform, env, exec, processCwd, fs, homeDir, execPath
 function createAllowReader(options) {
 	const run = createHfRunner(options);
 	return async (request) => {
-		const { cwd, sessionId } = request;
+		const { cwd, sessionId, agent = "claude_code" } = request;
 		const repositories = (request.repositories ?? []).flatMap((repository) => ["--repository", repository]);
 		const result = request.starts ? await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-start",
 			"--session-id",
 			sessionId,
@@ -3286,7 +3399,7 @@ function createAllowReader(options) {
 		], SESSION_START_TIMEOUT_MS) : await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			...repositories
@@ -3300,11 +3413,11 @@ function createAllowReader(options) {
 }
 function createUnauthorizedReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--unauthorized"
@@ -3321,11 +3434,11 @@ const WORK_RESULTS = [
 const isWorkResult = (value) => WORK_RESULTS.some((result) => result === value);
 function createWorkDeliverer(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId, statePath }) => {
+	return async ({ cwd, sessionId, statePath, agent = "claude_code" }) => {
 		const result = await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--work-state",
@@ -3344,11 +3457,11 @@ function createWorkDeliverer(options) {
 }
 function createNoticeShownReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--notice-shown"
@@ -3416,18 +3529,22 @@ async function main() {
 	if (relaunch.kind !== "not-needed") return;
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
+	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
+	const env = parseHookInput(raw, process.env)?.agent === "grok_build" ? await grokHookEnv(process.env, {
+		userSettingsPath,
+		managedDir
+	}) : process.env;
 	const hfOptions = {
 		platform: process.platform,
-		env: process.env,
+		env,
 		exec: execHf,
 		processCwd: process.cwd(),
 		homeDir: (0, node_os.homedir)(),
 		execPath: process.execPath,
 		pluginVersion: "0.16.0"
 	};
-	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
 	await runHook(process.argv[2] ?? "", raw, {
-		env: process.env,
+		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
 		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),

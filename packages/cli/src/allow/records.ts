@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import type { AgentProcess } from "./agent-process.js";
-import type { Agent } from "./choices.js";
+import type { SessionAgent } from "./choices.js";
 import { allowDir } from "./copy.js";
 import type { Decision, DecisionResult } from "./decide.js";
 
@@ -44,7 +44,7 @@ const processSessionsDir = (homeDir: string) =>
 const nameOf = (...parts: readonly string[]) =>
 	`${createHash("sha256").update(parts.join("\n")).digest("hex")}.json`;
 
-const sessionPath = (homeDir: string, agent: Agent, sessionId: string) =>
+const sessionPath = (homeDir: string, agent: SessionAgent, sessionId: string) =>
 	join(sessionsDir(homeDir), nameOf(agent, sessionId));
 const processPath = (homeDir: string, process: AgentProcess) =>
 	join(processesDir(homeDir), nameOf(String(process.pid), process.startedAt));
@@ -147,14 +147,14 @@ async function write(dir: string, path: string, value: unknown): Promise<void> {
 
 export const readSessionDecision = async (
 	homeDir: string,
-	agent: Agent,
+	agent: SessionAgent,
 	sessionId: string,
 ): Promise<Decision | undefined> =>
 	parseDecision(await readJsonFile(sessionPath(homeDir, agent, sessionId)));
 
 export const writeSessionDecision = (
 	homeDir: string,
-	agent: Agent,
+	agent: SessionAgent,
 	sessionId: string,
 	decision: Decision,
 	nowMs: number,
@@ -170,7 +170,7 @@ export type SessionRecord = { decision: Decision; link: SessionLink };
 /** 判定と、振り分けのための結び付き。記録が無い、または形が違えばundefined。 */
 export async function readSessionRecord(
 	homeDir: string,
-	agent: Agent,
+	agent: SessionAgent,
 	sessionId: string,
 ): Promise<SessionRecord | undefined> {
 	const value = await readJsonFile(sessionPath(homeDir, agent, sessionId));

@@ -3,7 +3,7 @@ import { open, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
-import { AGENTS, type Agent } from "./choices.js";
+import { SESSION_AGENTS, type SessionAgent } from "./choices.js";
 import { allowDir } from "./copy.js";
 import type { Decision, DecisionResult } from "./decide.js";
 
@@ -58,7 +58,7 @@ type HeldRepository = {
 	evidence: HeldEvidence[];
 };
 
-export type SessionKey = { agent: Agent; sessionId: string };
+export type SessionKey = { agent: SessionAgent; sessionId: string };
 
 export type SessionAttribution = SessionKey & {
 	// sessionの開始の時刻（ISO 8601、UTC）。保留から送る登録の`started_at`になる。
@@ -141,7 +141,7 @@ function parseRecord(value: unknown): SessionAttribution | undefined {
 		return undefined;
 	const { agent, session_id: sessionId, started_at: startedAt } = value;
 	if (
-		!(AGENTS as readonly unknown[]).includes(agent) ||
+		!(SESSION_AGENTS as readonly unknown[]).includes(agent) ||
 		typeof sessionId !== "string" ||
 		typeof startedAt !== "string" ||
 		Number.isNaN(Date.parse(startedAt))
@@ -163,7 +163,7 @@ function parseRecord(value: unknown): SessionAttribution | undefined {
 	)
 		return undefined;
 	return {
-		agent: agent as Agent,
+		agent: agent as SessionAgent,
 		sessionId,
 		startedAt,
 		attribution: parseAttribution(value.attribution),
@@ -519,7 +519,7 @@ export type ReapplyResult = {
 };
 
 export type ReapplyDeps = {
-	decideFor: (agent: Agent, repository: string) => Decision;
+	decideFor: (agent: SessionAgent, repository: string) => Decision;
 	// 開始の判定が`send`だったsession。その帰属先は開始の判定で決まっており、保留から決め直さない。
 	isCountedAtStart: (key: SessionKey) => Promise<boolean>;
 	release: ReleaseHeld;

@@ -41,6 +41,17 @@ uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` 
 Harnessforce keeps session data for the retention period of the Workspace's plan (7 to 365 days), keeps prompt and response content for at most 30 days, and keeps
 backups for at most 30 days after deletion. See the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 
+## Grok Build
+
+Grok Build's terminal UI runs the hooks of the Claude Code plugins you installed, so a session there is
+recorded as `grok_build` with no setup beyond the CLI and `harnessforce login`. What you chose for Claude
+Code (the preset, the Projects and `--config-dir`) applies to it. Its sessions carry the registration,
+the work locations and commits, and the names and counts of the tools used; no config snapshot, no
+model, no tokens or cost, and no prompt, response or tool content. The hooks write nothing to the
+session. It needs a CLI that accepts `--agent grok_build`; an older one sends nothing for Grok Build
+until you update it. This has not been confirmed in a running Grok Build session: it follows the
+published source of Grok Build.
+
 ## What it contains
 
 | Part | Purpose |

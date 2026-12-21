@@ -13,6 +13,16 @@ import { isPresetName } from "../config/presets.js";
 export type Agent = "claude_code" | "codex";
 export const AGENTS: readonly Agent[] = ["claude_code", "codex"];
 
+// agent-coverage.md「Grok Build」: Terminal UIはClaude Codeのpluginのhookを動かすため、端末の選択（`agents`、config
+// directoryのscope）はClaude Codeのものを使い、記録と送る値だけを`grok_build`にする。
+export type SessionAgent = Agent | "grok_build";
+export const SESSION_AGENTS: readonly SessionAgent[] = [
+	...AGENTS,
+	"grok_build",
+];
+export const selectionAgentOf = (agent: SessionAgent): Agent =>
+	agent === "grok_build" ? "claude_code" : agent;
+
 // `links`の1件。依頼のidは、割り当ての依頼の対応を待つ間だけ持つ。
 export type Link = {
 	workspaceId: string;
