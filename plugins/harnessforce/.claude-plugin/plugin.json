@@ -8,6 +8,24 @@
 	"license": "Apache-2.0",
 	"privacyPolicyUrl": "https://harnessforce.dev/en/legal/privacy",
 	"termsOfServiceUrl": "https://harnessforce.dev/en/legal/terms",
+	"network": {
+		"hosts": [
+			"ingest.harnessforce.dev",
+			"harnessforce.dev",
+			"registry.npmjs.org",
+			"storage.googleapis.com",
+			"googlechromelabs.github.io",
+			"api.svgl.app",
+			"svgl.app",
+			"cdn.jsdelivr.net",
+			"raw.githubusercontent.com",
+			"aws.amazon.com",
+			"*.awsstatic.com",
+			"services.google.com",
+			"learn.microsoft.com",
+			"arch-center.azureedge.net"
+		]
+	},
 	"userConfig": {
 		"ingest_key": {
 			"type": "string",
