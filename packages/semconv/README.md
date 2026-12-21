@@ -43,6 +43,8 @@ Each schema is a plain JSON Schema object (built with TypeBox) with a static Typ
 | `config-snapshot` | `ConfigSnapshotSchema` | `ConfigSnapshot` |
 | `analysis-report` | `AnalysisReportSchema` | `AnalysisReport` |
 | `session-usage-summary` | `SessionUsageSummarySchema` | `SessionUsageSummary` |
+| `session-wait` | `SessionWaitSchema` | `SessionWait` |
+| `session-turn` | `SessionTurnSchema` | `SessionTurn` |
 | `ingest-event` | `IngestEventSchema` | `IngestEvent` |
 
 A session registration and a session import may carry `send_configuration` (`SendConfigurationSchema`, type
