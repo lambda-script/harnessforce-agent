@@ -61,6 +61,47 @@ export const configSnapshot = {
 	],
 };
 
+export const repositoryRules = {
+	built_at: "2026-12-21T08:00:00Z",
+	input_hash: "d".repeat(64),
+	built_by: {
+		agent: "claude_code",
+		agent_session_id: "0f8e9a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b",
+	},
+	tools: [
+		{
+			tool: "biome",
+			suppressions: ["biome-ignore(?:-all|-start)?\\b"],
+			gate_loosenings: ['"recommended"\\s*:\\s*false'],
+			commands: [{ pattern: "\\bbiome\\s+(?:check|lint)\\b", kind: "lint" }],
+			test_skips: [],
+		},
+		{
+			tool: "vitest",
+			suppressions: [],
+			gate_loosenings: ["passWithNoTests\\s*:\\s*true"],
+			commands: [{ pattern: "\\bvitest\\b", kind: "test" }],
+			test_skips: ["\\b(?:it|test|describe)\\.skip\\("],
+		},
+	],
+	test_files: ["**/*.test.ts"],
+	code_files: ["packages/*/src/**/*.ts"],
+	lint_scope: { include: ["**"], exclude: ["**/dist/**"] },
+	type_scope: { include: ["packages/*/src/**"], exclude: [] },
+	strength: { lint_errors: 120, lint_warnings: 3, type_strict: true },
+	ci_jobs: [
+		{ job: "check", kinds: ["typecheck", "lint", "test"] },
+		{ job: "build", kinds: ["build"] },
+	],
+	coverage_reports: [{ path: "packages/*/coverage/lcov.info", format: "lcov" }],
+	verification_context: "harness/verified",
+	change_classes: [
+		{ path: "packages/database/migrations/**", class: "irreversible" },
+		{ path: "apps/web/src/app/billing/**", class: "external" },
+	],
+	detector_rules: ["no-default-export"],
+};
+
 const measuredIntervention = {
 	measurement: "measured",
 	count: 3,
@@ -160,6 +201,30 @@ export const sessionUsageSummary = {
 	compactions: { auto: 1, manual: 0 },
 };
 
+// collector_versionの0.2.0で加えた項目を持つ要約。
+export const sessionUsageSummaryV020 = {
+	...sessionUsageSummary,
+	collector_version: "0.2.0",
+	pre_push_checks: { typecheck: 1, build: 0, lint: 2, test: 1, other: 0 },
+	agent_pushes: 2,
+	rule_detectors: [
+		{ rule: "no-default-export", caught: 1, remaining_at_push: 0 },
+	],
+	local_stops: { rejected: 1, interrupted: 0 },
+	secrets: [
+		{ kind: "api_key", location: "prompt", count: 1 },
+		{ kind: "jwt", location: "tool_output", tool_name: "Bash", count: 2 },
+	],
+	local_coverage: [
+		{
+			commit: "e".repeat(40),
+			line_rate: 0.82,
+			measured_at: "2026-09-26T01:00:00Z",
+		},
+	],
+	limit_hits: 0,
+};
+
 export const ingestEvent = {
 	event_id: "ci-2026-09-26-001",
 	event_type: "ci.completed",
@@ -225,5 +290,38 @@ export const hostMetric = {
 	],
 	networks: [
 		{ interface: "eth0", sent_bytes: 4096, received_bytes: 8192, errors: 0 },
+	],
+};
+
+export const sessionWait = {
+	agent: "claude_code",
+	agent_session_id: sessionRegistration.agent_session_id,
+	kind: "permission",
+	edge: "start",
+	occurred_at: "2026-09-26T01:00:00Z",
+	tool_name: "Bash",
+};
+
+export const sessionTurn = {
+	agent: "claude_code",
+	agent_session_id: sessionRegistration.agent_session_id,
+	turn_id: sessionRegistration.first_prompt_id,
+	ended_at: "2026-09-26T10:30:00+09:00",
+	context: { used_tokens: 84000, window_tokens: 200000 },
+	compactions: [
+		{
+			occurred_at: "2026-09-26T01:20:00Z",
+			pre_tokens: 190000,
+			post_tokens: 30000,
+			trigger: "auto",
+		},
+	],
+	attachments: [{ kind: "image", size_bytes: 52000 }],
+	usage_limits: [
+		{
+			window_minutes: 300,
+			used_percent: 42.5,
+			resets_at: "2026-09-26T05:00:00Z",
+		},
 	],
 };

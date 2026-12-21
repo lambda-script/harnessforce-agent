@@ -4,7 +4,9 @@ import { HostAttributeSchema, HostMetricSchema } from "./schemas/host.js";
 import { IngestEventSchema } from "./schemas/ingest-items.js";
 import { SessionImportSchema } from "./schemas/session-import.js";
 import { SessionRegistrationSchema } from "./schemas/session-registration.js";
+import { SessionTurnSchema } from "./schemas/session-turn.js";
 import { SessionUsageSummarySchema } from "./schemas/session-usage-summary.js";
+import { SessionWaitSchema } from "./schemas/session-wait.js";
 import { SessionWorkLocationSchema } from "./schemas/session-work-location.js";
 
 export * from "./attributes.js";
@@ -43,10 +45,11 @@ export {
 } from "./redaction.js";
 export { normalizeRepository } from "./repository.js";
 export * from "./schemas/analysis-report.js";
-export { SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
+export { AGENTS, SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
 export * from "./schemas/config-snapshot.js";
 export * from "./schemas/host.js";
 export * from "./schemas/ingest-items.js";
+export * from "./schemas/repository-rules.js";
 export * from "./schemas/session-import.js";
 export {
 	HOST_METRICS_STATES,
@@ -57,7 +60,9 @@ export {
 	type SessionRegistration,
 	SessionRegistrationSchema,
 } from "./schemas/session-registration.js";
+export * from "./schemas/session-turn.js";
 export * from "./schemas/session-usage-summary.js";
+export * from "./schemas/session-wait.js";
 export * from "./schemas/session-work-location.js";
 export { isInstant, isToken } from "./values.js";
 
@@ -69,6 +74,8 @@ export const SCHEMAS = {
 	"analysis-report": AnalysisReportSchema,
 	"session-usage-summary": SessionUsageSummarySchema,
 	"session-work-location": SessionWorkLocationSchema,
+	"session-wait": SessionWaitSchema,
+	"session-turn": SessionTurnSchema,
 	"ingest-event": IngestEventSchema,
 	"host-attribute": HostAttributeSchema,
 	"host-metric": HostMetricSchema,

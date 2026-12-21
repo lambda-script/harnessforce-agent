@@ -2,6 +2,9 @@ import { type Static, Type } from "@sinclair/typebox";
 import { Count, closed, Instant, SemVer, schemaId, Token } from "./common.js";
 import { registrationProperties } from "./session-registration.js";
 
+// agent-coverage.md「Codexのcloud」: 端末で読んだsessionは`import`、cloudから取り込んだsessionは`cloud`。
+export const IMPORT_SOURCES = ["import", "cloud"] as const;
+
 // 1つの要素が持つmodelの上限。
 export const MAX_IMPORT_MODELS = 32;
 
@@ -27,7 +30,7 @@ export type ModelTokens = Static<typeof ModelTokensSchema>;
 export const SessionImportSchema = Type.Object(
 	{
 		...registrationProperties,
-		source: Type.Literal("import"),
+		source: Type.Union(IMPORT_SOURCES.map((s) => Type.Literal(s))),
 		ended_at: Instant,
 		model: Token(128),
 		input_tokens: Count,

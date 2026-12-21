@@ -11,6 +11,8 @@ const examples: Record<keyof typeof semconv.SCHEMAS, unknown> = {
 	"analysis-report": fx.analysisReport,
 	"session-usage-summary": fx.sessionUsageSummary,
 	"session-work-location": fx.sessionWorkLocation,
+	"session-wait": fx.sessionWait,
+	"session-turn": fx.sessionTurn,
 	"ingest-event": fx.ingestEvent,
 	"host-attribute": fx.hostAttribute,
 	"host-metric": fx.hostMetric,
