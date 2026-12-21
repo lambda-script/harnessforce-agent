@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -207,6 +208,87 @@ describe("the Claude Code cloud session", () => {
 		const { h, start } = cloud({ fetchError: timeout });
 		await start();
 		expect(JSON.parse(h.out())).toEqual(cloudWarning(TIMED_OUT));
+	});
+
+	// 一覧のSessionは登録からは作られず、session importの要素かOTLPから作られる。cloudはOTLPを送れないため、会話の記録から
+	// tokenとmodelを、sessionの始めからの累積として、turnの終わりごとに送る（agent-coverage.md「Claude Codeのcloud」）。
+	it("sends the tokens and models of the conversation record at the end of each turn", async () => {
+		const record = join(tempDir("hf-record-"), "s-1.jsonl");
+		const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+		writeFileSync(
+			record,
+			line({
+				type: "user",
+				sessionId: "s-1",
+				promptId: "p-1",
+				cwd: REPO.cwd,
+				gitBranch: REPO.branch,
+				timestamp: "2026-12-21T15:00:00Z",
+				message: { role: "user", content: "x" },
+			}) +
+				line({
+					type: "assistant",
+					sessionId: "s-1",
+					cwd: REPO.cwd,
+					timestamp: "2026-12-21T15:00:05Z",
+					message: {
+						id: "m1",
+						model: "claude-opus-5-5",
+						content: [{ type: "text", text: "x" }],
+						usage: { input_tokens: 10, output_tokens: 20 },
+					},
+				}),
+		);
+		const { h, start, run } = cloud();
+		await start();
+		await run("stop", { transcript_path: record });
+		expect(
+			h.requests
+				.filter((r) => r.url.endsWith("/v1/imports/sessions"))
+				.map((r) => r.url),
+		).toEqual([`${CLOUD_INGEST}/v1/imports/sessions`]);
+		expect(h.bodiesTo("/v1/imports/sessions")[0]).toEqual([
+			{
+				agent: "claude_code",
+				source: "import",
+				agent_session_id: "s-1",
+				first_prompt_id: "p-1",
+				repository: "github.com/acme/web",
+				branch: REPO.branch,
+				started_at: "2026-12-21T15:00:00.000Z",
+				ended_at: "2026-12-21T15:00:05.000Z",
+				model: "claude-opus-5-5",
+				input_tokens: 10,
+				output_tokens: 20,
+				cache_read_tokens: 0,
+				cache_write_tokens: 0,
+				models: [
+					{
+						model: "claude-opus-5-5",
+						input_tokens: 10,
+						output_tokens: 20,
+						cache_read_tokens: 0,
+						cache_write_tokens: 0,
+					},
+				],
+				tool_calls: [],
+				parser_version: PARSER_VERSION,
+			},
+		]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
+	});
+
+	// 会話の記録が別のsessionのものなら送らない。
+	it("does not send the record of another session", async () => {
+		const record = join(tempDir("hf-record-"), "other.jsonl");
+		writeFileSync(
+			record,
+			`${JSON.stringify({ type: "assistant", sessionId: "other", timestamp: "2026-12-21T15:00:05Z", message: { id: "m1", model: "claude-opus-5-5", content: [], usage: { input_tokens: 1, output_tokens: 1 } } })}\n`,
+		);
+		const { h, start, run } = cloud();
+		await start();
+		await run("stop", { transcript_path: record });
+		expect(h.bodiesTo("/v1/imports/sessions")).toEqual([]);
 	});
 
 	it("sends the work locations at the end of the turn without the CLI", async () => {
