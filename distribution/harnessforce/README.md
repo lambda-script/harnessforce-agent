@@ -15,6 +15,7 @@ connection URL and committed to this repository; Codex installs the same build f
 | Session registration: agent, session ID, repository, branch, commit, start time, the first prompt ID, and the send configuration | `POST <ingest>/v1/sessions` | `SessionStart` and the first prompt |
 | Config snapshot: the kind, scope and name of each configured component, with a SHA-256 hash of its content | `POST <ingest>/v1/config-snapshots` | `SessionStart` |
 | Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
+| Session turn: the tokens in the context and the size of the context window, the tokens before and after each compaction, and the kind and size of each attachment (numbers only, no contents, file names or paths) | `POST <ingest>/v1/sessions/turns` | `Stop` |
 | Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests and compactions | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
 
 `<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
@@ -207,7 +208,8 @@ In a cloud session they:
   nothing and the session start shows one line saying so.
 - keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
   VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
-- send the session registration (resent with the first prompt) and the work locations, and at the end of
+- send the session registration (resent with the first prompt), the work locations and the
+  [session turn](#session-turn), and at the end of
   each turn read the session's conversation record and send its tokens and models since the start of the
   session, the same items `harnessforce import` sends. Harnessforce lists a session from these, not from the
   registration, and takes the latest. Harnessforce accepts them only with a user ingest key, so an
@@ -278,6 +280,26 @@ At the end of each turn (`Stop`), when these pairs differ from the pairs sent la
 - The hooks run asynchronously and never delay a turn. A failure writes
   `harnessforce: session location failed (<reason>)` to stderr and is retried at the next turn; after a
   `401` the session stops sending. `CwdChanged` writes nothing to stderr.
+
+## Session turn
+
+At the end of each turn (`Stop`), the hook reads the session's record on your machine (the Claude Code
+transcript; for Codex the rollout, read by `harnessforce hook stop`) and sends one element to
+`POST <HARNESSFORCE_ENDPOINT>/v1/sessions/turns`: the agent, the session ID, the turn's ID, the time it
+ended, the tokens in the context after the last response and the window's size, the tokens before and after
+each compaction (with `auto` or `manual` for Claude Code), and the kind (`image`, `file`, `pasted_text`) and
+size of each attachment of the prompt. It never sends their contents, names or paths. These are numbers, so
+they are sent whether or not this machine sends content, the config snapshot or the usage summary. A session
+that is not allowed sends nothing.
+
+- The window's size comes from the hook's input, which Claude Code gives from 2.1.345. With an earlier
+  version the context is left out.
+- For Codex, only images count as attachments: its rollout does not mark pasted text or mentioned files.
+- A turn that could not be sent is kept (in `scratchpad_dir` for Claude Code, next to the Codex work
+  location record for Codex) and sent with the next one; after a `401` the session stops sending. A
+  Claude Code session without a `scratchpad_dir` sends each turn once and keeps nothing.
+- `Stop` is an async hook, so a one-shot run (`claude -p`, `codex exec`) can end before the turn is
+  sent.
 
 ## Config snapshot
 

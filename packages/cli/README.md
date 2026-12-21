@@ -122,6 +122,13 @@ trust them in `/hooks`. A machine whose `PostToolUse` matcher is `^apply_patch$`
 until `harnessforce login` replaces the matcher and you trust the hook again in `/hooks`; until then Codex runs
 neither `apply_patch` nor `Bash` through it.
 
+`stop` also reads the turn from the Codex rollout (`transcript_path` and `turn_id` of its input) and sends
+its numbers to `/v1/sessions/turns`: the tokens in the context and the window's size, the tokens before and
+after each compaction, and the size of each image attached to the prompt. It sends no prompt, response,
+file name or path, so it sends them also after `harnessforce config set send-content off`. A turn that could
+not be sent is kept in `codex-<session_id>.turns.json` in the same directory and sent with the next one;
+after a `401` the session stops sending.
+
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
 Codex runs this command through the `[[hooks.SessionStart]]` entry that `harnessforce login` writes into Codex's
