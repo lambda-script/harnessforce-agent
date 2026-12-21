@@ -20,6 +20,10 @@ function session(options: HarnessOptions = {}) {
 	const pad = scratchpad();
 	const transcript = join(tempDir("hf-transcript-"), "s-1.jsonl");
 	const rows: unknown[] = [];
+	const write = (...added: unknown[]) => {
+		rows.push(...added);
+		writeFileSync(transcript, rows.map((r) => JSON.stringify(r)).join("\n"));
+	};
 	// promptと応答を1組ずつ書き足してから、そのturnの`Stop`を動かす。
 	const stop = (promptId: string, input: Record<string, unknown> = {}) => {
 		rows.push(
@@ -33,7 +37,7 @@ function session(options: HarnessOptions = {}) {
 				message: { model: "claude-opus-5-6", usage: { input_tokens: 42000 } },
 			},
 		);
-		writeFileSync(transcript, rows.map((r) => JSON.stringify(r)).join("\n"));
+		write();
 		return runHook(
 			"stop",
 			JSON.stringify({
@@ -48,7 +52,7 @@ function session(options: HarnessOptions = {}) {
 			h.deps,
 		);
 	};
-	return { h, stop };
+	return { h, stop, write };
 }
 
 const turns = (h: Harness) => h.bodiesTo("/v1/sessions/turns");
@@ -79,6 +83,26 @@ describe("session turn from the Claude Code Stop hook", () => {
 		expect(turns(s.h).flat().every(isTurn)).toBe(true);
 		expect(JSON.stringify(turns(s.h))).not.toContain("secret");
 		expect(s.h.out()).toBe("");
+	});
+
+	// `async`の`Stop`が先に動いても、入力の`last_assistant_message`が書かれるまで待つ。
+	it("sends the context of a response written after Stop starts", async () => {
+		const s = session();
+		const late = {
+			type: "assistant",
+			message: {
+				model: "claude-opus-5-6",
+				usage: { input_tokens: 50000 },
+				content: [{ type: "text", text: "final answer" }],
+			},
+		};
+		setTimeout(() => s.write(late), 100);
+
+		await s.stop("p-1", { last_assistant_message: "final answer" });
+
+		expect(turns(s.h).flat()).toMatchObject([
+			{ context: { used_tokens: 50000 } },
+		]);
 	});
 
 	// catch-layers.md「Context、圧縮、添付」: 本文を送らない設定の人からも送る。

@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionTurnSchema } from "@harnessforce/semconv";
@@ -293,6 +294,46 @@ const inputImage = {
 	image_url: `data:image/png;base64,${Buffer.alloc(64).toString("base64")}`,
 };
 
+// `async`の`Stop`は、最後の応答がtranscriptへ書かれる前に動くことがある（Claude Code 2.1.354の対話で観測した）。
+describe("turn whose last response is not written yet", () => {
+	const answer = (text: string, inputTokens: number) => ({
+		type: "assistant",
+		message: {
+			model: "claude-opus-5-6",
+			usage: { input_tokens: inputTokens },
+			content: [{ type: "text", text }],
+		},
+	});
+	const writtenLater = async (before: unknown[], after: unknown[]) => {
+		const path = await jsonl(before);
+		const lines = [...before, ...after].map((row) => JSON.stringify(row));
+		setTimeout(() => writeFileSync(path, lines.join("\n")), 100);
+		return path;
+	};
+
+	it.each([
+		["the only response", [prompt("p-2", "hi")]],
+		["a later response", [prompt("p-2", "hi"), answer("looking", 1000)]],
+	])("waits for %s of the turn", async (_, before) => {
+		const path = await writtenLater(before, [answer("done\n", 5000)]);
+
+		const turn = await readClaudeTurn(path, source(), 200000, "done");
+
+		expect(turn?.context).toEqual({
+			used_tokens: 5000,
+			window_tokens: 200000,
+		});
+	});
+
+	it("reads what is there when the response is never written", async () => {
+		const path = await jsonl([prompt("p-2", "hi"), answer("looking", 1000)]);
+
+		const turn = await readClaudeTurn(path, source(), 200000, "done");
+
+		expect(turn?.context?.used_tokens).toBe(1000);
+	});
+});
+
 describe("turn from a Codex rollout", () => {
 	it("takes the context of the last token_count and the model's window", async () => {
 		const path = await jsonl([
@@ -438,6 +479,31 @@ describe("pending turns", () => {
 			expect(ids(s.bodies)).toEqual([["p-1"], ["p-1", "p-2"]]);
 		},
 	);
+
+	it("keeps a turn queued while earlier turns are being sent", async () => {
+		const path = statePath();
+		const s = server(() => 200);
+		await queueTurn(path, source({ turnId: "p-1" }), read);
+		await sendPendingTurns(path, destination, async (url, init) => {
+			await queueTurn(path, source({ turnId: "p-2" }), read);
+			return s.fetch(url, init);
+		});
+		await sendPendingTurns(path, destination, s.fetch);
+
+		expect(ids(s.bodies)).toEqual([["p-1"], ["p-2"]]);
+	});
+
+	it("keeps a turn queued while another turn is being read", async () => {
+		const path = statePath();
+		const s = server(() => 200);
+		await queueTurn(path, source({ turnId: "p-1" }), async (turnSource) => {
+			await queueTurn(path, source({ turnId: "p-2" }), read);
+			return read(turnSource);
+		});
+		await sendPendingTurns(path, destination, s.fetch);
+
+		expect(ids(s.bodies)).toEqual([["p-2", "p-1"]]);
+	});
 
 	it("keeps one element per turn when Stop fires again, from the same starting time", async () => {
 		const path = statePath();
