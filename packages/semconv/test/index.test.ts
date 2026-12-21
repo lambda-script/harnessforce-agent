@@ -12,6 +12,8 @@ const examples: Record<keyof typeof semconv.SCHEMAS, unknown> = {
 	"session-usage-summary": fx.sessionUsageSummary,
 	"session-work-location": fx.sessionWorkLocation,
 	"ingest-event": fx.ingestEvent,
+	"host-attribute": fx.hostAttribute,
+	"host-metric": fx.hostMetric,
 };
 
 describe("public entry", () => {

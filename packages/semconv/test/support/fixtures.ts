@@ -170,3 +170,60 @@ export const ingestEvent = {
 	entity: { type: "ci_run", id: "build-1842" },
 	payload: { conclusion: "success" },
 };
+
+export const hostAttribute = {
+	host_id: "8f14e45f-ceea-467a-9f0b-3c1d2e5a7b90",
+	host_name: "ada-workstation",
+	os: "Ubuntu",
+	os_version: "24.04",
+	kernel_version: "6.8.0-45-generic",
+	cpu_model: "AMD_Ryzen_9_7950X",
+	cpu_cores: 16,
+	memory_bytes: 68719476736,
+	kind: "workstation",
+	client_versions: { harnessforce: "0.12.0", claude_code: "2.1.277" },
+	started_at: "2026-09-26T09:00:00+09:00",
+};
+
+export const hostMetric = {
+	host_id: hostAttribute.host_id,
+	minute: "2026-09-26T00:01:00Z",
+	sessions: [
+		{
+			agent: "claude_code",
+			agent_session_id: sessionRegistration.agent_session_id,
+			disk_index: 0,
+		},
+		{ agent: "codex", agent_session_id: "codex-session-1" },
+	],
+	cpu: {
+		user: 0.25,
+		system: 0.05,
+		iowait: 0,
+		idle: 0.7,
+		per_core: [0.5, 0.1],
+		load_1m: 2.5,
+		load_5m: 1.75,
+		load_15m: 1,
+	},
+	memory: {
+		used_bytes: 8589934592,
+		cached_bytes: 4294967296,
+		free_bytes: 2147483648,
+		swap_used_bytes: 0,
+		usable: 0.4,
+	},
+	disks: [
+		{
+			mount_point: "/",
+			device: "nvme0n1p2",
+			used: 0.6,
+			capacity_bytes: 1000204886016,
+			read_bytes: 1048576,
+			write_bytes: 2097152,
+		},
+	],
+	networks: [
+		{ interface: "eth0", sent_bytes: 4096, received_bytes: 8192, errors: 0 },
+	],
+};

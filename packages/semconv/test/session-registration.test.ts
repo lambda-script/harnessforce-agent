@@ -39,7 +39,21 @@ describe("session registration", () => {
 			check({ ...sessionRegistration, send_configuration: sendConfiguration }),
 		).toBe(true));
 
+	// infrastructure.md「有効にする」: hostの計測の状態。省略は持たない版のclient。
+	it.each(["on", "off", "windows", "container"])(
+		"accepts the host metrics state %s",
+		(host_metrics) =>
+			expect(
+				check({
+					...sessionRegistration,
+					send_configuration: { ...sendConfiguration, host_metrics },
+				}),
+			).toBe(true),
+	);
+
 	it.each([
+		["an unknown host metrics state", { host_metrics: "wsl" }],
+		["a boolean host metrics state", { host_metrics: true }],
 		["a missing signal", { otlp: { logs: true, traces: true } }],
 		["a missing content category", { content: { prompts: false } }],
 		["a missing config_and_usage", { config_and_usage: undefined }],

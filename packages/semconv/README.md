@@ -44,9 +44,19 @@ Each schema is a plain JSON Schema object (built with TypeBox) with a static Typ
 | `analysis-report` | `AnalysisReportSchema` | `AnalysisReport` |
 | `session-usage-summary` | `SessionUsageSummarySchema` | `SessionUsageSummary` |
 | `ingest-event` | `IngestEventSchema` | `IngestEvent` |
+| `host-attribute` | `HostAttributeSchema` | `HostAttribute` |
+| `host-metric` | `HostMetricSchema` | `HostMetric` |
 
 A session registration and a session import may carry `send_configuration` (`SendConfigurationSchema`, type
-`SendConfiguration`): what the machine sends for that session.
+`SendConfiguration`): what the machine sends for that session. Its optional `host_metrics` is one of
+`HOST_METRICS_STATES` (`on`, `off`, `windows`, `container`); `windows` and `container` say the machine does not
+measure the host there.
+
+A host attribute (`/v1/hosts`) describes the machine, with `kind` one of `HOST_KINDS` (`workstation`, `vps`,
+`cloud_vm`). A host metric (`/v1/hosts/metrics`) is one minute of CPU, memory, disk and network values; its `minute`
+has zero seconds. Ratios are numbers from 0 to 1. A metric's session may carry `disk_index`, the position in `disks`
+of the mount point that holds its working tree; check that it is below the length of `disks` yourself, because JSON
+Schema cannot.
 
 Compile them with the JSON Schema validator of your choice. The schemas use the `date-time`, `date`
 and `uri` formats, so enable format validation. On runtimes that forbid code generation, such as
