@@ -2,7 +2,7 @@
 	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
 	"name": "harnessforce",
 	"displayName": "Harnessforce Observability",
-	"description": "Skills from Harnessforce that draw diagrams of your project from its sources and link agent work to Harnessforce Issues through its CLI.",
+	"description": "Draws architecture, CI/CD, state, ER, and sequence diagrams of your project from the sources in its repository, written in Mermaid.",
 	"author": { "name": "Lambda Script" },
 	"logo": "assets/logo.svg",
 	"homepage": "https://harnessforce.dev",
