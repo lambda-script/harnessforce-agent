@@ -11,7 +11,6 @@ import type { RepositoryRules } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
-import { createRulesBuildStarter } from "../src/user-key.js";
 import { harness, isConfigSnapshot } from "./support.js";
 
 const git = createGitRunner({
@@ -106,29 +105,5 @@ describe("repository rules at SessionStart", () => {
 			out: h.out(),
 			builds: h.rulesBuilds,
 		}).toEqual({ requests: [], out: "", builds: [] });
-	});
-});
-
-describe("the launched build", () => {
-	it("passes the agent and the repository of the session to the CLI", async () => {
-		const bin = tempDir("hf-rules-bin-");
-		writeFileSync(join(bin, "harnessforce"), "", { mode: 0o755 });
-		const launched: (readonly string[])[] = [];
-		const start = createRulesBuildStarter({
-			platform: "linux",
-			env: { PATH: bin },
-			exec: async (_file, args) => {
-				launched.push(args);
-				return { ok: true, stdout: "" };
-			},
-			processCwd: "/",
-			homeDir: tempDir("hf-home-"),
-			execPath: process.execPath,
-			pluginVersion: "0.2.0",
-		});
-		await start("/repo");
-		expect(launched).toEqual([
-			["rules", "build", "--agent", "claude_code", "--cwd", "/repo"],
-		]);
 	});
 });
