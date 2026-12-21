@@ -1,0 +1,26 @@
+{
+	"name": "@harnessforce/recorder",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Records a verification browser with rrweb through a Playwright init script (bundled into the harnessforce CLI, not published to npm)",
+	"license": "Apache-2.0",
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"lint": "biome check .",
+		"typecheck": "tsc -p tsconfig.json",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@rrweb/record": "2.4.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.11",
+		"@types/node": "^26.0.0",
+		"playwright-core": "^1.66.1",
+		"typescript": "^7.0.2",
+		"vitest": "^5.0.0"
+	}
+}
