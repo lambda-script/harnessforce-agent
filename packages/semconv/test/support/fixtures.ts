@@ -170,3 +170,36 @@ export const ingestEvent = {
 	entity: { type: "ci_run", id: "build-1842" },
 	payload: { conclusion: "success" },
 };
+
+export const sessionWait = {
+	agent: "claude_code",
+	agent_session_id: sessionRegistration.agent_session_id,
+	kind: "permission",
+	edge: "start",
+	occurred_at: "2026-09-26T01:00:00Z",
+	tool_name: "Bash",
+};
+
+export const sessionTurn = {
+	agent: "claude_code",
+	agent_session_id: sessionRegistration.agent_session_id,
+	turn_id: sessionRegistration.first_prompt_id,
+	ended_at: "2026-09-26T10:30:00+09:00",
+	context: { used_tokens: 84000, window_tokens: 200000 },
+	compactions: [
+		{
+			occurred_at: "2026-09-26T01:20:00Z",
+			pre_tokens: 190000,
+			post_tokens: 30000,
+			trigger: "auto",
+		},
+	],
+	attachments: [{ kind: "image", size_bytes: 52000 }],
+	usage_limits: [
+		{
+			window_minutes: 300,
+			used_percent: 42.5,
+			resets_at: "2026-09-26T05:00:00Z",
+		},
+	],
+};

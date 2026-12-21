@@ -31,7 +31,9 @@ const PUBLIC_TYPES = [
 	"IngestEvent",
 	"SessionImport",
 	"SessionRegistration",
+	"SessionTurn",
 	"SessionUsageSummary",
+	"SessionWait",
 ];
 
 const fixture = `import {

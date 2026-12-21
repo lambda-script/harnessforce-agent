@@ -3,7 +3,9 @@ import { ConfigSnapshotSchema } from "./schemas/config-snapshot.js";
 import { IngestEventSchema } from "./schemas/ingest-items.js";
 import { SessionImportSchema } from "./schemas/session-import.js";
 import { SessionRegistrationSchema } from "./schemas/session-registration.js";
+import { SessionTurnSchema } from "./schemas/session-turn.js";
 import { SessionUsageSummarySchema } from "./schemas/session-usage-summary.js";
+import { SessionWaitSchema } from "./schemas/session-wait.js";
 import { SessionWorkLocationSchema } from "./schemas/session-work-location.js";
 
 export * from "./attributes.js";
@@ -53,7 +55,9 @@ export {
 	type SessionRegistration,
 	SessionRegistrationSchema,
 } from "./schemas/session-registration.js";
+export * from "./schemas/session-turn.js";
 export * from "./schemas/session-usage-summary.js";
+export * from "./schemas/session-wait.js";
 export * from "./schemas/session-work-location.js";
 export { isInstant, isToken } from "./values.js";
 
@@ -65,5 +69,7 @@ export const SCHEMAS = {
 	"analysis-report": AnalysisReportSchema,
 	"session-usage-summary": SessionUsageSummarySchema,
 	"session-work-location": SessionWorkLocationSchema,
+	"session-wait": SessionWaitSchema,
+	"session-turn": SessionTurnSchema,
 	"ingest-event": IngestEventSchema,
 } as const;
