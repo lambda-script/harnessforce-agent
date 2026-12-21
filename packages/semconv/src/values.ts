@@ -26,7 +26,10 @@ export const isToken = (value: string, maxLength = 256): boolean => {
 // JSON Schemaはoffsetを引いた瞬間を比べられないため、境界の年の中の範囲はisInstantが確かめる。
 const INSTANT_YEAR =
 	"(?:1(?:6(?:7[7-9]|[89]\\d)|[7-9]\\d\\d)|2(?:[01]\\d\\d|2(?:[0-5]\\d|6[0-2])))";
-export const INSTANT_PATTERN = `^${INSTANT_YEAR}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`;
+// secondsは秒と小数秒の部分の正規表現。
+export const instantPattern = (seconds: string) =>
+	`^${INSTANT_YEAR}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:${seconds}(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`;
+export const INSTANT_PATTERN = instantPattern("\\d{2}(?:\\.\\d+)?");
 // INSTANT_PATTERNを通った値から、各部分を取り出す。
 const INSTANT_PARTS =
 	/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;

@@ -1,5 +1,6 @@
 import { AnalysisReportSchema } from "./schemas/analysis-report.js";
 import { ConfigSnapshotSchema } from "./schemas/config-snapshot.js";
+import { HostAttributeSchema, HostMetricSchema } from "./schemas/host.js";
 import { IngestEventSchema } from "./schemas/ingest-items.js";
 import { SessionImportSchema } from "./schemas/session-import.js";
 import { SessionRegistrationSchema } from "./schemas/session-registration.js";
@@ -46,10 +47,13 @@ export { normalizeRepository } from "./repository.js";
 export * from "./schemas/analysis-report.js";
 export { AGENTS, SEMCONV_MAJOR, schemaId } from "./schemas/common.js";
 export * from "./schemas/config-snapshot.js";
+export * from "./schemas/host.js";
 export * from "./schemas/ingest-items.js";
 export * from "./schemas/repository-rules.js";
 export * from "./schemas/session-import.js";
 export {
+	HOST_METRICS_STATES,
+	type HostMetricsState,
 	REGISTRATION_SOURCES,
 	type SendConfiguration,
 	SendConfigurationSchema,
@@ -73,4 +77,6 @@ export const SCHEMAS = {
 	"session-wait": SessionWaitSchema,
 	"session-turn": SessionTurnSchema,
 	"ingest-event": IngestEventSchema,
+	"host-attribute": HostAttributeSchema,
+	"host-metric": HostMetricSchema,
 } as const;

@@ -47,7 +47,9 @@ const isToken$1 = (value, maxLength = 256) => {
 	const length = [...value].length;
 	return length >= 1 && length <= maxLength && NO_WHITE_SPACE.test(value);
 };
-const INSTANT_PATTERN = `^(?:1(?:6(?:7[7-9]|[89]\\d)|[7-9]\\d\\d)|2(?:[01]\\d\\d|2(?:[0-5]\\d|6[0-2])))-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`;
+const INSTANT_YEAR = "(?:1(?:6(?:7[7-9]|[89]\\d)|[7-9]\\d\\d)|2(?:[01]\\d\\d|2(?:[0-5]\\d|6[0-2])))";
+const instantPattern = (seconds) => `^${INSTANT_YEAR}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:${seconds}(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`;
+const INSTANT_PATTERN = instantPattern("\\d{2}(?:\\.\\d+)?");
 const INSTANT_PARTS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const INSTANT$1 = new RegExp(INSTANT_PATTERN);
 const MIN_INSTANT_MS = Date.UTC(1677, 8, 21, 0, 12, 44);
