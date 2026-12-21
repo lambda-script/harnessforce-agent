@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	distributedPackages,
-	withVersions,
-} from "../scripts/write-marketplace-versions.mjs";
+import { withVersions } from "../scripts/write-marketplace-versions.mjs";
 
 // client-collection-control.md「Claude Codeのplugin」: npmのsourceにpackageの版を書き、他の値を変えない。
 describe("withVersions", () => {
@@ -63,58 +60,4 @@ describe("withVersions", () => {
 		const local = { plugins: [{ name: "local", source: "./plugins/x" }] };
 		expect(withVersions(local as never, versions)).toEqual(local);
 	});
-
-	// GitHubのfolderのsourceは、changesetsがpublishで付ける版のtagを`ref`に持つ。
-	it("points each GitHub folder source at the release tag of its package", () => {
-		const source = {
-			source: "git-subdir",
-			url: "https://github.com/lambda-script/harnessforce-agent.git",
-			path: "distribution/harnessforce",
-		};
-		expect(
-			withVersions(
-				{ plugins: [{ name: "harnessforce", source }] },
-				versions,
-				new Map([
-					["distribution/harnessforce", "@harnessforce/claude-code-plugin"],
-				]),
-			),
-		).toEqual({
-			plugins: [
-				{
-					name: "harnessforce",
-					source: { ...source, ref: "@harnessforce/claude-code-plugin@0.10.0" },
-				},
-			],
-		});
-	});
-
-	it("fails for a GitHub folder that is not a plugin of this repository", () =>
-		expect(() =>
-			withVersions(
-				{
-					plugins: [
-						{
-							name: "other",
-							source: { source: "git-subdir", path: "distribution/other" },
-						},
-					],
-				},
-				versions,
-				new Map(),
-			),
-		).toThrow("distribution/other is not a plugin package of this repository"));
-});
-
-describe("distributedPackages", () => {
-	it("names the package of each distributed plugin folder", () =>
-		expect(distributedPackages()).toEqual(
-			new Map([
-				["distribution/harnessforce", "@harnessforce/claude-code-plugin"],
-				[
-					"distribution/harnessforce-mcp",
-					"@harnessforce/claude-code-mcp-plugin",
-				],
-			]),
-		));
 });

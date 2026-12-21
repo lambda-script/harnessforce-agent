@@ -85,21 +85,23 @@ version; a changeset for `@harnessforce/claude-code-plugin` bumps both.
 The marketplace definition for Codex (`.agents/plugins/marketplace.json`) installs both plugins from npm
 at a fixed version: each source is `{"source": "npm", "package": "<package>", "version": "<version>"}`.
 The one for Claude Code (`.claude-plugin/marketplace.json`) installs them from the folders
-`distribution/harnessforce` and `distribution/harnessforce-mcp`, the committed build output: each source is
-`{"source": "git-subdir", "url": "https://github.com/lambda-script/harnessforce-agent.git", "path": "distribution/<plugin>", "ref": "<package>@<version>"}`.
-The directory listing and the organization sync (Sync from GitHub) do not accept npm sources.
+`distribution/harnessforce` and `distribution/harnessforce-mcp`, the committed build output, by relative
+path: each source is `"./distribution/<plugin>"`. The directory listing and the organization sync (Sync from
+GitHub) do not accept npm sources, and claude.ai's sync refused the earlier `git-subdir` sources with the
+release tag as `ref`; see [the Claude Code marketplace spec](../specs/claude-code-marketplace.md).
 `pnpm run version-packages` runs `scripts/write-marketplace-versions.mjs` after `changeset version`, then
 builds and runs `scripts/write-distribution.mjs`, so the version pull request writes the bumped versions
-into both files and rebuilds `distribution/` with the new version, and `changeset publish` tags that commit
+into the Codex marketplace and rebuilds `distribution/` with the new version, and `changeset publish` tags that commit
 (`@harnessforce/claude-code-plugin@<version>`). `scripts/check-release-pr.mjs` accepts a change under
 `distribution/` only when it replaces the old version with the new one and changes nothing else.
-Until the first release after the folders were added, the Claude Code sources have no `ref` and follow
-`main`, because the tags of earlier releases have no `distribution/`. The tag's marketplace therefore names the version it
-was released with, which is what a device that pins the plugin to the tag installs, and `main`'s
-marketplace names the latest release, which is what Claude Code and Codex update to. Between the merge of
-the version pull request and the end of the `Release` run, `main` names a version npm does not have
-yet; if the run fails, revert the marketplace to the previous version first. Do not point a source back at
-the source tree, and do not leave a source without a version.
+A relative source reads `distribution/` at the same commit as the marketplace, so the tag's marketplace
+installs the version it was released with, which is what a device that pins the plugin to the tag installs.
+`main`'s marketplace installs `distribution/` on `main`, which pull requests rebuild between releases.
+Between the merge of the version pull request and the end of the `Release` run, the Codex marketplace on
+`main` names a version npm does not have yet; if the run fails, revert the marketplace to the previous
+version first. Do not point a source back at the source tree, and do not leave an npm source without a version.
+
+After a release, check that claude.ai syncs it: [Checking the claude.ai sync](./claude-ai-sync.md).
 
 ### Adding `@harnessforce/claude-code-mcp-plugin` (once)
 
