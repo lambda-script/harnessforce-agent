@@ -122,13 +122,13 @@ function sortComponents(components) {
 }
 // ../../packages/agent-core/src/config/files.ts
 const MAX_DEPTH = 8;
-const MAX_FILE_BYTES = 1048576;
+const MAX_FILE_BYTES$1 = 1048576;
 var CollectionExpired = class extends Error {};
 async function readFileIfExists(path, guard) {
 	guard();
 	const info = await (0, node_fs_promises.stat)(path).catch(() => void 0);
-	if (!info?.isFile() || info.size > MAX_FILE_BYTES) return void 0;
-	return readAtMost(path, MAX_FILE_BYTES).catch(() => void 0);
+	if (!info?.isFile() || info.size > MAX_FILE_BYTES$1) return void 0;
+	return readAtMost(path, MAX_FILE_BYTES$1).catch(() => void 0);
 }
 async function readAtMost(path, maxBytes) {
 	const handle = await (0, node_fs_promises.open)(path, "r");
@@ -748,6 +748,32 @@ function relaunchThroughEnvProxy({ env, spawnSelf: start }) {
 		...Object.fromEntries(Object.entries(env).filter((entry) => entry[1] !== void 0)),
 		NODE_USE_ENV_PROXY: "1"
 	}, start);
+}
+// ../../packages/agent-core/src/repository-rules/switch.ts
+const organizationFileFor = (platform) => platform === "win32" ? void 0 : "/etc/harnessforce/managed.json";
+async function readObject(path) {
+	if (path === void 0) return {};
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) ? value : void 0;
+	} catch (error) {
+		return error.code === "ENOENT" ? {} : void 0;
+	}
+}
+/**
+* catch-layers.md「規則を作る処理」の止め方。組織の値が端末の設定に勝つ。設定が無ければ、`metadata`の構成と
+* config snapshotを送らない端末では動かさない。読めないfileは、利用者の利用枠を使わない側の`off`と読む。
+*/
+async function isRepositoryRulesOn({ homeDir, organizationFile, configDir }) {
+	const [organization, device] = await Promise.all([readObject(organizationFile), readObject((0, node_path.join)(homeDir, ".harnessforce", "config.json"))]);
+	if (!organization || !device) return false;
+	if ("repository_rules" in organization) return organization.repository_rules === true;
+	const scopes = isObject(device.scopes) ? device.scopes : {};
+	const scope = configDir === void 0 ? void 0 : scopes[configDir];
+	if (isObject(scope) && (scope.preset === "metadata" || scope.omit_config_and_usage === true)) return false;
+	if (device.omit_config_and_usage === true) return false;
+	if ("repository_rules" in device) return device.repository_rules === true;
+	return device.preset !== "metadata";
 }
 // ../../packages/agent-core/src/self-count-guard.ts
 /** `off`にすると、この守りだけを止める。他の値と未設定は、守る。 */
@@ -1412,6 +1438,214 @@ function vulnerableNodeLine(nodeVersion) {
 	const target = nodeUpgradeTarget(nodeVersion);
 	return target === void 0 ? void 0 : `Node.js ${nodeVersion} has unfixed security issues. Update Node.js to ${target} or later`;
 }
+// ../../packages/agent-core/src/vcs.ts
+async function selectRemote(cwd, git) {
+	if (await git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return void 0;
+	const remotes = (await git(cwd, ["remote"]))?.split("\n") ?? [];
+	return remotes.includes("origin") ? "origin" : remotes[0];
+}
+async function resolveVcs(cwd, git) {
+	const remote = await selectRemote(cwd, git);
+	if (!remote) return void 0;
+	const [url, branch, commit] = await Promise.all([
+		git(cwd, [
+			"remote",
+			"get-url",
+			remote
+		]),
+		git(cwd, [
+			"symbolic-ref",
+			"--quiet",
+			"--short",
+			"HEAD"
+		]),
+		git(cwd, [
+			"rev-parse",
+			"--verify",
+			"--quiet",
+			"HEAD"
+		])
+	]);
+	const repository = url === void 0 ? void 0 : normalizeRepository(url);
+	return {
+		...repository === void 0 ? {} : { repository },
+		...branch === void 0 ? {} : { branch },
+		...commit === void 0 ? {} : { commit }
+	};
+}
+/** directoryを含むworking treeの最上位のpath。gitの外や求められない場合はundefined。 */
+async function resolveWorkTree(directory, git) {
+	const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
+	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : void 0;
+}
+const COMMIT_OPERATION = /^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
+const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
+const MAX_REFLOG_ENTRIES = 200;
+/**
+* working treeのHEADのreflogから、sinceSec（unix秒）以降にcommitを作った操作の新しいSHAを、古い順に返す。reflogは秒の単位で
+* 時刻を持つため、同じ秒の操作も含める。呼び出し側がSHAで重ねないようにする。gitが失敗すれば空の配列を返す。
+*/
+async function readCommitsSince(workTree, sinceSec, git) {
+	const output = await git(workTree, [
+		"reflog",
+		"show",
+		"--date=unix",
+		"--format=%H%x09%gd%x09%gs",
+		`--max-count=${MAX_REFLOG_ENTRIES}`,
+		"HEAD"
+	]);
+	const shas = [];
+	for (const line of output?.split("\n") ?? []) {
+		const match = REFLOG_LINE.exec(line);
+		if (!match) continue;
+		const [, sha = "", at = "", operation = ""] = match;
+		if (Number(at) < sinceSec) break;
+		if (COMMIT_OPERATION.test(operation) && !shas.includes(sha)) shas.push(sha);
+	}
+	return shas.reverse();
+}
+async function resolveProjectRoot(cwd, git) {
+	const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
+	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : cwd;
+}
+// ../../packages/agent-core/src/repository-rules/inputs.ts
+const PATTERNS = [
+	[".claude/harness.json"],
+	[
+		"**/CLAUDE.md",
+		"**/AGENTS.md",
+		"**/AGENTS.override.md"
+	],
+	[".claude/rules/**/*.md"],
+	[
+		"**/package.json",
+		"pnpm-workspace.yaml",
+		"**/turbo.json",
+		"**/Makefile",
+		"lefthook.yml"
+	],
+	[".github/workflows/*.yml", ".github/workflows/*.yaml"],
+	[
+		".gitlab-ci.yml",
+		".circleci/config.yml",
+		"**/vercel.json"
+	],
+	["**/wrangler.toml", "**/wrangler.jsonc"],
+	[
+		"**/biome.json",
+		"**/biome.jsonc",
+		"**/eslint.config.*",
+		"**/.eslintrc*",
+		"**/.eslintignore",
+		"**/tsconfig*.json",
+		"**/vitest.config.*",
+		"**/vitest.workspace.*",
+		"**/jest.config.*",
+		"**/playwright.config.*",
+		"**/pyproject.toml",
+		"**/pytest.ini",
+		"**/setup.cfg",
+		"**/tox.ini",
+		"**/mypy.ini",
+		"**/ruff.toml",
+		"**/.ruff.toml",
+		"**/go.mod",
+		"**/.golangci.yml",
+		"**/.golangci.yaml",
+		"**/.golangci.toml",
+		"**/Cargo.toml",
+		"**/clippy.toml",
+		"**/.rubocop.yml"
+	],
+	[".claude/skills/**/SKILL.md", ".agents/skills/**/SKILL.md"]
+];
+const MAX_FILE_BYTES = 65536;
+const MAX_TOTAL_BYTES = 524288;
+const MAX_HASHED_BYTES = 1048576;
+async function readInside(root, path) {
+	try {
+		const real = await (0, node_fs_promises.realpath)((0, node_path.join)(root, path));
+		if (!real.startsWith(`${root}${node_path.sep}`)) return void 0;
+		const stats = await (0, node_fs_promises.lstat)(real);
+		if (!stats.isFile() || stats.size > MAX_HASHED_BYTES) return void 0;
+		return await (0, node_fs_promises.readFile)(real);
+	} catch {
+		return;
+	}
+}
+/**
+* gitが追跡するfileだけを読む（`.env`や`settings.local.json`のような端末だけのfileを渡さない）。
+* gitのrepositoryの外、gitの失敗、入力が1件も無い場合はundefined。
+*/
+async function collectRuleInputs(projectRoot, git) {
+	const listed = await Promise.all(PATTERNS.map((group) => git(projectRoot, [
+		"ls-files",
+		"-z",
+		"--",
+		...group.map((pattern) => `:(top,glob)${pattern}`)
+	])));
+	const paths = [...new Set(listed.flatMap((output) => output?.split("\0").filter(Boolean) ?? []))];
+	if (paths.length === 0) return void 0;
+	const root = await (0, node_fs_promises.realpath)(projectRoot).catch(() => projectRoot);
+	const hash = (0, node_crypto.createHash)("sha256");
+	const files = [];
+	let total = 0;
+	for (const path of paths) {
+		const content = await readInside(root, path);
+		if (content === void 0) continue;
+		const digest = (0, node_crypto.createHash)("sha256").update(content).digest("hex");
+		hash.update(`${path}\0${digest}\0`);
+		if (content.length > MAX_FILE_BYTES || total + content.length > MAX_TOTAL_BYTES) continue;
+		total += content.length;
+		files.push({
+			path,
+			text: content.toString("utf8")
+		});
+	}
+	return {
+		hash: hash.digest("hex"),
+		files
+	};
+}
+// ../../packages/agent-core/src/repository-rules/store.ts
+const rulesStatePath = (homeDir, projectRoot) => (0, node_path.join)(homeDir, ".harnessforce", "rules", `${(0, node_crypto.createHash)("sha256").update(projectRoot).digest("hex")}.json`);
+async function readRulesState(path) {
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) && typeof value.attempted_hash === "string" ? value : void 0;
+	} catch {
+		return;
+	}
+}
+// ../../packages/agent-core/src/repository-rules/snapshot.ts
+/** sessionの開始で、送る規則と、作り直すかを決める。止めた端末とgitのrepositoryの外ではundefined。 */
+async function readSessionRules({ cwd, homeDir, organizationFile, configDir, git }) {
+	if (!await isRepositoryRulesOn({
+		homeDir,
+		organizationFile,
+		configDir
+	})) return void 0;
+	const workTree = await resolveWorkTree(cwd, git);
+	if (!workTree) return void 0;
+	const [state, inputs] = await Promise.all([readRulesState(rulesStatePath(homeDir, workTree)), collectRuleInputs(workTree, git)]);
+	return {
+		...state?.rules === void 0 ? {} : { rules: state.rules },
+		isStale: inputs !== void 0 && inputs.hash !== state?.attempted_hash
+	};
+}
+/**
+* config snapshotに載せる規則。検出器を持つruleは、そのsnapshotのruleの識別子だけを残す。上限を超える規則は
+* serverが拒否するため載せない（semantic-conventions.md「Config snapshot」）。
+*/
+function snapshotRules(rules, components) {
+	if (!rules) return {};
+	const ids = new Set(components.filter((c) => c.kind === "rule").map((c) => c.id));
+	const sent = {
+		...rules,
+		detector_rules: rules.detector_rules.filter((id) => ids.has(id))
+	};
+	return Buffer.byteLength(JSON.stringify(sent)) > 65536 ? {} : { repository_rules: sent };
+}
 // skills/using-harnessforce/linking.md?raw
 var linking_default = "Harnessforce links work to Issues. Use the `record-session` skill; an agent that cannot load skills runs the `harnessforce session` commands (`start`, `candidates`, `complete`; see `harnessforce session --help`) with the session ID above:\n- The user names an Issue (such as `ENG-42`) or `HARNESSFORCE_ISSUE` is set: run `harnessforce session start` then, even mid-session.\n- The work commits changes and no Issue is named: run `harnessforce session start` with the Issue in the branch name if it resolves; otherwise run `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue.\nWhichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends. Otherwise record nothing. A delegated subagent does not record; its parent does. Never pass prompts, code, or secrets to these commands.\n";
 // skills/using-harnessforce/SKILL.md?raw
@@ -1998,76 +2232,6 @@ function transcriptSessionImport(session, repository, branch) {
 		tool_calls: session.toolCalls,
 		parser_version: PARSER_VERSION
 	};
-}
-// ../../packages/agent-core/src/vcs.ts
-async function selectRemote(cwd, git) {
-	if (await git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return void 0;
-	const remotes = (await git(cwd, ["remote"]))?.split("\n") ?? [];
-	return remotes.includes("origin") ? "origin" : remotes[0];
-}
-async function resolveVcs(cwd, git) {
-	const remote = await selectRemote(cwd, git);
-	if (!remote) return void 0;
-	const [url, branch, commit] = await Promise.all([
-		git(cwd, [
-			"remote",
-			"get-url",
-			remote
-		]),
-		git(cwd, [
-			"symbolic-ref",
-			"--quiet",
-			"--short",
-			"HEAD"
-		]),
-		git(cwd, [
-			"rev-parse",
-			"--verify",
-			"--quiet",
-			"HEAD"
-		])
-	]);
-	const repository = url === void 0 ? void 0 : normalizeRepository(url);
-	return {
-		...repository === void 0 ? {} : { repository },
-		...branch === void 0 ? {} : { branch },
-		...commit === void 0 ? {} : { commit }
-	};
-}
-/** directoryを含むworking treeの最上位のpath。gitの外や求められない場合はundefined。 */
-async function resolveWorkTree(directory, git) {
-	const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
-	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : void 0;
-}
-const COMMIT_OPERATION = /^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
-const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
-const MAX_REFLOG_ENTRIES = 200;
-/**
-* working treeのHEADのreflogから、sinceSec（unix秒）以降にcommitを作った操作の新しいSHAを、古い順に返す。reflogは秒の単位で
-* 時刻を持つため、同じ秒の操作も含める。呼び出し側がSHAで重ねないようにする。gitが失敗すれば空の配列を返す。
-*/
-async function readCommitsSince(workTree, sinceSec, git) {
-	const output = await git(workTree, [
-		"reflog",
-		"show",
-		"--date=unix",
-		"--format=%H%x09%gd%x09%gs",
-		`--max-count=${MAX_REFLOG_ENTRIES}`,
-		"HEAD"
-	]);
-	const shas = [];
-	for (const line of output?.split("\n") ?? []) {
-		const match = REFLOG_LINE.exec(line);
-		if (!match) continue;
-		const [, sha = "", at = "", operation = ""] = match;
-		if (Number(at) < sinceSec) break;
-		if (COMMIT_OPERATION.test(operation) && !shas.includes(sha)) shas.push(sha);
-	}
-	return shas.reverse();
-}
-async function resolveProjectRoot(cwd, git) {
-	const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
-	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : cwd;
 }
 // ../../packages/agent-core/src/work-location.ts
 const absolute = (value) => typeof value === "string" && (0, node_path.isAbsolute)(value) ? value : void 0;
@@ -3013,12 +3177,24 @@ async function collectComponents(input, deps) {
 		logError(deps)(error);
 	}
 }
-async function sendConfigSnapshot(input, components, destination, deps) {
+async function prepareRules(input, deps) {
+	const repository = await readSessionRules({
+		cwd: input.cwd,
+		homeDir: deps.homeDir,
+		organizationFile: deps.organizationFile,
+		configDir: (0, node_path.resolve)(absoluteEnv(deps.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)(deps.homeDir, ".claude")),
+		git: deps.git
+	}).catch(logError(deps));
+	if (repository?.isStale) await deps.startRulesBuild(input.cwd).catch(logError(deps));
+	return repository?.rules;
+}
+async function sendConfigSnapshot(input, components, rules, destination, deps) {
 	if (components.length === 0) return void 0;
 	return send(destination, "v1/config-snapshots", {
 		agent: "claude_code",
 		agent_session_id: input.sessionId,
-		components
+		components,
+		...snapshotRules(rules, components)
 	}, "config snapshot", deps);
 }
 async function createUsageState(usage, destination, components) {
@@ -3064,9 +3240,10 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	const checksSettings = registers && destination.keyKind === "user";
 	const isConfigured = checksSettings ? deps.isTelemetryConfigured() : Promise.resolve(true);
 	const isHelperRunnable = checksSettings ? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true) : Promise.resolve(true);
+	const rules = sendsSnapshot ? prepareRules(input, deps) : Promise.resolve(void 0);
 	const [registration, snapshot, unsent, configured, helperRunnable] = await Promise.all([
 		registers ? registerSession(input, destination, deps, sendConfiguration).catch(logError(deps)) : void 0,
-		sendsSnapshot ? collected.then((components) => components ? sendConfigSnapshot(input, components, destination, deps) : void 0).catch(logError(deps)) : void 0,
+		sendsSnapshot ? Promise.all([collected, rules]).then(([components, found]) => components ? sendConfigSnapshot(input, components, found, destination, deps) : void 0).catch(logError(deps)) : void 0,
 		recordsUsage ? startUsage(recordsUsage, destination, collected, deps) : void 0,
 		isConfigured,
 		isHelperRunnable
@@ -3380,7 +3557,7 @@ const HANDLERS = new Map([
 async function runHook(event, rawInput, hookDeps) {
 	const handler = HANDLERS.get(event);
 	const input = parseHookInput(rawInput);
-	if (!handler || !input) return;
+	if (!handler || !input || hookDeps.env.HARNESSFORCE_RULES_BUILD) return;
 	const deps = {
 		...hookDeps,
 		baseFetch: hookDeps.fetch,
@@ -3389,7 +3566,7 @@ async function runHook(event, rawInput, hookDeps) {
 	await handler(input, deps).catch(logError(deps));
 }
 // src/required-cli-version.ts
-const REQUIRED_CLI_VERSION = "0.13.0";
+const REQUIRED_CLI_VERSION = "0.18.0";
 // src/user-key.ts
 const EXIT_KEY_MISSING = 3;
 const EXIT_NOT_ALLOWED = 6;
@@ -3535,6 +3712,32 @@ function createAllowReader(options) {
 		return exitCode !== void 0 && (parseRefusal(exitCode, result.stdout) ?? FAILURES[exitCode]) || { kind: "unreadable" };
 	};
 }
+function createRulesBuildStarter(options) {
+	const run = createHfRunner(options);
+	return async (cwd) => {
+		await run(cwd, [
+			"rules",
+			"build",
+			"--agent",
+			"claude_code",
+			"--cwd",
+			cwd
+		]);
+	};
+}
+const startDetached = async (file, args, options) => {
+	(0, node_child_process.spawn)(file, [...args], {
+		env: options.env,
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+		windowsVerbatimArguments: options.windowsVerbatimArguments
+	}).on("error", () => {}).unref();
+	return {
+		ok: true,
+		stdout: ""
+	};
+};
 function createUnauthorizedReporter(options) {
 	const run = createHfRunner(options);
 	return async ({ cwd, sessionId }) => {
@@ -3679,6 +3882,11 @@ async function main() {
 		stderr: (text) => process.stderr.write(text),
 		homeDir: (0, node_os.homedir)(),
 		managedDir,
+		organizationFile: organizationFileFor(process.platform),
+		startRulesBuild: createRulesBuildStarter({
+			...hfOptions,
+			exec: startDetached
+		}),
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
 		reportNoticeShown: createNoticeShownReporter(hfOptions),

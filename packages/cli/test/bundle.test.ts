@@ -26,7 +26,8 @@ const dist = join(packageDir, "dist");
 const binSource = () => readFileSync(join(dist, "bin.js"), "utf8");
 // 実行時に解決させる依存。利用者が型と共に読む公開packageである。native moduleは持たない
 // （correlation.md「CLIの固定の場所」）。
-const EXTERNALS = ["@harnessforce/semconv"];
+// typeboxはsemconvの依存であり、`harnessforce rules build`がagentの応答をsemconvのschemaで検査する。
+const EXTERNALS = ["@harnessforce/semconv", "@sinclair/typebox"];
 
 const importedSpecifiers = (source: string) =>
 	[...source.matchAll(/(?:\bfrom|\bimport\s*\()\s*["']([^"']+)["']/g)].map(
@@ -79,7 +80,8 @@ describe("built harnessforce", () => {
 		const packages = importedSpecifiers(binSource()).filter(
 			(specifier) => !specifier.startsWith("node:"),
 		);
-		expect(new Set(packages)).toEqual(new Set(EXTERNALS));
+		const names = packages.map((s) => s.split("/").slice(0, 2).join("/"));
+		expect(new Set(names)).toEqual(new Set(EXTERNALS));
 	});
 
 	// agent-coreはnpmへ公開しないため、公開するtarball（package.jsonとdist）から参照させない。

@@ -120,6 +120,7 @@ export function harness(options: HarnessOptions = {}) {
 	const unauthorizedReports: UnauthorizedReport[] = [];
 	const noticeShownReports: UnauthorizedReport[] = [];
 	const workDeliveries: WorkDelivery[] = [];
+	const rulesBuilds: string[] = [];
 	// stdoutへの出力と、示した1行の記録の順。
 	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
@@ -137,6 +138,10 @@ export function harness(options: HarnessOptions = {}) {
 				: { env: withoutUndefined({ ...MANAGED_ENV, ...options.managed }) },
 		),
 		git: options.git ?? fakeGit(),
+		organizationFile: undefined,
+		startRulesBuild: async (cwd) => {
+			rulesBuilds.push(cwd);
+		},
 		cloudIngest:
 			options.cloudIngest === undefined
 				? undefined
@@ -218,6 +223,7 @@ export function harness(options: HarnessOptions = {}) {
 		unauthorizedReports,
 		noticeShownReports,
 		workDeliveries,
+		rulesBuilds,
 		order,
 		cliVersionReads: () => cliVersionReads,
 		mcpEnables: () => mcpEnables,

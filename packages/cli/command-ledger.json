@@ -146,6 +146,15 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce rules build --agent --cwd",
+			"location": "plugin:hooks",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.17.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce --version",
 			"location": "plugin:hooks",
 			"versions": {

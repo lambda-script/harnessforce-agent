@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFixedEntry } from "@harnessforce/agent-core/cli-location";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
@@ -307,6 +307,30 @@ export function createAllowReader(
 		);
 	};
 }
+
+// catch-layers.md「規則を作る処理」: hookの外のprocessとして起動し、終わりを待たない。`options.exec`には`startDetached`を渡す。
+export function createRulesBuildStarter(
+	options: ReaderOptions,
+): (cwd: string) => Promise<void> {
+	const run = createHfRunner(options);
+	return async (cwd) => {
+		await run(cwd, ["rules", "build", "--agent", "claude_code", "--cwd", cwd]);
+	};
+}
+
+export const startDetached: ExecHf = async (file, args, options) => {
+	// 起動できなくても、次のsessionがもう一度起動する。
+	spawn(file, [...args], {
+		env: options.env,
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+		windowsVerbatimArguments: options.windowsVerbatimArguments,
+	})
+		.on("error", () => {})
+		.unref();
+	return { ok: true, stdout: "" };
+};
 
 // client-collection-control.md「serverでの出来事」: hookがingestから受けた401をCLIへ渡す。結果は使わない。
 export function createUnauthorizedReporter(

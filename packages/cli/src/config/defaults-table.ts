@@ -14,6 +14,7 @@ const NO_PRESET: Readonly<Record<string, PresetValue>> = {
 	"session-context": "full",
 	"require-link": true,
 	"omit-config-and-usage": true,
+	"repository-rules": true,
 	"plugin-auto-update": true,
 };
 
@@ -50,6 +51,8 @@ export function defaultsOf(presets: Presets): DefaultsTable {
 			row("session-context", (p) => p.values.session_context),
 			row("require-link", (p) => p.firstChoice.require_link),
 			row("omit-config-and-usage", (p) => p.firstChoice.omit_config_and_usage),
+			// 鍵を展開せず、構成の名前で決まる（catch-layers.md「規則を作る処理」の止め方）。
+			row("repository-rules", (p) => p === team),
 			row("plugin-auto-update", (p) => p.firstChoice.plugin_auto_update),
 		],
 	};

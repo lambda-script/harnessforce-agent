@@ -127,8 +127,15 @@ The settings a preset decides, and the value each shows with `harnessforce confi
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |
 | `omit-config-and-usage` | on | off | off |
+| `repository-rules` | on | off | on |
 | `plugin-auto-update` | on | off | on |
 <!-- defaults-table:end -->
+
+On a machine that sends the config snapshot, `repository-rules` lets the SessionStart hooks run `harnessforce rules build` when the rules or tool settings of a
+repository change. It starts your own agent once, with your login and usage allowance and without tools, gives it those
+tracked files (so their content reaches your agent's model provider, not Harnessforce), and sends only the globs,
+regular expressions, counts and identifiers it returns, with the config snapshot.
+`harnessforce config set repository-rules off` stops it.
 
 - **Nothing until you choose:** a machine that is not logged in, or that has no preset, sends nothing. There are two
   exceptions: a machine whose managed settings ship a Workspace ingest key sends without either, and a machine set up
