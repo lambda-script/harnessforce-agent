@@ -85,8 +85,9 @@ machine that had the `harnessforce` plugin on before the split.
 
 ## Install
 
-Claude Code installs the plugin from `distribution/harnessforce` at the tag of the latest release
-(`@harnessforce/claude-code-plugin@<version>`), so you get the latest published version:
+Claude Code installs the plugin from `distribution/harnessforce` on the default branch, which holds the
+latest published version and the fixes merged after it. Each release tags it
+(`@harnessforce/claude-code-plugin@<version>`):
 
 ```text
 /plugin marketplace add lambda-script/harnessforce-agent
