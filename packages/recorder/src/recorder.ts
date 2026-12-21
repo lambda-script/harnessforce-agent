@@ -4,26 +4,20 @@ import { gzipSync } from "node:zlib";
 import type { BrowserContext } from "playwright-core";
 import type { RecordingConfig } from "./config.js";
 import {
+	type CanvasStatus,
+	MAX_RECORDING_GZIP_BYTES,
+	METADATA_SUFFIX,
+	RECORDING_SUFFIX,
+	type RecordingMetadata,
+} from "./format.js";
+import {
 	buildInitScript,
 	CSP_BLOCKED_TAG,
 	EMIT_BINDING,
 	RRWEB_VERSION,
 } from "./init-script.js";
 
-/** gzipした録画の上限。`apps/ingest`の1 requestの上限と同じで、分割して送る経路を持たない。 */
-export const MAX_RECORDING_GZIP_BYTES = 10 * 1024 * 1024;
-
-export type CanvasStatus = "off" | "recorded" | "blocked_by_csp";
-
-export type RecordingMetadata = {
-	rrwebVersion: string;
-	eventCount: number;
-	rawBytes: number;
-	gzipBytes: number;
-	/** gzipした大きさが上限を超え、送れない録画 */
-	tooLarge: boolean;
-	canvas: CanvasStatus;
-};
+export { type CanvasStatus, MAX_RECORDING_GZIP_BYTES, type RecordingMetadata };
 
 export type RecordingFiles = {
 	recordingPath: string;
@@ -36,7 +30,11 @@ export type Recorder = {
 	finish(options: { directory: string; name: string }): Promise<RecordingFiles>;
 };
 
-type RrwebEvent = { type: number; data?: { tag?: string } };
+type RrwebEvent = {
+	type: number;
+	data?: { tag?: string };
+	timestamp: number;
+};
 
 // rrwebのcanvasのworkerがCSPで止まったときのconsoleのerror。検証のpageの不具合と区別して、検証側が捨てられるようにする。
 const RRWEB_WORKER_VIOLATION = /worker from 'blob:/;
@@ -44,6 +42,17 @@ const RRWEB_WORKER_VIOLATION = /worker from 'blob:/;
 /** consoleのerrorが、rrweb自身のworkerへのCSPの違反なら真。 */
 export function isRrwebWorkerViolation(consoleText: string): boolean {
 	return RRWEB_WORKER_VIOLATION.test(consoleText);
+}
+
+function notRecordedOf(
+	config: RecordingConfig,
+	canvas: CanvasStatus,
+): string[] {
+	return [
+		...(canvas === "off" ? ["canvas"] : []),
+		...(canvas === "blocked_by_csp" ? ["canvas_blocked_by_csp"] : []),
+		...(config.crossOriginFrames.length === 0 ? ["cross_origin_iframe"] : []),
+	];
 }
 
 /**
@@ -71,21 +80,31 @@ export async function attachRecorder(
 			const blocked = events.some(
 				(event) => (event as RrwebEvent).data?.tag === CSP_BLOCKED_TAG,
 			);
+			const canvas: CanvasStatus = !config.canvas
+				? "off"
+				: blocked
+					? "blocked_by_csp"
+					: "recorded";
+			const times = events.map((event) => (event as RrwebEvent).timestamp);
+			const finishedAt = Date.now();
+			const instant = (pick: (a: number, b: number) => number) =>
+				new Date(
+					times.length > 0 ? times.reduce((a, b) => pick(a, b)) : finishedAt,
+				).toISOString();
 			const metadata: RecordingMetadata = {
 				rrwebVersion: RRWEB_VERSION,
 				eventCount: events.length,
+				startedAt: instant(Math.min),
+				endedAt: instant(Math.max),
+				notRecorded: notRecordedOf(config, canvas),
 				rawBytes: Buffer.byteLength(ndjson),
 				gzipBytes: compressed.byteLength,
 				tooLarge: compressed.byteLength > MAX_RECORDING_GZIP_BYTES,
-				canvas: !config.canvas
-					? "off"
-					: blocked
-						? "blocked_by_csp"
-						: "recorded",
+				canvas,
 			};
 			await mkdir(directory, { recursive: true });
-			const recordingPath = join(directory, `${name}.rrweb.ndjson.gz`);
-			const metadataPath = join(directory, `${name}.rrweb.json`);
+			const recordingPath = join(directory, `${name}${RECORDING_SUFFIX}`);
+			const metadataPath = join(directory, `${name}${METADATA_SUFFIX}`);
 			await writeFile(recordingPath, compressed);
 			await writeFile(
 				metadataPath,

@@ -229,10 +229,18 @@ export function contentEnabledMessage(content: ContentSettings): string {
 	return `Sending ${categories} is now enabled. Values that match known patterns for secrets and personal information are masked, but not everything can be detected. ${CONTENT_READERS[content.visibility]}. It is deleted after ${content.retentionDays} days. To stop sending it, run \`harnessforce config set send-content off\`.`;
 }
 
+export function recordingsEnabledMessage(content: ContentSettings): string {
+	const off =
+		"To stop sending them, run `harnessforce config set send-recordings off`.";
+	if (!content.isModelAndToolsStored)
+		return `send-recordings is on, but this Workspace does not store model and tool content, so it discards recordings until an owner or admin turns that on. ${off}`;
+	return `Sending recordings of the verification browser is now enabled. Input values are masked, but the text on the pages is not. ${CONTENT_READERS[content.visibility]}. It is deleted after ${content.retentionDays} days. ${off}`;
+}
+
 // correlation.md「端末の本文の送信の設定」が定める文言。
 export const CONFIG_MESSAGES = {
 	usage:
-		"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], harnessforce config get|set plugin-auto-update [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
+		"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|send-recordings|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], harnessforce config get|set plugin-auto-update [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>",
 	notChanged:
 		"Cannot read the device settings (`~/.harnessforce/config.json`), so the setting was not changed",
 	saveFailed: "Could not save the device settings",
@@ -240,6 +248,9 @@ export const CONFIG_MESSAGES = {
 		"send-content is saved as on, but no preset is chosen on this machine, so it sends nothing. Choose one with `harnessforce config preset metadata|team`",
 	// Codexはtool_resultのlog eventへ引数と出力を載せ、log_user_promptやlog_agent_responsesでは止まらない。
 	// 転送口がforward/attributes.tsの規則で送信前に落とす。
+	recordingsOff: "Recordings are no longer sent from this machine",
+	recordingsNotRead:
+		"The workspace settings could not be read, so send-recordings was not turned on. Run `harnessforce config set send-recordings on` again",
 	off: "Content is no longer sent from this machine. Codex still emits tool arguments and output, but Harnessforce's local forwarder removes them before sending. Restart Claude Code and Codex to apply",
 	// managed settingsは本人が上書きできないため、端末の設定だけでは決まらないことを示す。
 	managed:

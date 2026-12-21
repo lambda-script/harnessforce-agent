@@ -271,8 +271,9 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(readDevice(home.home)).toMatchObject({
 			agents: ["claude_code"],
 			preset: "metadata",
-			preset_version: 1,
+			preset_version: 2,
 			send_content: false,
+			send_recordings: false,
 			mcp: false,
 			session_context: "minimal",
 			require_link: true,

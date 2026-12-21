@@ -21,7 +21,7 @@ import { fakeKeychain, runCli, untouchableKeychain } from "../support/cli.js";
 
 const NOW = Date.parse("2026-09-27T00:00:00Z");
 const USAGE =
-	"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], harnessforce config get|set plugin-auto-update [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>\n";
+	"Usage: harnessforce config preset [metadata|team], harnessforce config get|set send-content|send-recordings|require-link|omit-config-and-usage|mcp [on|off], harnessforce config get|set session-context [none|minimal|full], harnessforce config get|set agents [claude_code,codex], harnessforce config get|set plugin-auto-update [on|off], or harnessforce config add|remove include-project <project key> | exclude-repository <owner/name>\n";
 const OFF =
 	"Content is no longer sent from this machine. Codex still emits tool arguments and output, but Harnessforce's local forwarder removes them before sending. Restart Claude Code and Codex to apply\n";
 const MANAGED =
@@ -537,5 +537,95 @@ describe("harnessforce config with bad arguments", () => {
 		});
 		expect(r).toEqual({ code: 2, out: "", err: USAGE });
 		expect(existsSync(devicePath(home))).toBe(false);
+	});
+});
+
+describe("harnessforce config get|set send-recordings", () => {
+	const getRecordings = async (home: string) =>
+		(await runConfig(["get", "send-recordings"], { homeDir: home })).out;
+
+	it.each([
+		["a device without the key", {}, "off\n"],
+		["a value that is not a boolean", { send_recordings: "on" }, "off\n"],
+		["a device that chose on", { send_recordings: true }, "on\n"],
+	])("prints the choice of %s", async (_, config, expected) => {
+		const home = tempDir("hf-home-");
+		writeFile(devicePath(home), JSON.stringify(config));
+		expect(await getRecordings(home)).toBe(expected);
+	});
+
+	it("turns it off without a login or a request, leaving send-content as it is", async () => {
+		const home = tempDir("hf-home-");
+		writeFile(
+			devicePath(home),
+			JSON.stringify({ send_content: true, send_recordings: true }),
+		);
+		const r = await runConfig(["set", "send-recordings", "off"], {
+			homeDir: home,
+			keychain: untouchableKeychain,
+		});
+		expect(r).toEqual({
+			code: 0,
+			out: "Recordings are no longer sent from this machine\n",
+			err: "",
+		});
+		expect(readJson(devicePath(home))).toMatchObject({
+			send_content: true,
+			send_recordings: false,
+		});
+	});
+
+	it("does not turn it on where it cannot show who can read the recordings", async () => {
+		const home = tempDir("hf-home-");
+		const r = await runConfig(["set", "send-recordings", "on"], {
+			homeDir: home,
+			keychain: fakeKeychain().keychain,
+		});
+		expect(r.code).toBe(1);
+		expect(r.out).toBe("");
+		expect(readJson(devicePath(home))).toBeNull();
+	});
+
+	const loggedIn = async (modelAndTools: boolean) => {
+		const server = await startImportServer({
+			workspace: {
+				status: 200,
+				body: {
+					session_import_days: 30,
+					content: {
+						prompts: false,
+						model_and_tools: modelAndTools,
+						visibility: "sender_only",
+						retention_days: 14,
+					},
+				},
+			},
+		});
+		const { home } = initializedHome({
+			HARNESSFORCE_URL: server.appUrl,
+			HARNESSFORCE_ENDPOINT: server.ingestUrl,
+			HARNESSFORCE_WORKSPACE_ID: "ws1",
+		});
+		const run = await runConfig(["set", "send-recordings", "on"], {
+			homeDir: home,
+			keychain: initializedKeychain(server.origin).keychain,
+			fetch: (url, init) => fetch(url, init),
+		});
+		return { ...run, device: readJson(devicePath(home)) };
+	};
+
+	it("turns it on and shows the readers and the retention of the Workspace", async () => {
+		const r = await loggedIn(true);
+		expect(r.out).toBe(
+			"Sending recordings of the verification browser is now enabled. Input values are masked, but the text on the pages is not. Within the workspace, only you can read it. It is deleted after 14 days. To stop sending them, run `harnessforce config set send-recordings off`.\n",
+		);
+		expect(r.code).toBe(0);
+		expect(r.device).toMatchObject({ send_recordings: true });
+	});
+
+	it("says a Workspace that does not store content discards them", async () => {
+		const r = await loggedIn(false);
+		expect(r.out).toContain("it discards recordings");
+		expect(r.device).toMatchObject({ send_recordings: true });
 	});
 });

@@ -129,8 +129,8 @@ export function presetScreen({
 		],
 		team: [
 			managedPreset === "team"
-				? "  2) team      Sessions, tokens, cost, tool names and counts, the configuration structure, skill usage counts, plus content."
-				: "  2) team      All of metadata, plus content.",
+				? "  2) team      Sessions, tokens, cost, tool names and counts, the configuration structure, skill usage counts, plus content and recordings of the verification browser."
+				: "  2) team      All of metadata, plus content and recordings of the verification browser.",
 			`               ${contentReaders}.`,
 			"               Imports past sessions (without content), and turns on the MCP server",
 			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
