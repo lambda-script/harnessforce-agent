@@ -45,7 +45,8 @@ backups for at most 30 days after deletion. See the [privacy policy](https://har
 
 Grok Build's terminal UI runs the hooks of the Claude Code plugins you installed, so a session there is
 recorded as `grok_build` with no setup beyond the CLI and `harnessforce login`. What you chose for Claude
-Code (the preset, the Projects and `--config-dir`) applies to it. Its sessions carry the registration,
+Code (the preset, the Projects and `--config-dir`) applies to it. Grok Build does not pass the `env` of `settings.json` to hooks,
+so the hooks read the destination, `HARNESSFORCE_ENDPOINT`, from your user or managed settings themselves. Its sessions carry the registration,
 the work locations and commits, and the names and counts of the tools used; no config snapshot, no
 model, no tokens or cost, and no prompt, response or tool content. The hooks write nothing to the
 session. It needs a CLI that accepts `--agent grok_build`; an older one sends nothing for Grok Build
