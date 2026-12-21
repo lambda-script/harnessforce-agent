@@ -6,6 +6,7 @@ let node_crypto = require("node:crypto");
 let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
 let node_readline = require("node:readline");
+let node_timers_promises = require("node:timers/promises");
 // ../../packages/agent-core/src/url.ts
 const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"localhost",
@@ -1524,12 +1525,25 @@ function claudeUsedTokens(message) {
 	if (input === void 0 || message.model === "<synthetic>") return void 0;
 	return input + (count$1(usage.cache_read_input_tokens) ?? 0) + (count$1(usage.cache_creation_input_tokens) ?? 0);
 }
+const WRITE_WAIT_MS = 2e3;
+const WRITE_POLL_MS = 100;
 /**
 * Claude Codeのtranscriptから、`turnId`（prompt ID）のturnを読む。窓の大きさはtranscriptに無いため、`Stop`の入力の
-* `context_window.context_window_size`を受け取る。記録を読めない、turnが無い場合はundefinedを返す。
+* `context_window.context_window_size`を受け取る。`finalText`（`Stop`の入力の`last_assistant_message`）を渡すと、
+* その応答が書かれるまで待ち、書かれなければある分を読む。記録を読めない、turnが無い場合はundefinedを返す。
 */
-async function readClaudeTurn(path, source, windowTokens) {
+async function readClaudeTurn(path, source, windowTokens, finalText) {
+	const deadline = Date.now() + WRITE_WAIT_MS;
+	for (;;) {
+		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
+		if (!finalText || read.isFinalWritten || Date.now() >= deadline) return read.turn;
+		await (0, node_timers_promises.setTimeout)(WRITE_POLL_MS);
+	}
+}
+async function scanClaudeTurn(path, source, windowTokens, finalText) {
 	const { since } = source;
+	const expected = finalText?.trim();
+	let isFinalWritten = false;
 	let isStarted = false;
 	let isAnswered = false;
 	let used;
@@ -1545,6 +1559,7 @@ async function readClaudeTurn(path, source, windowTokens) {
 			if (isStarted) {
 				isAnswered = true;
 				used = claudeUsedTokens(message) ?? used;
+				isFinalWritten ||= blocksOf(message.content).some((b) => typeof b.text === "string" && b.text.trim() === expected);
 			} else if (!since) compactions = [];
 		} else if (row.type === "user" && row.promptId === source.turnId) {
 			isStarted = true;
@@ -1555,15 +1570,21 @@ async function readClaudeTurn(path, source, windowTokens) {
 			const attachment = fileAttachment(objectOf(row.attachment));
 			if (attachment) attachments.push(attachment);
 		}
-	}) || !isStarted) return void 0;
-	return turnOf("claude_code", source, {
-		context: used === void 0 || windowTokens === void 0 ? void 0 : {
-			used_tokens: used,
-			window_tokens: windowTokens
-		},
-		compactions,
-		attachments
-	});
+	}) || !isStarted) return {
+		turn: void 0,
+		isFinalWritten
+	};
+	return {
+		turn: turnOf("claude_code", source, {
+			context: used === void 0 || windowTokens === void 0 ? void 0 : {
+				used_tokens: used,
+				window_tokens: windowTokens
+			},
+			compactions,
+			attachments
+		}),
+		isFinalWritten
+	};
 }
 async function readState$1(path) {
 	try {
@@ -1578,14 +1599,14 @@ const writeState = (path, state) => (0, node_fs_promises.writeFile)(path, JSON.s
 * turnを読み、送っていないturnの列へ足す。同じturnの`Stop`がもう一度来た場合は、同じ起点から読み直して置き換える。
 */
 async function queueTurn(statePath, source, read) {
-	const state = await readState$1(statePath);
-	const since = state?.turnId === source.turnId ? state.since : state?.endedAt;
+	const before = await readState$1(statePath);
+	const since = before?.turnId === source.turnId ? before.since : before?.endedAt;
 	const turn = await read({
 		...source,
 		since
 	});
 	if (!turn) return;
-	const others = (state?.pending ?? []).filter((pending) => pending.turn_id !== turn.turn_id);
+	const others = ((await readState$1(statePath))?.pending ?? []).filter((pending) => pending.turn_id !== turn.turn_id);
 	await writeState(statePath, {
 		turnId: source.turnId,
 		since,
@@ -1598,9 +1619,12 @@ async function sendPendingTurns(statePath, destination, fetchImpl) {
 	const state = await readState$1(statePath);
 	if (!state || state.pending.length === 0) return void 0;
 	const outcome = await postItems(destination, "v1/sessions/turns", state.pending, fetchImpl);
-	if (outcome.kind === "accepted") await writeState(statePath, {
-		...state,
-		pending: []
+	if (outcome.kind !== "accepted") return outcome;
+	const sent = new Set(state.pending.map((turn) => JSON.stringify(turn)));
+	const latest = await readState$1(statePath) ?? state;
+	await writeState(statePath, {
+		...latest,
+		pending: latest.pending.filter((turn) => !sent.has(JSON.stringify(turn)))
 	});
 	return outcome;
 }
@@ -3305,7 +3329,8 @@ async function sendTurn(input, deps) {
 		turnId: promptId,
 		endedAt: deps.now().toISOString()
 	};
-	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens);
+	const finalText = input.fields.last_assistant_message;
+	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens, typeof finalText === "string" ? finalText : void 0);
 	const statePath = pad && (0, node_path.join)(pad.dir, `turns-${pad.sessionId}.json`);
 	let send;
 	if (statePath) {

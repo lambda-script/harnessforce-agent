@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
 	isInstant,
 	isToken,
@@ -164,16 +165,40 @@ function claudeUsedTokens(message: Row): number | undefined {
 	);
 }
 
+// `async`の`Stop`は、最後の応答がtranscriptへ書かれる前に動くことがある。書き込みは通常は数百ms以内に終わる。
+const WRITE_WAIT_MS = 2000;
+const WRITE_POLL_MS = 100;
+
 /**
  * Claude Codeのtranscriptから、`turnId`（prompt ID）のturnを読む。窓の大きさはtranscriptに無いため、`Stop`の入力の
- * `context_window.context_window_size`を受け取る。記録を読めない、turnが無い場合はundefinedを返す。
+ * `context_window.context_window_size`を受け取る。`finalText`（`Stop`の入力の`last_assistant_message`）を渡すと、
+ * その応答が書かれるまで待ち、書かれなければある分を読む。記録を読めない、turnが無い場合はundefinedを返す。
  */
 export async function readClaudeTurn(
 	path: string,
 	source: TurnSource,
 	windowTokens: number | undefined,
+	finalText?: string,
 ): Promise<SessionTurn | undefined> {
+	const deadline = Date.now() + WRITE_WAIT_MS;
+	for (;;) {
+		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
+		if (!finalText || read.isFinalWritten || Date.now() >= deadline)
+			return read.turn;
+		await sleep(WRITE_POLL_MS);
+	}
+}
+
+async function scanClaudeTurn(
+	path: string,
+	source: TurnSource,
+	windowTokens: number | undefined,
+	finalText: string | undefined,
+): Promise<{ turn: SessionTurn | undefined; isFinalWritten: boolean }> {
 	const { since } = source;
+	// Claude Code 2.1.354の`last_assistant_message`は、最後のtext blockをtrimした値である。
+	const expected = finalText?.trim();
+	let isFinalWritten = false;
 	let isStarted = false;
 	let isAnswered = false;
 	let used: number | undefined;
@@ -191,6 +216,9 @@ export async function readClaudeTurn(
 			if (isStarted) {
 				isAnswered = true;
 				used = claudeUsedTokens(message) ?? used;
+				isFinalWritten ||= blocksOf(message.content).some(
+					(b) => typeof b.text === "string" && b.text.trim() === expected,
+				);
 			}
 			// 前のturnを記録した時刻が無ければ、前の応答より後の圧縮だけをこのturnに数える。
 			else if (!since) compactions = [];
@@ -206,8 +234,8 @@ export async function readClaudeTurn(
 			if (attachment) attachments.push(attachment);
 		}
 	});
-	if (!isRead || !isStarted) return undefined;
-	return turnOf("claude_code", source, {
+	if (!isRead || !isStarted) return { turn: undefined, isFinalWritten };
+	const turn = turnOf("claude_code", source, {
 		context:
 			used === undefined || windowTokens === undefined
 				? undefined
@@ -215,6 +243,7 @@ export async function readClaudeTurn(
 		compactions,
 		attachments,
 	});
+	return { turn, isFinalWritten };
 }
 
 // 圧縮の直後の`token_count`は入力が0で、圧縮後の推定を`total_tokens`に持つ。
@@ -329,10 +358,13 @@ export async function queueTurn(
 	source: TurnSource,
 	read: (source: TurnSource) => Promise<SessionTurn | undefined>,
 ): Promise<void> {
-	const state = await readState(statePath);
-	const since = state?.turnId === source.turnId ? state.since : state?.endedAt;
+	const before = await readState(statePath);
+	const since =
+		before?.turnId === source.turnId ? before.since : before?.endedAt;
 	const turn = await read({ ...source, since });
 	if (!turn) return;
+	// `read`が待つ間に、別の`Stop`が列を書き換えることがある。
+	const state = await readState(statePath);
 	const others = (state?.pending ?? []).filter(
 		(pending) => pending.turn_id !== turn.turn_id,
 	);
@@ -358,7 +390,13 @@ export async function sendPendingTurns(
 		state.pending,
 		fetchImpl,
 	);
-	if (outcome.kind === "accepted")
-		await writeState(statePath, { ...state, pending: [] });
+	if (outcome.kind !== "accepted") return outcome;
+	// 送る間に積まれたturnは残す。
+	const sent = new Set(state.pending.map((turn) => JSON.stringify(turn)));
+	const latest = (await readState(statePath)) ?? state;
+	await writeState(statePath, {
+		...latest,
+		pending: latest.pending.filter((turn) => !sent.has(JSON.stringify(turn))),
+	});
 	return outcome;
 }

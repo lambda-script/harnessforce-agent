@@ -1077,8 +1077,14 @@ async function sendTurn(input: HookInput, deps: Deps): Promise<void> {
 		turnId: promptId,
 		endedAt: deps.now().toISOString(),
 	};
+	const finalText = input.fields.last_assistant_message;
 	const read = (from: typeof source) =>
-		readClaudeTurn(transcriptPath, from, windowTokens);
+		readClaudeTurn(
+			transcriptPath,
+			from,
+			windowTokens,
+			typeof finalText === "string" ? finalText : undefined,
+		);
 	// scratchpadの無いsession（Claude Code 2.1.354の`-p`で観測した）のturnは、保存せずに1回だけ送る。
 	const statePath = pad && join(pad.dir, `turns-${pad.sessionId}.json`);
 	let send: (to: Destination) => Promise<SendOutcome | undefined>;
