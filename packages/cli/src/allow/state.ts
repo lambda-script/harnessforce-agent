@@ -12,9 +12,9 @@ import {
 } from "../destinations.js";
 import { userSettingsPath } from "../shared/settings.js";
 import {
-	type Agent,
 	type DeviceChoices,
 	parseDeviceChoices,
+	type SessionAgent,
 } from "./choices.js";
 import {
 	isCopyDueForRefresh,
@@ -32,7 +32,7 @@ export type AllowState = {
 	// config directoryのscopeで狭めた端末の選択（client-collection-control.md「config directoryごとの設定」）。
 	choicesIn(configDir: string): DeviceChoices;
 	// agentのprocessの環境変数が選ぶconfig directory。
-	configDirOf(agent: Agent): string;
+	configDirOf(agent: SessionAgent): string;
 	// login済みのWorkspaceと、その写し。
 	workspaces: readonly CandidateWorkspace[];
 	// ingestがkeyを拒否し、次の`harnessforce login`まで写しを取得し直さないWorkspace。
@@ -124,7 +124,7 @@ export async function identifyRepository(
 }
 
 export type DecideOptions = {
-	agent: Agent | undefined;
+	agent: SessionAgent | undefined;
 	// sessionの記録の基点（`harnessforce insights`）。無ければ、agentのprocessの環境変数が選ぶconfig directory。
 	configDir?: string;
 	isClientUnsupported: boolean;

@@ -16,7 +16,7 @@ import { build } from "tsdown";
 const pluginDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = join(pluginDir, "../..");
 const HOOK_ENTRY = "scripts/harnessforce-hook.cjs";
-// Claude Codeがexec形式のargsで展開するplaceholder。
+// Claude CodeとGrok Buildが`command`の中で展開するplaceholder。
 // biome-ignore lint/suspicious/noTemplateCurlyInString: JSのtemplateではなくClaude Codeのplaceholderである。
 const PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}";
 // scriptが止まった場合の保険（秒）。本体はgit 1秒、送信2秒で打ち切る。async hookにはtimeoutが強制されない。
@@ -25,7 +25,8 @@ const HOOK_TIMEOUT_SECONDS = 10;
 const buildConfig = buildConfigFrom(process.env);
 const isDevBuild = !buildConfig.isDefault;
 // correlation.md「数えるhook」: Skill、Agent（旧名Task）とMCPのtoolだけを数える。src/usage/count.tsが数えるtoolと揃える。
-const COUNTED_TOOLS = "^(Skill|Agent|Task)$|^mcp__";
+// Grok BuildのMCPのtool名は`<server>__<tool>`で`mcp__`が付かないため、`__`で当てる。
+const COUNTED_TOOLS = "^(Skill|Agent|Task)$|__";
 // correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。Bashは先頭で移ったpathだけを
 // 読み、失敗したcommand（PostToolUseFailure）は観測しない。
 const WORK_LOCATION_TOOLS = "^(Write|Edit|Bash)$";
@@ -74,8 +75,8 @@ const hooksJson = () => ({
 				hooks: [
 					{
 						type: "command",
-						command: "node",
-						args: [`${PLUGIN_ROOT}/${HOOK_ENTRY}`, arg],
+						// Grok Buildはexec形式の`args`を読まないため、shell形式にする。pathの空白は引用符で保つ。
+						command: `node "${PLUGIN_ROOT}/${HOOK_ENTRY}" ${arg}`,
 						...(async ? { async } : { timeout: HOOK_TIMEOUT_SECONDS }),
 					},
 				],

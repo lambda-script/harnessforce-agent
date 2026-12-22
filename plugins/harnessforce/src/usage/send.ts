@@ -33,7 +33,7 @@ export async function sendSessionUsage(
 		return undefined;
 	const record = await readRecord(store);
 	const summary = record
-		? buildSummary(store.sessionId, record.lines)
+		? buildSummary(store.sessionId, record.lines, state.agent)
 		: undefined;
 	if (!record || !summary) return undefined;
 	const remainingMs = deadlineMs - deps.now().getTime();
@@ -102,7 +102,11 @@ export async function sendUnsentUsage(
 		const record = await readRecord(store, pending.sessionId);
 		// 送った長さは最後の改行までであり、追記の途中の行だけが増えた記録は送り直さない。
 		if (!record || record.length <= pending.state.sentLength) continue;
-		const summary = buildSummary(pending.sessionId, record.lines);
+		const summary = buildSummary(
+			pending.sessionId,
+			record.lines,
+			pending.state.agent,
+		);
 		if (summary) batch.push({ ...pending, record, summary });
 	}
 	if (batch.length === 0) return undefined;

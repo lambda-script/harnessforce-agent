@@ -1,5 +1,11 @@
 import { type ManagedFile, pinnedWorkspaceOf } from "../config/managed-file.js";
-import type { Agent, DeviceChoices, Link } from "./choices.js";
+import {
+	type Agent,
+	type DeviceChoices,
+	type Link,
+	type SessionAgent,
+	selectionAgentOf,
+} from "./choices.js";
 import {
 	type AllowCopy,
 	type AllowedRepository,
@@ -48,7 +54,7 @@ export type CandidateWorkspace = {
 
 export type DecisionInput = {
 	// 判定するagent。agentに依らない判定（`check`、`import`の全体）ではundefined。
-	agent: Agent | undefined;
+	agent: SessionAgent | undefined;
 	isClientUnsupported: boolean;
 	choices: DeviceChoices;
 	// session registrationと同じ規則で決めたrepository（正規化した名前）。gitの外、remoteが無い、正規化できない場合はundefined。
@@ -72,8 +78,9 @@ const usable = (
 
 const isAgentSelected = (
 	agents: ReadonlySet<Agent>,
-	agent: Agent | undefined,
-) => (agent === undefined ? agents.size > 0 : agents.has(agent));
+	agent: SessionAgent | undefined,
+) =>
+	agent === undefined ? agents.size > 0 : agents.has(selectionAgentOf(agent));
 
 function isConsented(
 	choices: DeviceChoices,

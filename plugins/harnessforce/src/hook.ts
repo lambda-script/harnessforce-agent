@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
 	type ClientIdentity,
@@ -88,6 +88,7 @@ import type {
 	SessionRegistration,
 } from "@harnessforce/semconv";
 import { readFixedKey } from "./fixed-key.js";
+import { grokScratchDir } from "./grok.js";
 import { type HookInput, parseHookInput } from "./input.js";
 import {
 	claimFirstPrompt,
@@ -104,6 +105,7 @@ import {
 	createState,
 	identifiersOf,
 	type RecordLine,
+	readRecord,
 	readState,
 	removeExpiredFiles,
 	type UsageStore,
@@ -456,7 +458,7 @@ async function registerSession(
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return undefined;
 	const registration: SessionRegistration = {
-		agent: "claude_code",
+		agent: input.agent,
 		agent_session_id: input.sessionId,
 		...vcs,
 		...registrationSource(destination, deps.env),
@@ -528,12 +530,14 @@ async function sendConfigSnapshot(
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
 async function createUsageState(
 	usage: UsageStore,
+	agent: HookInput["agent"],
 	destination: Destination,
 	components: readonly ConfigComponent[],
 ): Promise<void> {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === undefined) return;
 	await createState(usage, {
+		...(agent === "grok_build" ? { agent } : {}),
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
@@ -556,6 +560,7 @@ const promptIdOf = (input: HookInput) =>
 // 401は登録とsnapshotの401と同じく扱うため、送信の結果を返す。それ以外の失敗は次のsessionの開始で送り直す。
 async function startUsage(
 	usage: UsageStore,
+	agent: HookInput["agent"],
 	destination: Destination,
 	collected: Promise<ConfigComponent[] | undefined>,
 	deps: Deps,
@@ -563,7 +568,7 @@ async function startUsage(
 	const [, unsent] = await Promise.all([
 		collected
 			.then((components) =>
-				createUsageState(usage, destination, components ?? []),
+				createUsageState(usage, agent, destination, components ?? []),
 			)
 			.catch(logError(deps)),
 		sendUnsentUsage(usage, destination, deps).catch(logError(deps)),
@@ -612,7 +617,9 @@ async function sendResolved(
 	if (!destination) return registers ? warning : undefined;
 	// config snapshotと利用の要約を送らない端末では、状態のfileも作らない。
 	const recordsUsage = omitsConfigAndUsage ? undefined : usage;
-	const sendsSnapshot = registers && !omitsConfigAndUsage;
+	const isGrok = input.agent === "grok_build";
+	// agent-coverage.md「Grok Build」: config snapshotは送らない。名前を数えるための識別子は集める。
+	const sendsSnapshot = registers && !omitsConfigAndUsage && !isGrok;
 	// resumeとcompactはsnapshotを送らないが、状態のfileを作るなら識別子のために構成を集める。
 	const collects =
 		sendsSnapshot || (recordsUsage && !(await readState(recordsUsage)));
@@ -620,7 +627,8 @@ async function sendResolved(
 		? collectComponents(input, deps)
 		: Promise.resolve(undefined);
 	// Workspace用のkeyを配る組織は、テレメトリの設定をhookが読めない経路で配りうるため判定しない。
-	const checksSettings = registers && destination.keyKind === "user";
+	// Claude Codeのテレメトリの設定は、Grok Buildの送信に関わらない。
+	const checksSettings = registers && destination.keyKind === "user" && !isGrok;
 	const isConfigured = checksSettings
 		? deps.isTelemetryConfigured()
 		: Promise.resolve(true);
@@ -644,7 +652,7 @@ async function sendResolved(
 						.catch(logError(deps))
 				: undefined,
 			recordsUsage
-				? startUsage(recordsUsage, destination, collected, deps)
+				? startUsage(recordsUsage, input.agent, destination, collected, deps)
 				: undefined,
 			isConfigured,
 			isHelperRunnable,
@@ -791,8 +799,12 @@ const CONTEXT_ORDER = ["none", "minimal", "full"] as const;
 
 // sourceや送信の結果によらず、session contextを必ず1回出す。resumeとcompactの後のcontextにもsession IDを残すためである。
 async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
+	// Grok BuildのTerminal UIは`SessionStart`の出力を使わず、Claude Codeの設定とCLIの案内も当てはまらない。
+	const isClaude = input.agent === "claude_code";
 	// 接続の確認は、他の処理と並行して始める。
-	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
+	const mcpNotReady = isClaude
+		? deps.isMcpNotReady().catch(() => false)
+		: Promise.resolve(false);
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
@@ -805,11 +817,13 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 	const registers =
 		input.source === undefined || REGISTERING_SOURCES.has(input.source);
 	// `harnessforce allow`を起動するかによらず、登録を送るsourceで並行して起動する。
-	const cliLine = registers
-		? cliVersionLine(input, deps).catch(() => undefined)
-		: Promise.resolve(undefined);
+	const cliLine =
+		registers && isClaude
+			? cliVersionLine(input, deps).catch(() => undefined)
+			: Promise.resolve(undefined);
 	// 登録を送るsourceで行う。loginの再実行を待たずに、分かれたMCP serverを次のsessionから使えるようにする。
-	if (registers) await deps.enableLegacyMcpPlugin().catch(logError(deps));
+	if (registers && isClaude)
+		await deps.enableLegacyMcpPlugin().catch(logError(deps));
 	const blocked = await isPluginBlocked(deps, true).catch(() => false);
 	const started: Started = blocked
 		? {}
@@ -849,7 +863,7 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 		...(message === undefined ? {} : { systemMessage: message }),
 	});
 	// 選び直す手順は、出力した後で、実際に示した場合だけCLIへ記録させる。より優先する1行に譲った回は、次のsessionで示す。
-	if (sent?.isLegacy && message === sent.message)
+	if (isClaude && sent?.isLegacy && message === sent.message)
 		await deps
 			.reportNoticeShown({ cwd: input.cwd, sessionId: input.sessionId })
 			.catch(logError(deps));
@@ -1044,11 +1058,46 @@ async function sendCloudSessionImport(
 	);
 }
 
+// correlation.md「送る契機」のStop: 1回の送信を待つ上限。
+const STOP_USAGE_BUDGET_MS = 5000;
+
+// agent-coverage.md「Grok Build」: `SessionEnd`に送信を頼らず、利用の要約を`Stop`ごとに累積で送る。
+async function sendGrokUsage(input: HookInput, deps: Deps): Promise<void> {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	if (!usage) return;
+	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
+		return;
+	// 送るものが無いturnでは、`harnessforce allow`を起動しない。
+	const state = await readState(usage);
+	const record = state && (await readRecord(usage));
+	if (!state || !record || record.length <= state.sentLength) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false,
+	});
+	if (!destination) return;
+	const outcome = await sendSessionUsage(
+		usage,
+		destination,
+		deps.now().getTime() + STOP_USAGE_BUDGET_MS,
+		deps,
+	);
+	if (outcome && outcome.kind !== "accepted")
+		report(
+			deps,
+			"session usage",
+			`failed (${outcome.kind === "failed" ? outcome.reason : "HTTP 401"})`,
+		);
+}
+
 const onLocationEvent =
 	(event: LocationEvent) =>
 	async (input: HookInput, deps: Deps): Promise<void> => {
 		const statePath = locationStatePathOf(input);
 		if (!statePath) return;
+		// Grok Buildの入力はClaude Codeの形に写してあり、観測の規則も同じである。
 		const directories = observedDirectories(
 			"claude_code",
 			event,
@@ -1060,6 +1109,8 @@ const onLocationEvent =
 		});
 		if (event === "stop" && isClaudeCodeCloud(deps.env))
 			await sendCloudSessionImport(input, deps).catch(logError(deps));
+		if (event === "stop" && input.agent === "grok_build")
+			await sendGrokUsage(input, deps).catch(logError(deps));
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;
@@ -1076,7 +1127,7 @@ const onLocationEvent =
 			const sent = await sendAllWork(
 				statePath,
 				state,
-				{ agent: "claude_code", sessionId: input.sessionId },
+				{ agent: input.agent, sessionId: input.sessionId },
 				workspace.destination,
 				deps.fetch,
 			);
@@ -1212,13 +1263,37 @@ const HANDLERS = new Map<string, Handler>([
 	),
 ]);
 
+/**
+ * agent-coverage.md「Grok Build」: stdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
+ * Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
+ */
+async function forGrok(deps: Deps): Promise<Deps> {
+	const agent = "grok_build" as const;
+	// 登録の控え、印、作業位置の置き場所。作れなければ、書き込みが失敗して送らないだけである。
+	const dir = grokScratchDir(deps.env);
+	if (dir) {
+		await mkdir(dir, { recursive: true }).catch(logError(deps));
+		await removeExpiredFiles({ dir, sessionId: "" }, deps.now()).catch(
+			logError(deps),
+		);
+	}
+	return {
+		...deps,
+		stdout: () => {},
+		readAllowance: (request) => deps.readAllowance({ ...request, agent }),
+		reportUnauthorized: (report) =>
+			deps.reportUnauthorized({ ...report, agent }),
+		deliverWork: (delivery) => deps.deliverWork({ ...delivery, agent }),
+	};
+}
+
 export async function runHook(
 	event: string,
 	rawInput: string,
 	hookDeps: HookDeps,
 ): Promise<void> {
 	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput);
+	const input = parseHookInput(rawInput, hookDeps.env);
 	if (!handler || !input) return;
 	// Harnessforceへの要求に版を申告し、応答の更新の状態を保存する（client-updates.md「版の申告」）。
 	const deps: Deps = {
@@ -1232,5 +1307,7 @@ export async function runHook(
 		),
 	};
 	// fail-open: どの失敗でもsessionを止めない。stderrはdebug logにだけ出る。
-	await handler(input, deps).catch(logError(deps));
+	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps))
+		.then((own) => handler(input, own))
+		.catch(logError(deps));
 }
