@@ -32,7 +32,9 @@ import {
 	isTelemetryConfigured,
 	otelHeadersHelperState,
 } from "@harnessforce/agent-core/telemetry-settings";
+import { grokHookEnv } from "./grok.js";
 import { runHook } from "./hook.js";
+import { parseHookInput } from "./input.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
 	createAllowReader,
@@ -100,22 +102,30 @@ async function main(): Promise<void> {
 	if (relaunch.kind !== "not-needed") return;
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
+	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
+	const userSettingsPath = join(
+		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
+		"settings.json",
+	);
+	// Grok Buildのpluginのhookだけが、agentを引数で名乗る（agent-coverage.md「Grok Build」）。
+	const agentsWindow = process.argv[3] === "grok_build";
+	// Grok Buildはuser settingsの`env`をhookへ渡さないため、送信先を読み足す。
+	const env =
+		parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build"
+			? await grokHookEnv(process.env, { userSettingsPath, managedDir })
+			: process.env;
 	const hfOptions = {
 		platform: process.platform,
-		env: process.env,
+		env,
 		exec: execHf,
 		processCwd: process.cwd(),
 		homeDir: homedir(),
 		execPath: process.execPath,
 		pluginVersion: __HF_PLUGIN_VERSION__,
 	};
-	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
-	const userSettingsPath = join(
-		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
-		"settings.json",
-	);
 	await runHook(process.argv[2] ?? "", raw, {
-		env: process.env,
+		agentsWindow,
+		env,
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。
 		processStartMs: performance.timeOrigin,

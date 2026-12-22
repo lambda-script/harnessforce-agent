@@ -42,6 +42,8 @@ export type Identifier = { id: string; plugin: boolean };
 export type Identifiers = Record<IdentifierKind, Identifier[]>;
 
 export type UsageState = {
+	// Grok Buildのsessionだけが持つ。無ければ`claude_code`である。
+	agent?: "grok_build";
 	workspaceId: string;
 	identifiers: Identifiers;
 	// 送った記録の長さ（byte数）。未送信なら0。
@@ -93,6 +95,7 @@ function parseState(value: unknown): UsageState | undefined {
 	if (!isObject(value) || !isObject(value.identifiers)) return undefined;
 	const { workspaceId, identifiers, sentLength } = value;
 	const isValid =
+		(value.agent === undefined || value.agent === "grok_build") &&
 		typeof workspaceId === "string" &&
 		typeof sentLength === "number" &&
 		Number.isSafeInteger(sentLength) &&

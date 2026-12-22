@@ -11,7 +11,7 @@ import type { RepositoryRules } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { runHook } from "../src/hook.js";
-import { harness, isConfigSnapshot } from "./support.js";
+import { harness, isConfigSnapshot, pluginData } from "./support.js";
 
 const git = createGitRunner({
 	platform: process.platform,
@@ -95,6 +95,42 @@ describe("repository rules at SessionStart", () => {
 		});
 		await start(h, repository());
 		expect(h.rulesBuilds).toEqual([]);
+	});
+
+	// agent-coverage.md「Grok Build」: config snapshotを送らないsessionは、規則も作らない。
+	it("starts no build in a Grok Build session", async () => {
+		const root = repository();
+		// remoteの無いrepositoryのsessionは登録されず、Grok Buildと認識したことを確かめられない。
+		execFileSync("git", [
+			"-C",
+			root,
+			"remote",
+			"add",
+			"origin",
+			"https://github.com/acme/web.git",
+		]);
+		const h = harness({
+			git,
+			homeDir: tempDir("hf-home-"),
+			env: { GROK_SESSION_ID: "g-1", CLAUDE_PLUGIN_DATA: pluginData() },
+		});
+		await runHook(
+			"session-start",
+			JSON.stringify({
+				hookEventName: "session_start",
+				sessionId: "g-1",
+				cwd: root,
+				workspaceRoot: root,
+			}),
+			h.deps,
+		);
+		expect(h.bodiesTo("/v1/sessions")[0]?.[0]).toMatchObject({
+			agent: "grok_build",
+		});
+		expect({
+			builds: h.rulesBuilds,
+			snapshot: snapshotOf(h),
+		}).toEqual({ builds: [], snapshot: undefined });
 	});
 
 	it("sends and prints nothing inside the agent that builds the rules", async () => {

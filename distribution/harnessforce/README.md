@@ -43,6 +43,28 @@ uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` 
 Harnessforce keeps session data for the retention period of the Workspace's plan (7 to 365 days), keeps prompt and response content for at most 30 days, and keeps
 backups for at most 30 days after deletion. See the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 
+## Grok Build
+
+Grok Build's terminal UI runs the hooks of the Claude Code plugins you installed, so a session there is
+recorded as `grok_build` with no setup beyond the CLI and `harnessforce login`. What you chose for Claude
+Code (the preset, the Projects and `--config-dir`) applies to it. Grok Build does not pass the `env` of `settings.json` to hooks,
+so the hooks read the destination, `HARNESSFORCE_ENDPOINT`, from your user or managed settings themselves. Its sessions carry the registration,
+the work locations and commits, and the names and counts of the tools used; no config snapshot, no
+model, no tokens or cost, and no prompt, response or tool content. The hooks write nothing to the
+session. It needs a CLI that accepts `--agent grok_build`; an older one sends nothing for Grok Build
+until you update it. This has not been confirmed in a running Grok Build session: it follows the
+published source of Grok Build.
+
+The Grok Build Agents Window runs the hooks of the Grok Build manifest of this plugin
+(`.cursor-plugin/plugin.json`), not those of the Claude Code plugin: add the
+[`distribution/harnessforce`](../../distribution/harnessforce) folder as a Grok Build plugin. Its sessions are
+recorded as `grok_build` under their `conversation_id`, with subagents in the Session of their parent, the work
+locations and commits, and the names and counts of the tools used; no model, tokens or cost, and no config
+snapshot, prompt, response, tool content or email address. The session context is added at the start of a
+session, so the `record-session` skill can link it to an Issue. To read Harnessforce from the Agents Window, add
+the MCP server `https://harnessforce.dev/mcp` in its MCP settings. This has not been confirmed in a running
+Agents Window: it follows the published documentation of Grok Build.
+
 ## What it contains
 
 | Part | Purpose |

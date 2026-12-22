@@ -39,6 +39,16 @@ describe("readSendConfiguration", () => {
 		});
 	});
 
+	// agent-coverage.md「Grok Build」: 本文を送る端末でも、Terminal UIのsessionはOTLPと本文を送らないと名乗る。
+	it("says a Grok Build session sends no telemetry and no content", async () => {
+		const home = homeWith({ send_content: true, omit_config_and_usage: false });
+		expect(await readSendConfiguration(home, "grok_build", {})).toEqual({
+			otlp: { logs: false, traces: false, metrics: false },
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: true,
+		});
+	});
+
 	it("narrows the configuration by the scope of the session's config directory", async () => {
 		const scoped = "/work/.codex";
 		const home = homeWith({

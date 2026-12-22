@@ -1,9 +1,18 @@
 import { isAbsolute } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
+import type { Env } from "@harnessforce/agent-core/types";
 import { isToken } from "@harnessforce/semconv";
+import {
+	claudeFieldsOfAgentsWindow,
+	isAgentsWindowInput,
+} from "./agents-window.js";
+import { claudeFieldsOfGrok, grokScratchDir, isGrokHook } from "./grok.js";
 import type { Scratchpad } from "./scratchpad.js";
 
+type HookAgent = "claude_code" | "grok_build";
+
 export type HookInput = {
+	agent: HookAgent;
 	sessionId: string;
 	cwd: string;
 	promptId: string | undefined;
@@ -33,13 +42,31 @@ function parseJsonObject(raw: string): Record<string, unknown> | undefined {
 	}
 }
 
-export function parseHookInput(raw: string): HookInput | undefined {
-	const fields = parseJsonObject(raw);
+export function parseHookInput(
+	raw: string,
+	env: Env = {},
+	// Grok Buildのpluginのhookから起動した（Agents Window）。
+	agentsWindow = false,
+): HookInput | undefined {
+	const received = parseJsonObject(raw);
+	if (!received) return undefined;
+	// Agents Windowが動かしたClaude Codeのhookは、1つのsessionを二重に数えないため何もしない。
+	if (!agentsWindow && isAgentsWindowInput(received)) return undefined;
+	const isGrok = !agentsWindow && isGrokHook(received, env);
+	const fields = agentsWindow
+		? claudeFieldsOfAgentsWindow(received)
+		: isGrok
+			? claudeFieldsOfGrok(received)
+			: received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
-	if (!fields || !sessionId || !cwd) return undefined;
-	const scratchpadDir = absolutePath(fields.scratchpad_dir);
+	if (!sessionId || !cwd) return undefined;
+	const scratchpadDir =
+		isGrok || agentsWindow
+			? grokScratchDir(env)
+			: absolutePath(fields.scratchpad_dir);
 	return {
+		agent: isGrok || agentsWindow ? "grok_build" : "claude_code",
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),

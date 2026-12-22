@@ -195,7 +195,7 @@
 			"location": "plugin:hooks",
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
-				"first": "0.17.0"
+				"first": "0.18.0"
 			},
 			"status": "active"
 		},

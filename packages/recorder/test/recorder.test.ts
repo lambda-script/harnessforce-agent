@@ -9,9 +9,13 @@ import {
 	DEFAULT_RECORDING_CONFIG,
 	type RecordingConfig,
 } from "../src/config.js";
+import {
+	MAX_CONSOLE_EVENTS,
+	MAX_CONSOLE_VALUE_LENGTH,
+} from "../src/init-script.js";
 import { attachRecorder, isRrwebWorkerViolation } from "../src/recorder.js";
 import { launchChromium } from "./browser.js";
-import { type Fixture, serve } from "./fixture-server.js";
+import { type Fixture, type Route, serve } from "./fixture-server.js";
 
 const FULL_SNAPSHOT = 2;
 const CANVAS_MUTATION = 9;
@@ -302,5 +306,214 @@ describe("recorder", () => {
 			JSON.parse(await readFile(installedPackageJson, "utf8")).version,
 		);
 		expect(metadata.tooLarge).toBe(false);
+	});
+});
+
+const PLUGIN = 6;
+const CONSOLE = "rrweb/console@1";
+const NETWORK = "rrweb/network@1";
+
+type ConsoleLog = { level: string; trace: string[]; payload: string[] };
+type NetworkData = { requests: Record<string, unknown>[] };
+
+function pluginPayloads<T>(
+	events: { type: number; data: unknown }[],
+	name: string,
+): T[] {
+	return events
+		.filter((event) => event.type === PLUGIN)
+		.map((event) => event.data as { plugin: string; payload: T })
+		.filter((data) => data.plugin === name)
+		.map((data) => data.payload);
+}
+
+const requestsOf = (events: { type: number; data: unknown }[]) =>
+	pluginPayloads<NetworkData>(events, NETWORK).flatMap((data) => data.requests);
+
+const script = (body: string): Route => ({
+	contentType: "text/javascript",
+	body,
+});
+
+describe("console and requests", () => {
+	async function visit(
+		routes: (origin: string) => Record<string, Route>,
+		config: Partial<RecordingConfig> = {},
+	) {
+		const fixture = await serve(routes);
+		fixtures.push(fixture);
+		return record(config, async (context) => {
+			const tab = await context.newPage();
+			await tab.goto(`${fixture.origin}/`);
+			await tab.waitForFunction("window.done === true");
+			// PerformanceObserverは、requestの完了より後の別のtaskで届ける。
+			await tab.waitForTimeout(300);
+		});
+	}
+
+	it("records the console and the uncaught errors of the page's first script with its trace", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Logs", `<script src="/first.js"></script>`) },
+			"/first.js": script(`console.log("first log");
+				console.warn("first warning");
+				console.error("first error");
+				Promise.reject(new Error("first rejection"));
+				setTimeout(() => { window.done = true; }, 50);
+				throw new Error("first exception");`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		for (const [level, message] of [
+			["log", "first log"],
+			["warn", "first warning"],
+			["error", "first error"],
+			["error", "first exception"],
+			["error", "first rejection"],
+		] as const) {
+			const log = logs.find((entry) => entry.payload.join().includes(message));
+			expect(log?.level).toBe(level);
+			expect(log?.trace[0]).toMatch(/\/first\.js:\d+:\d+/);
+		}
+		expect(logs).toHaveLength(5);
+	});
+
+	it("records requests without their query, fragment, headers or bodies", async () => {
+		const { events, text } = await visit(() => ({
+			"/": { body: page("Requests", `<script src="/send.js"></script>`) },
+			"/send.js": script(`const secret = ["sent", "secret", "8d2f"].join("-");
+				const options = { method: "POST", headers: { "x-token": secret }, body: secret };
+				const xhr = new XMLHttpRequest();
+				const sent = new Promise((resolve) => xhr.addEventListener("loadend", resolve));
+				xhr.open("POST", "/api/xhr?token=" + secret + "#" + secret);
+				xhr.setRequestHeader("x-token", secret);
+				xhr.send(secret);
+				Promise.all([
+					fetch("/api/fetch?token=" + secret + "#" + secret, options).then((r) => r.text()),
+					sent,
+				]).then(() => { window.done = true; });`),
+			"/api/fetch": { body: "ok" },
+			"/api/xhr": { body: "ok" },
+		}));
+		const requests = requestsOf(events).filter((request) =>
+			String(request.name).includes("/api/"),
+		);
+
+		expect(requests.map((request) => request.name)).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/\/api\/fetch$/),
+				expect.stringMatching(/\/api\/xhr$/),
+			]),
+		);
+		for (const request of requests)
+			expect(
+				Object.keys(request).filter((key) => /headers|body/i.test(key)),
+			).toEqual([]);
+		expect(text).not.toContain("sent-secret-8d2f");
+	});
+
+	it("records the status of a request that fails with 404", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Missing", `<script src="/send.js"></script>`) },
+			"/send.js": script(
+				`fetch("/missing").then(() => { window.done = true; });`,
+			),
+		}));
+		expect(requestsOf(events)).toContainEqual(
+			expect.objectContaining({
+				name: expect.stringMatching(/\/missing$/),
+				status: 404,
+			}),
+		);
+	});
+
+	it("cuts a console value at the limit and stops after the limit of one page, errors included", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Flood", `<script src="/flood.js"></script>`) },
+			"/flood.js": script(`console.log("x".repeat(5000));
+				for (let i = 0; i < 1100; i++) console.log("line " + i);
+				setTimeout(() => { window.done = true; }, 50);
+				throw new Error("after the limit");`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		expect(logs).toHaveLength(MAX_CONSOLE_EVENTS);
+		expect(logs[0]?.payload[0]).toHaveLength(MAX_CONSOLE_VALUE_LENGTH);
+		expect(JSON.stringify(logs.at(-1))).toContain("reached the threshold");
+		expect(JSON.stringify(logs)).not.toContain("after the limit");
+	});
+
+	it("tells that the limit is reached when errors fill part of it", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Mixed", `<script src="/mixed.js"></script>`) },
+			"/mixed.js": script(`Promise.reject(new Error("early rejection"));
+				setTimeout(() => {
+					for (let i = 0; i < 1100; i++) console.log("line " + i);
+					window.done = true;
+				}, 50);
+				throw new Error("early exception");`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		expect(logs).toHaveLength(MAX_CONSOLE_EVENTS);
+		expect(JSON.stringify(logs.at(-1))).toContain("reached the threshold");
+	});
+
+	it("records a console call and a rejection whose value cannot be serialized", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Symbols", `<script src="/symbol.js"></script>`) },
+			"/symbol.js": script(`console.log("with symbol", Symbol("id"));
+				Promise.reject(Symbol("reason"));
+				setTimeout(() => { window.done = true; }, 50);`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		expect(logs.map((log) => [log.level, ...log.payload])).toEqual([
+			["log", '"with symbol"', "[unserializable]"],
+			["error", '"Uncaught (in promise)"', "[unserializable]"],
+		]);
+	});
+
+	it("records no console or request of an iframe, even of a listed origin", async () => {
+		const framed = await serve(() => ({
+			"/outer": {
+				body: page(
+					"Framed",
+					`<p>Listed frame</p><script src="/in.js"></script>`,
+				),
+			},
+			"/in.js": script(`console.log("inside cross-origin frame");
+				fetch("/from-cross-origin-frame");`),
+		}));
+		fixtures.push(framed);
+		const { events, text } = await visit(
+			() => ({
+				"/": {
+					body: page("Parent", `<script src="/parent.js"></script>`),
+				},
+				// 親のloadの後にiframeを足す。子が親より先に録り始めると、子の中身が録画に入らないことがある。
+				"/parent.js":
+					script(`window.addEventListener("load", () => setTimeout(async () => {
+					for (const src of ["/same", "${framed.origin}/outer"]) {
+						const frame = document.createElement("iframe");
+						frame.src = src;
+						const loaded = new Promise((resolve) => frame.addEventListener("load", resolve));
+						document.body.append(frame);
+						await loaded;
+					}
+					setTimeout(() => { window.done = true; }, 200);
+				}, 100));`),
+				"/same": {
+					body: page("Same", `<script src="/same.js"></script>`),
+				},
+				"/same.js": script(`console.log("inside same-origin frame");
+					fetch("/from-same-origin-frame");`),
+			}),
+			{ crossOriginFrames: [framed.origin] },
+		);
+
+		expect(text).toContain("Listed frame");
+		expect(pluginPayloads<ConsoleLog>(events, CONSOLE)).toEqual([]);
+		const names = requestsOf(events).map((request) => String(request.name));
+		expect(names.filter((name) => name.includes("/from-"))).toEqual([]);
 	});
 });

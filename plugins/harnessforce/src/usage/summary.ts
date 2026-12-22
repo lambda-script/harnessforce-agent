@@ -64,6 +64,7 @@ const byTime = (lines: readonly RecordLine[]) =>
 export function buildSummary(
 	sessionId: string,
 	lines: readonly RecordLine[],
+	agent: SessionUsageSummary["agent"] = "claude_code",
 ): SessionUsageSummary | undefined {
 	const ordered = byTime(lines);
 	const first = ordered[0];
@@ -71,7 +72,7 @@ export function buildSummary(
 	if (!first || !last) return undefined;
 	const firstPromptId = ordered.find((line) => line.promptId)?.promptId;
 	return {
-		agent: "claude_code",
+		agent,
 		agent_session_id: sessionId,
 		...(firstPromptId === undefined ? {} : { first_prompt_id: firstPromptId }),
 		started_at: first.at,
