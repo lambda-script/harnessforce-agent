@@ -133,6 +133,7 @@ export type HookDeps = {
 	now: () => Date;
 	// hookのprocessが始まった時刻（ms）。SessionEndの送信の予算はここから数える。
 	processStartMs: number;
+	sleep: (ms: number) => Promise<void>;
 	git: RunGit;
 	// buildの接続先と同じ環境のingest。cloudのsessionはここへだけ送る（agent-coverage.md「cloudの動作」）。
 	cloudIngest: URL | undefined;
@@ -565,12 +566,12 @@ async function sendConfigSnapshot(
 
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
 /**
- * 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+ * 画面の無い実行（`claude -p`とAgent SDK）か。
  * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
  */
-const waitsForStopFailure = (env: Env) =>
-	env.CLAUDE_CODE_SESSION_ATTENDED !== "0" &&
-	!env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
+const isHeadless = (env: Env) =>
+	env.CLAUDE_CODE_SESSION_ATTENDED === "0" ||
+	Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 
 async function createUsageState(
 	usage: UsageStore,
@@ -584,7 +585,7 @@ async function createUsageState(
 	await createState(usage, {
 		...(agent === "grok_build" ? { agent } : {}),
 		// Grok Buildは上限を知る手段を配線していないため、0回と言えない。
-		...(agent === "claude_code" && waitsForStopFailure(env)
+		...(agent === "claude_code" && !isHeadless(env)
 			? { countsLimitHits: true }
 			: {}),
 		workspaceId,
@@ -1016,6 +1017,18 @@ const onWaitEvent = (input: HookInput, deps: Deps) =>
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
+// Claude Codeは終了時のテレメトリの送信を約2秒で打ち切り、`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`を大きくしても延びないが、
+// SessionEndのhookが動く間は送信が続く。短い`claude -p`は終了の間際に`otelHeadersHelper`の起動と全ての送信を行うため、
+// このprocessの開始からこの時間まで終わらずに待つ。SessionEndの予算の1.5秒を超えるとhookが打ち切られるため、残りを起動の余裕とする。
+const HEADLESS_EXIT_HOLD_MS = 1200;
+
+async function holdExitForTelemetry(deps: Deps): Promise<void> {
+	if (!isHeadless(deps.env) || !(await deps.isTelemetryConfigured())) return;
+	const remainingMs =
+		deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	if (remainingMs > 0) await deps.sleep(remainingMs);
+}
+
 // 利用の要約は`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 	await Promise.all([
@@ -1026,6 +1039,7 @@ async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 			deps.processStartMs + SESSION_END_BUDGET_MS,
 		).catch(logError(deps)),
 		sendUsageAtEnd(input, deps),
+		holdExitForTelemetry(deps).catch(logError(deps)),
 	]);
 }
 

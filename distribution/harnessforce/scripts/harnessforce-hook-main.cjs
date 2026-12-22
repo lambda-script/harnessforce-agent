@@ -3417,16 +3417,16 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 	}, "config snapshot", deps);
 }
 /**
-* 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+* 画面の無い実行（`claude -p`とAgent SDK）か。
 * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
 */
-const waitsForStopFailure = (env) => env.CLAUDE_CODE_SESSION_ATTENDED !== "0" && !env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
+const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 async function createUsageState(usage, agent, destination, components, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
 		...agent === "grok_build" ? { agent } : {},
-		...agent === "claude_code" && waitsForStopFailure(env) ? { countsLimitHits: true } : {},
+		...agent === "claude_code" && !isHeadless(env) ? { countsLimitHits: true } : {},
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
@@ -3656,8 +3656,18 @@ async function sendSessionWaits(event, input, deps, deadlineMs) {
 }
 const onWaitEvent = (input, deps) => sendSessionWaits(input.fields.hook_event_name, input, deps);
 const SESSION_END_BUDGET_MS = 1e3;
+const HEADLESS_EXIT_HOLD_MS = 1200;
+async function holdExitForTelemetry(deps) {
+	if (!isHeadless(deps.env) || !await deps.isTelemetryConfigured()) return;
+	const remainingMs = deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	if (remainingMs > 0) await deps.sleep(remainingMs);
+}
 async function onSessionEnd(input, deps) {
-	await Promise.all([sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)), sendUsageAtEnd(input, deps)]);
+	await Promise.all([
+		sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)),
+		sendUsageAtEnd(input, deps),
+		holdExitForTelemetry(deps).catch(logError(deps))
+	]);
 }
 async function sendUsageAtEnd(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
@@ -4215,6 +4225,7 @@ async function main() {
 		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),
 		git: createGitRunner({
 			platform: process.platform,
