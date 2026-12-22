@@ -84,8 +84,9 @@ no context percentage.
 Harnessforce holds the sessions, costs, failures and merges of your team. When an agent counts them itself, the numbers
 differ from what Harnessforce shows and the agent never learns which values Harnessforce lacks. A `PreToolUse` hook for
 `Bash` (the Claude Code plugin's `pre-tool-use`, and `harnessforce hook pre-tool-use` in Codex) blocks these commands and tells
-the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs` and `list_evaluations`, to ask you to connect
-the MCP server when the tools are missing, and to report a value Harnessforce does not return instead of counting it:
+the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs`, `list_evaluations`,
+`search_artifacts`, `get_metric_catalog` and `get_metric_series`, to ask you to connect the MCP server when the tools are
+missing, and to report a value Harnessforce does not return instead of counting it:
 
 - `gh pr list` or `gh search prs` that takes 100 or more pull requests including merged ones (`--state merged` or `all`,
   `--merged`, or a search for `is:merged`; `gh search prs` without `--state open`) with `mergedAt`, `createdAt` or `closedAt`
