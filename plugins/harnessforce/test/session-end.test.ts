@@ -32,6 +32,7 @@ const NO_CALLS = {
 	mcp_servers: { items: [], other: { calls: 0, failures: 0 } },
 	permission_requests: 0,
 	compactions: { auto: 0, manual: 0 },
+	limit_hits: 0,
 };
 
 // managed settingsのfileのWorkspace用のkeyで始めたsession。
@@ -90,7 +91,7 @@ describe("session usage summary at SessionEnd", () => {
 			first_prompt_id: "p-1",
 			started_at: "2026-09-26T00:00:00.000Z",
 			last_event_at: "2026-09-26T00:01:00.000Z",
-			collector_version: "0.1.0",
+			collector_version: "0.2.0",
 			...NO_CALLS,
 		};
 		expect(end.bodies()).toEqual([[summary]]);
@@ -114,7 +115,7 @@ describe("session usage summary at SessionEnd", () => {
 					agent_session_id: "s-1",
 					started_at: "2026-09-26T00:00:00.000Z",
 					last_event_at: "2026-09-26T00:00:00.000Z",
-					collector_version: "0.1.0",
+					collector_version: "0.2.0",
 					...NO_CALLS,
 				},
 			],

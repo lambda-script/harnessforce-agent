@@ -567,11 +567,17 @@ async function createUsageState(
 	agent: HookInput["agent"],
 	destination: Destination,
 	components: readonly ConfigComponent[],
+	env: Env,
 ): Promise<void> {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === undefined) return;
 	await createState(usage, {
 		...(agent === "grok_build" ? { agent } : {}),
+		// Grok Buildは上限を知る手段を配線していない。`claude -p`（entrypointは`sdk-cli`）は`StopFailure`のhookを待たずに
+		// 終わる。どちらも0回と言えないため、数えるsessionにしない。
+		...(agent === "claude_code" && env.CLAUDE_CODE_ENTRYPOINT !== "sdk-cli"
+			? { countsLimitHits: true }
+			: {}),
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
@@ -602,7 +608,7 @@ async function startUsage(
 	const [, unsent] = await Promise.all([
 		collected
 			.then((components) =>
-				createUsageState(usage, agent, destination, components ?? []),
+				createUsageState(usage, agent, destination, components ?? [], deps.env),
 			)
 			.catch(logError(deps)),
 		sendUnsentUsage(usage, destination, deps).catch(logError(deps)),

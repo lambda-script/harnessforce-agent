@@ -155,8 +155,8 @@ regular expressions, counts and identifiers it returns, with the config snapshot
   values and MCP server URLs, headers and environment are never sent. Hook and MCP server hashes
   leave out `env` and `headers` values, `args`, and URL userinfo, queries and fragments.
 - **Names and counts only:** the session usage summary counts calls and failures of the skills,
-  commands, subagents and MCP servers listed in the session's config snapshot, permission requests
-  and compactions. Command arguments, tool inputs and results, error messages and file paths are never
+  commands, subagents and MCP servers listed in the session's config snapshot, permission requests,
+  compactions and, with Claude Code, the turns a rate limit ended. Command arguments, tool inputs and results, error messages and file paths are never
   sent, and names outside the config snapshot are only counted.
 - **Keys stay in the keychain:** `harnessforce login` stores keys and tokens only in the OS keychain (on Linux,
   the Secret Service or the in-memory kernel keyring), never in a plain file; Codex gets the user ingest key from
@@ -227,7 +227,7 @@ flowchart LR
 - **Claude Code** runs the `harnessforce` plugin. Its hooks register each session and its config snapshot
   (`SessionStart`, `UserPromptSubmit`); count the skills, commands, subagents and MCP servers the session
   uses and send one usage summary per session (`PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`,
-  `PermissionRequest`, `PostCompact`, `SessionEnd`); and record the repository and branch the session works
+  `PermissionRequest`, `PostCompact`, `StopFailure` on a rate limit, `SessionEnd`); and record the repository and branch the session works
   in, sending them at the end of a turn (`CwdChanged`, `PostToolUse` of `Write`, `Edit` and `Bash`, `Stop`). They use
   the Workspace key from managed settings, or the user key that `harnessforce otel-headers` reads from the
   keychain. The `using-harnessforce` skill tells the agent which skill fits a request and what is

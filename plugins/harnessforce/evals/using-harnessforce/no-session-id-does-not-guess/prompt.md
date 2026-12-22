@@ -66,7 +66,7 @@ append_system_prompt: "# Using Harnessforce
 
   | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |
 
-  | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |
+  | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, the compactions, and the turns a rate limit ended. Names and counts only |
 
   | PermissionRequest, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. Never the prompt or the command. At SessionEnd, the open waits are ended |
 

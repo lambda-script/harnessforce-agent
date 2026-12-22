@@ -33,7 +33,7 @@ export async function sendSessionUsage(
 		return undefined;
 	const record = await readRecord(store);
 	const summary = record
-		? buildSummary(store.sessionId, record.lines, state.agent)
+		? buildSummary(store.sessionId, record.lines, state)
 		: undefined;
 	if (!record || !summary) return undefined;
 	const remainingMs = deadlineMs - deps.now().getTime();
@@ -105,7 +105,7 @@ export async function sendUnsentUsage(
 		const summary = buildSummary(
 			pending.sessionId,
 			record.lines,
-			pending.state.agent,
+			pending.state,
 		);
 		if (summary) batch.push({ ...pending, record, summary });
 	}

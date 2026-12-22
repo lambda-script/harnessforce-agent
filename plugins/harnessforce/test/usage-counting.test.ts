@@ -1,4 +1,9 @@
-import { appendFileSync, readdirSync } from "node:fs";
+import {
+	appendFileSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { writeTree } from "@harnessforce/test-support/write-tree";
@@ -48,9 +53,15 @@ type Session = {
 };
 
 // Workspace用のkeyで始めたsession。eventの入力はhookが受け取るstdinのJSONである。
-async function session(home = homeWithComponents()): Promise<Session> {
-	const data = pluginData();
-	const options = { env: { CLAUDE_PLUGIN_DATA: data }, homeDir: home };
+async function session(
+	home = homeWithComponents(),
+	data = pluginData(),
+	env: Record<string, string> = {},
+): Promise<Session> {
+	const options = {
+		env: { CLAUDE_PLUGIN_DATA: data, ...env },
+		homeDir: home,
+	};
 	const event = async (name: string, input: Record<string, unknown> = {}) => {
 		const h = harness(options);
 		await runHook(
@@ -290,6 +301,55 @@ describe("counting the session usage", () => {
 		expect(JSON.stringify(summary)).not.toContain("refactor");
 	});
 
+	// catch-layers.md「Weekly limit」: 上限に当たった回数は、StopFailureのrate_limitで数える。
+	it("counts the turns a rate limit ended, without the error text", async () => {
+		const s = await session();
+		for (const error of [
+			"rate_limit",
+			"server_error",
+			"billing_error",
+			"rate_limit",
+		])
+			await s.event("stop-failure", {
+				error,
+				error_details: "429 Too Many Requests",
+				last_assistant_message: "API Error: Rate limit reached",
+			});
+		const summary = await s.summary();
+		expect(summary).toMatchObject({
+			collector_version: "0.2.0",
+			limit_hits: 2,
+		});
+		expect(isUsageSummary(summary)).toBe(true);
+		expect(JSON.stringify(summary)).not.toContain("429");
+		expect(JSON.stringify(summary)).not.toContain("Rate limit");
+	});
+
+	// `claude -p`は`StopFailure`のhookを待たずに終わるため、0回と言えない。
+	it("leaves limit hits out of a `claude -p` session", async () => {
+		const s = await session(homeWithComponents(), pluginData(), {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+		});
+		const summary = await s.summary();
+		expect(summary).toBeDefined();
+		expect(summary).not.toHaveProperty("limit_hits");
+	});
+
+	// semantic-conventions.md「Session usage summary」: 欠けた項目は0ではなく未計測である。
+	it("leaves limit hits out of a session started before they were counted", async () => {
+		const data = pluginData();
+		const s = await session(homeWithComponents(), data);
+		const file = join(data, "usage/s-1.json");
+		const { countsLimitHits: _, ...old } = JSON.parse(
+			readFileSync(file, "utf8"),
+		);
+		writeFileSync(file, JSON.stringify(old));
+		await s.event("stop-failure", { error: "rate_limit" });
+		const summary = await s.summary();
+		expect(summary).toBeDefined();
+		expect(summary).not.toHaveProperty("limit_hits");
+	});
+
 	// correlation.md「数えるhook」: async hookのJSONの出力は次の番にClaudeへ渡るため、stdoutへ何も書かない。
 	it.each([
 		["post-tool-use", skill("fix-ci")],
@@ -297,6 +357,7 @@ describe("counting the session usage", () => {
 		["user-prompt-expansion", command("deploy")],
 		["permission-request", { tool_name: "Bash" }],
 		["post-compact", { trigger: "auto" }],
+		["stop-failure", { error: "rate_limit" }],
 	])("writes nothing on stdout from %s", async (event, input) => {
 		const s = await session();
 		const h = await s.event(event, input);

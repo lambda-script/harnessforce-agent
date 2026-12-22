@@ -50,6 +50,8 @@ export type UsageState = {
 	sentLength: number;
 	// 送ってよいかの判定を通ったsessionの状態である印。判定より前の版が作ったfileには無い。
 	allowed?: true;
+	// 上限に当たった回数を数えるsessionの状態である印。無いsessionの要約は、0ではなく未計測とする。
+	countsLimitHits?: true;
 };
 
 export function identifiersOf(
@@ -144,6 +146,7 @@ const RECORD_KINDS = [
 	"mcp",
 	"permission",
 	"compaction",
+	"limit_hit",
 ] as const;
 type RecordKind = (typeof RECORD_KINDS)[number];
 

@@ -57,6 +57,9 @@ const EVENTS = {
 		{ arg: "session-wait", async: true },
 	],
 	PostCompact: [{ arg: "post-compact", async: true }],
+	// catch-layers.md「Weekly limit」: 上限に当たった回数。他の失敗では起動しない。`claude -p`はこのhookを
+	// 待たずに終わるため（Claude Code 2.1.354で観測）、`-p`のsessionは未計測にする。
+	StopFailure: [{ arg: "stop-failure", matcher: "rate_limit", async: true }],
 	CwdChanged: [{ arg: "cwd-changed", async: true }],
 	Stop: [
 		{ arg: "stop", async: true },
