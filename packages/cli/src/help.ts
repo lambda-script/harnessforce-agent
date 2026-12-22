@@ -840,14 +840,15 @@ Examples:
 	},
 	hook: {
 		summary: "Session hooks (used by Codex)",
-		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|pre-tool-use|post-tool-use|stop
+		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|pre-tool-use|post-tool-use|stop|session-wait
 
 When to use:
   You normally never run it. Codex runs session-start when a session starts,
   user-prompt-submit when you send a prompt, subagent-start when it starts a
   subagent, pre-tool-use before it runs a Bash command,
   post-tool-use after it edits files with apply_patch or runs a Bash command,
-  and stop at the end of each turn.
+  stop at the end of each turn, and session-wait when it asks for a permission,
+  finishes a tool, gets your prompt, ends a turn, or ends the session.
 
 What it does:
   session-start reads the hook input from stdin, registers the session with the
@@ -866,12 +867,16 @@ What it does:
   repository, branch, and commit of the working directory.
   post-tool-use and stop record the repository and branch of the Git working
   trees the session worked in, and stop sends them when they changed.
+  session-wait sends when the agent starts and stops waiting for you, once,
+  without resending a failed one.
 
 Sends:
   Session registration: agent, session ID, repository, branch, commit, and
   start time.
   Work locations: agent, session ID, and the repository and branch of each
   working tree. Paths, commits, and file names are not sent.
+  Session waits: agent, session ID, the kind of wait (permission or turn), its
+  start or end, the time, and for a permission the name of the tool.
 
 Does not send:
   Prompt text, model responses, tool input or output, and code diffs.

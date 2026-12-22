@@ -62,6 +62,12 @@ import {
 	sessionContextLevelOf,
 } from "@harnessforce/agent-core/session-context";
 import {
+	queueTurn,
+	readClaudeTurn,
+	sendPendingTurns,
+} from "@harnessforce/agent-core/session-turn";
+import { recordWaits } from "@harnessforce/agent-core/session-wait";
+import {
 	parseTranscript,
 	transcriptSessionImport,
 } from "@harnessforce/agent-core/transcript";
@@ -182,7 +188,9 @@ type Subject =
 	| "session registration"
 	| "config snapshot"
 	| "session usage"
-	| "session import";
+	| "session import"
+	| "session wait"
+	| "session turn";
 const report = (deps: Deps, subject: Subject, detail: string) =>
 	deps.stderr(`harnessforce: ${subject} ${detail}\n`);
 
@@ -896,11 +904,74 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 		});
 }
 
+/**
+ * correlation.md「agentの待ち」: hookのeventで終わる待ちと始まる待ちを送る。送れなくても再送しない。本文を含まないため、
+ * 本文と構成を送らない端末でも送る。deadlineMsがあれば、その時刻までに送り終える。stdoutへ何も書かない。
+ */
+async function sendSessionWaits(
+	event: unknown,
+	input: HookInput,
+	deps: Deps,
+	deadlineMs?: number,
+): Promise<void> {
+	const store = usageStoreOf(input.sessionId, deps.env);
+	if (!store) return;
+	const waits = await recordWaits(event, {
+		agent: "claude_code",
+		sessionId: input.sessionId,
+		toolName: input.fields.tool_name,
+		// 利用の記録と同じdirectoryに置き、残った印を同じ保持期間で消す。
+		markOf: (kind) => join(store.dir, `${input.sessionId}.wait-${kind}`),
+		now: deps.now(),
+	});
+	if (waits.length === 0) return;
+	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
+		return;
+	if (await isPluginBlocked(deps, false)) return;
+	// 送信先が無い理由は、SessionStartのhookが警告する。
+	const { destination } = await resolveDestination(
+		{ ...deps, stderr: () => {} },
+		{ cwd: input.cwd, sessionId: input.sessionId, starts: false },
+	);
+	if (!destination) return;
+	const remainingMs =
+		deadlineMs === undefined
+			? undefined
+			: Math.ceil(deadlineMs - deps.now().getTime());
+	if (remainingMs !== undefined && remainingMs <= 0) return;
+	const outcome = await postItems(
+		destination,
+		"v1/sessions/waits",
+		waits,
+		deps.fetch,
+		remainingMs,
+	);
+	if (outcome.kind === "failed")
+		report(deps, "session wait", `failed (${outcome.reason})`);
+	if (outcome.kind === "unauthorized")
+		await reportRevokedKey(destination, input, deps);
+}
+
+const onWaitEvent = (input: HookInput, deps: Deps) =>
+	sendSessionWaits(input.fields.hook_event_name, input, deps);
+
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
-// SessionEndは`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
+// 利用の要約は`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
+	await Promise.all([
+		sendSessionWaits(
+			"SessionEnd",
+			input,
+			deps,
+			deps.processStartMs + SESSION_END_BUDGET_MS,
+		).catch(logError(deps)),
+		sendUsageAtEnd(input, deps),
+	]);
+}
+
+async function sendUsageAtEnd(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
@@ -1094,6 +1165,72 @@ const onLocationEvent =
 		);
 	};
 
+/**
+ * catch-layers.md「Context、圧縮、添付」: turnの終わりごとに、contextの量、圧縮、添付の数を送る。数だけで本文を持たないため、
+ * 本文やconfig snapshotと利用の要約を送らない端末も送る。送れなかったturnは、次の`Stop`が合わせて送る。
+ */
+async function sendTurn(input: HookInput, deps: Deps): Promise<void> {
+	const { scratchpad: pad, promptId } = input;
+	const transcriptPath = input.fields.transcript_path;
+	if (
+		!promptId ||
+		typeof transcriptPath !== "string" ||
+		!isAbsolute(transcriptPath)
+	)
+		return;
+	if (pad && (await isMarkedUnauthorized(pad))) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const contextWindow = input.fields.context_window;
+	const size = isObject(contextWindow)
+		? contextWindow.context_window_size
+		: undefined;
+	const windowTokens =
+		typeof size === "number" && Number.isSafeInteger(size) && size >= 0
+			? size
+			: undefined;
+	const source = {
+		sessionId: input.sessionId,
+		turnId: promptId,
+		endedAt: deps.now().toISOString(),
+	};
+	const finalText = input.fields.last_assistant_message;
+	const read = (from: typeof source) =>
+		readClaudeTurn(
+			transcriptPath,
+			from,
+			windowTokens,
+			typeof finalText === "string" ? finalText : undefined,
+		);
+	// scratchpadの無いsession（Claude Code 2.1.354の`-p`で観測した）のturnは、保存せずに1回だけ送る。
+	const statePath = pad && join(pad.dir, `turns-${pad.sessionId}.json`);
+	let send: (to: Destination) => Promise<SendOutcome | undefined>;
+	if (statePath) {
+		await queueTurn(statePath, source, read);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+	} else {
+		const turn = await read(source);
+		if (!turn) return;
+		send = (to) => postItems(to, "v1/sessions/turns", [turn], deps.fetch);
+	}
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false,
+	});
+	if (!destination) return;
+	const outcome = await send(destination);
+	if (outcome?.kind === "unauthorized")
+		await reportRevokedKey(destination, input, deps);
+	else if (outcome?.kind === "failed")
+		report(deps, "session turn", `failed (${outcome.reason})`);
+}
+
+// 作業位置の送信とturnの送信は、一方の失敗で他方を止めない。
+async function onStop(input: HookInput, deps: Deps): Promise<void> {
+	await onLocationEvent("stop")(input, deps).catch(logError(deps));
+	await sendTurn(input, deps);
+}
+
 // CwdChangedのstderrは利用者に示される（claude-code.md「作業位置に使うhook」）ため、失敗も書かない。
 const silently =
 	(handler: Handler): Handler =>
@@ -1117,9 +1254,10 @@ const HANDLERS = new Map<string, Handler>([
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
-	["stop", onLocationEvent("stop")],
+	["stop", onStop],
 	...COUNTING_EVENTS.map(
 		(event) => [event, onCountingEvent(event)] as [string, Handler],
 	),

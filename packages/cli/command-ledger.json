@@ -91,6 +91,51 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.PermissionRequest.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.PostToolUse.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.UserPromptSubmit.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.Stop.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.SessionEnd.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce usage-limits statusline",
 			"location": "claude-code-user-settings:statusLine.command",
 			"versions": {

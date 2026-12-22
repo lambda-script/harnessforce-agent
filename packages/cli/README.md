@@ -122,6 +122,13 @@ trust them in `/hooks`. A machine whose `PostToolUse` matcher is `^apply_patch$`
 until `harnessforce login` replaces the matcher and you trust the hook again in `/hooks`; until then Codex runs
 neither `apply_patch` nor `Bash` through it.
 
+`stop` also reads the turn from the Codex rollout (`transcript_path` and `turn_id` of its input) and sends
+its numbers to `/v1/sessions/turns`: the tokens in the context and the window's size, the tokens before and
+after each compaction, and the size of each image attached to the prompt. It sends no prompt, response,
+file name or path, so it sends them also after `harnessforce config set send-content off`. A turn that could
+not be sent is kept in `codex-<session_id>.turns.json` in the same directory and sent with the next one;
+after a `401` the session stops sending.
+
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
 Codex runs this command through the `[[hooks.SessionStart]]` entry that `harnessforce login` writes into Codex's
@@ -294,12 +301,17 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
+   - `[[hooks.PermissionRequest]]`, `[[hooks.PostToolUse]]`, `[[hooks.UserPromptSubmit]]`, `[[hooks.Stop]]` and
+     `[[hooks.SessionEnd]]`: a handler that runs `harnessforce hook session-wait`, asynchronously except at
+     `SessionEnd`. It sends when the agent starts and stops waiting for you (a permission prompt, or the end of a
+     turn) to `/v1/sessions/waits`: the agent, session ID, kind, start or end, time, and for a permission the name
+     of the tool. A wait that could not be sent is not sent again
    - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`, written only while the device's `mcp` choice is on
      (`harnessforce config set mcp on`); when it is off, an existing entry is removed
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
-   trust the five hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
+   trust the hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
    `codex mcp login harnessforce` when the MCP server is on. It also shows the two commands that install the plugin's
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`, followed by how to pin the plugin: remove the marketplace with
