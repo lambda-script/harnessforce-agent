@@ -182,6 +182,22 @@ describe("session turn from the Claude Code Stop hook", () => {
 		expect(turns(s.h).at(-1)).toEqual([turn("p-1"), turn("p-2")]);
 	});
 
+	it("does not keep the usage limits of a turn ended while they were off", async () => {
+		let status = 503;
+		const home = homeWithLimits(JSON.stringify({ send_usage_limits: false }));
+		const s = session({ homeDir: home, statusFor: () => status });
+
+		await s.stop("p-1");
+		writeFileSync(join(home, ".harnessforce", "config.json"), "{}");
+		status = 200;
+		await s.stop("p-2");
+
+		expect(turns(s.h).at(-1)).toEqual([
+			turn("p-1"),
+			{ ...turn("p-2"), usage_limits: [limit] },
+		]);
+	});
+
 	it("sends from a cloud session without a key", async () => {
 		const s = session({
 			managed: null,
