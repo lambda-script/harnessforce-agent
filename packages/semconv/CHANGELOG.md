@@ -1,5 +1,32 @@
 # @harnessforce/semconv
 
+## 0.11.0
+
+### Minor Changes
+
+- 61b3b0b: Add `search_artifacts`, `get_metric_catalog` and `get_metric_series` to `MCP_AGENT_TOOLS`, with the inputs the agent
+  sends and the result fields it reads.
+- 0242ed1: Add `antigravity`, `opencode` and `grok_build` to the `agent` of every schema (listed in `AGENTS`), and `cloud` to the
+  `source` of a session import (listed in `IMPORT_SOURCES`), so Harnessforce can tell sessions of those agents and
+  sessions imported from the cloud apart from the rest.
+- c1bfe48: Add `repository_rules` to the config snapshot (`RepositoryRulesSchema`): the globs, regular expressions, counts and
+  identifiers that `harnessforce rules build` makes for a repository, with `CHECK_KINDS`, `CHANGE_CLASSES`,
+  `COVERAGE_REPORT_FORMATS` and `REPOSITORY_RULES_MAX_BYTES`. Add the session usage summary fields of
+  `collector_version` 0.2.0: `pre_push_checks`, `agent_pushes`, `rule_detectors`, `local_stops`, `secrets`,
+  `local_coverage` and `limit_hits`. All are optional, so summaries and snapshots without them stay valid.
+- 473132f: Add the host attribute (`HostAttributeSchema`, `/v1/hosts`) and the host metric (`HostMetricSchema`,
+  `/v1/hosts/metrics`) that the host measuring process sends, as `host-attribute` and `host-metric` in `SCHEMAS`, with
+  `HOST_KINDS` (`workstation`, `vps`, `cloud_vm`). A session registration's `send_configuration` may now carry
+  `host_metrics` (`on`, `off`, `windows`, `container`, listed in `HOST_METRICS_STATES`), so Harnessforce can tell a
+  machine that does not measure its host from one that sent nothing.
+- bd7a49c: A session registration may now carry `model` (1 to 128 characters with no whitespace), so a session of an agent that
+  sends no OpenTelemetry signals, such as Antigravity, can name its model without reporting token counts.
+- cf8e8ba: Add `SessionWaitSchema` (`session-wait`) and `SessionTurnSchema` (`session-turn`) to `SCHEMAS`. A session wait is the
+  start or end of a time the agent waits for a person (`kind` `permission` or `turn`, `edge` `start` or `end`), and only a
+  permission start may carry `tool_name`. A session turn is what one turn ended with: the context used and its window, up
+  to 20 compactions, up to 100 attachments by kind and size, and up to 4 usage limit windows. Neither carries a prompt, a
+  response, a command, a path, a file name or the input of a tool.
+
 ## 0.10.0
 
 ### Minor Changes
