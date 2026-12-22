@@ -36,15 +36,20 @@ describe("ci workflow", () => {
 		expect(runs(check)).toContain("pnpm check");
 	});
 
+	it("runs the static checks on their own so that a failure stops the macOS tests early", () =>
+		expect(runs(ci.jobs.static as Job)).toContain(
+			"pnpm turbo run lint lint:root knip typecheck typecheck:root build",
+		));
+
 	// client-updates.md「pluginが必要とするCLIの版」: その版のCLIが、pluginの起動するcommandとoptionをすべて持つ。
 	it("checks the plugin against the CLI version it requires", () =>
-		expect(runs(ci.jobs.check as Job)).toContain(
+		expect(runs(ci.jobs.static as Job)).toContain(
 			"node scripts/check-required-cli.mjs",
 		));
 
 	// correlation.md「端末に残るcommand」: pull requestのcheckoutはorigin/mainを持たないため、照合の前に取得する。
 	it("fetches main and checks that the ledger keeps its rows", () => {
-		const check = runs(ci.jobs.check as Job);
+		const check = runs(ci.jobs.static as Job);
 		const fetchMain = check.indexOf(
 			"git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main",
 		);
@@ -95,15 +100,15 @@ describe("ci workflow", () => {
 	});
 
 	// macOSの分単価はLinuxの約10倍である。rulesetが必須とするcheckの名前は、matrixの外に出しても変えない。
-	it("runs the macOS tests under the required check name only after the check job passed", () => {
+	it("runs the macOS tests under the required check name only after the static checks passed", () => {
 		const macos = ci.jobs["test-macos"] as Job & {
 			name?: string;
 			needs?: string;
 			if?: string;
 		};
 		expect(macos.name).toBe("test (macos-latest, node from .node-version)");
-		expect(macos.needs).toBe("check");
-		// ifを書くと、checkの成功を待つ既定の条件を外せてしまう。release PRではcheckのskipに続いてskipされる。
+		expect(macos.needs).toBe("static");
+		// ifを書くと、staticの成功を待つ既定の条件を外せてしまう。release PRではstaticのskipに続いてskipされる。
 		expect(macos.if).toBeUndefined();
 	});
 
@@ -132,7 +137,7 @@ describe("ci workflow", () => {
 			"node scripts/check-release-pr.mjs",
 		);
 		expect(jobs["release-checks"]?.if).toBe(`\${{ ${isReleasePr} }}`);
-		for (const name of ["check", "test", "node18-runtime"])
+		for (const name of ["static", "check", "test", "node18-runtime"])
 			expect(jobs[name]?.if).toBe(`\${{ !(${isReleasePr}) }}`);
 	});
 

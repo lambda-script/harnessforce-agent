@@ -41,6 +41,32 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
+  # 落ちたrunの多くは、数十秒で分かる静的な検査で落ちる。高いmacOSのjobの前に、それだけを先に終える。
+  static:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+      TURBO_CONCURRENCY: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run lint lint:root knip typecheck typecheck:root build
+      # REQUIRED_CLI_VERSIONを上げ忘れると、古いCLIの端末でsetupやhookが途中で失敗する。
+      - run: node scripts/check-required-cli.mjs
+      # 端末に残るcommandの台帳から、mainにある行を消すと、古い設定とpluginの呼び出しが壊れたまま残る。
+      # pull requestのcheckoutはmerge refだけを取得するため、照合するmainを取得する。読めなければscriptが失敗する。
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - run: node scripts/check-command-ledger.mjs
+
   check:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
@@ -63,12 +89,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      # REQUIRED_CLI_VERSIONを上げ忘れると、古いCLIの端末でsetupやhookが途中で失敗する。
-      - run: node scripts/check-required-cli.mjs
-      # 端末に残るcommandの台帳から、mainにある行を消すと、古い設定とpluginの呼び出しが壊れたまま残る。
-      # pull requestのcheckoutはmerge refだけを取得するため、照合するmainを取得する。読めなければscriptが失敗する。
-      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-      - run: node scripts/check-command-ledger.mjs
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
@@ -108,9 +128,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          # 既定の置き場所はhomeで、Windowsでは遅いC:になる。runner.tempは速いD:にある。
-          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # node-versionが空ならnode-version-fileを使う。
@@ -120,16 +137,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # testの時間の多くは、子processとtimerの待ちである。coreより多いworkerで重ね、待ちの間もcoreを使う。
       # Windowsだけは子processの起動がCPUを使い切り、重ねるとtestが5秒の制限を超えるため、packageを1つずつ走らせる（docs/development.md）。
-      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin --concurrency=${{ runner.os == 'Windows' && 1 || 2 }} -- --maxWorkers=${{ runner.os == 'Windows' && 4 || 6 }}
-        env:
-          # Windowsの一時directoryの既定はC:にあり、fileを多く作るtestが遅い。空の値は無視され、他のOSは既定のままになる。
-          TEMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
-          TMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
+      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin --concurrency=${{ runner.os == 'Windows' && 1 || 2 }} -- --maxWorkers=${{ runner.os == 'Windows' && 4 || 10 }}
 
-  # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。checkが落ちたcommitでは走らせない。
-  # skipされた必須checkは成功と扱われるが、checkの失敗でci-resultが落ちるため、mergeはできない。
+  # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
+  # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
   test-macos:
-    needs: check
+    needs: static
     name: test (macos-latest, node from .node-version)
     runs-on: macos-latest
     timeout-minutes: 20
@@ -169,7 +182,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [check, test, test-macos, node18-runtime, release-pr, release-checks]
+    needs: [static, check, test, test-macos, node18-runtime, release-pr, release-checks]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
