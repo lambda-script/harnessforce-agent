@@ -107,8 +107,9 @@ function firstChoiceLines(
 const usageLimitsLines = (device: Readonly<Record<string, unknown>>) =>
 	device.send_usage_limits === undefined || device.send_usage_limits === true
 		? [
-				"Either preset also sends how much of your Codex usage limits you have used, including use",
-				"outside work, and when each limit resets. `--usage-limits off` leaves it out.",
+				"Either preset also sends how much of your Claude Code and Codex usage limits you have used,",
+				"including use outside work, and when each limit resets. To read them from Claude Code, login",
+				"wraps your status line; what it shows stays the same. `--usage-limits off` leaves them out.",
 			]
 		: [
 				"This machine does not send the usage limits. `--usage-limits on` sends them.",

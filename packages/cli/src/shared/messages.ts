@@ -294,3 +294,10 @@ export const DEVICE_SETTINGS_BUSY =
 // client-collection-control.md「session contextの量」: `none`を選ぶ前と選んだ後に示す1行。文言はspecの英文のとおりとする。
 export const SESSION_CONTEXT_NONE_LINE =
 	"With session context none, Harnessforce stops linking Sessions to Issues automatically. Sessions are linked only when you start the agent with `harnessforce run --issue`, or through pull requests.";
+
+// catch-layers.md「Weekly limit」: 他の道具がstatusLineを書き換えた端末は、消費率を取得しないと示す。`harnessforce login`と
+// `harnessforce status`が同じ1行を出す。
+export const USAGE_LIMITS_REPLACED_LINE =
+	"Claude Code usage limits: not collected, because something else replaced the status line Harnessforce wrapped (unless it still runs `harnessforce status-line`). `harnessforce login --usage-limits on` wraps the current one";
+export const USAGE_LIMITS_NOT_WRAPPED_LINE =
+	"Claude Code usage limits: not collected, because the status line is not wrapped yet. `harnessforce login` wraps it";

@@ -54,9 +54,13 @@ Options:
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
   --usage-limits on|off
-                    Send how much of your Codex usage limits you have used and
-                    when each resets (on unless you turn it off). The limits
-                    belong to your own plan and include use outside work.
+                    Send how much of your Claude Code and Codex usage limits you
+                    have used and when each resets (on unless you turn it off).
+                    The limits belong to your own plan and include use outside
+                    work. To read them from Claude Code, login wraps the status
+                    line in your user settings with "harnessforce status-line";
+                    what your status line shows stays the same. "on" also wraps
+                    a status line that something else put there since.
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
                     Codex. On a machine that is logged in, use "harnessforce
                     config set mcp on|off" instead: it changes the same choice
@@ -89,8 +93,8 @@ Options:
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
   telemetry (token counts, tool names, timings) with that key.
-  Each Codex turn also carries how much of your usage limits you have used
-  (--usage-limits off leaves it out).
+  Each Claude Code and Codex turn also carries how much of your usage limits
+  you have used (--usage-limits off leaves it out).
 
 Does not send:
   Prompt text, model responses and tool input or output (unless send-content is

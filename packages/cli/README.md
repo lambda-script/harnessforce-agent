@@ -130,11 +130,25 @@ file name or path, so it sends them also after `harnessforce config set send-con
 not be sent is kept in `codex-<session_id>.turns.json` in the same directory and sent with the next one;
 after a `401` the session stops sending.
 
-Each turn also carries how much of your Codex usage limits you have used (the percentage of each window of
-`rate_limits` in the rollout, and when it resets). The limits belong to your own plan and include use outside
-work. They are sent unless you run `harnessforce login --usage-limits off`; `--usage-limits on` sends them again.
+Each turn also carries how much of your usage limits you have used (for Codex, the percentage of each window of
+`rate_limits` in the rollout, and when it resets; Claude Code turns get the same from
+[`harnessforce status-line`](#claude-code-status-line-harnessforce-status-line), and the plugin's hook sends
+them). The limits belong to your own plan and include use outside work. They are sent unless you run `harnessforce login --usage-limits off`; `--usage-limits on` sends them again.
 With them off, a turn is sent without them, including a turn that was still waiting to be sent. They are not
 sent either when `~/.harnessforce/config.json` cannot be read.
+
+## Claude Code status line (`harnessforce status-line`)
+
+Claude Code gives its usage limits only to the status line command. `harnessforce login` therefore sets
+`statusLine.command` in the user settings to `<launcher> status-line`, keeping the other keys of `statusLine`, and
+records the status line it replaced in `~/.harnessforce/status-line.json`. The command keeps the used percentage and
+reset time of each window in `~/.harnessforce/claude-rate-limits/`, then runs your own status line with the same
+input, so what you see stays the same. It makes no network request. `harnessforce logout` puts your status line
+back.
+
+If something else replaces the status line afterwards, a later login leaves it, and `login` and `status` say that
+Claude Code usage limits are not collected. `harnessforce login --usage-limits on` wraps the new one. A status line
+set in a project's or managed settings takes the place of the user's, and no limits are collected there.
 
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
@@ -298,6 +312,8 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      status line and the record are left as they are so that the next run can retry. Every successful
      run that leaves no such status line also deletes the leftover `~/.harnessforce/usage-limits.json`
      and `usage-limits-state.json`.
+   - `statusLine`, unless this machine does not send the usage limits: see
+     [`harnessforce status-line`](#claude-code-status-line-harnessforce-status-line)
 6. It updates the Codex `config.toml` (`$CODEX_HOME` when it is an absolute path, otherwise `~/.codex`),
    changing only these items and keeping every other key and comment:
    - `[otel].exporter` and `[otel].trace_exporter`: OTLP/HTTP (`protocol = "binary"`) to the ingest endpoint's

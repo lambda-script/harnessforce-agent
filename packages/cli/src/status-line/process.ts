@@ -6,11 +6,15 @@ const shellOf = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) =>
 
 export const createStatusLineRunner =
 	(platform: NodeJS.Platform, env: NodeJS.ProcessEnv) =>
-	(command: string, input: Buffer): Promise<number> =>
+	(
+		command: string,
+		input: Buffer,
+		addedEnv: NodeJS.ProcessEnv = {},
+	): Promise<number> =>
 		new Promise((resolve) => {
 			const child = spawn(command, {
 				shell: shellOf(platform, env),
-				env,
+				env: { ...env, ...addedEnv },
 				stdio: ["pipe", "inherit", "inherit"],
 				windowsHide: true,
 			});

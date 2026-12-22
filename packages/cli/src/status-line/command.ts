@@ -1,41 +1,45 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { saveClaudeRateLimits } from "@harnessforce/agent-core/claude-rate-limits";
-import { isObject } from "@harnessforce/agent-core/object";
+import type { Env } from "@harnessforce/agent-core/types";
+import { fixedCliContext, recognizers } from "../shared/fixed-cli.js";
+import { userSettingsPath } from "../shared/settings.js";
+import { commandOf, isOurStatusLine, readStatusLineRecord } from "./wrap.js";
 
 // catch-layers.md「Weekly limit」: Claude CodeのstatusLineを包むcommand。端末の設定に残るため、消さない。
-// 名前は退役した`harnessforce usage-limits`で始めない（loginがそれを古いものとして戻すため）。
-const STATUS_LINE_COMMAND = "harnessforce status-line";
 
 // statusLineの入力はsessionの状態のJSONで、これより大きいものは読まない。
 const MAX_INPUT_BYTES = 1024 * 1024;
 
+// 元のstatusLineが`status-line`を呼び直すときの深さ。同じcommandを繰り返し起動し続けないために渡す。
+const DEPTH_ENV = "HARNESSFORCE_STATUS_LINE_DEPTH";
+
 export type StatusLineDeps = {
+	env: Env;
+	platform: NodeJS.Platform;
 	homeDir: string;
 	now: () => Date;
 	readStdin: (maxBytes: number) => Promise<Buffer>;
 	// 利用者のcommandをshellで実行する。出力は利用者の端末へそのまま渡り、終了コードを返す。
-	runStatusLine: (command: string, input: Buffer) => Promise<number>;
+	runStatusLine: (
+		command: string,
+		input: Buffer,
+		addedEnv: Env,
+	) => Promise<number>;
 };
 
 // 包む前のstatusLineのcommand。記録が無い、読めない場合と、自身を指す場合はundefined。
-async function originalCommand(homeDir: string): Promise<string | undefined> {
-	try {
-		const record: unknown = JSON.parse(
-			await readFile(
-				join(homeDir, ".harnessforce", "status-line.json"),
-				"utf8",
-			),
-		);
-		if (!isObject(record) || !isObject(record.original)) return undefined;
-		const { command } = record.original;
-		return typeof command === "string" &&
-			!command.startsWith(STATUS_LINE_COMMAND)
-			? command
-			: undefined;
-	} catch {
-		return undefined;
-	}
+async function originalCommand(
+	deps: StatusLineDeps,
+	depth: number,
+): Promise<string | undefined> {
+	const record = await readStatusLineRecord(deps.homeDir);
+	const wrapped = record[userSettingsPath(deps.env, deps.homeDir)];
+	const statusLine = [wrapped?.original, wrapped?.inner][depth];
+	return isOurStatusLine(
+		statusLine,
+		recognizers(fixedCliContext(deps)).isOurHead,
+	)
+		? undefined
+		: commandOf(statusLine);
 }
 
 /**
@@ -48,6 +52,9 @@ export async function statusLineCommand(deps: StatusLineDeps): Promise<number> {
 		input.toString("utf8"),
 		deps.now(),
 	).catch(() => undefined);
-	const command = await originalCommand(deps.homeDir);
-	return command === undefined ? 0 : deps.runStatusLine(command, input);
+	const depth = Number(deps.env[DEPTH_ENV] ?? 0);
+	const command = await originalCommand(deps, depth);
+	return command === undefined
+		? 0
+		: deps.runStatusLine(command, input, { [DEPTH_ENV]: String(depth + 1) });
 }

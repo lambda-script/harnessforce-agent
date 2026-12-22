@@ -6,6 +6,7 @@ import {
 	sendPendingTurns,
 	withoutUsageLimits,
 } from "@harnessforce/agent-core/session-turn";
+import { readSendUsageLimits } from "@harnessforce/agent-core/usage-limits-choice";
 import {
 	codexLocationStatePath,
 	hasPendingWork,
@@ -18,7 +19,6 @@ import { isToken } from "@harnessforce/semconv";
 import { deliverWork } from "../allow/deliver.js";
 import { releaseHeldSilently } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
-import { readSendUsageLimits } from "../config/device-settings.js";
 import {
 	codexRegistrationState,
 	hasMark,

@@ -25,14 +25,17 @@ describe("harnessforce status-line", () => {
 		await rm(home, { recursive: true, force: true });
 	});
 
-	const record = async (content: string) => {
+	const write = async (content: string) => {
 		await mkdir(join(home, ".harnessforce"), { recursive: true });
 		await writeFile(join(home, ".harnessforce", "status-line.json"), content);
 	};
-	const run = async (exitCode = 0) => {
+	const record = (wrapped: object) =>
+		write(JSON.stringify({ [join(home, ".claude/settings.json")]: wrapped }));
+	const run = async (exitCode = 0, env: Record<string, string> = {}) => {
 		const calls: { command: string; input: string }[] = [];
 		const result = await runCli(["status-line"], {
 			homeDir: home,
+			env,
 			now: () => NOW,
 			readStdin: async () => Buffer.from(INPUT),
 			runStatusLine: async (command, input) => {
@@ -44,9 +47,7 @@ describe("harnessforce status-line", () => {
 	};
 
 	it("keeps the rate limits and runs the user's status line with the same input", async () => {
-		await record(
-			JSON.stringify({ original: { type: "command", command: "my-line" } }),
-		);
+		await record({ original: { type: "command", command: "my-line" } });
 		const r = await run(3);
 		expect(r.calls).toEqual([{ command: "my-line", input: INPUT }]);
 		expect(r.code).toBe(3);
@@ -55,15 +56,24 @@ describe("harnessforce status-line", () => {
 	});
 
 	it.each([
-		["no record", undefined],
-		["a broken record", "{"],
-		["a record without a command", JSON.stringify({ original: {} })],
+		["no record", async () => {}],
+		["a broken record", () => write("{")],
+		["a record without a command", () => record({ original: {} })],
 		[
 			"a record that names itself",
-			JSON.stringify({ original: { command: "harnessforce status-line" } }),
+			() => record({ original: { command: "harnessforce status-line" } }),
 		],
-	])("shows nothing with %s", async (_name, content) => {
-		if (content !== undefined) await record(content);
+		[
+			"a record of another config directory",
+			() =>
+				write(
+					JSON.stringify({
+						"/elsewhere/settings.json": { original: { command: "x" } },
+					}),
+				),
+		],
+	])("shows nothing with %s", async (_name, arrange) => {
+		await arrange();
 		const r = await run();
 		expect(r.calls).toEqual([]);
 		expect(r.code).toBe(0);
@@ -71,9 +81,27 @@ describe("harnessforce status-line", () => {
 	});
 
 	it("still runs the user's status line when the rate limits cannot be saved", async () => {
-		await record(JSON.stringify({ original: { command: "my-line" } }));
+		await record({ original: { command: "my-line" } });
 		await writeFile(join(home, ".harnessforce", "claude-rate-limits"), "");
 		expect((await run()).calls).toHaveLength(1);
+	});
+
+	// 利用者の元のstatusLineを置き換えた道具が`status-line`を呼び直すと、包み直した後は入れ子になる。
+	it("runs the earlier status line when its own command calls it again, and stops after that", async () => {
+		await record({
+			original: { command: "hud" },
+			inner: { command: "my-line" },
+		});
+		const commandAt = async (depth?: string) =>
+			(
+				await run(
+					0,
+					depth === undefined ? {} : { HARNESSFORCE_STATUS_LINE_DEPTH: depth },
+				)
+			).calls.map((call) => call.command);
+		expect(await commandAt()).toEqual(["hud"]);
+		expect(await commandAt("1")).toEqual(["my-line"]);
+		expect(await commandAt("2")).toEqual([]);
 	});
 
 	it("refuses arguments", async () => {
