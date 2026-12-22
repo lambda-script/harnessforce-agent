@@ -136,8 +136,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # testの時間の多くは、子processとtimerの待ちである。coreより多いworkerで重ね、待ちの間もcoreを使う。
+      # 10まで増やすと、速くならずに、時間に依存するtestが落ちた。
       # Windowsだけは子processの起動がCPUを使い切り、重ねるとtestが5秒の制限を超えるため、packageを1つずつ走らせる（docs/development.md）。
-      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin --concurrency=${{ runner.os == 'Windows' && 1 || 2 }} -- --maxWorkers=${{ runner.os == 'Windows' && 4 || 10 }}
+      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin --concurrency=${{ runner.os == 'Windows' && 1 || 2 }} -- --maxWorkers=${{ runner.os == 'Windows' && 4 || 6 }}
 
   # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
