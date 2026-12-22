@@ -442,6 +442,37 @@ describe("console and requests", () => {
 		expect(JSON.stringify(logs)).not.toContain("after the limit");
 	});
 
+	it("tells that the limit is reached when errors fill part of it", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Mixed", `<script src="/mixed.js"></script>`) },
+			"/mixed.js": script(`Promise.reject(new Error("early rejection"));
+				setTimeout(() => {
+					for (let i = 0; i < 1100; i++) console.log("line " + i);
+					window.done = true;
+				}, 50);
+				throw new Error("early exception");`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		expect(logs).toHaveLength(MAX_CONSOLE_EVENTS);
+		expect(JSON.stringify(logs.at(-1))).toContain("reached the threshold");
+	});
+
+	it("records a console call and a rejection whose value cannot be serialized", async () => {
+		const { events } = await visit(() => ({
+			"/": { body: page("Symbols", `<script src="/symbol.js"></script>`) },
+			"/symbol.js": script(`console.log("with symbol", Symbol("id"));
+				Promise.reject(Symbol("reason"));
+				setTimeout(() => { window.done = true; }, 50);`),
+		}));
+		const logs = pluginPayloads<ConsoleLog>(events, CONSOLE);
+
+		expect(logs.map((log) => [log.level, ...log.payload])).toEqual([
+			["log", '"with symbol"', "[unserializable]"],
+			["error", '"Uncaught (in promise)"', "[unserializable]"],
+		]);
+	});
+
 	it("records no console or request of an iframe, even of a listed origin", async () => {
 		const framed = await serve(() => ({
 			"/outer": {
