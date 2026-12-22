@@ -116,8 +116,51 @@ describe("ci workflow", () => {
 		expect(runs(jobs["release-pr"] as Job)).toContain(
 			"node scripts/check-release-pr.mjs",
 		);
+		expect(jobs["release-checks"]?.if).toBe(`\${{ ${isReleasePr} }}`);
 		for (const name of ["check", "version-packages", "test", "node18-runtime"])
 			expect(jobs[name]?.if).toBe(`\${{ !(${isReleasePr}) }}`);
+	});
+
+	// docs/specs/release-checks.md: release PRとReleaseは同じ確認を通り、stagingのsecretは名前で渡す。
+	it("runs the release checks on the release pull request and before publishing", () => {
+		type Call = {
+			uses?: string;
+			with?: Record<string, unknown>;
+			secrets?: unknown;
+		};
+		const calls = [
+			ci.jobs["release-checks"],
+			workflow("release.yml").jobs.egress,
+		] as unknown as Call[];
+		for (const call of calls)
+			expect(call).toMatchObject({
+				uses: "./.github/workflows/egress-real.yml",
+				with: { "release-checks": true },
+				secrets: {
+					HARNESSFORCE_STG_INGEST_KEY: `\${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}`,
+					HARNESSFORCE_STG_API_TOKEN: `\${{ secrets.HARNESSFORCE_STG_API_TOKEN }}`,
+				},
+			});
+	});
+
+	it("checks the production paths before the real agents and staging after them", () => {
+		const steps = (workflow("egress-real.yml").jobs["egress-real"] as Job)
+			.steps as (Step & { id?: string; if?: string })[];
+		const indexOf = (text: string) =>
+			steps.findIndex((step) => step.run?.includes(text));
+		const paths = indexOf("node scripts/check-ingest-paths.mjs");
+		const agents = indexOf("pnpm egress:real");
+		const staging = indexOf("--config vitest.staging.config.ts");
+		expect(paths).toBeGreaterThan(-1);
+		expect(agents).toBeGreaterThan(paths);
+		expect(staging).toBeGreaterThan(agents);
+		// release PRでは必ず走る。mainへのpushでは、公開するcommitだけで走る。
+		expect(steps[paths]?.if).toBe(
+			"inputs.release-checks && (github.event_name == 'pull_request' || hashFiles('.changeset/*.md', '!.changeset/README.md') == '')",
+		);
+		expect(steps[staging]?.if).toBe(
+			`steps.${steps[paths]?.id}.outcome == 'success'`,
+		);
 	});
 
 	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。

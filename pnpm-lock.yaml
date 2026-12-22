@@ -237,6 +237,9 @@ importers:
       '@harnessforce/semconv':
         specifier: workspace:*
         version: link:../semconv
+      '@sinclair/typebox':
+        specifier: ^0.34.52
+        version: 0.34.52
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.11

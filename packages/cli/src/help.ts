@@ -150,6 +150,7 @@ Examples:
        harnessforce config get|set agents [claude_code,codex]
        harnessforce config get|set mcp [on|off]
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
+       harnessforce config get|set repository-rules [on|off]
        harnessforce config get|set session-context [none|minimal|full]
        harnessforce config get|set plugin-auto-update [on|off]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
@@ -177,6 +178,10 @@ Settings:
                          long.
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
+  repository-rules       Let the hooks run "harnessforce rules build", which
+                         starts your agent once when the rules or tool
+                         settings of a repository change. On by default,
+                         off with the metadata preset.
   plugin-auto-update     Let Claude Code and Codex update the Harnessforce
                          plugin (on), or pin it to the version installed now
                          (off).
@@ -692,6 +697,40 @@ Examples:
   harnessforce forward
 `,
 	},
+	rules: {
+		summary: "Build the rules of a repository (used by the plugin hooks)",
+		text: `Usage: harnessforce rules build --agent <claude_code|codex> [--cwd <dir>]
+
+When to use:
+  You normally never run it. The SessionStart hooks start it in the background
+  when the rules, skills, tool settings, package scripts or CI workflows of a
+  repository changed since the last build.
+
+What it does:
+  Starts your own agent once (claude -p or codex exec, with your login and your
+  usage allowance) with no tool that runs commands or reads files, gives it those
+  tracked files, and keeps the globs, regular expressions and counts it returns
+  in ~/.harnessforce/rules/. Values that the schema cannot hold are left out, and
+  an answer that still does not match it is discarded.
+  The next session start sends the rules with the config snapshot.
+  "harnessforce config set repository-rules off" stops it.
+
+Sends:
+  The content of those files to the model provider of your agent.
+
+Does not send:
+  Anything to Harnessforce.
+
+Exit codes:
+  0  Built, or nothing to do (turned off, not a git repository, no change, or
+     already running).
+  1  The agent did not answer, or its answer was discarded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce rules build --agent claude_code --cwd "$PWD"
+`,
+	},
 	allow: {
 		summary: "Decide whether a session is sent (used by the plugin hooks)",
 		text: `Usage: harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-start --session-id <id> --cwd <dir>
@@ -971,6 +1010,7 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("otel-headers"),
 	row("forward"),
 	row("allow"),
+	row("rules"),
 	row("hook"),
 	row("session"),
 	row("collect"),

@@ -30,6 +30,16 @@ jobs:
       - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - run: node scripts/check-release-pr.mjs
 
+  # release PRをmergeすると公開される。本番が受け口を持たない送信や、stagingで読めない送信を持つreleaseをmergeさせない。
+  release-checks:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/egress-real.yml
+    with:
+      release-checks: true
+    secrets:
+      HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
+      HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
+
   check:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
@@ -152,7 +162,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [check, version-packages, test, node18-runtime, release-pr]
+    needs: [check, version-packages, test, node18-runtime, release-pr, release-checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

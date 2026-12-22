@@ -178,6 +178,9 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		readProcess: async () => undefined,
 		peerLookup: async () => undefined,
 		spawnBackground: () => {},
+		runRulesAgent: async () => {
+			throw new Error("the agent must not be launched");
+		},
 		pid: 4242,
 		isAlive: () => false,
 		execGit: async () => ({ ok: true, stdout: "" }),

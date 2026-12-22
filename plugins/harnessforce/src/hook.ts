@@ -51,6 +51,10 @@ import { vulnerableNodeLine } from "@harnessforce/agent-core/node-security";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import {
+	readSessionRules,
+	snapshotRules,
+} from "@harnessforce/agent-core/repository-rules/snapshot";
+import {
 	isSelfCountGuardOff,
 	mcpNotReadyLine,
 	preToolUseDeny,
@@ -84,6 +88,7 @@ import {
 } from "@harnessforce/agent-core/work-location";
 import type {
 	ConfigSnapshot,
+	RepositoryRules,
 	SendConfiguration,
 	SessionRegistration,
 } from "@harnessforce/semconv";
@@ -143,6 +148,10 @@ export type HookDeps = {
 	stderr: (text: string) => void;
 	homeDir: string;
 	managedDir: string;
+	// 組織が配る`/etc/harnessforce/managed.json`の場所。読まない端末ではundefined。
+	organizationFile: string | undefined;
+	// `harnessforce rules build`をhookの外のprocessとして起動し、終わりを待たない。
+	startRulesBuild: (cwd: string) => Promise<void>;
 	// `harnessforce allow`を起動して、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読む。
 	readAllowance: (request: AllowRequest) => Promise<AllowRead>;
 	// 利用者用のkeyの401をCLIへ渡す。CLIがそのWorkspaceの許可の写しを消し、以後のsessionを送らない。
@@ -517,10 +526,31 @@ async function collectComponents(
 	return undefined;
 }
 
+// catch-layers.md「規則を作る処理」: config snapshotを送る端末で、入力が変わっていれば規則を作り直す。
+// 返すのは今ある規則で、作り直した規則は次のsessionで送る。読めなくても構成は送る。
+async function prepareRules(
+	input: HookInput,
+	deps: Deps,
+): Promise<RepositoryRules | undefined> {
+	const repository = await readSessionRules({
+		cwd: input.cwd,
+		homeDir: deps.homeDir,
+		organizationFile: deps.organizationFile,
+		configDir: resolve(
+			absoluteEnv(deps.env.CLAUDE_CONFIG_DIR) ?? join(deps.homeDir, ".claude"),
+		),
+		git: deps.git,
+	}).catch(logError(deps));
+	if (repository?.isStale)
+		await deps.startRulesBuild(input.cwd).catch(logError(deps));
+	return repository?.rules;
+}
+
 // gitのrepositoryの外でも送る。componentsが0件なら送らない。
 async function sendConfigSnapshot(
 	input: HookInput,
 	components: ConfigComponent[],
+	rules: RepositoryRules | undefined,
 	destination: Destination,
 	deps: Deps,
 ): Promise<SendOutcome | undefined> {
@@ -529,6 +559,7 @@ async function sendConfigSnapshot(
 		agent: "claude_code",
 		agent_session_id: input.sessionId,
 		components,
+		...snapshotRules(rules, components),
 	};
 	return send(
 		destination,
@@ -662,6 +693,9 @@ async function sendResolved(
 	const isHelperRunnable = checksSettings
 		? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true)
 		: Promise.resolve(true);
+	const rules = sendsSnapshot
+		? prepareRules(input, deps)
+		: Promise.resolve(undefined);
 	const [registration, snapshot, unsent, configured, helperRunnable] =
 		await Promise.all([
 			registers
@@ -670,10 +704,16 @@ async function sendResolved(
 					)
 				: undefined,
 			sendsSnapshot
-				? collected
-						.then((components) =>
+				? Promise.all([collected, rules])
+						.then(([components, found]) =>
 							components
-								? sendConfigSnapshot(input, components, destination, deps)
+								? sendConfigSnapshot(
+										input,
+										components,
+										found,
+										destination,
+										deps,
+									)
 								: undefined,
 						)
 						.catch(logError(deps))
@@ -1461,7 +1501,8 @@ async function runParsedHook(
 			}
 		: hookDeps.env;
 	const input = parseHookInput(rawInput, env, namedAgent);
-	if (!input) return;
+	// catch-layers.md「自身のtelemetryを数えない」: 規則を作るagentのsessionは、何も送らず何も出力しない。
+	if (!input || env.HARNESSFORCE_RULES_BUILD) return;
 	const handler = handlerFor(event, input.agent);
 	if (!handler) return;
 	// Antigravityは、subagentの会話でもSessionStartを出す。親のSessionを登録し直さず、contextも注入しない。

@@ -23,6 +23,7 @@ import {
 	relaunchWithoutRuntimeVariables,
 	spawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
+import { organizationFileFor } from "@harnessforce/agent-core/repository-rules/switch";
 import {
 	CLAUDE_MCP_SERVER,
 	isClaudeMcpNotReady,
@@ -39,9 +40,11 @@ import {
 	createAllowReader,
 	createCliVersionReader,
 	createNoticeShownReporter,
+	createRulesBuildStarter,
 	createUnauthorizedReporter,
 	createWorkDeliverer,
 	execHf,
+	startDetached,
 } from "./user-key.js";
 
 // buildがpackage.jsonの版と、接続先を与えたbuildかと、接続先を埋め込む（build.mjs）。
@@ -139,6 +142,11 @@ async function main(): Promise<void> {
 		stderr: (text) => process.stderr.write(text),
 		homeDir: homedir(),
 		managedDir,
+		organizationFile: organizationFileFor(process.platform),
+		startRulesBuild: createRulesBuildStarter({
+			...hfOptions,
+			exec: startDetached,
+		}),
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
 		reportNoticeShown: createNoticeShownReporter(hfOptions),

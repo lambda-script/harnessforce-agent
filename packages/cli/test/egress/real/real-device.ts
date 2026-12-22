@@ -54,7 +54,7 @@ export type RealDevice = EgressFixture & {
 
 // この端末のhomeで起動した転送口（Codexのhelperかhookが起動し、接続元が終わった後も5分残る）を止める。
 // 環境変数を読めるLinuxだけで探す。ほかのOSでは、転送口が自分で終了するのを待つ。
-function stopForwarders(home: string) {
+function stopForwarders(home: string, cliBin: string) {
 	let pids: string[] = [];
 	try {
 		pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
@@ -66,7 +66,7 @@ function stopForwarders(home: string) {
 			const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
 			const env = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
 			if (
-				args.includes(CLI_BIN) &&
+				args.includes(cliBin) &&
 				args.includes("forward") &&
 				env.includes(`HOME=${home}`)
 			)
@@ -94,16 +94,18 @@ export async function realDevice(
 	// 既定のWorkspaceに足すものと、loginするWorkspaceの順。既定は、足したWorkspace、既定のWorkspaceの順。
 	options: Parameters<typeof egressFixture>[1] & {
 		logins?: readonly string[];
+		// 動かすCLIのbin.js。既定は、保存先だけを差し替えたCLIである。
+		cliBin?: string;
 	} = {},
 ): Promise<RealDevice> {
-	const { logins, ...extra } = options;
+	const { logins, cliBin = CLI_BIN, ...extra } = options;
 	const fixture = await egressFixture(scenario, extra);
-	onTestFinished(() => stopForwarders(fixture.home));
+	onTestFinished(() => stopForwarders(fixture.home, cliBin));
 	const bin = tempDir("hf-egress-bin-");
 	executable(
 		bin,
 		"harnessforce",
-		`#!/bin/sh\nexec "${process.execPath}" "${CLI_BIN}" "$@"\n`,
+		`#!/bin/sh\nexec "${process.execPath}" "${cliBin}" "$@"\n`,
 	);
 	for (const opener of ["xdg-open", "open"]) executable(bin, opener, OPENER);
 	const env = {
