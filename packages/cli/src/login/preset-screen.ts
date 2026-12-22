@@ -103,6 +103,17 @@ function firstChoiceLines(
 	];
 }
 
+// catch-layers.md「Weekly limit」: 利用枠は個人の契約で、仕事以外の使用量も含むため、送ることと止め方を画面で示す。
+const usageLimitsLines = (device: Readonly<Record<string, unknown>>) =>
+	device.send_usage_limits === undefined || device.send_usage_limits === true
+		? [
+				"Either preset also sends how much of your Codex usage limits you have used, including use",
+				"outside work, and when each limit resets. `--usage-limits off` leaves it out.",
+			]
+		: [
+				"This machine does not send the usage limits. `--usage-limits on` sends them.",
+			];
+
 /** 構成の画面。最後の行は答え方。 */
 export function presetScreen({
 	projects,
@@ -147,6 +158,8 @@ export function presetScreen({
 		"",
 		...offered.flatMap((name) => options[name]),
 		"  0) Not now: nothing is sent",
+		"",
+		...usageLimitsLines(device),
 		"",
 		...(limits === undefined ? [] : [...limitLines(limits), ""]),
 		...(offered.includes("team") ? [...MCP_CONNECTION_LINES, ""] : []),

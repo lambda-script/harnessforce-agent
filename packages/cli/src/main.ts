@@ -220,7 +220,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let agent: Agent | undefined;
 	let configDir: string | undefined;
 	const choices: LoginArgs["choices"] = {};
-	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
+	const onOff = {
+		"--send-content": "send_content",
+		"--mcp": "mcp",
+		"--usage-limits": "send_usage_limits",
+	} as const;
 	for (let i = 0; i < args.length; ) {
 		const arg = args[i] as string;
 		const value = args[i + 1];
@@ -306,7 +310,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 2;
 			continue;
 		}
-		if (arg === "--send-content" || arg === "--mcp") {
+		if (
+			arg === "--send-content" ||
+			arg === "--mcp" ||
+			arg === "--usage-limits"
+		) {
 			const choice = onOff[arg];
 			if (choices[choice] !== undefined) return twice(arg);
 			if (value === undefined) return needsValue(arg);
@@ -324,6 +332,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 		...(pluginVersion === undefined ? [] : ["--plugin-version"]),
 		...(isDryRun ? ["--dry-run"] : []),
 	][0];
@@ -339,6 +348,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 	][0];
 	if (agent !== undefined && deviceFlag !== undefined)
 		return { error: `"--agent" cannot be used with "${deviceFlag}"` };

@@ -404,6 +404,52 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(readDevice(home.home).send_content).toBe(true);
 	});
 
+	// catch-layers.md「Weekly limit」: 利用枠の消費率を送るかはloginで本人が選び、選ばなければ送る。
+	it("records --usage-limits and keeps it when a later login leaves it out", async () => {
+		const home = metadataHome();
+		await loginIn(home);
+		expect(readDevice(home.home)).not.toHaveProperty("send_usage_limits");
+
+		const off = await loginIn(home, ["--usage-limits", "off"], {
+			keepsDiff: true,
+		});
+		expect(off.result.err).toContain("  + send_usage_limits = false\n");
+		await loginIn(home);
+		expect(readDevice(home.home).send_usage_limits).toBe(false);
+
+		await loginIn(home, ["--usage-limits", "on"]);
+		expect(readDevice(home.home).send_usage_limits).toBe(true);
+	});
+
+	it("records --usage-limits given with the preset asked after logging in", async () => {
+		const home = makeHome("{}");
+		const server = await startCredentialsServer();
+		const result = await runLogin(["--usage-limits", "off"], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async () => "1",
+		});
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).send_usage_limits).toBe(false);
+	});
+
+	it.each([
+		[["--usage-limits"]],
+		[["--usage-limits", "no"]],
+		[["--usage-limits", "off", "--usage-limits", "off"]],
+		[["--connect-only", "--usage-limits", "off"]],
+		[["--agent", "codex", "--usage-limits", "off"]],
+	])("rejects the arguments %j without logging in", async (argv) => {
+		const home = makeHome("{}");
+		const { result, server } = await loginIn(home, argv);
+		expect(result.code).toBe(2);
+		expect(result.err).toContain("Usage: harnessforce login");
+		expect(server.metadataRequests()).toEqual([]);
+	});
+
 	// 接続した後に止まっても、発行したkeyと接続の記録は残し、次のloginは認証をやり直さない。
 	it("keeps the new key when --projects names an unknown key, and the next login does not log in again", async () => {
 		const home = makeHome("{}");

@@ -1763,7 +1763,7 @@ async function eachRow(path, visit) {
 		return false;
 	}
 }
-const turnOf = (agent, source, { context, compactions, attachments }) => ({
+const turnOf = (agent, source, { context, compactions, attachments, usageLimits = [] }) => ({
 	agent,
 	agent_session_id: source.sessionId,
 	turn_id: source.turnId,
@@ -1771,7 +1771,7 @@ const turnOf = (agent, source, { context, compactions, attachments }) => ({
 	...context ? { context } : {},
 	compactions: compactions.slice(-20),
 	attachments: attachments.slice(0, 100),
-	usage_limits: []
+	usage_limits: usageLimits.slice(0, 4)
 });
 const PASTED = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g;
 function promptAttachments(content) {
@@ -1914,11 +1914,16 @@ async function queueTurn(statePath, source, read) {
 		pending: [...others, turn].slice(-100)
 	});
 }
+/** 利用枠の消費率を送らない端末のturn。 */
+const withoutUsageLimits = (turn) => ({
+	...turn,
+	usage_limits: []
+});
 /** 送っていないturnをまとめて送る。受け付けられなければ残し、次の`Stop`が送る。 */
-async function sendPendingTurns(statePath, destination, fetchImpl) {
+async function sendPendingTurns(statePath, destination, fetchImpl, { isSendingUsageLimits = true } = {}) {
 	const state = await readState$1(statePath);
 	if (!state || state.pending.length === 0) return void 0;
-	const outcome = await postItems(destination, "v1/sessions/turns", state.pending, fetchImpl);
+	const outcome = await postItems(destination, "v1/sessions/turns", isSendingUsageLimits ? state.pending : state.pending.map(withoutUsageLimits), fetchImpl);
 	if (outcome.kind !== "accepted") return outcome;
 	const sent = new Set(state.pending.map((turn) => JSON.stringify(turn)));
 	const latest = await readState$1(statePath) ?? state;

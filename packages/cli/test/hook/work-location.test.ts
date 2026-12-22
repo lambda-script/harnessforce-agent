@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionTurnSchema } from "@harnessforce/semconv";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
@@ -15,6 +15,7 @@ import {
 } from "../../src/credentials/keychain.js";
 import {
 	allowRepositories,
+	mergeDeviceConfig,
 	recordSentSession,
 	writeAllowCopy,
 } from "../support/allow.js";
@@ -111,7 +112,16 @@ function codexSession(
 	};
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
-	return { root, worktree, run, sent, keychainWithTimeoutCalls, home, reflogs };
+	return {
+		root,
+		worktree,
+		run,
+		sent,
+		keychainWithTimeoutCalls,
+		home,
+		reflogs,
+		recorded,
+	};
 }
 
 describe("harnessforce hook post-tool-use and stop", () => {
@@ -435,6 +445,13 @@ describe("session turn from the Codex Stop hook", () => {
 					type: "event_msg",
 					payload: {
 						type: "token_count",
+						rate_limits: {
+							primary: {
+								used_percent: 25,
+								window_minutes: 300,
+								resets_at: 1_790_000_000,
+							},
+						},
 						info: {
 							last_token_usage: { input_tokens: 5000 },
 							model_context_window: 258400,
@@ -459,7 +476,58 @@ describe("session turn from the Codex Stop hook", () => {
 		context: { used_tokens: 5000, window_tokens: 258400 },
 		compactions: [],
 		attachments: [],
-		usage_limits: [],
+		usage_limits: [
+			{
+				window_minutes: 300,
+				used_percent: 25,
+				resets_at: "2026-09-21T14:13:20.000Z",
+			},
+		],
+	});
+
+	it.each([
+		["chose not to send it", '{"send_usage_limits":false}'],
+		["holds a value that is not a choice", '{"send_usage_limits":"off"}'],
+		["has settings that cannot be read", "{"],
+	])(
+		"sends the turn without the usage on a machine that %s",
+		async (_, config) => {
+			const s = codexSession();
+			// sessionを許可した記録を書き終えてから、端末の設定を書き換える。
+			await s.recorded;
+			if (config === "{")
+				writeFileSync(join(s.home, ".harnessforce", "config.json"), config);
+			else mergeDeviceConfig(s.home, JSON.parse(config));
+			await s.run("stop", rolloutOf()("t-1"));
+
+			expect(turns(s.sent).map((r) => r.body)).toEqual([
+				[{ ...turn("t-1"), usage_limits: [] }],
+			]);
+		},
+	);
+
+	it("does not send later the usage of a turn recorded while it was off", async () => {
+		let status = 503;
+		const s = codexSession(() => status);
+		const next = rolloutOf();
+		await s.recorded;
+		mergeDeviceConfig(s.home, { send_usage_limits: false });
+		await s.run("stop", next("t-1"));
+		const config = join(s.home, ".harnessforce", "config.json");
+		writeFileSync(
+			config,
+			JSON.stringify({
+				...JSON.parse(readFileSync(config, "utf8")),
+				send_usage_limits: true,
+			}),
+		);
+		status = 202;
+		await s.run("stop", next("t-2"));
+
+		expect(turns(s.sent).at(-1)?.body).toEqual([
+			{ ...turn("t-1"), usage_limits: [] },
+			turn("t-2"),
+		]);
 	});
 
 	it("sends the numbers of the turn with the key of the session's Workspace, without the prompt", async () => {
