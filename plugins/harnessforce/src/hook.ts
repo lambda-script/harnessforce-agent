@@ -87,6 +87,7 @@ import type {
 	SendConfiguration,
 	SessionRegistration,
 } from "@harnessforce/semconv";
+import { agentsWindowDataDir } from "./agents-window.js";
 import { readFixedKey } from "./fixed-key.js";
 import { grokScratchDir } from "./grok.js";
 import { type HookInput, parseHookInput } from "./input.js";
@@ -161,6 +162,8 @@ export type HookDeps = {
 	nodeVersion: string;
 	// HarnessforceのMCP serverが設定されているのに、接続できないか認証が要るか。読めない、設定が無い、接続済みならfalse。
 	isMcpNotReady: () => Promise<boolean>;
+	// Grok Buildのpluginのhookから起動した（Agents Window）。
+	agentsWindow?: boolean;
 };
 
 // runHookが、要求に版を申告するfetchへ差し替えた依存。baseFetchは差し替える前のfetchとする。
@@ -1249,11 +1252,22 @@ async function onPreToolUse(input: HookInput, deps: Deps): Promise<void> {
 		deps.stdout(preToolUseDeny(selfCountDenial("claude_code", reason)));
 }
 
+// Agents Windowはsubagentの終わりを`subagentStop`で伝える。Agent toolの1回の呼び出しとして数える。
+async function onSubagentStop(input: HookInput, deps: Deps): Promise<void> {
+	const event =
+		input.fields.status === "error" ? "post-tool-use-failure" : "post-tool-use";
+	await onCountingEvent(event)(
+		{ ...input, fields: { ...input.fields, tool_name: "Agent" } },
+		deps,
+	);
+}
+
 const HANDLERS = new Map<string, Handler>([
 	["session-start", onSessionStart],
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["subagent-stop", onSubagentStop],
 	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
@@ -1263,8 +1277,25 @@ const HANDLERS = new Map<string, Handler>([
 	),
 ]);
 
+// Agents Windowは、contextの外で`--agent`の値を知る手段を持たない。record-sessionのskillはClaude CodeとCodexの値だけを持つ。
+const AGENTS_WINDOW_SESSION_LINE =
+	"In Grok Build, pass `--agent grok_build` to the `harnessforce session` commands.";
+
+// SessionStartの出力をAgents Windowの`additional_context`にする。他の出力（`systemMessage`）は、Agents Windowが持たない。
+const agentsWindowStdout = (stdout: Deps["stdout"]) => (text: string) => {
+	const context = (
+		JSON.parse(text) as {
+			hookSpecificOutput?: { additionalContext?: string };
+		}
+	).hookSpecificOutput?.additionalContext;
+	if (context === undefined) return;
+	stdout(
+		`${JSON.stringify({ additional_context: `${context}\n\n${AGENTS_WINDOW_SESSION_LINE}` })}\n`,
+	);
+};
+
 /**
- * agent-coverage.md「Grok Build」: stdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
+ * agent-coverage.md「Grok Build」: Terminal UIではstdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
  * Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
  */
 async function forGrok(deps: Deps): Promise<Deps> {
@@ -1279,7 +1310,7 @@ async function forGrok(deps: Deps): Promise<Deps> {
 	}
 	return {
 		...deps,
-		stdout: () => {},
+		stdout: deps.agentsWindow ? agentsWindowStdout(deps.stdout) : () => {},
 		readAllowance: (request) => deps.readAllowance({ ...request, agent }),
 		reportUnauthorized: (report) =>
 			deps.reportUnauthorized({ ...report, agent }),
@@ -1293,16 +1324,24 @@ export async function runHook(
 	hookDeps: HookDeps,
 ): Promise<void> {
 	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput, hookDeps.env);
+	// Agents WindowのhookはpluginのCLAUDE_PLUGIN_DATAを持たない。
+	const env = hookDeps.agentsWindow
+		? {
+				...hookDeps.env,
+				CLAUDE_PLUGIN_DATA: agentsWindowDataDir(hookDeps.homeDir),
+			}
+		: hookDeps.env;
+	const input = parseHookInput(rawInput, env, hookDeps.agentsWindow);
 	if (!handler || !input) return;
 	// Harnessforceへの要求に版を申告し、応答の更新の状態を保存する（client-updates.md「版の申告」）。
 	const deps: Deps = {
 		...hookDeps,
+		env,
 		baseFetch: hookDeps.fetch,
 		fetch: recordingFetch(
 			hookDeps.fetch,
 			hookDeps.client,
-			pluginStatePath(hookDeps.env),
+			pluginStatePath(env),
 			hookDeps.now,
 		),
 	};

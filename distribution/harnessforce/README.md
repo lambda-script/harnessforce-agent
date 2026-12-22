@@ -55,6 +55,16 @@ session. It needs a CLI that accepts `--agent grok_build`; an older one sends no
 until you update it. This has not been confirmed in a running Grok Build session: it follows the
 published source of Grok Build.
 
+The Grok Build Agents Window runs the hooks of the Grok Build manifest of this plugin
+(`.cursor-plugin/plugin.json`), not those of the Claude Code plugin: add the
+[`distribution/harnessforce`](../../distribution/harnessforce) folder as a Grok Build plugin. Its sessions are
+recorded as `grok_build` under their `conversation_id`, with subagents in the Session of their parent, the work
+locations and commits, and the names and counts of the tools used; no model, tokens or cost, and no config
+snapshot, prompt, response, tool content or email address. The session context is added at the start of a
+session, so the `record-session` skill can link it to an Issue. To read Harnessforce from the Agents Window, add
+the MCP server `https://harnessforce.dev/mcp` in its MCP settings. This has not been confirmed in a running
+Agents Window: it follows the published documentation of Grok Build.
+
 ## What it contains
 
 | Part | Purpose |

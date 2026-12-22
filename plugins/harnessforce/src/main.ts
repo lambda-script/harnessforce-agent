@@ -104,9 +104,11 @@ async function main(): Promise<void> {
 		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
 		"settings.json",
 	);
+	// Grok Buildのpluginのhookだけが、agentを引数で名乗る（agent-coverage.md「Grok Build」）。
+	const agentsWindow = process.argv[3] === "grok_build";
 	// Grok Buildはuser settingsの`env`をhookへ渡さないため、送信先を読み足す。
 	const env =
-		parseHookInput(raw, process.env)?.agent === "grok_build"
+		parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build"
 			? await grokHookEnv(process.env, { userSettingsPath, managedDir })
 			: process.env;
 	const hfOptions = {
@@ -119,6 +121,7 @@ async function main(): Promise<void> {
 		pluginVersion: __HF_PLUGIN_VERSION__,
 	};
 	await runHook(process.argv[2] ?? "", raw, {
+		agentsWindow,
 		env,
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。

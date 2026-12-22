@@ -5,7 +5,7 @@ import {
 	recordAttribution,
 	recordRegisteredWorkspace,
 } from "../allow/attribution.js";
-import { AGENTS, type Agent } from "../allow/choices.js";
+import { SESSION_AGENTS, type SessionAgent } from "../allow/choices.js";
 import {
 	type AllowCommandDeps,
 	checkIssue,
@@ -42,7 +42,7 @@ export type SessionArgs =
 	| {
 			kind: "start";
 			issue: string;
-			agent: Agent;
+			agent: SessionAgent;
 			agentSessionId: string;
 			json: boolean;
 	  }
@@ -103,8 +103,8 @@ function splitArgs(
 	return { values, words, json };
 }
 
-const isAgent = (value: string | undefined): value is Agent =>
-	(AGENTS as readonly string[]).includes(value ?? "");
+const isAgent = (value: string | undefined): value is SessionAgent =>
+	(SESSION_AGENTS as readonly string[]).includes(value ?? "");
 
 export function parseSessionArgs(
 	args: readonly string[],
