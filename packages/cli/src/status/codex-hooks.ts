@@ -29,8 +29,14 @@ export type CodexHooksReader = () => Promise<
 
 export type CodexHookTrust = {
 	is_checked: boolean;
+	// sessionを登録するhandlerが、どれも動かない。
+	is_unrecorded: boolean;
 	blocked: { event: string; trust: "untrusted" | "modified" }[];
 };
+
+// どれか1つが動けば、sessionは登録される（correlation.md「Codexのhook」）。同じeventに登録しないhandlerもあるため、
+// eventではなくsubcommandで見分ける。
+const REGISTERING_SUBCOMMANDS = ["session-start", "user-prompt-submit"];
 
 const TIMEOUT_MS = 5000;
 
@@ -139,20 +145,28 @@ export async function readCodexHookTrust(
 		});
 	if (!(await hasHandler(deps, isOurs))) return null;
 	const hooks = await deps.codexHooks().catch(() => undefined);
-	if (hooks === undefined) return { is_checked: false, blocked: [] };
+	if (hooks === undefined)
+		return { is_checked: false, is_unrecorded: false, blocked: [] };
 	// 1つのeventに複数のhandlerを書くため、eventごとに1回だけ示す。
 	const blocked = new Map<string, "untrusted" | "modified">();
+	const registering: string[] = [];
 	for (const { eventName, command, trustStatus } of hooks) {
-		if (trustStatus !== "untrusted" && trustStatus !== "modified") continue;
 		if (!isOurs(command)) continue;
+		if (REGISTERING_SUBCOMMANDS.some((sub) => command.endsWith(` hook ${sub}`)))
+			registering.push(trustStatus);
+		if (!isBlocked(trustStatus)) continue;
 		const event = `${eventName.charAt(0).toUpperCase()}${eventName.slice(1)}`;
 		blocked.set(event, trustStatus);
 	}
 	return {
 		is_checked: true,
+		is_unrecorded: registering.length > 0 && registering.every(isBlocked),
 		blocked: [...blocked].map(([event, trust]) => ({ event, trust })),
 	};
 }
+
+const isBlocked = (trust: string): trust is "untrusted" | "modified" =>
+	trust === "untrusted" || trust === "modified";
 
 async function hasHandler(
 	deps: TrustDeps,
@@ -183,9 +197,6 @@ const TRUST_LABELS = {
 	modified: "changed since you trusted it",
 } as const;
 
-// どちらか一方が動けば、sessionは登録される（correlation.md「Codexのhook」）。
-const REGISTERING_EVENTS = ["SessionStart", "UserPromptSubmit"];
-
 export function codexHookTrustLines(trust: CodexHookTrust | null): string[] {
 	if (trust === null) return [];
 	if (!trust.is_checked)
@@ -196,10 +207,7 @@ export function codexHookTrustLines(trust: CodexHookTrust | null): string[] {
 	const names = trust.blocked
 		.map(({ event, trust }) => `${event} (${TRUST_LABELS[trust]})`)
 		.join(", ");
-	const isUnrecorded = REGISTERING_EVENTS.every((name) =>
-		trust.blocked.some(({ event }) => event === name),
-	);
 	return [
-		`Codex does not run these Harnessforce hooks: ${names}. Run \`/hooks\` in Codex and trust them${isUnrecorded ? ". Until you do, Codex sessions are not recorded" : ""}`,
+		`Codex does not run these Harnessforce hooks: ${names}. Run \`/hooks\` in Codex and trust them${trust.is_unrecorded ? ". Until you do, Codex sessions are not recorded" : ""}`,
 	];
 }

@@ -1150,6 +1150,7 @@ describe("harnessforce status and the trust of the Codex hooks", () => {
 		]);
 		expect(JSON.parse((await run(["--json"], deps)).out).codex_hooks).toEqual({
 			is_checked: true,
+			is_unrecorded: false,
 			blocked: [
 				{ event: "UserPromptSubmit", trust: "untrusted" },
 				{ event: "SubagentStart", trust: "modified" },
@@ -1201,7 +1202,7 @@ describe("harnessforce status and the trust of the Codex hooks", () => {
 		expect(trustLines((await run([], listed())).out)).toEqual([]);
 		expect(
 			JSON.parse((await run(["--json"], listed())).out).codex_hooks,
-		).toEqual({ is_checked: true, blocked: [] });
+		).toEqual({ is_checked: true, is_unrecorded: false, blocked: [] });
 	});
 
 	it("says it could not check when Codex does not answer", async () => {
@@ -1212,6 +1213,7 @@ describe("harnessforce status and the trust of the Codex hooks", () => {
 		]);
 		expect(JSON.parse((await run(["--json"])).out).codex_hooks).toEqual({
 			is_checked: false,
+			is_unrecorded: false,
 			blocked: [],
 		});
 	});
