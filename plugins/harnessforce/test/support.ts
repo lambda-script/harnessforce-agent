@@ -123,6 +123,7 @@ export function harness(options: HarnessOptions = {}) {
 	const noticeShownReports: UnauthorizedReport[] = [];
 	const workDeliveries: WorkDelivery[] = [];
 	const rulesBuilds: string[] = [];
+	const sleeps: number[] = [];
 	// stdoutへの出力と、示した1行の記録の順。
 	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
@@ -132,6 +133,9 @@ export function harness(options: HarnessOptions = {}) {
 		env: { ...options.env },
 		now: () => new Date("2026-09-26T00:00:00Z"),
 		processStartMs: Date.parse("2026-09-26T00:00:00Z"),
+		sleep: async (ms) => {
+			sleeps.push(ms);
+		},
 		// 既定では存在しないdirectoryを指し、構成が0件（snapshotを送らない）になる。
 		homeDir: options.homeDir ?? "/nonexistent/hf-home",
 		managedDir: managedDir(
@@ -227,6 +231,7 @@ export function harness(options: HarnessOptions = {}) {
 		noticeShownReports,
 		workDeliveries,
 		rulesBuilds,
+		sleeps,
 		order,
 		cliVersionReads: () => cliVersionReads,
 		mcpEnables: () => mcpEnables,
