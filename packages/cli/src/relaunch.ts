@@ -1,3 +1,4 @@
+import { isClaudeCodeCloud } from "@harnessforce/agent-core/cloud";
 import { RESTART_FAILED_WARNING } from "@harnessforce/agent-core/hook-warning";
 import {
 	relaunchThroughEnvProxy,
@@ -19,6 +20,7 @@ const SENDING_COMMANDS = new Set([
 	"hook",
 	"session",
 	"link",
+	"recordings",
 ]);
 const isSending = (argv: readonly string[]) =>
 	SENDING_COMMANDS.has(argv[0] ?? "") ||
@@ -59,12 +61,31 @@ async function relaunchCollect(
 	return outcome.kind === "exited" ? outcome.code : 0;
 }
 
+/**
+ * agent-coverage.md「cloudの動作」: Claude Codeのcloudの`harnessforce recordings upload`も、環境のproxyを通して送る。
+ * 起動し直せなくてもsessionを止めない。
+ */
+async function relaunchCloudRecordings(
+	deps: RelaunchDeps,
+): Promise<number | undefined> {
+	const outcome = await relaunchThroughEnvProxy({
+		env: deps.env,
+		spawnSelf: deps.spawnSelf,
+	});
+	if (outcome.kind === "not-needed") return undefined;
+	if (outcome.kind === "exited") return outcome.code;
+	deps.stdout("Recording not uploaded: could not restart harnessforce\n");
+	return 0;
+}
+
 // 起動し直した場合はその終了コード、このprocessで続ける場合はundefinedを返す。
 export async function relaunchHf(
 	argv: readonly string[],
 	deps: RelaunchDeps,
 ): Promise<number | undefined> {
 	if (argv[0] === "collect") return relaunchCollect(argv, deps);
+	if (argv[0] === "recordings" && isClaudeCodeCloud(deps.env))
+		return relaunchCloudRecordings(deps);
 	if (!isSending(argv)) return undefined;
 	const outcome = await relaunchWithoutRuntimeVariables({
 		platform: deps.platform,

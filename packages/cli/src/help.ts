@@ -441,12 +441,17 @@ Examples:
 When to use:
   After a runtime verification, once per recorded journey. Run it in the
   repository that was verified, on the machine you logged in on (not inside a
-  container).
+  container), or inside the VM of a Claude Code cloud session.
 
 What it does:
   Reads the recording and the <name>.rrweb.json file next to it, and, when
   send-recordings is on and this repository is sent, uploads the recording
   with the current commit. A recording larger than 10 MiB gzipped is not sent.
+
+  In a Claude Code cloud session there is no login and no send-recordings.
+  The recording is sent only when the cloud ingest key in the environment's
+  network secret allows recordings, to the ingest of HARNESSFORCE_URL (or of
+  this build), without the command reading the key.
 
 Options:
   --agent             The agent that ran the verification.
@@ -469,7 +474,8 @@ Does not send:
 
 Exit codes:
   0  Uploaded, or not sent because send-recordings is off or the recording is
-     too large. The reason is printed.
+     too large. In a Claude Code cloud session, also when the key does not
+     allow recordings or Harnessforce cannot be reached. The reason is printed.
   6  This repository is not sent. The reason is printed.
   1  The recording could not be read, the login is missing, or Harnessforce
      did not accept it.
