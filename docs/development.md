@@ -19,7 +19,8 @@ The table of preset defaults in `README.md`, `packages/cli/README.md` and `SECUR
 Turborepo runs at most a quarter of the logical processors' worth of packages at once (`concurrency` in `turbo.json`). Each Vitest
 already starts about one worker per core, so more packages at once overload a small machine: on the 4-core Windows runner, three packages
 at once kept the CPU at 100%, one `git` process in the `agent-core` tests took 158 ms instead of 69 ms, and tests passed the 5-second limit.
-CI overrides the limit on Linux and macOS, where processes start faster and most of the test time is waiting; Windows still runs one package at a time.
+On Linux and macOS, CI gives the CLI tests six workers, because most of their time is waiting. It runs the plugin tests on their own: they have
+a 2-second wall-clock budget that they miss on macOS when they share the CPU with the CLI tests.
 The macOS tests start only after the `static` job (lint, knip, typecheck, build and the CLI contract scripts) passes, because a macOS
 minute costs about ten Linux minutes and most failed runs fail there.
 

@@ -48,6 +48,7 @@ jobs:
     timeout-minutes: 10
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
+      # turbo.jsonの25%は、手元で複数のagentが同時に動くための値である。このjobは時間に依存するtestを走らせない。
       TURBO_CONCURRENCY: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,8 +75,6 @@ jobs:
     env:
       # CLIの既定の接続先（buildの入力）。CIのbuildは配布しないため、localのapps/webを与える。
       HARNESSFORCE_BUILD_URL: http://localhost:3000
-      # turbo.jsonの25%は、手元で複数のagentが同時に動くための値である。runnerはこのjobだけが使う。
-      TURBO_CONCURRENCY: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,7 +87,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      # staticと合わせて、pnpm checkの全てのtaskを走らせる（tests/ci-contract.test.ts）。
+      - run: pnpm turbo run test test:root build
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
@@ -135,10 +135,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # testの時間の多くは、子processとtimerの待ちである。coreより多いworkerで重ね、待ちの間もcoreを使う。
-      # 10まで増やすと、速くならずに、時間に依存するtestが落ちた。
-      # Windowsだけは子processの起動がCPUを使い切り、重ねるとtestが5秒の制限を超えるため、packageを1つずつ走らせる（docs/development.md）。
-      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin --concurrency=${{ runner.os == 'Windows' && 1 || 2 }} -- --maxWorkers=${{ runner.os == 'Windows' && 4 || 6 }}
+      # pluginのtestには実時間で2秒の制限があり、CPUを他のpackageと分け合うと落ちる。CLIのtestと同時に走らせない。
+      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/claude-code-plugin
+      # CLIのtestの時間の多くはtimerと子processの待ちなので、coreより多いworkerで重ねる。Windowsは子processの起動がCPUを使い切るため重ねない。
+      - run: pnpm turbo run test --filter=@harnessforce/cli ${{ runner.os != 'Windows' && '-- --maxWorkers=6' || '' }}
 
   # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。

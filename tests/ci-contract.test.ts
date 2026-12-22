@@ -27,19 +27,25 @@ const HOOK_ENTRY =
 	"plugins/harnessforce/dist/marketplace/plugins/harnessforce/scripts/harnessforce-hook.cjs";
 
 describe("ci workflow", () => {
-	it("runs the full check on ubuntu with the pinned Node.js", () => {
-		const check = ci.jobs.check as Job;
-		expect(check["runs-on"]).toMatch(/^ubuntu-/);
-		expect(setupNodes(check)[0]?.with).toMatchObject({
-			"node-version-file": ".node-version",
+	// 手元の`pnpm check`と同じgateを、先に終わるstaticと、testを走らせるcheckに分ける。taskを足したらどちらかへ足す。
+	it("runs every task of pnpm check on ubuntu with the pinned Node.js", () => {
+		const tasksOf = (command: string) =>
+			command.replace(/^(pnpm )?turbo run /, "").split(" ");
+		const { scripts } = JSON.parse(
+			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+		) as { scripts: { check: string } };
+		const inCi = ["static", "check"].flatMap((name) => {
+			const job = ci.jobs[name] as Job;
+			expect(job["runs-on"]).toMatch(/^ubuntu-/);
+			expect(setupNodes(job)[0]?.with).toMatchObject({
+				"node-version-file": ".node-version",
+			});
+			return runs(job)
+				.filter((run) => run.startsWith("pnpm turbo run "))
+				.flatMap(tasksOf);
 		});
-		expect(runs(check)).toContain("pnpm check");
+		expect([...new Set(inCi)].sort()).toEqual(tasksOf(scripts.check).sort());
 	});
-
-	it("runs the static checks on their own so that a failure stops the macOS tests early", () =>
-		expect(runs(ci.jobs.static as Job)).toContain(
-			"pnpm turbo run lint lint:root knip typecheck typecheck:root build",
-		));
 
 	// client-updates.md「pluginが必要とするCLIの版」: その版のCLIが、pluginの起動するcommandとoptionをすべて持つ。
 	it("checks the plugin against the CLI version it requires", () =>
@@ -74,7 +80,10 @@ describe("ci workflow", () => {
 		const firstValidate = check.findIndex((run) =>
 			run.includes("plugin validate"),
 		);
-		expect(firstValidate).toBeGreaterThan(check.indexOf("pnpm check"));
+		expect(check).toContain("pnpm turbo run test test:root build");
+		expect(firstValidate).toBeGreaterThan(
+			check.indexOf("pnpm turbo run test test:root build"),
+		);
 	});
 
 	it("tests the cli, the plugin and their shared core on macOS, Windows and Node.js 24", () => {
@@ -91,12 +100,15 @@ describe("ci workflow", () => {
 		);
 		const macos = ci.jobs["test-macos"] as Job;
 		expect(macos["runs-on"]).toBe("macos-latest");
-		for (const job of [test, macos])
-			expect(runs(job)).toContainEqual(
-				expect.stringMatching(
-					/^pnpm turbo run test --filter=@harnessforce\/agent-core --filter=@harnessforce\/cli --filter=@harnessforce\/claude-code-plugin --concurrency=\S.* -- --maxWorkers=\S.*$/,
-				),
+		for (const job of [test, macos]) {
+			// pluginのtestは実時間の制限を持つため、CLIのtestと別のstepで走らせる。
+			expect(runs(job)).toContain(
+				"pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/claude-code-plugin",
 			);
+			expect(runs(job)).toContain(
+				`pnpm turbo run test --filter=@harnessforce/cli \${{ runner.os != 'Windows' && '-- --maxWorkers=6' || '' }}`,
+			);
+		}
 	});
 
 	// macOSの分単価はLinuxの約10倍である。rulesetが必須とするcheckの名前は、matrixの外に出しても変えない。
