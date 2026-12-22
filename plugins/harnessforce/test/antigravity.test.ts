@@ -284,7 +284,8 @@ describe("a session of Antigravity", () => {
 			"run_command",
 			(root: string) => ({ CommandLine: `cd ${root} && ls` }),
 			"",
-			1,
+			// correlation.md「Bashのcommandの先頭のpath」: Windowsではcommandのpathを観測しない。
+			process.platform === "win32" ? 0 : 1,
 		],
 		[
 			"a failed edit",
