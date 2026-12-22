@@ -193,6 +193,18 @@ describe.each(["import", "insights", "status"])(
 	},
 );
 
+describe("harnessforce recordings --help", () => {
+	it("names the console output and the request URLs as sent and not masked", async () => {
+		const out = (await runCli(["recordings", "--help"])).out.replace(
+			/\s+/g,
+			" ",
+		);
+		expect(out).toContain("the console output (including uncaught errors)");
+		expect(out).toContain("the URLs of requests");
+		expect(out).toContain("nothing in the console output is masked");
+	});
+});
+
 describe("harnessforce with an unknown command", () => {
 	it("points to --help on stderr and exits 2", async () => {
 		const r = await runCli(["bogus"]);

@@ -424,7 +424,7 @@ const onOff = (value: boolean) => (value ? "on" : "off");
 // 構成の中身の1行。例: `send-content off, mcp off, session-context minimal`。
 const presetValuesLine = (name: PresetName) => {
 	const { values } = PRESETS[name];
-	return `send-content ${onOff(values.send_content)}, mcp ${onOff(values.mcp)}, session-context ${values.session_context}`;
+	return `send-content ${onOff(values.send_content)}, send-recordings ${onOff(values.send_recordings)}, mcp ${onOff(values.mcp)}, session-context ${values.session_context}`;
 };
 
 const shown = (value: unknown) =>

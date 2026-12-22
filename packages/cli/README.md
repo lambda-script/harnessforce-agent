@@ -160,6 +160,7 @@ The settings a preset decides, and the value each shows with `harnessforce confi
 | Setting | No preset chosen | `metadata` preset | `team` preset |
 | --- | --- | --- | --- |
 | `send-content` | off | off | on |
+| `send-recordings` | off | off | on |
 | `mcp` | off | off | on |
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |

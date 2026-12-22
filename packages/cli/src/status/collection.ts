@@ -67,6 +67,7 @@ export type CollectionStatus = {
 	choices: {
 		agents: { value: Agent[]; source: Source };
 		send_content: { value: boolean; source: Source };
+		send_recordings: { value: boolean; source: Source };
 		require_link: { value: boolean; source: Source };
 		omit_config_and_usage: { value: boolean; source: Source };
 		// `harnessforce config get plugin-auto-update`と同じく、`false`のときだけoff。`claude_code_auto_update`は、
@@ -240,6 +241,12 @@ export async function readCollectionStatus(
 					: isContentManaged
 						? "managed_settings"
 						: sourceOf("send_content"),
+			},
+			// 送る側（`recordings upload`）と同じく、`true`のときだけon。
+			send_recordings: {
+				value:
+					settings.kind === "ok" && settings.value.send_recordings === true,
+				source: sourceOf("send_recordings"),
 			},
 			require_link: {
 				value: choices.requireLink,
@@ -428,6 +435,7 @@ export function collectionLines(
 		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,
 		`send-content: ${onOff(choices.send_content.value)} (${SOURCE_LABELS[choices.send_content.source]})`,
+		`send-recordings: ${onOff(choices.send_recordings.value)} (${SOURCE_LABELS[choices.send_recordings.source]})`,
 		`require-link: ${onOff(choices.require_link.value)} (${SOURCE_LABELS[choices.require_link.source]})`,
 		`omit-config-and-usage: ${onOff(choices.omit_config_and_usage.value)} (${SOURCE_LABELS[choices.omit_config_and_usage.source]})`,
 		`plugin-auto-update: ${onOff(choices.plugin_auto_update.value)} (${SOURCE_LABELS[choices.plugin_auto_update.source]})`,

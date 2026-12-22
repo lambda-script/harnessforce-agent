@@ -146,6 +146,7 @@ Examples:
 		text: `Usage: harnessforce config preset [metadata|team]
        harnessforce config get send-content
        harnessforce config set send-content on|off
+       harnessforce config get|set send-recordings [on|off]
        harnessforce config get|set agents [claude_code,codex]
        harnessforce config get|set mcp [on|off]
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
@@ -159,8 +160,8 @@ When to use:
   To choose what this machine sends. The choices stay when you log in again.
 
 Settings:
-  preset                 metadata or team: sets send-content, mcp and
-                         session-context together. Changing one of them
+  preset                 metadata or team: sets send-content,
+                         send-recordings, mcp and session-context together. Changing one of them
                          afterwards keeps the preset name, and
                          "harnessforce status" shows the difference. The
                          first preset chosen also sets require-link (on for
@@ -170,6 +171,11 @@ Settings:
   mcp                    The Harnessforce MCP server for Claude Code and Codex.
   send-content           Send the prompts you type, model responses and tool
                          input and output.
+  send-recordings        Send the recordings of the verification browser with
+                         "harnessforce recordings upload". Independent of
+                         send-content. "on" needs a login and shows whether the
+                         Workspace stores them, who can read them and for how
+                         long.
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
   repository-rules       Let the hooks run "harnessforce rules build", which
@@ -225,7 +231,7 @@ What it does:
 
 Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
-  Workspace. "set plugin-auto-update off" looks up the commit of the release
+  Workspace, and so does "set send-recordings on". "set plugin-auto-update off" looks up the commit of the release
   tag on GitHub and, when the plugin is not installed, the latest version on
   npm. "set mcp on" has Claude Code download the harnessforce-mcp plugin from
   GitHub and npm when it is not installed. Nothing else is sent.
@@ -414,6 +420,52 @@ Examples:
   harnessforce session start --issue ENG-42 --agent claude_code --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d
   harnessforce session candidates --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d login timeout
   harnessforce session complete --session-id 01990000-0000-7000-8000-000000000005
+`,
+	},
+	recordings: {
+		summary: "Send a recording of the verification browser",
+		text: `Usage: harnessforce recordings upload <file.rrweb.ndjson.gz> --agent <claude_code|codex>
+                                      --agent-session-id <ID> --result <passed|failed>
+
+When to use:
+  After a runtime verification, once per recorded journey. Run it in the
+  repository that was verified, on the machine you logged in on (not inside a
+  container).
+
+What it does:
+  Reads the recording and the <name>.rrweb.json file next to it, and, when
+  send-recordings is on and this repository is sent, uploads the recording
+  with the current commit. A recording larger than 10 MiB gzipped is not sent.
+
+Options:
+  --agent             The agent that ran the verification.
+  --agent-session-id  Its session ID.
+  --result            The result of the verification.
+  --help              Show this help.
+
+Sends:
+  The recording as it is (the DOM, the text on the pages and the actions of the
+  verification browser, the console output (including uncaught errors) and the
+  URLs of requests), the repository, the commit, the agent session ID, the
+  journey name, the result, the start and end times, the event count, and the
+  names of what was not recorded. Only the values in input fields and the page
+  text matched by recording.mask in .claude/verification.json are masked;
+  nothing in the console output is masked.
+
+Does not send:
+  Anything when send-recordings is off, when this repository is not sent, or
+  when the recording is larger than 10 MiB.
+
+Exit codes:
+  0  Uploaded, or not sent because send-recordings is off or the recording is
+     too large. The reason is printed.
+  6  This repository is not sent. The reason is printed.
+  1  The recording could not be read, the login is missing, or Harnessforce
+     did not accept it.
+  2  Bad arguments.
+
+Examples:
+  harnessforce recordings upload evidence/sign-in.rrweb.ndjson.gz --agent claude_code --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d --result passed
 `,
 	},
 	import: {
