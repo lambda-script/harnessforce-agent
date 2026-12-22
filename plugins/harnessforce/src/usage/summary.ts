@@ -2,7 +2,7 @@ import type { SessionUsageSummary } from "@harnessforce/semconv";
 import type { RecordLine } from "./store.js";
 
 // correlation.md「要約の作り方」: 数え方と名前の対応の規則のversion。規則を変えたら上げる。
-const COLLECTOR_VERSION = "0.1.0";
+const COLLECTOR_VERSION = "0.2.0";
 // semantic-conventions.md「Session usage summary」: 1つの一覧のitemsの上限。残りはotherに加える。
 const MAX_ITEMS = 200;
 
@@ -64,7 +64,13 @@ const byTime = (lines: readonly RecordLine[]) =>
 export function buildSummary(
 	sessionId: string,
 	lines: readonly RecordLine[],
-	agent: SessionUsageSummary["agent"] = "claude_code",
+	{
+		agent = "claude_code",
+		countsLimitHits,
+	}: {
+		agent?: SessionUsageSummary["agent"] | undefined;
+		countsLimitHits?: true | undefined;
+	} = {},
 ): SessionUsageSummary | undefined {
 	const ordered = byTime(lines);
 	const first = ordered[0];
@@ -87,5 +93,6 @@ export function buildSummary(
 			auto: compactionsOf(lines, "auto"),
 			manual: compactionsOf(lines, "manual"),
 		},
+		...(countsLimitHits ? { limit_hits: countOf(lines, "limit_hit") } : {}),
 	};
 }
