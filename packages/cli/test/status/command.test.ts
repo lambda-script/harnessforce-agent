@@ -1169,6 +1169,32 @@ describe("harnessforce status and the trust of the Codex hooks", () => {
 		]);
 	});
 
+	// UserPromptSubmitには、登録するhandlerと待ちを送るhandlerがある。
+	it("does not say sessions are not recorded while the handler that registers one runs", async () => {
+		const { run } = await setupWithHooks();
+		const deps = listed({
+			"session-start": "untrusted",
+			"session-wait": "untrusted",
+		});
+
+		expect(trustLines((await run([], deps)).out)).toEqual([
+			"Codex does not run these Harnessforce hooks: SessionStart (not trusted), UserPromptSubmit (not trusted). Run `/hooks` in Codex and trust them",
+		]);
+	});
+
+	it("does not name a hook that is not from Harnessforce", async () => {
+		const { run } = await setupWithHooks();
+		const codexHooks = async () => [
+			{
+				eventName: "preCompact",
+				command: "my-own-hook.sh",
+				trustStatus: "untrusted",
+			},
+		];
+
+		expect(trustLines((await run([], { codexHooks })).out)).toEqual([]);
+	});
+
 	it("adds no line when Codex trusts every hook", async () => {
 		const { run } = await setupWithHooks();
 
