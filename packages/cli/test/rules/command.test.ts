@@ -70,8 +70,19 @@ function setup(
 	const runRulesAgent: RunRulesAgent = async (request) => {
 		requests.push(request);
 		const reply = options.reply ?? JSON.stringify(answer);
+		// Codexは、pluginを切らない`mcp list`にpluginのMCP serverも返す。それを`-c`で無効にすると、
+		// transportの無い設定になり、`codex exec`は起動しない。
+		const pluginsOff = request.args.includes("features.plugins=false");
 		if (request.args[0] === "mcp")
-			return { ok: true, stdout: '[{"name":"docs"}]', timedOut: false };
+			return {
+				ok: true,
+				stdout: pluginsOff
+					? '[{"name":"docs"}]'
+					: '[{"name":"docs"},{"name":"from-plugin"}]',
+				timedOut: false,
+			};
+		if (request.args.includes("mcp_servers.from-plugin.enabled=false"))
+			return { ok: false, stdout: "", timedOut: false };
 		const stdout =
 			request.agent === "claude"
 				? `\`\`\`json\n${reply}\n\`\`\``
@@ -130,6 +141,7 @@ describe("harnessforce rules build", () => {
 			expect.arrayContaining([
 				'otel.exporter="none"',
 				"features.shell_tool=false",
+				"features.view_image=false",
 				"mcp_servers.docs.enabled=false",
 			]),
 		);
@@ -137,6 +149,12 @@ describe("harnessforce rules build", () => {
 			agent: "codex",
 			agent_session_id: "thread-1",
 		});
+	});
+
+	it("builds with codex on a machine where a plugin adds an MCP server", async () => {
+		const s = setup();
+		expect(await s.build("codex")).toMatchObject({ code: 0 });
+		expect((await s.state())?.rules).toBeDefined();
 	});
 
 	it("starts the agent once for the same inputs", async () => {

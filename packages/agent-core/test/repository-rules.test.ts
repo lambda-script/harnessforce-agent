@@ -92,6 +92,25 @@ describe("collectRuleInputs", () => {
 		},
 	);
 
+	// 追跡するsymlinkの先が追跡しないfileなら、そのfileは端末だけのものである。
+	it.skipIf(process.platform === "win32")(
+		"reads through a link only to a tracked file",
+		async () => {
+			const root = repository({ "package.json": "{}", "docs/rules.md": "r" });
+			writeFileSync(join(root, ".env"), "secret");
+			symlinkSync(".env", join(root, "CLAUDE.md"));
+			symlinkSync("docs/rules.md", join(root, "AGENTS.md"));
+			execFileSync("git", ["-C", root, "add", "CLAUDE.md", "AGENTS.md"]);
+
+			const inputs = await collectRuleInputs(root, git);
+
+			expect(inputs?.files).toEqual([
+				{ path: "AGENTS.md", text: "r" },
+				{ path: "package.json", text: "{}" },
+			]);
+		},
+	);
+
 	it("returns nothing outside a repository", async () => {
 		expect(
 			await collectRuleInputs(tempDir("hf-rules-plain-"), git),
