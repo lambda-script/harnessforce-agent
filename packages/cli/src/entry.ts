@@ -29,6 +29,7 @@ import { openBrowser } from "./login/browser.js";
 import { startLoopback } from "./login/loopback.js";
 import { run } from "./main.js";
 import { relaunchHf } from "./relaunch.js";
+import { createRulesAgentRunner } from "./rules/process.js";
 import { launchAgent } from "./run/process.js";
 import { createAgentRun } from "./shared/agent-plugins.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
@@ -200,6 +201,11 @@ export async function main(
 					// 起動できなくても、次の実行がもう一度試みる。
 				}
 			},
+			runRulesAgent: createRulesAgentRunner(
+				process.platform,
+				process.env,
+				process.cwd(),
+			),
 			agentProcess: () =>
 				findAgentProcess(
 					process.ppid,

@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { REPOSITORY_RULES_MAX_BYTES } from "../values.js";
 import { Agent, Count, closed, Instant, Sha256Hex, Token } from "./common.js";
 
 // catch-layers.md「L1/L2」: pushの前のcommandを分ける種類。
@@ -17,9 +18,7 @@ export const COVERAGE_REPORT_FORMATS = [
 	"lcov",
 	"cobertura",
 ] as const;
-// semantic-conventions.md「Config snapshot」: repository_rulesを直列化したUTF-8の上限。JSON Schemaでは
-// byte数を表せないため、受け取る側が別に確かめ、超えた要素をinvalid_elementで拒否する。
-export const REPOSITORY_RULES_MAX_BYTES = 64 * 1024;
+export { REPOSITORY_RULES_MAX_BYTES };
 
 const literals = <T extends readonly string[]>(values: T) =>
 	Type.Union(values.map((v) => Type.Literal(v)));

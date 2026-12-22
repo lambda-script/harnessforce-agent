@@ -54,6 +54,7 @@
 		"vitest": "^5.0.0"
 	},
 	"dependencies": {
-		"@harnessforce/semconv": "workspace:*"
+		"@harnessforce/semconv": "workspace:*",
+		"@sinclair/typebox": "^0.34.52"
 	}
 }
