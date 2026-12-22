@@ -18,6 +18,11 @@ computer, claude.ai's sync, and Claude Code cloud sessions (which install what c
   the marketplace at a release tag installs that release, and pinning a device to a tag keeps working.
   `scripts/write-marketplace-versions.mjs` writes versions only into `npm` sources (the Codex marketplace).
 
+- **Each plugin carries its listing icon at `.claude-plugin/icon.png`**: the Harnessforce mark, a square PNG
+  of 512 to 2048 px under 2 MB.
+  - Why: the directory does not accept SVG, and it takes the icon only the first time a plugin is saved or
+    submitted in the developer portal, so the icon has to be in the plugin before that.
+
 ## What this gives up
 
 With `git-subdir` and the tag as `ref`, the marketplace on `main` installed the last release. With a relative
