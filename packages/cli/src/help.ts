@@ -988,6 +988,33 @@ Examples:
   harnessforce hook session-start < hook-input.json
 `,
 	},
+	"status-line": {
+		summary: "Claude Code status line that keeps usage limits",
+		text: `Usage: harnessforce status-line
+
+When to use:
+  You normally never run it. Claude Code runs it as its status line command.
+
+What it does:
+  Reads the status line input from stdin, keeps the used percentage and reset
+  time of each usage limit window in ~/.harnessforce/claude-rate-limits/, then
+  runs the status line command recorded in ~/.harnessforce/status-line.json
+  with the same input and shows its output.
+
+Sends:
+  Nothing. It makes no network request.
+
+Does not send:
+  Anything.
+
+Exit codes:
+  The exit code of your status line command, or 0 when none is recorded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce status-line < status-line-input.json
+`,
+	},
 } as const satisfies Record<string, CommandHelp>;
 
 type CommandName = keyof typeof COMMANDS;
@@ -1021,6 +1048,7 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("hook"),
 	row("session"),
 	row("collect"),
+	row("status-line"),
 	{
 		name: "insights record",
 		summary: "Store one suggestion (used by /harnessforce:insights)",

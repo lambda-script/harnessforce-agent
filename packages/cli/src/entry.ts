@@ -34,6 +34,7 @@ import { launchAgent } from "./run/process.js";
 import { createAgentRun } from "./shared/agent-plugins.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
 import { createHookCliReader } from "./status/hook-cli.js";
+import { createStatusLineRunner } from "./status-line/process.js";
 import { createProcessIo } from "./top/process-io.js";
 
 // buildが書く既定の接続先（scripts/build-config.mjs）。distのbin.jsと同じdirectoryにある。
@@ -258,6 +259,7 @@ export async function main(
 			},
 			codexManagedDir: codexManagedDirFor(process.platform, process.env),
 			sleep: (ms) => delay(ms),
+			runStatusLine: createStatusLineRunner(process.platform, process.env),
 			top: createProcessIo(),
 			// 版を読むだけなので、agentを動かすためのrestoredEnv（NODE_OPTIONSなど）は戻さない。
 			hookCli: createHookCliReader({

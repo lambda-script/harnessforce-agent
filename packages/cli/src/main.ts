@@ -88,6 +88,10 @@ import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
 import type { HookCliReader } from "./status/hook-cli.js";
+import {
+	type StatusLineDeps,
+	statusLineCommand,
+} from "./status-line/command.js";
 import { topCommand } from "./top/command.js";
 import type { TopIo } from "./top/io.js";
 
@@ -136,6 +140,7 @@ export type CliDeps = LoginDeps &
 		isAlive: (pid: number) => boolean;
 		execGit: ExecGit;
 		spawnWatcher: () => void;
+		runStatusLine: StatusLineDeps["runStatusLine"];
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -485,6 +490,13 @@ export async function run(
 			self: cli.forwardSelf,
 			isUnsupported: unsupported,
 		});
+	}
+	// Claude Codeが表示の更新のたびに起動するため、端末の設定の移行も通信もせずに終える。
+	if (command === "status-line") {
+		const [extra] = rest;
+		if (extra !== undefined)
+			return fail(usageError(command, unexpectedArgument(extra)));
+		return statusLineCommand(cli);
 	}
 	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
 	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。
