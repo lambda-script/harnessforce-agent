@@ -1,5 +1,34 @@
 # @harnessforce/cli
 
+## 0.18.0
+
+### Minor Changes
+
+- efe2dab: Each Claude Code turn now carries how much of your usage limits you have used and when each limit resets. `harnessforce login` wraps your Claude Code status line to read them, without changing what it shows; `harnessforce login --usage-limits off` leaves the limits out.
+- 645a38b: At the end of each Codex turn, `harnessforce hook stop` sends the turn's context usage and window, compactions, and the size of attached images to `/v1/sessions/turns`, without any content.
+- e73390b: Each Codex turn now carries how much of your usage limits you have used and when each limit resets; `harnessforce login --usage-limits off` leaves them out.
+- edc7702: Record sessions of the Grok Build terminal UI as `grok_build`. The plugin's hooks read Grok Build's input, and
+  `harnessforce allow` accepts `--agent grok_build`, which follows what you chose for Claude Code. The hooks in
+  `hooks.json` are now in shell form (`node "…/harnessforce-hook.cjs" <event>`), because Grok Build ignores `args`.
+- 3a0bbeb: Add `harnessforce recordings upload` to send a recording of the verification browser, and the `send-recordings` setting that turns it on (`harnessforce config set send-recordings on|off`; off unless you choose it or choose a preset that includes it).
+- f5ded63: Add `harnessforce rules build`, which the SessionStart hooks start when the rules or tool settings of a repository change: your own agent turns them into globs, regular expressions and counts that go with the config snapshot. Turn it off with `harnessforce config set repository-rules off`.
+- afe239f: The Claude Code and Codex hooks send when the agent starts and stops waiting for you (a permission prompt, or the end of a
+  turn) to `/v1/sessions/waits`, so Harnessforce can show which session is waiting. Only the agent, the session ID, the kind,
+  start or end, the time and, for a permission, the tool name are sent. With Codex, run `harnessforce login` again and trust
+  the new hooks in `/hooks`.
+
+### Patch Changes
+
+- 51d2541: Link a Grok Build session to an Issue: `harnessforce session start` accepts `--agent grok_build`, which the Grok
+  Build Agents Window needs.
+- d90f203: The Claude Code plugin counts the turns that ended on a rate limit and sends the number with the session usage
+  summary (`limit_hits`). Only the count is sent, never the error text. Sessions without a screen (`claude -p`, the Agent SDK) send no number. When the server does not accept the count yet, the rest of the summary is still sent.
+- 61b3b0b: Point the agent to `search_artifacts`, `get_metric_catalog` and `get_metric_series` for questions about merged pull
+  requests and the trend of cost and other metrics, in the session context and when it blocks a command that counts past
+  work.
+- 7fa6c48: `harnessforce status` names each Codex hook that Codex does not run because it is not trusted, or changed
+  since you trusted it. Codex skips such a hook without a message, and its sessions can be missing from Harnessforce.
+
 ## 0.17.0
 
 ### Minor Changes

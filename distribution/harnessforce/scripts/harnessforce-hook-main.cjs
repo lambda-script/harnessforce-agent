@@ -4208,7 +4208,7 @@ async function main() {
 		processCwd: process.cwd(),
 		homeDir: (0, node_os.homedir)(),
 		execPath: process.execPath,
-		pluginVersion: "0.16.0"
+		pluginVersion: "0.17.0"
 	};
 	await runHook(process.argv[2] ?? "", raw, {
 		agentsWindow,
@@ -4259,7 +4259,7 @@ async function main() {
 		}) !== "unresolved",
 		client: {
 			component: "claude-code-plugin",
-			version: "0.16.0",
+			version: "0.17.0",
 			dev: false
 		},
 		isPluginAutoUpdateEffective: (cwd) => isPluginAutoUpdateEffective({

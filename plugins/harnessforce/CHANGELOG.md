@@ -1,5 +1,30 @@
 # @harnessforce/claude-code-plugin
 
+## 0.17.0
+
+### Minor Changes
+
+- efe2dab: Each Claude Code turn now carries how much of your usage limits you have used and when each limit resets. `harnessforce login` wraps your Claude Code status line to read them, without changing what it shows; `harnessforce login --usage-limits off` leaves the limits out.
+- edc7702: Record sessions of the Grok Build terminal UI as `grok_build`. The plugin's hooks read Grok Build's input, and
+  `harnessforce allow` accepts `--agent grok_build`, which follows what you chose for Claude Code. The hooks in
+  `hooks.json` are now in shell form (`node "…/harnessforce-hook.cjs" <event>`), because Grok Build ignores `args`.
+- d90f203: The Claude Code plugin counts the turns that ended on a rate limit and sends the number with the session usage
+  summary (`limit_hits`). Only the count is sent, never the error text. Sessions without a screen (`claude -p`, the Agent SDK) send no number. When the server does not accept the count yet, the rest of the summary is still sent.
+- f5ded63: At session start, build the rules of the repository in the background with your own agent when its rules or tool settings changed, and send them with the config snapshot. This uses your agent's usage allowance once per change; `harnessforce config set repository-rules off` stops it. Needs CLI 0.18.0.
+- afe239f: The Claude Code and Codex hooks send when the agent starts and stops waiting for you (a permission prompt, or the end of a
+  turn) to `/v1/sessions/waits`, so Harnessforce can show which session is waiting. Only the agent, the session ID, the kind,
+  start or end, the time and, for a permission, the tool name are sent. With Codex, run `harnessforce login` again and trust
+  the new hooks in `/hooks`.
+
+### Patch Changes
+
+- e063388: Add the Antigravity manifest (`.antigravity-plugin/plugin.json`) and its logo to the plugin.
+- 5a07dee: Declare the hosts the plugin reaches in `network.hosts` of `plugin.json`, so `claude plugin validate --strict` and a marketplace review no longer read the hooks and skills as sending to undeclared hosts.
+- 61b3b0b: Point the agent to `search_artifacts`, `get_metric_catalog` and `get_metric_series` for questions about merged pull
+  requests and the trend of cost and other metrics, in the session context and when it blocks a command that counts past
+  work.
+- 87264a2: Add a PNG listing icon at `.claude-plugin/icon.png` to the harnessforce and harnessforce-mcp plugins.
+
 ## 0.16.0
 
 ### Minor Changes

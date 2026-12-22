@@ -1,5 +1,11 @@
 # @harnessforce/claude-code-mcp-plugin
 
+## 0.17.0
+
+### Patch Changes
+
+- 87264a2: Add a PNG listing icon at `.claude-plugin/icon.png` to the harnessforce and harnessforce-mcp plugins.
+
 ## 0.16.0
 
 ### Patch Changes
