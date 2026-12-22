@@ -191,9 +191,7 @@ describe("harnessforce rules build", () => {
 		]);
 		for (const object of objects) {
 			expect(object.additionalProperties).toBe(false);
-			expect(object.required).toEqual(
-				Object.keys(object.properties as object),
-			);
+			expect(object.required).toEqual(Object.keys(object.properties as object));
 		}
 	});
 
@@ -207,7 +205,7 @@ describe("harnessforce rules build", () => {
 				],
 			}),
 		});
-		expect(await s.build("codex")).toMatchObject({ code: 0 });
+		expect(await s.build()).toMatchObject({ code: 0 });
 		const state = await s.state();
 		expect(state?.rules).not.toHaveProperty("verification_context");
 		expect(state?.detectors).toEqual([answer.detectors[0]]);

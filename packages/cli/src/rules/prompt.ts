@@ -6,6 +6,9 @@ Do not use any tool. Reply with one JSON object that satisfies the JSON Schema b
 
 - Every value is a path glob, a JavaScript regular expression, a count, a boolean or an identifier. Never put a file
   name of this repository, text of a rule or source code into a value. An identifier has no spaces.
+- Regular expressions have no inline flags such as (?i).
+- Leave out what the schema cannot hold: a CI job whose name has a space or that runs none of typecheck, build, lint
+  and test, and a rule without a pattern. An optional value that the repository has none of is left out or null.
 - tools: for each lint, type, test and build tool in use: how a line or file suppresses it, how a change to its
   settings weakens the gate, which shell commands run which kind (typecheck, build, lint, test, other), and how a
   test is skipped.

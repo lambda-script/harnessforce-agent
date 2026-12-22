@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Agent } from "../allow/choices.js";
+import { ANSWER_SCHEMA, strictSchema } from "./answer.js";
 
 export type AgentRequest = {
 	agent: "claude" | "codex";
@@ -129,6 +132,9 @@ async function askCodex(
 ): Promise<Reply> {
 	const disabled = await disableMcpArgs(cwd, run);
 	if (!disabled) return { isSpent: false };
+	// promptに書くだけでは、応答がschemaから外れる。
+	const schemaFile = join(cwd, "answer-schema.json");
+	await writeFile(schemaFile, JSON.stringify(strictSchema(ANSWER_SCHEMA)));
 	const result = await run({
 		agent: "codex",
 		cwd,
@@ -138,6 +144,8 @@ async function askCodex(
 			"exec",
 			"--json",
 			"--ephemeral",
+			"--output-schema",
+			schemaFile,
 			"--skip-git-repo-check",
 			"--sandbox",
 			"read-only",
