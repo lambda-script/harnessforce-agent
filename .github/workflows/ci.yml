@@ -135,10 +135,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # pluginのtestには実時間で2秒の制限があり、CPUを他のpackageと分け合うと落ちる。CLIのtestと同時に走らせない。
-      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/claude-code-plugin
-      # CLIのtestの時間の多くはtimerと子processの待ちなので、coreより多いworkerで重ねる。Windowsは子processの起動がCPUを使い切るため重ねない。
-      - run: pnpm turbo run test --filter=@harnessforce/cli ${{ runner.os != 'Windows' && '-- --maxWorkers=6' || '' }}
+      # 並列度は既定のまま使う。上げると数十秒縮むが、時間に依存するtestがときどき落ちる（docs/development.md）。
+      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin
 
   # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。

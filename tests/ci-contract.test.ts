@@ -100,15 +100,10 @@ describe("ci workflow", () => {
 		);
 		const macos = ci.jobs["test-macos"] as Job;
 		expect(macos["runs-on"]).toBe("macos-latest");
-		for (const job of [test, macos]) {
-			// pluginのtestは実時間の制限を持つため、CLIのtestと別のstepで走らせる。
+		for (const job of [test, macos])
 			expect(runs(job)).toContain(
-				"pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/claude-code-plugin",
+				"pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin",
 			);
-			expect(runs(job)).toContain(
-				`pnpm turbo run test --filter=@harnessforce/cli \${{ runner.os != 'Windows' && '-- --maxWorkers=6' || '' }}`,
-			);
-		}
 	});
 
 	// macOSの分単価はLinuxの約10倍である。rulesetが必須とするcheckの名前は、matrixの外に出しても変えない。
