@@ -72,6 +72,9 @@ describe("using-harnessforce body", () => {
 			"search_logs",
 			"list_evaluations",
 			"get_session",
+			"search_artifacts",
+			"get_metric_catalog",
+			"get_metric_series",
 		]);
 		for (const tool of tools) expect(MCP_AGENT_TOOLS).toHaveProperty([tool]);
 	});
