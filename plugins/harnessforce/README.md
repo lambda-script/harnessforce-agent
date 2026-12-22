@@ -15,6 +15,8 @@ connection URL and committed to this repository; Codex installs the same build f
 | Session registration: agent, session ID, repository, branch, commit, start time, the first prompt ID, and the send configuration | `POST <ingest>/v1/sessions` | `SessionStart` and the first prompt |
 | Config snapshot: the kind, scope and name of each configured component, with a SHA-256 hash of its content | `POST <ingest>/v1/config-snapshots` | `SessionStart` |
 | Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
+| Session wait: agent, session ID, the kind of wait (`permission` or `turn`), its start or end, the time, and for a permission the tool name | `POST <ingest>/v1/sessions/waits` | When the agent starts or stops waiting for you |
+| Session turn: the tokens in the context and the size of the context window, the tokens before and after each compaction, and the kind and size of each attachment (numbers only, no contents, file names or paths) | `POST <ingest>/v1/sessions/turns` | `Stop` |
 | Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests and compactions | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
 
 `<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
@@ -41,12 +43,35 @@ uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` 
 Harnessforce keeps session data for the retention period of the Workspace's plan (7 to 365 days), keeps prompt and response content for at most 30 days, and keeps
 backups for at most 30 days after deletion. See the [privacy policy](https://harnessforce.dev/en/legal/privacy).
 
+## Grok Build
+
+Grok Build's terminal UI runs the hooks of the Claude Code plugins you installed, so a session there is
+recorded as `grok_build` with no setup beyond the CLI and `harnessforce login`. What you chose for Claude
+Code (the preset, the Projects and `--config-dir`) applies to it. Grok Build does not pass the `env` of `settings.json` to hooks,
+so the hooks read the destination, `HARNESSFORCE_ENDPOINT`, from your user or managed settings themselves. Its sessions carry the registration,
+the work locations and commits, and the names and counts of the tools used; no config snapshot, no
+model, no tokens or cost, and no prompt, response or tool content. The hooks write nothing to the
+session. It needs a CLI that accepts `--agent grok_build`; an older one sends nothing for Grok Build
+until you update it. This has not been confirmed in a running Grok Build session: it follows the
+published source of Grok Build.
+
+The Grok Build Agents Window runs the hooks of the Grok Build manifest of this plugin
+(`.cursor-plugin/plugin.json`), not those of the Claude Code plugin: add the
+[`distribution/harnessforce`](../../distribution/harnessforce) folder as a Grok Build plugin. Its sessions are
+recorded as `grok_build` under their `conversation_id`, with subagents in the Session of their parent, the work
+locations and commits, and the names and counts of the tools used; no model, tokens or cost, and no config
+snapshot, prompt, response, tool content or email address. The session context is added at the start of a
+session, so the `record-session` skill can link it to an Issue. To read Harnessforce from the Agents Window, add
+the MCP server `https://harnessforce.dev/mcp` in its MCP settings. This has not been confirmed in a running
+Agents Window: it follows the published documentation of Grok Build.
+
 ## What it contains
 
 | Part | Purpose |
 | --- | --- |
 | `SessionStart` and `UserPromptSubmit` hooks | Register each session and its config snapshot with Harnessforce |
 | `PreToolUse` hook (`Bash`) | Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, a bulk read of the session files) and names the Harnessforce MCP tools to use. Sends nothing. `HARNESSFORCE_SELF_COUNT_GUARD=off` in `env` of `settings.json` turns it off. `SessionStart` also says in one line when the MCP server is set up but needs authentication |
+| `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
 | `CwdChanged`, `Stop` and `PostToolUse` (`Write`, `Edit` and `Bash`) hooks | Record the repository and branch of the Git working trees a session works in, and send them at the end of a turn in which they changed |
 | `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses, and send the session usage summary |
 | Skill `using-harnessforce` | Which skill to use for which request, how to pass the session ID, what each hook sends, what is not collected, and the excuses to stop at. The `SessionStart` hook injects its body into the context of every session (the build embeds the same text into the hook and the CLI), and a test keeps its hook table equal to the hooks the plugin and Codex wire |
@@ -207,7 +232,8 @@ In a cloud session they:
   nothing and the session start shows one line saying so.
 - keep the environment's proxy and CA variables and start Node.js with `NODE_USE_ENV_PROXY=1`, because the
   VM reaches the internet only through that proxy and Node.js `fetch` does not follow `HTTPS_PROXY` by itself.
-- send the session registration (resent with the first prompt) and the work locations, and at the end of
+- send the session registration (resent with the first prompt), the work locations and the
+  [session turn](#session-turn), and at the end of
   each turn read the session's conversation record and send its tokens and models since the start of the
   session, the same items `harnessforce import` sends. Harnessforce lists a session from these, not from the
   registration, and takes the latest. Harnessforce accepts them only with a user ingest key, so an
@@ -278,6 +304,35 @@ At the end of each turn (`Stop`), when these pairs differ from the pairs sent la
 - The hooks run asynchronously and never delay a turn. A failure writes
   `harnessforce: session location failed (<reason>)` to stderr and is retried at the next turn; after a
   `401` the session stops sending. `CwdChanged` writes nothing to stderr.
+
+## Session waits
+
+The plugin tells Harnessforce when the agent waits for you: a permission wait from `PermissionRequest` until the
+next tool result (`PostToolUse` or `PostToolUseFailure`), prompt, `Stop` or `SessionEnd`, and a turn wait from
+`Stop` until your next prompt or `SessionEnd`. The hooks run asynchronously, except at `SessionEnd`, where the
+send fits in the same one second as the usage summary. A wait that cannot be sent is not sent again. The open
+waits are marked in `CLAUDE_PLUGIN_DATA` (`usage/<session_id>.wait-<kind>`); without it nothing is sent. With
+your own ingest key, `SessionEnd` also runs `harnessforce` to read the key when a wait is open.
+
+## Session turn
+
+At the end of each turn (`Stop`), the hook reads the session's record on your machine (the Claude Code
+transcript; for Codex the rollout, read by `harnessforce hook stop`) and sends one element to
+`POST <HARNESSFORCE_ENDPOINT>/v1/sessions/turns`: the agent, the session ID, the turn's ID, the time it
+ended, the tokens in the context after the last response and the window's size, the tokens before and after
+each compaction (with `auto` or `manual` for Claude Code), and the kind (`image`, `file`, `pasted_text`) and
+size of each attachment of the prompt. It never sends their contents, names or paths. These are numbers, so
+they are sent whether or not this machine sends content, the config snapshot or the usage summary. A session
+that is not allowed sends nothing.
+
+- The window's size comes from the hook's input, which Claude Code gives from 2.1.345. With an earlier
+  version the context is left out.
+- For Codex, only images count as attachments: its rollout does not mark pasted text or mentioned files.
+- A turn that could not be sent is kept (in `scratchpad_dir` for Claude Code, next to the Codex work
+  location record for Codex) and sent with the next one; after a `401` the session stops sending. A
+  Claude Code session without a `scratchpad_dir` sends each turn once and keeps nothing.
+- `Stop` is an async hook, so a one-shot run (`claude -p`, `codex exec`) can end before the turn is
+  sent.
 
 ## Config snapshot
 

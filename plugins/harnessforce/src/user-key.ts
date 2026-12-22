@@ -49,6 +49,8 @@ export type AllowRead =
 
 // startsは、sessionの開始の判定（判定して記録する）。偽なら、開始時の記録だけを読む。
 export type AllowRequest = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: "grok_build";
 	cwd: string;
 	sessionId: string;
 	starts: boolean;
@@ -57,7 +59,12 @@ export type AllowRequest = {
 };
 
 // ingestが利用者用のkeyを401で拒否したsession。CLIが、そのWorkspaceの許可の写しを消す。
-export type UnauthorizedReport = { cwd: string; sessionId: string };
+export type UnauthorizedReport = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: "grok_build";
+	cwd: string;
+	sessionId: string;
+};
 
 // 終了コード0で上限時間内に終わったときだけokとする。exitCodeは上限時間内に0以外で終わったときの終了コード。
 // timedOutは上限時間で止めたとき。
@@ -266,7 +273,7 @@ export function createAllowReader(
 ): (request: AllowRequest) => Promise<AllowRead> {
 	const run = createHfRunner(options);
 	return async (request) => {
-		const { cwd, sessionId } = request;
+		const { cwd, sessionId, agent = "claude_code" } = request;
 		const repositories = (request.repositories ?? []).flatMap((repository) => [
 			"--repository",
 			repository,
@@ -278,7 +285,7 @@ export function createAllowReader(
 					[
 						"allow",
 						"--agent",
-						"claude_code",
+						agent,
 						"--session-start",
 						"--session-id",
 						sessionId,
@@ -290,7 +297,7 @@ export function createAllowReader(
 			: await run(cwd, [
 					"allow",
 					"--agent",
-					"claude_code",
+					agent,
 					"--session-id",
 					sessionId,
 					...repositories,
@@ -313,11 +320,11 @@ export function createUnauthorizedReporter(
 	options: ReaderOptions,
 ): (report: UnauthorizedReport) => Promise<void> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--unauthorized",
@@ -330,6 +337,8 @@ export function createUnauthorizedReporter(
 const WORK_DELIVERY_TIMEOUT_MS = 15_000;
 
 export type WorkDelivery = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: "grok_build";
 	cwd: string;
 	sessionId: string;
 	statePath: string;
@@ -353,13 +362,13 @@ export function createWorkDeliverer(
 	options: ReaderOptions,
 ): (delivery: WorkDelivery) => Promise<WorkDelivered> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId, statePath }) => {
+	return async ({ cwd, sessionId, statePath, agent = "claude_code" }) => {
 		const result = await run(
 			cwd,
 			[
 				"allow",
 				"--agent",
-				"claude_code",
+				agent,
 				"--session-id",
 				sessionId,
 				"--work-state",
@@ -384,11 +393,11 @@ export function createNoticeShownReporter(
 	options: ReaderOptions,
 ): (report: UnauthorizedReport) => Promise<void> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--notice-shown",

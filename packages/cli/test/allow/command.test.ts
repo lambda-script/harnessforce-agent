@@ -870,6 +870,99 @@ describe("harnessforce allow", () => {
 	});
 });
 
+// agent-coverage.md「Grok Build」: Terminal UIのsessionは、pluginのhookが`grok_build`として尋ねる。
+describe("harnessforce allow --agent grok_build", () => {
+	const startGrok = (home: string, cwd: string, sessionId = "g-1") =>
+		run(
+			[
+				"allow",
+				"--agent",
+				"grok_build",
+				"--session-start",
+				"--session-id",
+				sessionId,
+				"--cwd",
+				cwd,
+			],
+			{ homeDir: home },
+		);
+	// 先に書いた値が残るため、選択は許可の用意より前に書く。
+	const homeSelecting = (agents: string[]) => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, { agents });
+		allowRepositories(home, "ws1", [WEB]);
+		return home;
+	};
+
+	it("follows what this machine chose for claude_code and records the session as grok_build", async () => {
+		const home = homeSelecting(["claude_code"]);
+		const result = await startGrok(home, "/work/web");
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out)).toMatchObject({ result: "send" });
+		expect(
+			await readSessionAttribution(home, {
+				agent: "grok_build",
+				sessionId: "g-1",
+			}),
+		).toBeUndefined();
+		const refused = await startGrok(home, "/work/other", "g-2");
+		expect(refused.code).toBe(6);
+		expect(
+			(
+				await readSessionAttribution(home, {
+					agent: "grok_build",
+					sessionId: "g-2",
+				})
+			)?.held,
+		).toEqual([expect.objectContaining({ repository: OTHER })]);
+	});
+
+	it("does not send on a machine that selected only codex", async () => {
+		const result = await startGrok(homeSelecting(["codex"]), "/work/web");
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toMatchObject({
+			result: "agent_not_selected",
+		});
+	});
+
+	it("sends the work locations with grok_build", async () => {
+		const home = allowedHome();
+		await recordSentSession(home, "grok_build", "g-1", "ws1", WEB);
+		const path = join(home, "locations-g-1.json");
+		const empty = await readLocationState(path);
+		await writeLocationState(path, {
+			...empty,
+			startedAt: new Date(NOW).toISOString(),
+			pairs: [{ repository: WEB, branch: "main" }],
+		});
+		const agents: string[] = [];
+		const result = await run(
+			[
+				"allow",
+				"--agent",
+				"grok_build",
+				"--session-id",
+				"g-1",
+				"--work-state",
+				path,
+			],
+			{
+				homeDir: home,
+				fetch: async (_url, init) => {
+					agents.push(
+						...(JSON.parse(String(init?.body)) as { agent: string }[]).map(
+							(item) => item.agent,
+						),
+					);
+					return new Response(null, { status: 202 });
+				},
+			},
+		);
+		expect(result.out).toBe('{"result":"sent"}\n');
+		expect(agents).toEqual(["grok_build"]);
+	});
+});
+
 // client-collection-control.md「写しの鮮度」。
 describe("harnessforce allow --refresh", () => {
 	async function setup(options: Parameters<typeof startImportServer>[0] = {}) {

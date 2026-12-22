@@ -1,7 +1,7 @@
 import type { Env } from "@harnessforce/agent-core/types";
 import type { SendConfiguration } from "@harnessforce/semconv";
 import { readScopedSettings, sendContentOf } from "../config/scopes.js";
-import { type Agent, parseDeviceChoices } from "./choices.js";
+import { parseDeviceChoices, type SessionAgent } from "./choices.js";
 
 /**
  * client-collection-control.md「metadataだけの構成」: session registrationの送信の構成を、端末の選択から書く。
@@ -11,15 +11,22 @@ import { type Agent, parseDeviceChoices } from "./choices.js";
  */
 export async function readSendConfiguration(
 	homeDir: string,
-	agent: Agent,
+	agent: SessionAgent,
 	env: Env,
 ): Promise<SendConfiguration> {
 	const settings = await readScopedSettings(homeDir, agent, env);
 	const sendContent = sendContentOf(settings) === true;
 	const choices = parseDeviceChoices(settings);
+	// agent-coverage.md「Grok Build」: Terminal UIのsessionはOTLPも本文も送らない。
+	const sendsTelemetry = agent !== "grok_build";
+	const sendsContent = sendsTelemetry && sendContent;
 	return {
-		otlp: { logs: true, traces: true, metrics: true },
-		content: { prompts: sendContent, model_and_tools: sendContent },
+		otlp: {
+			logs: sendsTelemetry,
+			traces: sendsTelemetry,
+			metrics: sendsTelemetry,
+		},
+		content: { prompts: sendsContent, model_and_tools: sendsContent },
 		config_and_usage: !choices.omitConfigAndUsage,
 	};
 }

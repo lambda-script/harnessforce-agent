@@ -1381,6 +1381,17 @@ describe("harnessforce login", () => {
 								},
 							],
 						},
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook session-wait",
+									commandWindows: "harnessforce.cmd hook session-wait",
+									timeout: 10,
+									async: true,
+								},
+							],
+						},
 					],
 					SubagentStart: [
 						{
@@ -1421,6 +1432,17 @@ describe("harnessforce login", () => {
 								},
 							],
 						},
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook session-wait",
+									commandWindows: "harnessforce.cmd hook session-wait",
+									timeout: 10,
+									async: true,
+								},
+							],
+						},
 					],
 					Stop: [
 						{
@@ -1431,6 +1453,42 @@ describe("harnessforce login", () => {
 									commandWindows: "harnessforce.cmd hook stop",
 									timeout: 10,
 									async: true,
+								},
+							],
+						},
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook session-wait",
+									commandWindows: "harnessforce.cmd hook session-wait",
+									timeout: 10,
+									async: true,
+								},
+							],
+						},
+					],
+					PermissionRequest: [
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook session-wait",
+									commandWindows: "harnessforce.cmd hook session-wait",
+									timeout: 10,
+									async: true,
+								},
+							],
+						},
+					],
+					SessionEnd: [
+						{
+							hooks: [
+								{
+									type: "command",
+									command: "harnessforce hook session-wait",
+									commandWindows: "harnessforce.cmd hook session-wait",
+									timeout: 3,
 								},
 							],
 						},

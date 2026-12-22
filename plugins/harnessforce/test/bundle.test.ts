@@ -262,17 +262,16 @@ describe("built marketplace", () => {
 
 	// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
 	const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
+	// Grok Buildはexec形式の`args`を読まないため、shell形式とする（agent-coverage.md「Grok Build」）。
 	const hookCommand = (arg: string) => ({
 		type: "command",
-		command: "node",
-		args: [`${pluginRoot}/scripts/harnessforce-hook.cjs`, arg],
+		command: `node "${pluginRoot}/scripts/harnessforce-hook.cjs" ${arg}`,
 	});
 
 	it.each([
 		["SessionStart", "session-start"],
-		["UserPromptSubmit", "user-prompt-submit"],
 		["SessionEnd", "session-end"],
-	])("runs the bundled hook for %s in exec form", (event, arg) => {
+	])("runs the bundled hook for %s in shell form", (event, arg) => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
 		);
@@ -282,15 +281,25 @@ describe("built marketplace", () => {
 		expect(existsSync(hookScript)).toBe(true);
 	});
 
+	// correlation.md「agentの待ち」: hookは送信を待たずに返すため、asyncのgroupで動かす。
+	const waitGroup = () => ({
+		hooks: [{ ...hookCommand("session-wait"), async: true }],
+	});
+
+	it("runs the prompt hook and the wait hook for UserPromptSubmit", () => {
+		const { hooks } = readJson(
+			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
+		);
+		expect(hooks.UserPromptSubmit).toEqual([
+			{ hooks: [{ ...hookCommand("user-prompt-submit"), timeout: 10 }] },
+			waitGroup(),
+		]);
+	});
+
 	// correlation.md「数えるhook」: agentを待たせないようasyncで動かす。
 	it.each([
-		[
-			"PostToolUseFailure",
-			"post-tool-use-failure",
-			"^(Skill|Agent|Task)$|^mcp__",
-		],
+		["PostToolUseFailure", "post-tool-use-failure", "^(Skill|Agent|Task)$|__"],
 		["UserPromptExpansion", "user-prompt-expansion", undefined],
-		["PermissionRequest", "permission-request", undefined],
 		["PostCompact", "post-compact", undefined],
 	])("counts %s with an async hook", (event, arg, matcher) => {
 		const { hooks } = readJson(
@@ -301,23 +310,35 @@ describe("built marketplace", () => {
 				...(matcher === undefined ? {} : { matcher }),
 				hooks: [{ ...hookCommand(arg), async: true }],
 			},
+			...(event === "PostToolUseFailure" ? [waitGroup()] : []),
+		]);
+	});
+
+	it("counts PermissionRequest and sends its wait in separate groups", () => {
+		const { hooks } = readJson(
+			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
+		);
+		expect(hooks.PermissionRequest).toEqual([
+			{ hooks: [{ ...hookCommand("permission-request"), async: true }] },
+			waitGroup(),
 		]);
 	});
 
 	// correlation.md「数えるhook」「sessionの作業位置」: PostToolUseは数えるgroupと作業位置のgroupを分ける。
-	it("runs PostToolUse in a counting group and a work location group", () => {
+	it("runs PostToolUse in a counting, a work location and a wait group", () => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
 		);
 		expect(hooks.PostToolUse).toEqual([
 			{
-				matcher: "^(Skill|Agent|Task)$|^mcp__",
+				matcher: "^(Skill|Agent|Task)$|__",
 				hooks: [{ ...hookCommand("post-tool-use"), async: true }],
 			},
 			{
 				matcher: "^(Write|Edit|Bash)$",
 				hooks: [{ ...hookCommand("work-location"), async: true }],
 			},
+			waitGroup(),
 		]);
 	});
 
@@ -331,10 +352,33 @@ describe("built marketplace", () => {
 		);
 		expect(hooks[event]).toEqual([
 			{ hooks: [{ ...hookCommand(arg), async: true }] },
+			...(event === "Stop" ? [waitGroup()] : []),
 		]);
 	});
 
 	// correlation.md「接続先」: MCP serverのURLはCLIの既定の接続先と同じbuildの入力から作る。
+	// shell形のcommandは、pathの空白をquoteで守る。Grok Buildは`args`を読まないためshell形にしている。
+	it.skipIf(process.platform === "win32")(
+		"runs the hook command from a plugin folder whose path has spaces and a dollar sign",
+		() => {
+			const root = join(tempDir("hf-shell-"), "a folder $x");
+			cpSync(join(marketplace, "plugins/harnessforce"), root, {
+				recursive: true,
+			});
+			const [{ hooks }] = readJson(join(root, "hooks/hooks.json")).hooks
+				.SessionStart;
+			const result = spawnSync("sh", ["-c", hooks[0].command], {
+				env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: root },
+				input: "not json",
+				encoding: "utf8",
+			});
+			expect({ status: result.status, stderr: result.stderr }).toEqual({
+				status: 0,
+				stderr: "",
+			});
+		},
+	);
+
 	it("declares the MCP server at <connection>/mcp over HTTP, from the CLI's build input", () => {
 		const { url } = readJson(
 			fileURLToPath(
@@ -548,6 +592,46 @@ describe.skipIf(process.platform === "win32" || realManagedKey !== undefined)(
 			expect(
 				JSON.parse(started.stdout).hookSpecificOutput.additionalContext,
 			).toBe(`harnessforce agent_session_id: s-1\nstatus\n\n${linkingGuide}`);
+		});
+
+		// agent-coverage.md「Grok Build」: Grok Buildはuser settingsの`env`をhookへ渡さない。送信先はhookがfileから読み、CLIにも渡す。
+		it("registers a Grok Build session at the endpoint of the user settings", async () => {
+			const repo = makeRepo();
+			const ingest = await startIngest("accept");
+			const home = tempDir("hf-home-");
+			mkdirSync(join(home, ".claude"), { recursive: true });
+			writeFileSync(
+				join(home, ".claude/settings.json"),
+				JSON.stringify({ env: { HARNESSFORCE_ENDPOINT: ingest.endpoint } }),
+			);
+			const bin = tempDir("hf-bin-");
+			writeFileSync(
+				join(bin, "harnessforce"),
+				`#!/bin/sh\n[ "$1" = allow ] && [ "$3" = grok_build ] && [ -n "$HARNESSFORCE_ENDPOINT" ] && printf '{"authorization":"Bearer hf_ik_ws1_user","omit_config_and_usage":false,"repositories":[]}'\n`,
+			);
+			chmodSync(join(bin, "harnessforce"), 0o755);
+			const started = await runBundle(
+				"session-start",
+				{
+					hookEventName: "session_start",
+					sessionId: "g-1",
+					cwd: repo.dir,
+					source: "new",
+				},
+				{
+					PATH: `${bin}:${process.env.PATH ?? ""}`,
+					GROK_SESSION_ID: "g-1",
+					CLAUDE_PLUGIN_DATA: tempDir("hf-data-"),
+				},
+				home,
+			);
+			expect(started).toMatchObject({ code: 0, stdout: "", stderr: "" });
+			expect(ingest.received.map((r) => [r.url, r.body])).toEqual([
+				[
+					"/base/v1/sessions",
+					[expect.objectContaining({ agent: "grok_build" })],
+				],
+			]);
 		});
 
 		it("registers a real git repository and its first prompt through HTTP", async () => {

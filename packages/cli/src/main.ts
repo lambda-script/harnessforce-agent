@@ -58,6 +58,7 @@ import {
 } from "./help.js";
 import { preToolUseHook } from "./hook/pre-tool-use.js";
 import { sessionStart } from "./hook/session-start.js";
+import { sessionWaitHook } from "./hook/session-wait.js";
 import { subagentStart } from "./hook/subagent-start.js";
 import { userPromptSubmit } from "./hook/user-prompt-submit.js";
 import { workLocationHook } from "./hook/work-location.js";
@@ -691,12 +692,15 @@ export async function run(
 			event !== "subagent-start" &&
 			event !== "pre-tool-use" &&
 			event !== "post-tool-use" &&
-			event !== "stop"
+			event !== "stop" &&
+			event !== "session-wait"
 		)
 			return hookUsage(`unknown hook event "${event}"`);
 		const [unexpected] = hookExtra;
 		if (unexpected !== undefined)
 			return hookUsage(unexpectedArgument(unexpected));
+		// 待ちのhookはtoolのたびに起動するため、転送口を確かめない。同じeventの他のhookが起動する。
+		if (event === "session-wait") return sessionWaitHook(hookDeps);
 		// Windowsでは、Codexのhookが転送口を起動する。helperは起動できないためである（client-collection-control.md「転送口の起動」）。
 		// 何も出力せず、処理の始めに行う。
 		await ensureForwarderOnWindows(

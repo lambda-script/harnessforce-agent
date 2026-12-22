@@ -7,6 +7,7 @@ import {
 	egressDevice,
 } from "@harnessforce/cli/test/egress/device.js";
 import { fixtureRepository } from "@harnessforce/cli/test/egress/fixture.js";
+import type { SessionWait } from "@harnessforce/semconv";
 import {
 	SECOND,
 	secondWorkspace,
@@ -68,7 +69,11 @@ function claudeHookDeps(device: EgressDevice): HookDeps {
 	};
 	return {
 		...harness({ managed: null }).deps,
-		env: { ...settings.env, ...env },
+		env: {
+			...settings.env,
+			...env,
+			CLAUDE_PLUGIN_DATA: tempDir("hf-egress-data-"),
+		},
 		homeDir: device.home,
 		now: () => new Date(),
 		processStartMs: Date.now(),
@@ -102,7 +107,8 @@ describe.each(EGRESS_SCENARIOS)(
 						scratchpad_dir: pad,
 						...input,
 					}),
-					deps,
+					// hookは1回ごとに別のprocessである。SessionEndの予算は、そのprocessの開始から数える。
+					{ ...deps, processStartMs: Date.now() },
 				);
 
 			await hook("session-start", { source: "startup" });
@@ -124,9 +130,22 @@ describe.each(EGRESS_SCENARIOS)(
 					},
 					tool_response: CONTENT_MARKERS.toolOutput,
 				});
+			// correlation.md「agentの待ち」: 許可の確認の入力のうち、toolの名前だけを送る。
+			const wait = (hook_event_name: string) =>
+				hook("session-wait", {
+					hook_event_name,
+					tool_name: "Bash",
+					tool_input: {
+						command: `${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.password}`,
+					},
+					prompt: CONTENT_MARKERS.prompt,
+				});
+			await wait("PermissionRequest");
+			await wait("PostToolUse");
 			await hook("stop", {
 				last_assistant_message: CONTENT_MARKERS.response,
 			});
+			await wait("Stop");
 			await hook("session-end");
 
 			const requests = device.sessionRequests();
@@ -176,6 +195,82 @@ describe.each(EGRESS_SCENARIOS)(
 			expect(sentLocations()).toEqual([
 				{ repository: CONTEXT.repository, branch: "main" },
 			]);
+			expect(
+				ingest
+					.filter((request) => request.path === "/v1/sessions/waits")
+					.flatMap((request) => JSON.parse(request.body) as SessionWait[])
+					.map((item) => `${item.kind} ${item.edge}`),
+			).toEqual([
+				"permission start",
+				"permission end",
+				"turn start",
+				"turn end",
+			]);
+		});
+	},
+);
+
+// agent-coverage.md「Grok Build」: 同じhookに、Terminal UIの入力と環境変数を渡す。判定は本物のCLIが`grok_build`として行う。
+describe.each(EGRESS_SCENARIOS)(
+	"egress of the hooks in the Grok Build terminal UI: $name",
+	(scenario) => {
+		it("sends only what the decision of the CLI allows, as grok_build", async () => {
+			const device = await egressDevice(scenario);
+			const claude = claudeHookDeps(device);
+			const deps = {
+				...claude,
+				env: {
+					...claude.env,
+					GROK_SESSION_ID: "egress-grok-1",
+					CLAUDE_PLUGIN_DATA: tempDir("hf-data-"),
+				},
+			};
+			const hook = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						hookEventName: event,
+						sessionId: "egress-grok-1",
+						cwd: device.sessionCwd,
+						user_email: SECRET_SHAPED.password,
+						...input,
+					}),
+					deps,
+				);
+
+			await hook("session-start", { source: "new" });
+			await hook("user-prompt-submit", {
+				promptId: "prompt-1",
+				prompt: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+			});
+			for (const cwd of [device.sessionCwd, device.otherCwd])
+				await hook("work-location", {
+					toolName: "search_replace",
+					toolInput: {
+						file_path: join(cwd, "src/a.ts"),
+						old_string: `${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
+					},
+					toolResult: CONTENT_MARKERS.toolOutput,
+				});
+			await hook("stop", { lastAssistantMessage: CONTENT_MARKERS.response });
+
+			expect(
+				findLeaks(device.sessionRequests(), [
+					...SECRET_MARKERS,
+					...BODY_MARKERS,
+					...DISALLOWED_MARKERS,
+				]),
+			).toEqual([]);
+			const agents = device.hf
+				.allIngestRequests()
+				.flatMap((request) => JSON.parse(request.body) as { agent: string }[])
+				.map((item) => item.agent);
+			// 開始の判定が`send`でなくても、許可したrepositoryで作業した分は送る。
+			const sendsAnything =
+				scenario.expects.isSessionSent || scenario.location !== "allowed";
+			expect(new Set(agents)).toEqual(
+				new Set(sendsAnything ? ["grok_build"] : []),
+			);
 		});
 	},
 );

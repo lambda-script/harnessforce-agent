@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-start grok_build",
+        "timeout": 10
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" user-prompt-submit grok_build",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" post-tool-use grok_build",
+        "timeout": 10
+      },
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" work-location grok_build",
+        "timeout": 10
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" post-tool-use-failure grok_build",
+        "timeout": 10
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" subagent-stop grok_build",
+        "timeout": 10
+      }
+    ],
+    "stop": [
+      {
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" stop grok_build",
+        "timeout": 30
+      }
+    ]
+  }
+}

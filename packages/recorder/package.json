@@ -14,7 +14,9 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"@rrweb/record": "2.4.1"
+		"@rrweb/record": "2.4.1",
+		"@rrweb/rrweb-plugin-console-record": "2.4.1",
+		"@rrweb/rrweb-plugin-network-record": "2.4.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.11",

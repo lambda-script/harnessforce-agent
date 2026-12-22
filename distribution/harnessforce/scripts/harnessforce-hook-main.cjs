@@ -6,6 +6,7 @@ let node_crypto = require("node:crypto");
 let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
 let node_readline = require("node:readline");
+let node_timers_promises = require("node:timers/promises");
 // ../../packages/agent-core/src/url.ts
 const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"localhost",
@@ -982,6 +983,63 @@ async function otelHeadersHelperState(options) {
 	if (form === void 0) return void 0;
 	return (form === "fixed" ? await isFixedLauncherRunnable(options.context) : await findCommand("harnessforce", options.lookup) !== void 0) ? form : "unresolved";
 }
+// src/grok.ts
+/**
+* Grok BuildのTerminal UIのhookか。`GROK_SESSION_ID`はGrok Buildのshellの中で起動したClaude Codeにも引き継がれうるため、
+* 入力がGrok Buildの形（`hookEventName`）であることも確かめる。
+*/
+const isGrokHook = (fields, env) => Boolean(env.GROK_SESSION_ID) && typeof fields.hookEventName === "string";
+/**
+* Claude Codeは`settings.json`の`env`をhookへ渡すが、Grok Buildはtoolのshellにだけ渡す。`harnessforce login`が書く送信先を
+* ここで読み、hookとCLIの両方の環境にする。CLIは、環境の送信先がkeyを発行した送信先と同じことを確かめてkeyを返すためである。
+* repositoryの`.claude/settings.json`は読まない。repositoryが送信先を変えられないようにする。
+*/
+async function grokHookEnv(env, { userSettingsPath, managedDir }) {
+	const name = "HARNESSFORCE_ENDPOINT";
+	const managed = await readManagedEnv(managedDir, [name]);
+	const settings = await readJsonObjectFile(userSettingsPath, () => {}).catch(() => void 0);
+	const user = isObject(settings?.env) ? settings.env[name] : void 0;
+	const endpoint = managed[name] ?? (typeof user === "string" ? user : void 0);
+	return endpoint ? {
+		...env,
+		[name]: endpoint
+	} : env;
+}
+const grokScratchDir = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "grok") : void 0;
+const TOOL_NAMES$1 = {
+	run_terminal_command: "Bash",
+	search_replace: "Edit",
+	hashline_edit: "Edit",
+	write: "Write",
+	spawn_subagent: "Agent"
+};
+function toolNameOf$1(name) {
+	if (typeof name !== "string") return void 0;
+	return (Object.hasOwn(TOOL_NAMES$1, name) ? TOOL_NAMES$1[name] : void 0) ?? (name.includes("__") ? `mcp__${name}` : name);
+}
+const sourceOf = (source) => source === "load" ? "resume" : source === "new" ? "startup" : source;
+/**
+* Claude Codeの形の入力。作業位置と数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文は
+* 持ち込まない。fileの相対pathは`cwd`を基点にする（Grok Buildの`file_path`は相対でもよい）。
+*/
+function claudeFieldsOfGrok(fields) {
+	const input = isObject(fields.toolInput) ? fields.toolInput : {};
+	const { cwd } = fields;
+	const filePath = typeof input.file_path === "string" && typeof cwd === "string" ? (0, node_path.resolve)(cwd, input.file_path) : void 0;
+	return {
+		session_id: fields.sessionId,
+		cwd,
+		prompt_id: fields.promptId,
+		source: sourceOf(fields.source),
+		trigger: fields.trigger,
+		tool_name: toolNameOf$1(fields.toolName),
+		tool_input: {
+			command: input.command,
+			file_path: filePath,
+			subagent_type: input.subagent_type
+		}
+	};
+}
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
 const UPDATE_COMMANDS = {
@@ -1414,7 +1472,7 @@ function vulnerableNodeLine(nodeVersion) {
 // skills/using-harnessforce/linking.md?raw
 var linking_default = "Harnessforce links work to Issues. Use the `record-session` skill; an agent that cannot load skills runs the `harnessforce session` commands (`start`, `candidates`, `complete`; see `harnessforce session --help`) with the session ID above:\n- The user names an Issue (such as `ENG-42`) or `HARNESSFORCE_ISSUE` is set: run `harnessforce session start` then, even mid-session.\n- The work commits changes and no Issue is named: run `harnessforce session start` with the Issue in the branch name if it resolves; otherwise run `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue.\nWhichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends. Otherwise record nothing. A delegated subagent does not record; its parent does. Never pass prompts, code, or secrets to these commands.\n";
 // skills/using-harnessforce/SKILL.md?raw
-var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
+var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |\n| PermissionRequest, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. Never the prompt or the command. At SessionEnd, the open waits are ended |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent. Also sends the turn's numbers: the context used and its window, compactions, and the kind and size of attachments, without their contents or names |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
 // ../../packages/agent-core/src/using-harnessforce.ts
 const normalized = (text) => text.replace(/\r\n/g, "\n");
 const usingHarnessforceBody = normalized(SKILL_default).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd();
@@ -1434,6 +1492,246 @@ function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 		hookEventName: "SessionStart",
 		additionalContext: level === "full" ? `${head}\n\n${usingHarnessforceBody}` : `${[head, ...statusLine ? [statusLine] : []].join("\n")}\n\n${linkingGuide}`
 	} };
+}
+// ../../packages/agent-core/src/session-turn.ts
+const objectOf = (value) => isObject(value) ? value : {};
+const count$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+const instantOf = (value) => typeof value === "string" && isInstant(value) ? value : void 0;
+const isAfter = (instant, since) => Date.parse(instant) > Date.parse(since);
+const blocksOf = (content) => Array.isArray(content) ? content.filter(isObject) : [];
+const base64Bytes = (data) => Buffer.byteLength(data, "base64");
+async function eachRow(path, visit) {
+	try {
+		const lines = (0, node_readline.createInterface)({
+			input: (0, node_fs.createReadStream)(path, { encoding: "utf8" }),
+			crlfDelay: Number.POSITIVE_INFINITY
+		});
+		for await (const line of lines) {
+			let row;
+			try {
+				row = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (isObject(row)) visit(row);
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+const turnOf = (agent, source, { context, compactions, attachments }) => ({
+	agent,
+	agent_session_id: source.sessionId,
+	turn_id: source.turnId,
+	ended_at: source.endedAt,
+	...context ? { context } : {},
+	compactions: compactions.slice(-20),
+	attachments: attachments.slice(0, 100),
+	usage_limits: []
+});
+const PASTED = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g;
+function promptAttachments(content) {
+	const texts = typeof content === "string" ? [content] : [];
+	const attachments = [];
+	for (const block of blocksOf(content)) {
+		if (block.type === "text" && typeof block.text === "string") {
+			texts.push(block.text);
+			continue;
+		}
+		const source = objectOf(block.source);
+		if (typeof source.data !== "string") continue;
+		if (block.type !== "image" && block.type !== "document") continue;
+		attachments.push({
+			kind: block.type === "image" ? "image" : "file",
+			size_bytes: source.type === "base64" ? base64Bytes(source.data) : Buffer.byteLength(source.data)
+		});
+	}
+	return [...texts.flatMap((text) => [...text.matchAll(PASTED)].map((match) => ({
+		kind: "pasted_text",
+		size_bytes: Buffer.byteLength(match[2] ?? "")
+	}))), ...attachments];
+}
+function fileAttachment(attachment) {
+	if (attachment.type !== "file") return void 0;
+	const content = objectOf(attachment.content);
+	const file = objectOf(content.file);
+	const size = count$1(file.originalSize) ?? (typeof file.content === "string" ? Buffer.byteLength(file.content) : void 0);
+	return size === void 0 ? void 0 : {
+		kind: content.type === "image" ? "image" : "file",
+		size_bytes: size
+	};
+}
+function claudeCompaction(row) {
+	const metadata = objectOf(row.compactMetadata);
+	const occurredAt = instantOf(row.timestamp);
+	const pre = count$1(metadata.preTokens);
+	const post = count$1(metadata.postTokens);
+	const { trigger } = metadata;
+	if (!occurredAt || pre === void 0 || post === void 0) return void 0;
+	return {
+		occurred_at: occurredAt,
+		pre_tokens: pre,
+		post_tokens: post,
+		...trigger === "auto" || trigger === "manual" ? { trigger } : {}
+	};
+}
+function claudeUsedTokens(message) {
+	const usage = objectOf(message.usage);
+	const input = count$1(usage.input_tokens);
+	if (input === void 0 || message.model === "<synthetic>") return void 0;
+	return input + (count$1(usage.cache_read_input_tokens) ?? 0) + (count$1(usage.cache_creation_input_tokens) ?? 0);
+}
+const WRITE_WAIT_MS = 2e3;
+const WRITE_POLL_MS = 100;
+/**
+* Claude Codeのtranscriptから、`turnId`（prompt ID）のturnを読む。窓の大きさはtranscriptに無いため、`Stop`の入力の
+* `context_window.context_window_size`を受け取る。`finalText`（`Stop`の入力の`last_assistant_message`）を渡すと、
+* その応答が書かれるまで待ち、書かれなければある分を読む。記録を読めない、turnが無い場合はundefinedを返す。
+*/
+async function readClaudeTurn(path, source, windowTokens, finalText) {
+	const deadline = Date.now() + WRITE_WAIT_MS;
+	for (;;) {
+		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
+		if (!finalText || read.isFinalWritten || Date.now() >= deadline) return read.turn;
+		await (0, node_timers_promises.setTimeout)(WRITE_POLL_MS);
+	}
+}
+async function scanClaudeTurn(path, source, windowTokens, finalText) {
+	const { since } = source;
+	const expected = finalText?.trim();
+	let isFinalWritten = false;
+	let isStarted = false;
+	let isAnswered = false;
+	let used;
+	let compactions = [];
+	const attachments = [];
+	if (!await eachRow(path, (row) => {
+		if (row.isSidechain === true) return;
+		const message = objectOf(row.message);
+		if (row.type === "system" && row.subtype === "compact_boundary") {
+			const compaction = claudeCompaction(row);
+			if (compaction && (!since || isAfter(compaction.occurred_at, since))) compactions.push(compaction);
+		} else if (row.type === "assistant") {
+			if (isStarted) {
+				isAnswered = true;
+				used = claudeUsedTokens(message) ?? used;
+				isFinalWritten ||= blocksOf(message.content).some((b) => typeof b.text === "string" && b.text.trim() === expected);
+			} else if (!since) compactions = [];
+		} else if (row.type === "user" && row.promptId === source.turnId) {
+			isStarted = true;
+			if (row.isMeta === true || row.isCompactSummary === true) return;
+			if (blocksOf(message.content).some((b) => b.type === "tool_result")) return;
+			attachments.push(...promptAttachments(message.content));
+		} else if (row.type === "attachment" && isStarted && !isAnswered) {
+			const attachment = fileAttachment(objectOf(row.attachment));
+			if (attachment) attachments.push(attachment);
+		}
+	}) || !isStarted) return {
+		turn: void 0,
+		isFinalWritten
+	};
+	return {
+		turn: turnOf("claude_code", source, {
+			context: used === void 0 || windowTokens === void 0 ? void 0 : {
+				used_tokens: used,
+				window_tokens: windowTokens
+			},
+			compactions,
+			attachments
+		}),
+		isFinalWritten
+	};
+}
+async function readState$1(path) {
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) && typeof value.turnId === "string" && isToken$1(value.turnId) && typeof value.endedAt === "string" && Array.isArray(value.pending) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+const writeState = (path, state) => (0, node_fs_promises.writeFile)(path, JSON.stringify(state), { mode: 384 });
+/**
+* turnを読み、送っていないturnの列へ足す。同じturnの`Stop`がもう一度来た場合は、同じ起点から読み直して置き換える。
+*/
+async function queueTurn(statePath, source, read) {
+	const before = await readState$1(statePath);
+	const since = before?.turnId === source.turnId ? before.since : before?.endedAt;
+	const turn = await read({
+		...source,
+		since
+	});
+	if (!turn) return;
+	const others = ((await readState$1(statePath))?.pending ?? []).filter((pending) => pending.turn_id !== turn.turn_id);
+	await writeState(statePath, {
+		turnId: source.turnId,
+		since,
+		endedAt: source.endedAt,
+		pending: [...others, turn].slice(-100)
+	});
+}
+/** 送っていないturnをまとめて送る。受け付けられなければ残し、次の`Stop`が送る。 */
+async function sendPendingTurns(statePath, destination, fetchImpl) {
+	const state = await readState$1(statePath);
+	if (!state || state.pending.length === 0) return void 0;
+	const outcome = await postItems(destination, "v1/sessions/turns", state.pending, fetchImpl);
+	if (outcome.kind !== "accepted") return outcome;
+	const sent = new Set(state.pending.map((turn) => JSON.stringify(turn)));
+	const latest = await readState$1(statePath) ?? state;
+	await writeState(statePath, {
+		...latest,
+		pending: latest.pending.filter((turn) => !sent.has(JSON.stringify(turn)))
+	});
+	return outcome;
+}
+// ../../packages/agent-core/src/session-wait.ts
+const WAIT_CHANGES = /* @__PURE__ */ new Map([
+	["PermissionRequest", {
+		ends: [],
+		starts: "permission"
+	}],
+	["PostToolUse", { ends: ["permission"] }],
+	["PostToolUseFailure", { ends: ["permission"] }],
+	["UserPromptSubmit", { ends: ["permission", "turn"] }],
+	["Stop", {
+		ends: ["permission"],
+		starts: "turn"
+	}],
+	["SessionEnd", { ends: ["permission", "turn"] }]
+]);
+const take = (mark) => (0, node_fs_promises.unlink)(mark).then(() => true, () => false);
+const put = (mark) => (0, node_fs_promises.mkdir)((0, node_path.dirname)(mark), { recursive: true }).then(() => (0, node_fs_promises.writeFile)(mark, "", { mode: 384 })).then(() => true, () => false);
+/**
+* eventで終わる待ちと始まる待ちを、送る要素にする。開いている待ちは端末の印で覚え、終わりは開いている待ちにだけ返す。
+* 印は送る前に作る。送れなくても再送せず、後のhookが終わりを送る。
+*/
+async function recordWaits(event, { agent, sessionId, toolName, markOf, now }) {
+	const change = WAIT_CHANGES.get(event);
+	if (!change) return [];
+	const common = {
+		agent,
+		agent_session_id: sessionId,
+		occurred_at: now.toISOString()
+	};
+	const waits = [];
+	for (const kind of change.ends) if (await take(markOf(kind))) waits.push({
+		...common,
+		kind,
+		edge: "end"
+	});
+	const { starts } = change;
+	if (starts && await put(markOf(starts))) waits.push(starts === "permission" && typeof toolName === "string" && isToken$1(toolName) ? {
+		...common,
+		kind: starts,
+		edge: "start",
+		tool_name: toolName
+	} : {
+		...common,
+		kind: starts,
+		edge: "start"
+	});
+	return waits;
 }
 // ../../packages/agent-core/src/transcript-evidence.ts
 const SUMMARY = /^\[(detached HEAD|[^\s\]]+)(?: \(root-commit\))? ([0-9a-f]{7,64})\](?: |$)/;
@@ -2165,6 +2463,42 @@ async function sendAllWork(statePath, state, item, destination, fetchImpl) {
 		outcome
 	};
 }
+// src/agents-window.ts
+const agentsWindowDataDir = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "agents-window");
+const isAgentsWindowInput = (fields) => typeof fields.cursor_version === "string";
+const TOOL_NAMES = {
+	Shell: "Bash",
+	StrReplace: "Edit"
+};
+function toolNameOf(name) {
+	if (typeof name !== "string" || name === "Task") return void 0;
+	if (name.startsWith("MCP:")) return `mcp__${name.slice(4)}`;
+	return Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : name;
+}
+const stringOf$1 = (value) => typeof value === "string" ? value : void 0;
+/**
+* Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文、
+* `transcript_path`は持ち込まない。subagentのhookは`parent_conversation_id`で親と同じSessionにする。
+* fileの相対pathは、eventの`cwd`、無ければ最初のworkspaceを基点にする。
+*/
+function claudeFieldsOfAgentsWindow(fields) {
+	const input = isObject(fields.tool_input) ? fields.tool_input : {};
+	const root = Array.isArray(fields.workspace_roots) ? stringOf$1(fields.workspace_roots[0]) : void 0;
+	const path = stringOf$1(input.file_path) ?? stringOf$1(input.path);
+	const base = stringOf$1(fields.cwd) || root;
+	return {
+		session_id: fields.parent_conversation_id ?? fields.conversation_id,
+		cwd: root,
+		prompt_id: fields.generation_id,
+		status: fields.status,
+		tool_name: toolNameOf(fields.tool_name),
+		tool_input: {
+			command: input.command,
+			file_path: path && base ? (0, node_path.resolve)(base, path) : void 0,
+			subagent_type: fields.subagent_type
+		}
+	};
+}
 // src/fixed-key.ts
 const PLUGIN_KEY_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_KEY";
 const PLUGIN_ENDPOINT_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_ENDPOINT";
@@ -2219,13 +2553,18 @@ function parseJsonObject(raw) {
 		return;
 	}
 }
-function parseHookInput(raw) {
-	const fields = parseJsonObject(raw);
+function parseHookInput(raw, env = {}, agentsWindow = false) {
+	const received = parseJsonObject(raw);
+	if (!received) return void 0;
+	if (!agentsWindow && isAgentsWindowInput(received)) return void 0;
+	const isGrok = !agentsWindow && isGrokHook(received, env);
+	const fields = agentsWindow ? claudeFieldsOfAgentsWindow(received) : isGrok ? claudeFieldsOfGrok(received) : received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
-	if (!fields || !sessionId || !cwd) return void 0;
-	const scratchpadDir = absolutePath(fields.scratchpad_dir);
+	if (!sessionId || !cwd) return void 0;
+	const scratchpadDir = isGrok || agentsWindow ? grokScratchDir(env) : absolutePath(fields.scratchpad_dir);
 	return {
+		agent: isGrok || agentsWindow ? "grok_build" : "claude_code",
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
@@ -2396,7 +2735,7 @@ const isIdentifier = (value) => isObject(value) && typeof value.id === "string" 
 function parseState(value) {
 	if (!isObject(value) || !isObject(value.identifiers)) return void 0;
 	const { workspaceId, identifiers, sentLength } = value;
-	return typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
+	return (value.agent === void 0 || value.agent === "grok_build") && typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
 		const list = identifiers[kind];
 		return Array.isArray(list) && list.every(isIdentifier);
 	}) ? value : void 0;
@@ -2522,14 +2861,14 @@ const byTime = (lines) => lines.map((line, order) => ({
 	ms: Date.parse(line.at),
 	order
 })).sort((a, b) => a.ms - b.ms || a.order - b.order).map(({ line }) => line);
-function buildSummary(sessionId, lines) {
+function buildSummary(sessionId, lines, agent = "claude_code") {
 	const ordered = byTime(lines);
 	const first = ordered[0];
 	const last = ordered.at(-1);
 	if (!first || !last) return void 0;
 	const firstPromptId = ordered.find((line) => line.promptId)?.promptId;
 	return {
-		agent: "claude_code",
+		agent,
 		agent_session_id: sessionId,
 		...firstPromptId === void 0 ? {} : { first_prompt_id: firstPromptId },
 		started_at: first.at,
@@ -2551,7 +2890,7 @@ async function sendSessionUsage(store, destination, deadlineMs, deps) {
 	const state = await readState(store);
 	if (!state || state.workspaceId !== workspaceIdOfDestination(destination)) return void 0;
 	const record = await readRecord(store);
-	const summary = record ? buildSummary(store.sessionId, record.lines) : void 0;
+	const summary = record ? buildSummary(store.sessionId, record.lines, state.agent) : void 0;
 	if (!record || !summary) return void 0;
 	const remainingMs = deadlineMs - deps.now().getTime();
 	if (remainingMs <= 0) return {
@@ -2591,7 +2930,7 @@ async function sendUnsentUsage(store, destination, deps) {
 		if (batch.length === PENDING_PER_REQUEST) break;
 		const record = await readRecord(store, pending.sessionId);
 		if (!record || record.length <= pending.state.sentLength) continue;
-		const summary = buildSummary(pending.sessionId, record.lines);
+		const summary = buildSummary(pending.sessionId, record.lines, pending.state.agent);
 		if (summary) batch.push({
 			...pending,
 			record,
@@ -2794,7 +3133,7 @@ async function registerSession(input, destination, deps, sendConfiguration) {
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return void 0;
 	const registration = {
-		agent: "claude_code",
+		agent: input.agent,
 		agent_session_id: input.sessionId,
 		...vcs,
 		...registrationSource(destination, deps.env),
@@ -2828,10 +3167,11 @@ async function sendConfigSnapshot(input, components, destination, deps) {
 		components
 	}, "config snapshot", deps);
 }
-async function createUsageState(usage, destination, components) {
+async function createUsageState(usage, agent, destination, components) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
+		...agent === "grok_build" ? { agent } : {},
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
@@ -2842,8 +3182,8 @@ async function appendIfRecording(usage, line) {
 	if (await readState(usage)) await appendRecord(usage, line);
 }
 const promptIdOf = (input) => input.promptId === void 0 ? {} : { promptId: input.promptId };
-async function startUsage(usage, destination, collected, deps) {
-	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, destination, components ?? [])).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
+async function startUsage(usage, agent, destination, collected, deps) {
+	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, agent, destination, components ?? [])).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
 	if (unsent?.kind === "failed") report(deps, "session usage", `failed (${unsent.reason})`);
 	return unsent ?? void 0;
 }
@@ -2866,15 +3206,16 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	const { destination, warning, omitsConfigAndUsage, sendConfiguration } = resolved;
 	if (!destination) return registers ? warning : void 0;
 	const recordsUsage = omitsConfigAndUsage ? void 0 : usage;
-	const sendsSnapshot = registers && !omitsConfigAndUsage;
+	const isGrok = input.agent === "grok_build";
+	const sendsSnapshot = registers && !omitsConfigAndUsage && !isGrok;
 	const collected = sendsSnapshot || recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
-	const checksSettings = registers && destination.keyKind === "user";
+	const checksSettings = registers && destination.keyKind === "user" && !isGrok;
 	const isConfigured = checksSettings ? deps.isTelemetryConfigured() : Promise.resolve(true);
 	const isHelperRunnable = checksSettings ? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true) : Promise.resolve(true);
 	const [registration, snapshot, unsent, configured, helperRunnable] = await Promise.all([
 		registers ? registerSession(input, destination, deps, sendConfiguration).catch(logError(deps)) : void 0,
 		sendsSnapshot ? collected.then((components) => components ? sendConfigSnapshot(input, components, destination, deps) : void 0).catch(logError(deps)) : void 0,
-		recordsUsage ? startUsage(recordsUsage, destination, collected, deps) : void 0,
+		recordsUsage ? startUsage(recordsUsage, input.agent, destination, collected, deps) : void 0,
 		isConfigured,
 		isHelperRunnable
 	]);
@@ -2971,15 +3312,16 @@ const CONTEXT_ORDER = [
 	"full"
 ];
 async function onSessionStart(input, deps) {
-	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
+	const isClaude = input.agent === "claude_code";
+	const mcpNotReady = isClaude ? deps.isMcpNotReady().catch(() => false) : Promise.resolve(false);
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
 	const locationStatePath = locationStatePathOf(input);
 	if (locationStatePath) await recordSessionStart(locationStatePath, startedAt).catch(logError(deps));
 	const registers = input.source === void 0 || REGISTERING_SOURCES.has(input.source);
-	const cliLine = registers ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
-	if (registers) await deps.enableLegacyMcpPlugin().catch(logError(deps));
+	const cliLine = registers && isClaude ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
+	if (registers && isClaude) await deps.enableLegacyMcpPlugin().catch(logError(deps));
 	const started = await isPluginBlocked(deps, true).catch(() => false) ? {} : await sendSessionStart(input, usage, deps).catch((error) => {
 		logError(deps)(error);
 		return {};
@@ -2996,7 +3338,7 @@ async function onSessionStart(input, deps) {
 		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) ? message : void 0)),
 		...message === void 0 ? {} : { systemMessage: message }
 	});
-	if (sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
+	if (isClaude && sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
 		cwd: input.cwd,
 		sessionId: input.sessionId
 	}).catch(logError(deps));
@@ -3024,8 +3366,44 @@ async function onUserPromptSubmit(input, deps) {
 		first_prompt_id: input.promptId
 	}, "session registration", deps)).kind === "unauthorized") writeJson(deps, { systemMessage: await reportRevokedKey(destination, input, deps) });
 }
+/**
+* correlation.md「agentの待ち」: hookのeventで終わる待ちと始まる待ちを送る。送れなくても再送しない。本文を含まないため、
+* 本文と構成を送らない端末でも送る。deadlineMsがあれば、その時刻までに送り終える。stdoutへ何も書かない。
+*/
+async function sendSessionWaits(event, input, deps, deadlineMs) {
+	const store = usageStoreOf(input.sessionId, deps.env);
+	if (!store) return;
+	const waits = await recordWaits(event, {
+		agent: "claude_code",
+		sessionId: input.sessionId,
+		toolName: input.fields.tool_name,
+		markOf: (kind) => (0, node_path.join)(store.dir, `${input.sessionId}.wait-${kind}`),
+		now: deps.now()
+	});
+	if (waits.length === 0) return;
+	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination({
+		...deps,
+		stderr: () => {}
+	}, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const remainingMs = deadlineMs === void 0 ? void 0 : Math.ceil(deadlineMs - deps.now().getTime());
+	if (remainingMs !== void 0 && remainingMs <= 0) return;
+	const outcome = await postItems(destination, "v1/sessions/waits", waits, deps.fetch, remainingMs);
+	if (outcome.kind === "failed") report(deps, "session wait", `failed (${outcome.reason})`);
+	if (outcome.kind === "unauthorized") await reportRevokedKey(destination, input, deps);
+}
+const onWaitEvent = (input, deps) => sendSessionWaits(input.fields.hook_event_name, input, deps);
 const SESSION_END_BUDGET_MS = 1e3;
 async function onSessionEnd(input, deps) {
+	await Promise.all([sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)), sendUsageAtEnd(input, deps)]);
+}
+async function sendUsageAtEnd(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
@@ -3075,11 +3453,30 @@ async function sendCloudSessionImport(input, deps) {
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
 	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
 }
+const STOP_USAGE_BUDGET_MS = 5e3;
+async function sendGrokUsage(input, deps) {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	if (!usage) return;
+	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
+	const state = await readState(usage);
+	const record = state && await readRecord(usage);
+	if (!state || !record || record.length <= state.sentLength) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await sendSessionUsage(usage, destination, deps.now().getTime() + STOP_USAGE_BUDGET_MS, deps);
+	if (outcome && outcome.kind !== "accepted") report(deps, "session usage", `failed (${outcome.kind === "failed" ? outcome.reason : "HTTP 401"})`);
+}
 const onLocationEvent = (event) => async (input, deps) => {
 	const statePath = locationStatePathOf(input);
 	if (!statePath) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
 	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
+	if (event === "stop" && input.agent === "grok_build") await sendGrokUsage(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
@@ -3092,7 +3489,7 @@ const onLocationEvent = (event) => async (input, deps) => {
 		if (!workspace.destination) return;
 		if (await isMarkedUnauthorized(input.scratchpad)) return;
 		const sent = await sendAllWork(statePath, state, {
-			agent: "claude_code",
+			agent: input.agent,
 			sessionId: input.sessionId
 		}, workspace.destination, deps.fetch);
 		if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
@@ -3118,6 +3515,50 @@ const onLocationEvent = (event) => async (input, deps) => {
 	const cliLine = delivered === "unreadable" ? await cliVersionLine(input, deps) : void 0;
 	deps.stderr(`harnessforce: session location failed (${delivered})${cliLine ? `. ${cliLine}` : ""}\n`);
 };
+/**
+* catch-layers.md「Context、圧縮、添付」: turnの終わりごとに、contextの量、圧縮、添付の数を送る。数だけで本文を持たないため、
+* 本文やconfig snapshotと利用の要約を送らない端末も送る。送れなかったturnは、次の`Stop`が合わせて送る。
+*/
+async function sendTurn(input, deps) {
+	const { scratchpad: pad, promptId } = input;
+	const transcriptPath = input.fields.transcript_path;
+	if (!promptId || typeof transcriptPath !== "string" || !(0, node_path.isAbsolute)(transcriptPath)) return;
+	if (pad && await isMarkedUnauthorized(pad)) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const contextWindow = input.fields.context_window;
+	const size = isObject(contextWindow) ? contextWindow.context_window_size : void 0;
+	const windowTokens = typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : void 0;
+	const source = {
+		sessionId: input.sessionId,
+		turnId: promptId,
+		endedAt: deps.now().toISOString()
+	};
+	const finalText = input.fields.last_assistant_message;
+	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens, typeof finalText === "string" ? finalText : void 0);
+	const statePath = pad && (0, node_path.join)(pad.dir, `turns-${pad.sessionId}.json`);
+	let send;
+	if (statePath) {
+		await queueTurn(statePath, source, read);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+	} else {
+		const turn = await read(source);
+		if (!turn) return;
+		send = (to) => postItems(to, "v1/sessions/turns", [turn], deps.fetch);
+	}
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await send(destination);
+	if (outcome?.kind === "unauthorized") await reportRevokedKey(destination, input, deps);
+	else if (outcome?.kind === "failed") report(deps, "session turn", `failed (${outcome.reason})`);
+}
+async function onStop(input, deps) {
+	await onLocationEvent("stop")(input, deps).catch(logError(deps));
+	await sendTurn(input, deps);
+}
 const silently = (handler) => (input, deps) => handler(input, {
 	...deps,
 	stderr: () => {}
@@ -3130,26 +3571,80 @@ async function onPreToolUse(input, deps) {
 	const reason = selfCountReason(command);
 	if (reason !== void 0) deps.stdout(preToolUseDeny(selfCountDenial("claude_code", reason)));
 }
+async function onSubagentStop(input, deps) {
+	const event = input.fields.status === "error" ? "post-tool-use-failure" : "post-tool-use";
+	await onCountingEvent(event)({
+		...input,
+		fields: {
+			...input.fields,
+			tool_name: "Agent"
+		}
+	}, deps);
+}
 const HANDLERS = new Map([
 	["session-start", onSessionStart],
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["subagent-stop", onSubagentStop],
+	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
-	["stop", onLocationEvent("stop")],
+	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
+const AGENTS_WINDOW_SESSION_LINE = "In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
+const agentsWindowStdout = (stdout) => (text) => {
+	const context = JSON.parse(text).hookSpecificOutput?.additionalContext;
+	if (context === void 0) return;
+	stdout(`${JSON.stringify({ additional_context: `${context}\n\n${AGENTS_WINDOW_SESSION_LINE}` })}\n`);
+};
+/**
+* agent-coverage.md「Grok Build」: Terminal UIではstdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
+* Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
+*/
+async function forGrok(deps) {
+	const agent = "grok_build";
+	const dir = grokScratchDir(deps.env);
+	if (dir) {
+		await (0, node_fs_promises.mkdir)(dir, { recursive: true }).catch(logError(deps));
+		await removeExpiredFiles({
+			dir,
+			sessionId: ""
+		}, deps.now()).catch(logError(deps));
+	}
+	return {
+		...deps,
+		stdout: deps.agentsWindow ? agentsWindowStdout(deps.stdout) : () => {},
+		readAllowance: (request) => deps.readAllowance({
+			...request,
+			agent
+		}),
+		reportUnauthorized: (report) => deps.reportUnauthorized({
+			...report,
+			agent
+		}),
+		deliverWork: (delivery) => deps.deliverWork({
+			...delivery,
+			agent
+		})
+	};
+}
 async function runHook(event, rawInput, hookDeps) {
 	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput);
+	const env = hookDeps.agentsWindow ? {
+		...hookDeps.env,
+		CLAUDE_PLUGIN_DATA: agentsWindowDataDir(hookDeps.homeDir)
+	} : hookDeps.env;
+	const input = parseHookInput(rawInput, env, hookDeps.agentsWindow);
 	if (!handler || !input) return;
 	const deps = {
 		...hookDeps,
+		env,
 		baseFetch: hookDeps.fetch,
-		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(hookDeps.env), hookDeps.now)
+		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(env), hookDeps.now)
 	};
-	await handler(input, deps).catch(logError(deps));
+	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps)).then((own) => handler(input, own)).catch(logError(deps));
 }
 // src/required-cli-version.ts
 const REQUIRED_CLI_VERSION = "0.13.0";
@@ -3272,12 +3767,12 @@ function createHfRunner({ platform, env, exec, processCwd, fs, homeDir, execPath
 function createAllowReader(options) {
 	const run = createHfRunner(options);
 	return async (request) => {
-		const { cwd, sessionId } = request;
+		const { cwd, sessionId, agent = "claude_code" } = request;
 		const repositories = (request.repositories ?? []).flatMap((repository) => ["--repository", repository]);
 		const result = request.starts ? await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-start",
 			"--session-id",
 			sessionId,
@@ -3286,7 +3781,7 @@ function createAllowReader(options) {
 		], SESSION_START_TIMEOUT_MS) : await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			...repositories
@@ -3300,11 +3795,11 @@ function createAllowReader(options) {
 }
 function createUnauthorizedReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--unauthorized"
@@ -3321,11 +3816,11 @@ const WORK_RESULTS = [
 const isWorkResult = (value) => WORK_RESULTS.some((result) => result === value);
 function createWorkDeliverer(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId, statePath }) => {
+	return async ({ cwd, sessionId, statePath, agent = "claude_code" }) => {
 		const result = await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--work-state",
@@ -3344,11 +3839,11 @@ function createWorkDeliverer(options) {
 }
 function createNoticeShownReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--notice-shown"
@@ -3416,18 +3911,24 @@ async function main() {
 	if (relaunch.kind !== "not-needed") return;
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
+	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
+	const agentsWindow = process.argv[3] === "grok_build";
+	const env = parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build" ? await grokHookEnv(process.env, {
+		userSettingsPath,
+		managedDir
+	}) : process.env;
 	const hfOptions = {
 		platform: process.platform,
-		env: process.env,
+		env,
 		exec: execHf,
 		processCwd: process.cwd(),
 		homeDir: (0, node_os.homedir)(),
 		execPath: process.execPath,
 		pluginVersion: "0.16.0"
 	};
-	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
 	await runHook(process.argv[2] ?? "", raw, {
-		env: process.env,
+		agentsWindow,
+		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
 		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),

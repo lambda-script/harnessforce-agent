@@ -108,7 +108,7 @@ export const fakeGit =
 /** 開始時に`send`と判定したsessionの記録を書く。後続のhookは、この記録だけを読む。 */
 export const recordSentSession = (
 	home: string,
-	agent: "claude_code" | "codex",
+	agent: "claude_code" | "codex" | "grok_build",
 	sessionId: string,
 	workspaceId: string,
 	repository: string,
