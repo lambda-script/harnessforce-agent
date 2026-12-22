@@ -57,6 +57,9 @@ const EVENTS = {
 		{ arg: "session-wait", async: true },
 	],
 	PostCompact: [{ arg: "post-compact", async: true }],
+	// catch-layers.md「Weekly limit」: 上限に当たった回数。他の失敗では起動しない。画面の無い実行は
+	// このhookを待たずに終わるため、未計測にする（src/hook.ts）。
+	StopFailure: [{ arg: "stop-failure", matcher: "rate_limit", async: true }],
 	CwdChanged: [{ arg: "cwd-changed", async: true }],
 	Stop: [
 		{ arg: "stop", async: true },

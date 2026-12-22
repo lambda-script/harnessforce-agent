@@ -17,7 +17,7 @@ connection URL and committed to this repository; Codex installs the same build f
 | Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
 | Session wait: agent, session ID, the kind of wait (`permission` or `turn`), its start or end, the time, and for a permission the tool name | `POST <ingest>/v1/sessions/waits` | When the agent starts or stops waiting for you |
 | Session turn: the tokens in the context and the size of the context window, the tokens before and after each compaction, and the kind and size of each attachment (numbers only, no contents, file names or paths) | `POST <ingest>/v1/sessions/turns` | `Stop` |
-| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests and compactions | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
+| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests, compactions and the turns a rate limit ended | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
 
 `<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
 destination. The hooks send only to it, with the ingest key described in
@@ -73,7 +73,7 @@ Agents Window: it follows the published documentation of Grok Build.
 | `PreToolUse` hook (`Bash`) | Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, a bulk read of the session files) and names the Harnessforce MCP tools to use. Sends nothing. `HARNESSFORCE_SELF_COUNT_GUARD=off` in `env` of `settings.json` turns it off. `SessionStart` also says in one line when the MCP server is set up but needs authentication |
 | `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
 | `CwdChanged`, `Stop` and `PostToolUse` (`Write`, `Edit` and `Bash`) hooks | Record the repository and branch of the Git working trees a session works in, and send them at the end of a turn in which they changed |
-| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses, and send the session usage summary |
+| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact`, `StopFailure` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses and the turns a rate limit ended, and send the session usage summary |
 | Skill `using-harnessforce` | Which skill to use for which request, how to pass the session ID, what each hook sends, what is not collected, and the excuses to stop at. The `SessionStart` hook injects its body into the context of every session (the build embeds the same text into the hook and the CLI), and a test keeps its hook table equal to the hooks the plugin and Codex wire |
 | Skill `record-session` | Tells the agent when to start and complete a session |
 | Command `/harnessforce:setup` | Checks Node.js, installs the `harnessforce` CLI, connects with `harnessforce login --connect-only`, asks once for a preset (metadata or team) and, when the Workspace has more than one Project, for the Projects to send, writes the settings with `harnessforce login --preset`, imports past sessions with the team preset, and confirms the first event after a restart |
@@ -361,7 +361,9 @@ when collection takes over 1 second or finds more than 1,000 components. The col
 
 The hooks count, per session, the calls and failures of skills (started through the Skill tool),
 commands (typed by you), subagents (started through the Agent tool) and MCP servers, plus permission
-requests and compactions, and send one summary per session to
+requests, compactions and the turns a rate limit ended (`StopFailure` with `rate_limit`; only the count,
+never the error text; `claude -p` and the Agent SDK can exit without waiting for that hook, so
+sessions without a screen send no number), and send one summary per session to
 `POST <HARNESSFORCE_ENDPOINT>/v1/session-usage`. Claude Code's telemetry hides the names of your own
 skills, commands, subagents and MCP servers, and the setting that reveals them also sends Bash
 commands and file paths, so the hooks count the names themselves.

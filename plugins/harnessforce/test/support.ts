@@ -62,6 +62,8 @@ export type HarnessOptions = {
 	status?: number;
 	// URLごとに応答のstatusを変える。無ければstatusを使う。
 	statusFor?: (url: string) => number | undefined;
+	// 要求の要素から作る応答の本文。無ければ本文の無い応答とする。
+	replyFor?: (items: Record<string, unknown>[]) => unknown;
 	homeDir?: string;
 	env?: Env;
 	git?: RunGit;
@@ -156,7 +158,8 @@ export function harness(options: HarnessOptions = {}) {
 					),
 				);
 			const status = options.statusFor?.(url.href) ?? options.status ?? 200;
-			return new Response(null, {
+			const reply = options.replyFor?.(JSON.parse(String(init.body)));
+			return new Response(reply === undefined ? null : JSON.stringify(reply), {
 				status,
 				headers: options.updateHeader
 					? { "harnessforce-client-update": options.updateHeader }
