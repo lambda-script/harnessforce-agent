@@ -14,6 +14,7 @@ const COMMANDS = {
 		summary: "Log in and connect this machine to a Workspace",
 		text: `Usage: harnessforce login [--preset metadata|team] [--projects <key,...>]
                           [--send-content on|off] [--mcp on|off] [--dry-run]
+                          [--usage-limits on|off]
                           [--port <port>] [--plugin-version <version>]
                           [--no-plugin-auto-update]
        harnessforce login --agent claude_code|codex [--config-dir <path>]
@@ -52,6 +53,10 @@ Options:
   --send-content on|off
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
+  --usage-limits on|off
+                    Send how much of your Codex usage limits you have used and
+                    when each resets (on unless you turn it off). The limits
+                    belong to your own plan and include use outside work.
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
                     Codex. On a machine that is logged in, use "harnessforce
                     config set mcp on|off" instead: it changes the same choice
@@ -69,8 +74,8 @@ Options:
   --agent claude_code|codex
                     Configure only this agent. This machine must have chosen
                     its preset already. It cannot be used with --projects,
-                    --send-content, --mcp or --connect-only, which change
-                    this machine's choices.
+                    --send-content, --mcp, --usage-limits or --connect-only,
+                    which change this machine's choices.
   --config-dir <path>
                     With --agent: write that agent's settings into this
                     directory (the agent's CLAUDE_CONFIG_DIR or CODEX_HOME),
@@ -84,6 +89,8 @@ Options:
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
   telemetry (token counts, tool names, timings) with that key.
+  Each Codex turn also carries how much of your usage limits you have used
+  (--usage-limits off leaves it out).
 
 Does not send:
   Prompt text, model responses and tool input or output (unless send-content is

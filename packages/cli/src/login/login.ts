@@ -429,9 +429,16 @@ function withFlags(
 	additions: Record<string, unknown>,
 	args: LoginArgs,
 ): Record<string, unknown> {
-	return args.noPluginAutoUpdate || args.pluginVersion !== undefined
-		? { ...additions, plugin_auto_update: false }
-		: additions;
+	const { send_usage_limits: sendUsageLimits } = args.choices;
+	return {
+		...additions,
+		...(sendUsageLimits === undefined
+			? {}
+			: { send_usage_limits: sendUsageLimits }),
+		...(args.noPluginAutoUpdate || args.pluginVersion !== undefined
+			? { plugin_auto_update: false }
+			: {}),
+	};
 }
 
 // 組織が配った構成。配られた構成と違う`--preset`と、読めないfileでは、何も書かずに終える。

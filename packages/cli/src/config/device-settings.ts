@@ -49,6 +49,15 @@ export async function readSendContent(
 	return typeof sendContent === "boolean" ? sendContent : "unreadable";
 }
 
+// catch-layers.md「Weekly limit」: 利用枠の消費率は、選んでいない端末は送る。送らない指示を読み損ねて送らないよう、
+// 読めないfileと真偽値でない値は送らない。
+export async function readSendUsageLimits(homeDir: string): Promise<boolean> {
+	const settings = await readDeviceSettings(homeDir);
+	if (settings.kind === "unreadable") return false;
+	if (!("send_usage_limits" in settings.value)) return true;
+	return settings.value.send_usage_limits === true;
+}
+
 // busy: 他のharnessforceのprocessが書いている間に、待てる上限を過ぎた。fileは壊れていない。
 export type DeviceSettingsWrite = "ok" | "unreadable" | "writeFailed" | "busy";
 

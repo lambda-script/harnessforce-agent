@@ -33,7 +33,7 @@ harnessforce login
 | Command | What it does |
 | --- | --- |
 | `harnessforce login [--port <port>] [--plugin-version <version>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
-| `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
+| `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content and usage-limit choices and managed settings |
 | `harnessforce config get plugin-auto-update` / `harnessforce config set plugin-auto-update on\|off` | Prints / applies at once whether Claude Code and Codex update the Harnessforce plugin. `off` pins it to the release of the installed version; `on` removes the pin |
 | `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. `get` prints one line, `on` or `off`, and `off` on a machine that sends nothing because no preset is chosen. The choice stays when you log in again; `off` takes effect without the network |
 | `harnessforce config get mcp` / `harnessforce config set mcp on\|off` | Prints / applies at once whether Claude Code and Codex have the Harnessforce MCP server. Needs no new login and does not change the ingest key. See [The MCP server](#the-mcp-server) |
@@ -129,6 +129,12 @@ after each compaction, and the size of each image attached to the prompt. It sen
 file name or path, so it sends them also after `harnessforce config set send-content off`. A turn that could
 not be sent is kept in `codex-<session_id>.turns.json` in the same directory and sent with the next one;
 after a `401` the session stops sending.
+
+Each turn also carries how much of your Codex usage limits you have used (the percentage of each window of
+`rate_limits` in the rollout, and when it resets). The limits belong to your own plan and include use outside
+work. They are sent unless you run `harnessforce login --usage-limits off`; `--usage-limits on` sends them again.
+With them off, a turn is sent without them, including a turn that was still waiting to be sent. They are not
+sent either when `~/.harnessforce/config.json` cannot be read.
 
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
