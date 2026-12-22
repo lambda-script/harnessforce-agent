@@ -1006,16 +1006,16 @@ async function grokHookEnv(env, { userSettingsPath, managedDir }) {
 	} : env;
 }
 const grokScratchDir = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "grok") : void 0;
-const TOOL_NAMES = {
+const TOOL_NAMES$1 = {
 	run_terminal_command: "Bash",
 	search_replace: "Edit",
 	hashline_edit: "Edit",
 	write: "Write",
 	spawn_subagent: "Agent"
 };
-function toolNameOf(name) {
+function toolNameOf$1(name) {
 	if (typeof name !== "string") return void 0;
-	return (Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : void 0) ?? (name.includes("__") ? `mcp__${name}` : name);
+	return (Object.hasOwn(TOOL_NAMES$1, name) ? TOOL_NAMES$1[name] : void 0) ?? (name.includes("__") ? `mcp__${name}` : name);
 }
 const sourceOf = (source) => source === "load" ? "resume" : source === "new" ? "startup" : source;
 /**
@@ -1032,7 +1032,7 @@ function claudeFieldsOfGrok(fields) {
 		prompt_id: fields.promptId,
 		source: sourceOf(fields.source),
 		trigger: fields.trigger,
-		tool_name: toolNameOf(fields.toolName),
+		tool_name: toolNameOf$1(fields.toolName),
 		tool_input: {
 			command: input.command,
 			file_path: filePath,
@@ -2463,6 +2463,42 @@ async function sendAllWork(statePath, state, item, destination, fetchImpl) {
 		outcome
 	};
 }
+// src/agents-window.ts
+const agentsWindowDataDir = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "agents-window");
+const isAgentsWindowInput = (fields) => typeof fields.cursor_version === "string";
+const TOOL_NAMES = {
+	Shell: "Bash",
+	StrReplace: "Edit"
+};
+function toolNameOf(name) {
+	if (typeof name !== "string" || name === "Task") return void 0;
+	if (name.startsWith("MCP:")) return `mcp__${name.slice(4)}`;
+	return Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : name;
+}
+const stringOf$1 = (value) => typeof value === "string" ? value : void 0;
+/**
+* Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文、
+* `transcript_path`は持ち込まない。subagentのhookは`parent_conversation_id`で親と同じSessionにする。
+* fileの相対pathは、eventの`cwd`、無ければ最初のworkspaceを基点にする。
+*/
+function claudeFieldsOfAgentsWindow(fields) {
+	const input = isObject(fields.tool_input) ? fields.tool_input : {};
+	const root = Array.isArray(fields.workspace_roots) ? stringOf$1(fields.workspace_roots[0]) : void 0;
+	const path = stringOf$1(input.file_path) ?? stringOf$1(input.path);
+	const base = stringOf$1(fields.cwd) || root;
+	return {
+		session_id: fields.parent_conversation_id ?? fields.conversation_id,
+		cwd: root,
+		prompt_id: fields.generation_id,
+		status: fields.status,
+		tool_name: toolNameOf(fields.tool_name),
+		tool_input: {
+			command: input.command,
+			file_path: path && base ? (0, node_path.resolve)(base, path) : void 0,
+			subagent_type: fields.subagent_type
+		}
+	};
+}
 // src/fixed-key.ts
 const PLUGIN_KEY_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_KEY";
 const PLUGIN_ENDPOINT_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_ENDPOINT";
@@ -2517,16 +2553,18 @@ function parseJsonObject(raw) {
 		return;
 	}
 }
-function parseHookInput(raw, env = {}) {
+function parseHookInput(raw, env = {}, agentsWindow = false) {
 	const received = parseJsonObject(raw);
-	const isGrok = received !== void 0 && isGrokHook(received, env);
-	const fields = isGrok ? claudeFieldsOfGrok(received) : received;
+	if (!received) return void 0;
+	if (!agentsWindow && isAgentsWindowInput(received)) return void 0;
+	const isGrok = !agentsWindow && isGrokHook(received, env);
+	const fields = agentsWindow ? claudeFieldsOfAgentsWindow(received) : isGrok ? claudeFieldsOfGrok(received) : received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
-	if (!fields || !sessionId || !cwd) return void 0;
-	const scratchpadDir = isGrok ? grokScratchDir(env) : absolutePath(fields.scratchpad_dir);
+	if (!sessionId || !cwd) return void 0;
+	const scratchpadDir = isGrok || agentsWindow ? grokScratchDir(env) : absolutePath(fields.scratchpad_dir);
 	return {
-		agent: isGrok ? "grok_build" : "claude_code",
+		agent: isGrok || agentsWindow ? "grok_build" : "claude_code",
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
@@ -3533,19 +3571,36 @@ async function onPreToolUse(input, deps) {
 	const reason = selfCountReason(command);
 	if (reason !== void 0) deps.stdout(preToolUseDeny(selfCountDenial("claude_code", reason)));
 }
+async function onSubagentStop(input, deps) {
+	const event = input.fields.status === "error" ? "post-tool-use-failure" : "post-tool-use";
+	await onCountingEvent(event)({
+		...input,
+		fields: {
+			...input.fields,
+			tool_name: "Agent"
+		}
+	}, deps);
+}
 const HANDLERS = new Map([
 	["session-start", onSessionStart],
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["subagent-stop", onSubagentStop],
 	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
 	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
+const AGENTS_WINDOW_SESSION_LINE = "In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
+const agentsWindowStdout = (stdout) => (text) => {
+	const context = JSON.parse(text).hookSpecificOutput?.additionalContext;
+	if (context === void 0) return;
+	stdout(`${JSON.stringify({ additional_context: `${context}\n\n${AGENTS_WINDOW_SESSION_LINE}` })}\n`);
+};
 /**
-* agent-coverage.md「Grok Build」: stdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
+* agent-coverage.md「Grok Build」: Terminal UIではstdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
 * Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
 */
 async function forGrok(deps) {
@@ -3560,7 +3615,7 @@ async function forGrok(deps) {
 	}
 	return {
 		...deps,
-		stdout: () => {},
+		stdout: deps.agentsWindow ? agentsWindowStdout(deps.stdout) : () => {},
 		readAllowance: (request) => deps.readAllowance({
 			...request,
 			agent
@@ -3577,12 +3632,17 @@ async function forGrok(deps) {
 }
 async function runHook(event, rawInput, hookDeps) {
 	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput, hookDeps.env);
+	const env = hookDeps.agentsWindow ? {
+		...hookDeps.env,
+		CLAUDE_PLUGIN_DATA: agentsWindowDataDir(hookDeps.homeDir)
+	} : hookDeps.env;
+	const input = parseHookInput(rawInput, env, hookDeps.agentsWindow);
 	if (!handler || !input) return;
 	const deps = {
 		...hookDeps,
+		env,
 		baseFetch: hookDeps.fetch,
-		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(hookDeps.env), hookDeps.now)
+		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(env), hookDeps.now)
 	};
 	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps)).then((own) => handler(input, own)).catch(logError(deps));
 }
@@ -3852,7 +3912,8 @@ async function main() {
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
 	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
-	const env = parseHookInput(raw, process.env)?.agent === "grok_build" ? await grokHookEnv(process.env, {
+	const agentsWindow = process.argv[3] === "grok_build";
+	const env = parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build" ? await grokHookEnv(process.env, {
 		userSettingsPath,
 		managedDir
 	}) : process.env;
@@ -3866,6 +3927,7 @@ async function main() {
 		pluginVersion: "0.16.0"
 	};
 	await runHook(process.argv[2] ?? "", raw, {
+		agentsWindow,
 		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,

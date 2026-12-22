@@ -104,6 +104,32 @@ const registered: ApiOptions = {
 };
 
 describe("harnessforce session start", () => {
+	// agent-coverage.md「Grok Build」: 端末の選択はClaude Codeのものを使い、記録する値は`grok_build`にする。
+	it("records a Grok Build session as grok_build", async () => {
+		const { run, posts } = await setup(registered);
+		const result = await run([
+			"start",
+			"--issue",
+			"ENG-42",
+			"--agent",
+			"grok_build",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"--json",
+		]);
+		expect(result.code).toBe(0);
+		expect(posts()).toEqual([
+			{
+				url: "/api/v1/sessions",
+				body: {
+					issue_identifier: "ENG-42",
+					agent: "grok_build",
+					agent_session_id: AGENT_SESSION_ID,
+				},
+			},
+		]);
+	});
+
 	it("registers the session with the Issue, the agent and its session ID, and nothing else", async () => {
 		const { run, posts } = await setup(registered);
 		const result = await run(startArgs());

@@ -64,6 +64,34 @@ const EVENTS = {
 	],
 };
 
+// agent-coverage.md「Grok Build」: Agents Windowのeventと、起動するhookの引数。
+const AGENTS_WINDOW_EVENTS = {
+	sessionStart: ["session-start"],
+	beforeSubmitPrompt: ["user-prompt-submit"],
+	postToolUse: ["post-tool-use", "work-location"],
+	postToolUseFailure: ["post-tool-use-failure"],
+	subagentStop: ["subagent-stop"],
+	stop: ["stop"],
+};
+// `Stop`は利用の要約と作業位置を送るため、他のhookより長くする。
+const AGENTS_WINDOW_STOP_TIMEOUT_SECONDS = 30;
+
+const agentsWindowHooksJson = () => ({
+	version: 1,
+	hooks: Object.fromEntries(
+		Object.entries(AGENTS_WINDOW_EVENTS).map(([event, args]) => [
+			event,
+			args.map((arg) => ({
+				command: `node "${PLUGIN_ROOT}/${HOOK_ENTRY}" ${arg} grok_build`,
+				timeout:
+					event === "stop"
+						? AGENTS_WINDOW_STOP_TIMEOUT_SECONDS
+						: HOOK_TIMEOUT_SECONDS,
+			})),
+		]),
+	),
+});
+
 const hooksJson = () => ({
 	description:
 		"Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
@@ -194,14 +222,13 @@ function writeCodexManifest(plugin, version) {
 }
 
 /**
- * Antigravityは`.antigravity-plugin/plugin.json`を、rootや他のagent向けのmanifestより先に読む。
+ * AntigravityとGrok BuildのAgents Windowは、`.antigravity-plugin/plugin.json`と`.cursor-plugin/plugin.json`を読む。
  * buildはmanifestに版を足し、manifestが指すlogoのあるassetsを写す。
  */
-function writeAntigravityManifest(plugin, version) {
+function writeLogoManifest(plugin, manifest, version) {
 	cpSync(join(pluginDir, "assets"), join(plugin, "assets"), {
 		recursive: true,
 	});
-	const manifest = ".antigravity-plugin/plugin.json";
 	mkdirSync(dirname(join(plugin, manifest)), { recursive: true });
 	writeFileSync(
 		join(plugin, manifest),
@@ -229,7 +256,13 @@ async function writePlugin(
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
 	writeCodexManifest(plugin, version);
-	writeAntigravityManifest(plugin, version);
+	writeLogoManifest(plugin, ".antigravity-plugin/plugin.json", version);
+	writeLogoManifest(plugin, ".cursor-plugin/plugin.json", version);
+	mkdirSync(join(plugin, "grok"), { recursive: true });
+	writeFileSync(
+		join(plugin, "grok/hooks.json"),
+		`${JSON.stringify(agentsWindowHooksJson(), null, 2)}\n`,
+	);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {
 		recursive: true,

@@ -359,7 +359,7 @@ Examples:
 	session: {
 		summary:
 			"Link this agent session to an Issue (used by the record-session skill)",
-		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex>
+		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex|grok_build>
                                   --agent-session-id <ID> [--json]
        harnessforce session candidates --agent-session-id <ID> <word>... [--json]
        harnessforce session complete --session-id <session_id> [--json]

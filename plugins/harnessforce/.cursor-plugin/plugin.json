@@ -1,0 +1,13 @@
+{
+	"name": "harnessforce",
+	"displayName": "Harnessforce Observability",
+	"description": "Records your Grok Build Agents Window sessions in Harnessforce and links them to Issues.",
+	"author": { "name": "Lambda Script" },
+	"logo": "assets/logo.svg",
+	"homepage": "https://harnessforce.dev",
+	"repository": "https://github.com/lambda-script/harnessforce-agent",
+	"license": "Apache-2.0",
+	"skills": "./skills/",
+	"commands": [],
+	"hooks": "./grok/hooks.json"
+}
