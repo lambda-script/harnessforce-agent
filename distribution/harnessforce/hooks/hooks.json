@@ -38,11 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
-              "session-wait"
-            ],
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
             "async": true
           }
         ]
@@ -84,11 +80,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
-              "session-wait"
-            ],
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
             "async": true
           }
         ]
@@ -109,11 +101,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
-              "session-wait"
-            ],
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
             "async": true
           }
         ]
@@ -144,11 +132,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
-              "session-wait"
-            ],
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
             "async": true
           }
         ]
@@ -190,11 +174,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
-              "session-wait"
-            ],
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
             "async": true
           }
         ]

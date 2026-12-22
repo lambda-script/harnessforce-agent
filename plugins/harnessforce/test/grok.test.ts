@@ -200,9 +200,30 @@ describe("a session of the Grok Build terminal UI", () => {
 			toolInput: { command: `cd ${tree} && git commit -m x` },
 		});
 		await run("stop", { cwd: root });
-		expect(h.workDeliveries).toEqual([
-			expect.objectContaining({ agent: "grok_build", sessionId: "g-1" }),
-		]);
+		// correlation.md「Bashのcommandの先頭のpath」: Windowsではcommandのpathを観測しない。
+		expect(h.workDeliveries).toEqual(
+			process.platform === "win32"
+				? []
+				: [
+						expect.objectContaining({
+							agent: "grok_build",
+							sessionId: "g-1",
+						}),
+					],
+		);
+	});
+
+	// 待ちの送信は`claude_code`を名乗る。Grok Buildの入力からは、待ちもturnも送らない。
+	it("sends no wait and no turn, which would be recorded as Claude Code", async () => {
+		const { h, run } = session();
+		await run("session-wait", { hook_event_name: "PermissionRequest" });
+		await run("session-wait", { hook_event_name: "Stop" });
+		await run("stop", {
+			promptId: "p-1",
+			transcript_path: join(tempDir("hf-transcript-"), "t.jsonl"),
+		});
+		expect(h.bodiesTo("/v1/sessions/waits")).toEqual([]);
+		expect(h.bodiesTo("/v1/sessions/turns")).toEqual([]);
 	});
 
 	it("sends nothing and writes nothing for a session the machine does not allow", async () => {
