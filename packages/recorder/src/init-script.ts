@@ -95,12 +95,23 @@ ${librarySource}
 		let consoleEvents = 0;
 		consoleModule.getRecordConsolePlugin().observer(
 			(log) => {
-				// pluginの件数の上限は例外とrejectを数えないため、ここで数える。
+				// pluginの件数の上限は例外とrejectを数えないため、件数と打ち切りの知らせはここで持つ。
 				if (consoleEvents >= options.maxConsoleEvents) return;
 				consoleEvents += 1;
+				const entry =
+					consoleEvents === options.maxConsoleEvents
+						? {
+								level: "warn",
+								trace: [],
+								payload: [JSON.stringify("The number of log records reached the threshold.")],
+							}
+						: log;
 				emitPlugin(consoleModule.PLUGIN_NAME, {
-					...log,
-					payload: log.payload.map((value) => value.slice(0, options.maxConsoleValueLength)),
+					...entry,
+					// Symbolのようにpluginが文字列にできない値は、undefinedで届く。
+					payload: entry.payload.map((value) =>
+						(value ?? "[unserializable]").slice(0, options.maxConsoleValueLength),
+					),
 				});
 			},
 			window,
