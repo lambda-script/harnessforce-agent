@@ -18,7 +18,7 @@ jobs:
   # 同じ名前のbranchをforkから出しても、head repositoryが違うため全jobが走る。
   release-pr:
     if: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository }}
-    # CPUを使わないjobは、最も安い1 vCPUのrunnerで足りる。
+    # 数秒で終わるjobは、最も安い1 vCPUのrunnerで足りる。依存を入れるjobは3倍以上遅くなり、かえって高い。
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -155,7 +155,7 @@ jobs:
   # 開発とbuildは.node-versionのNode.jsで行い、build済みの成果物だけを18で実行する。
   node18-runtime:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
