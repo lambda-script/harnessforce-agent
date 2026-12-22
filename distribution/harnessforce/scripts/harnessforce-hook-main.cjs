@@ -1427,6 +1427,14 @@ function ingestBaseFrom(endpoint) {
 	ingestBase.pathname = base.pathname.replace(/\/+$/, "");
 	return ingestBase;
 }
+async function rejectedFieldsOf(response) {
+	const body = await response.json().catch(() => void 0);
+	if (!isObject(body) || !Array.isArray(body.rejected)) return [];
+	return body.rejected.flatMap((entry) => isObject(entry) && typeof entry.index === "number" && typeof entry.field === "string" ? [{
+		index: entry.index,
+		field: entry.field
+	}] : []);
+}
 async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_TIMEOUT_MS) {
 	try {
 		const response = await fetchImpl(underBase(destination.ingestBase, path), {
@@ -1439,12 +1447,18 @@ async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_T
 			redirect: "error",
 			signal: AbortSignal.timeout(timeoutMs)
 		});
-		await response.body?.cancel();
-		if (response.status === 401) return { kind: "unauthorized" };
-		return response.ok ? { kind: "accepted" } : {
-			kind: "failed",
-			reason: `HTTP ${response.status}`
-		};
+		if (!response.ok) {
+			await response.body?.cancel();
+			return response.status === 401 ? { kind: "unauthorized" } : {
+				kind: "failed",
+				reason: `HTTP ${response.status}`
+			};
+		}
+		const rejected = await rejectedFieldsOf(response);
+		return rejected.length ? {
+			kind: "accepted",
+			rejected
+		} : { kind: "accepted" };
 	} catch (error) {
 		return {
 			kind: "failed",
@@ -3068,18 +3082,30 @@ function buildSummary(sessionId, lines, { agent = "claude_code", countsLimitHits
 	};
 }
 // src/usage/send.ts
+async function postSummaries(destination, summaries, fetchImpl, timeoutMs) {
+	const post = (items) => postItems(destination, "v1/session-usage", items, fetchImpl, timeoutMs?.());
+	const outcome = await post(summaries);
+	if (outcome.kind !== "accepted") return outcome;
+	const resends = (outcome.rejected ?? []).flatMap(({ index, field }) => {
+		const summary = summaries[index];
+		if (field !== "limit_hits" || !summary) return [];
+		const { limit_hits: _, ...rest } = summary;
+		return [rest];
+	});
+	return resends.length === 0 ? outcome : post(resends);
+}
 async function sendSessionUsage(store, destination, deadlineMs, deps) {
 	const state = await readState(store);
 	if (!state || state.workspaceId !== workspaceIdOfDestination(destination)) return void 0;
 	const record = await readRecord(store);
 	const summary = record ? buildSummary(store.sessionId, record.lines, state) : void 0;
 	if (!record || !summary) return void 0;
-	const remainingMs = deadlineMs - deps.now().getTime();
-	if (remainingMs <= 0) return {
+	const remainingMs = () => deadlineMs - deps.now().getTime();
+	if (remainingMs() <= 0) return {
 		kind: "failed",
 		reason: "TimeoutError"
 	};
-	const outcome = await postItems(destination, "v1/session-usage", [summary], deps.fetch, Math.ceil(remainingMs));
+	const outcome = await postSummaries(destination, [summary], deps.fetch, () => Math.max(0, Math.ceil(remainingMs())));
 	if (outcome.kind === "accepted") await writeSentLength(store, store.sessionId, state, record.length);
 	return outcome;
 }
@@ -3120,7 +3146,7 @@ async function sendUnsentUsage(store, destination, deps) {
 		});
 	}
 	if (batch.length === 0) return void 0;
-	const outcome = await postItems(destination, "v1/session-usage", batch.map((sent) => sent.summary), deps.fetch);
+	const outcome = await postSummaries(destination, batch.map((sent) => sent.summary), deps.fetch);
 	if (outcome.kind === "accepted") await Promise.all(batch.map((sent) => writeSentLength(store, sent.sessionId, sent.state, sent.record.length)));
 	return outcome;
 }

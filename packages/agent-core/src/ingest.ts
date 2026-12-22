@@ -7,6 +7,7 @@ import type {
 	SessionWait,
 	SessionWorkLocation,
 } from "@harnessforce/semconv";
+import { isObject } from "./object.js";
 import type { Fetch } from "./types.js";
 import { parseAllowedUrl, underBase } from "./url.js";
 
@@ -36,8 +37,10 @@ export type IngestPath =
 	| "v1/config-snapshots"
 	| "v1/session-usage"
 	| "v1/imports/sessions";
+// ingest-api.md「汎用ingest API」の200の応答の`rejected[]`のうち、schemaに違反した項目の名前を持つもの。
+export type RejectedField = { index: number; field: string };
 export type SendOutcome =
-	| { kind: "accepted" }
+	| { kind: "accepted"; rejected?: RejectedField[] }
 	| { kind: "unauthorized" }
 	| { kind: "failed"; reason: string };
 
@@ -75,6 +78,19 @@ export const postItem = (
 ): Promise<SendOutcome> =>
 	postItems(destination, path, [item], fetchImpl, timeoutMs);
 
+// 本文を読めない応答は、拒まれた要素の無い受け付けとする。2xxは要求を受け付けている。
+async function rejectedFieldsOf(response: Response): Promise<RejectedField[]> {
+	const body: unknown = await response.json().catch(() => undefined);
+	if (!isObject(body) || !Array.isArray(body.rejected)) return [];
+	return body.rejected.flatMap((entry: unknown) =>
+		isObject(entry) &&
+		typeof entry.index === "number" &&
+		typeof entry.field === "string"
+			? [{ index: entry.index, field: entry.field }]
+			: [],
+	);
+}
+
 // bodyは要素の配列とする（ingest-api.md「汎用ingest API」）。
 export async function postItems(
 	destination: Destination,
@@ -97,11 +113,16 @@ export async function postItems(
 			redirect: "error",
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		await response.body?.cancel();
-		if (response.status === 401) return { kind: "unauthorized" };
-		return response.ok
-			? { kind: "accepted" }
-			: { kind: "failed", reason: `HTTP ${response.status}` };
+		if (!response.ok) {
+			await response.body?.cancel();
+			return response.status === 401
+				? { kind: "unauthorized" }
+				: { kind: "failed", reason: `HTTP ${response.status}` };
+		}
+		const rejected = await rejectedFieldsOf(response);
+		return rejected.length
+			? { kind: "accepted", rejected }
+			: { kind: "accepted" };
 	} catch (error) {
 		return {
 			kind: "failed",

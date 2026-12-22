@@ -20,6 +20,27 @@ import { buildSummary } from "./summary.js";
 
 type SendDeps = { fetch: Fetch; now: () => Date };
 
+// `limit_hits`が公開済みの契約に入る前の受け口は、この項目を持つ要約を丸ごと200の`rejected`で拒む。
+// 要約の他の項目を失わないよう、拒まれた要約だけをこの項目を除いて送り直す。
+async function postSummaries(
+	destination: Destination,
+	summaries: readonly SessionUsageSummary[],
+	fetchImpl: Fetch,
+	timeoutMs?: () => number,
+): Promise<SendOutcome> {
+	const post = (items: readonly SessionUsageSummary[]) =>
+		postItems(destination, "v1/session-usage", items, fetchImpl, timeoutMs?.());
+	const outcome = await post(summaries);
+	if (outcome.kind !== "accepted") return outcome;
+	const resends = (outcome.rejected ?? []).flatMap(({ index, field }) => {
+		const summary = summaries[index];
+		if (field !== "limit_hits" || !summary) return [];
+		const { limit_hits: _, ...rest } = summary;
+		return [rest];
+	});
+	return resends.length === 0 ? outcome : post(resends);
+}
+
 // correlation.md「送る契機」のSessionEnd: このsessionの記録から要約を作り、deadlineMsまでに送る。
 // 2xxを受けたら送った記録の長さを書く。それ以外では書かず、次のsessionの開始で送る。
 export async function sendSessionUsage(
@@ -36,15 +57,14 @@ export async function sendSessionUsage(
 		? buildSummary(store.sessionId, record.lines, state)
 		: undefined;
 	if (!record || !summary) return undefined;
-	const remainingMs = deadlineMs - deps.now().getTime();
-	if (remainingMs <= 0) return { kind: "failed", reason: "TimeoutError" };
-	const outcome = await postItems(
+	const remainingMs = () => deadlineMs - deps.now().getTime();
+	if (remainingMs() <= 0) return { kind: "failed", reason: "TimeoutError" };
+	const outcome = await postSummaries(
 		destination,
-		"v1/session-usage",
 		[summary],
 		deps.fetch,
-		// AbortSignal.timeoutは整数だけを受け付け、deadlineはperformance.timeOriginの小数を含みうる。
-		Math.ceil(remainingMs),
+		// AbortSignal.timeoutは0以上の整数だけを受け付け、deadlineはperformance.timeOriginの小数を含みうる。
+		() => Math.max(0, Math.ceil(remainingMs())),
 	);
 	if (outcome.kind === "accepted")
 		await writeSentLength(store, store.sessionId, state, record.length);
@@ -110,9 +130,8 @@ export async function sendUnsentUsage(
 		if (summary) batch.push({ ...pending, record, summary });
 	}
 	if (batch.length === 0) return undefined;
-	const outcome = await postItems(
+	const outcome = await postSummaries(
 		destination,
-		"v1/session-usage",
 		batch.map((sent) => sent.summary),
 		deps.fetch,
 	);
