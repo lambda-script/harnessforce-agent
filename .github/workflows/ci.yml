@@ -18,7 +18,8 @@ jobs:
   # 同じ名前のbranchをforkから出しても、head repositoryが違うため全jobが走る。
   release-pr:
     if: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-26.04
+    # 数秒で終わるjobは、最も安い1 vCPUのrunnerで足りる。依存を入れるjobは3倍以上遅くなり、かえって高い。
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +41,33 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
+  # checkの失敗の約3分の2は、数十秒で分かる静的な検査で起きる。高いmacOSのjobの前に、それだけを先に終える。
+  static:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+      # turbo.jsonの25%は、手元で複数のagentが同時に動くための値である。このjobは時間に依存するtestを走らせない。
+      TURBO_CONCURRENCY: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run lint lint:root knip typecheck typecheck:root build
+      # REQUIRED_CLI_VERSIONを上げ忘れると、古いCLIの端末でsetupやhookが途中で失敗する。
+      - run: node scripts/check-required-cli.mjs
+      # 端末に残るcommandの台帳から、mainにある行を消すと、古い設定とpluginの呼び出しが壊れたまま残る。
+      # pull requestのcheckoutはmerge refだけを取得するため、照合するmainを取得する。読めなければscriptが失敗する。
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - run: node scripts/check-command-ledger.mjs
+
   check:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
@@ -50,35 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      # REQUIRED_CLI_VERSIONを上げ忘れると、古いCLIの端末でsetupやhookが途中で失敗する。
-      - run: node scripts/check-required-cli.mjs
-      # 端末に残るcommandの台帳から、mainにある行を消すと、古い設定とpluginの呼び出しが壊れたまま残る。
-      # pull requestのcheckoutはmerge refだけを取得するため、照合するmainを取得する。読めなければscriptが失敗する。
-      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-      - run: node scripts/check-command-ledger.mjs
-      # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce-mcp/dist/npm
-
-  # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
-  # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。
-  version-packages:
-    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # changelogは各changesetを足したcommitをgitの履歴から引く。Releaseと同じく全履歴を取得する。
+          # 末尾のversion scriptは、各changesetを足したcommitをgitの履歴から引く。Releaseと同じく全履歴を取得する。
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -87,6 +87,14 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # staticと合わせて、pnpm checkの全てのtaskを走らせる（tests/ci-contract.test.ts）。
+      - run: pnpm turbo run test test:root build
+      # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
+      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
+      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce-mcp/dist/npm
+      # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
+      # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。checkoutを書き換えるため、他の検査の後に置く。
       - run: |
           cat > .changeset/ci-version-packages.md <<'EOF'
           ---
@@ -108,7 +116,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
           - os: windows-latest
           - os: ubuntu-24.04
             node: 24
@@ -116,7 +123,7 @@ jobs:
     timeout-minutes: 20
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -128,7 +135,19 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 並列度は既定のまま使う。上げると数十秒縮むが、時間に依存するtestがときどき落ちる（docs/development.md）。
       - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin
+
+  # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
+  # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
+  test-macos:
+    needs: static
+    name: test (macos-latest, node from .node-version)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+    steps: *test-steps
 
   # correlation.md「実行環境」: hookは端末のNode.js 18以上で動き、harnessforceも同じNode.jsで起動される。
   # 開発とbuildは.node-versionのNode.jsで行い、build済みの成果物だけを18で実行する。
@@ -162,8 +181,8 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [check, version-packages, test, node18-runtime, release-pr, release-checks]
-    runs-on: ubuntu-26.04
+    needs: [static, check, test, test-macos, node18-runtime, release-pr, release-checks]
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
