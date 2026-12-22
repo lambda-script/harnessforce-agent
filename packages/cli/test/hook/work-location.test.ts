@@ -530,6 +530,24 @@ describe("session turn from the Codex Stop hook", () => {
 		]);
 	});
 
+	it("removes the usage of a waiting turn when it was turned off before the turn was sent", async () => {
+		let status = 503;
+		const s = codexSession(() => status);
+		const next = rolloutOf();
+		await s.run("stop", next("t-1"));
+		mergeDeviceConfig(s.home, { send_usage_limits: false });
+		status = 202;
+		await s.run("stop", next("t-2"));
+
+		expect(turns(s.sent).map((r) => r.body)).toEqual([
+			[turn("t-1")],
+			[
+				{ ...turn("t-1"), usage_limits: [] },
+				{ ...turn("t-2"), usage_limits: [] },
+			],
+		]);
+	});
+
 	it("sends the numbers of the turn with the key of the session's Workspace, without the prompt", async () => {
 		const s = codexSession();
 		const stop = await s.run("stop", rolloutOf()("t-1"));
