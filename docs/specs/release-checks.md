@@ -52,9 +52,16 @@ cannot show, whether a real server accepts and returns what was sent.
 | Repository secret | What it must be |
 | --- | --- |
 | `HARNESSFORCE_STG_INGEST_KEY` | A user ingest key for a staging Workspace. Staging refuses session imports from a Workspace key |
-| `HARNESSFORCE_STG_API_TOKEN` | A token that can read the sessions of the same Workspace and is still valid when the check runs |
+| `HARNESSFORCE_STG_API_TOKEN` | A read token for the sessions of the same Workspace that Harnessforce issues for CI and that does not expire between releases |
 
 A missing secret fails the check and names the secret. It is never skipped, and no value is printed.
+
+**What `harnessforce login` stores cannot be the API token.** Its access token expires after 1 hour. Its refresh token
+is replaced at every exchange, so a fixed secret would work once, and CI does not get the permission to rewrite its
+own secrets. CI does not log in either: that needs a person in a browser, and staging challenges automated ones.
+
+**Both secrets are registered before these checks become required.** Without a lasting token every release stops,
+whatever it contains.
 
 ## Not covered
 

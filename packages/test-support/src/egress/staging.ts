@@ -193,7 +193,7 @@ export async function readBackProblems(
 			const { found, failedStatus } = await read();
 			if (failedStatus === 401 || failedStatus === 403)
 				return [
-					`staging refused ${API_TOKEN_NAME} (HTTP ${failedStatus}), so what was sent could not be read back`,
+					`staging refused ${API_TOKEN_NAME} (HTTP ${failedStatus}), so what was sent could not be read back. A token from \`harnessforce login\` expires after 1 hour and cannot be this secret`,
 				];
 			detail = failedStatus === undefined ? "" : ` (HTTP ${failedStatus})`;
 			missing = sessions.filter(

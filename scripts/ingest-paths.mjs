@@ -35,10 +35,10 @@ export const shippedPathsOf = (code) =>
 export const hookIngestPaths = () =>
 	ingestPathsOf(readFileSync(INGEST_SOURCE, "utf8"));
 
-/** 出すCLIとpluginが送るすべてのingestのpath。先にbuildしておく。 */
-export function releasedIngestPaths() {
+/** 出すCLIとpluginが送るすべてのingestのpath。先にbuildしておく。`base`はbuildの出力を持つdirectory。 */
+export function releasedIngestPaths(base = root) {
 	const shipped = SHIPPED_DIRECTORIES.flatMap((directory) => {
-		const path = fileURLToPath(new URL(`${directory}/`, root));
+		const path = fileURLToPath(new URL(`${directory}/`, base));
 		const paths = readdirSync(path, { recursive: true, withFileTypes: true })
 			.filter((entry) => entry.isFile() && /\.[cm]?js$/.test(entry.name))
 			.flatMap((entry) =>

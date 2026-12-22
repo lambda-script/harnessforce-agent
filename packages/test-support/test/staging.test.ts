@@ -226,7 +226,9 @@ describe("reading back from staging", () => {
 		async (status) => {
 			const { problems, waits } = read(() => new Response(null, { status }));
 			expect(await problems).toEqual([
-				expect.stringContaining("refused HARNESSFORCE_STG_API_TOKEN"),
+				expect.stringMatching(
+					/refused HARNESSFORCE_STG_API_TOKEN .*expires after 1 hour/,
+				),
 			]);
 			expect(waits).toEqual([]);
 		},

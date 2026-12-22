@@ -66,7 +66,9 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
    The version pull request and the publishing run also check that production accepts every path the release sends
    to, and that staging accepts and returns what the packed CLI and plugin send
    ([Release checks](../specs/release-checks.md)). When the path check names a path, deploy the server that serves
-   it to production, then re-run the failed job. Do not merge the version pull request around it.
+   it to production, then re-run the failed job. Do not merge the version pull request around it. When the staging
+   check says that staging refused `HARNESSFORCE_STG_API_TOKEN`, register a new one that meets
+   [the conditions of the secret](../specs/release-checks.md#secrets); a token from `harnessforce login` does not.
 3. Merging that pull request runs `pnpm run release` (`turbo run build && changeset publish`), which
    publishes the new versions with provenance through trusted publishing.
 4. The workflow then runs `scripts/verify-published.mjs`, which fails unless every published version

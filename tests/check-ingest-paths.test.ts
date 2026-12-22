@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	answerOf,
 	ingestPathProblems,
@@ -6,6 +10,7 @@ import {
 import {
 	hookIngestPaths,
 	ingestPathsOf,
+	releasedIngestPaths,
 	shippedPathsOf,
 } from "../scripts/ingest-paths.mjs";
 
@@ -56,6 +61,48 @@ describe("paths a release sends to", () => {
 				'post(base, "v1/recordings"); post(`/v1/logs`); get(\'/api/v1/sessions\'); get("api/v1/issues");',
 			),
 		).toEqual(["v1/recordings", "v1/logs"]));
+});
+
+describe("paths read from the build output", () => {
+	const directories: string[] = [];
+	afterEach(() => {
+		for (const directory of directories.splice(0))
+			rmSync(directory, { recursive: true });
+	});
+	const buildOf = (files: Record<string, string>) => {
+		const directory = mkdtempSync(join(tmpdir(), "hf-build-output-"));
+		directories.push(directory);
+		for (const [name, code] of Object.entries(files)) {
+			const path = join(directory, name);
+			mkdirSync(join(path, ".."), { recursive: true });
+			writeFileSync(path, code);
+		}
+		return pathToFileURL(`${directory}/`);
+	};
+
+	it("adds the paths of the CLI and the plugin that IngestPath does not have", () => {
+		const paths = releasedIngestPaths(
+			buildOf({
+				"packages/cli/dist/chunks/send.js": 'post("v1/only-in-cli")',
+				"packages/cli/dist/send.js.map": '"v1/not-code"',
+				"plugins/harnessforce/dist/npm/scripts/hook.cjs":
+					'post("v1/only-in-plugin"); post("v1/sessions")',
+			}),
+		);
+		expect(paths).toEqual(
+			[...hookIngestPaths(), "v1/only-in-cli", "v1/only-in-plugin"].sort(),
+		);
+	});
+
+	it("fails when one of the two outputs has no ingest path", () =>
+		expect(() =>
+			releasedIngestPaths(
+				buildOf({
+					"packages/cli/dist/bin.js": 'post("v1/sessions")',
+					"plugins/harnessforce/dist/npm/hook.cjs": "",
+				}),
+			),
+		).toThrow("no ingest path found in plugins/harnessforce/dist/npm"));
 });
 
 describe("check that the server accepts every path", () => {
