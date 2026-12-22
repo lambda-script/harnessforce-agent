@@ -12,10 +12,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 実物のagentで送信を確かめる。失敗すれば、publishへ進まない。
+  # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
+  # （docs/specs/release-checks.md）。失敗すれば、publishへ進まない。
   egress:
     if: vars.NPM_PUBLISH_ENABLED == 'true'
     uses: ./.github/workflows/egress-real.yml
+    with:
+      release-checks: true
+    secrets:
+      HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
+      HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
   release:
     needs: egress

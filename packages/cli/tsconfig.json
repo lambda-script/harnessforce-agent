@@ -6,6 +6,7 @@
 		"tsdown.config.ts",
 		"tsdown.egress.config.ts",
 		"vitest.config.ts",
-		"vitest.egress.config.ts"
+		"vitest.egress.config.ts",
+		"vitest.staging.config.ts"
 	]
 }

@@ -1,0 +1,64 @@
+# Release checks
+
+A release of the CLI and the plugin updates users' machines, which then send to the Harnessforce that is in
+production at that moment. If the release sends to a path production does not serve, every updated machine fails
+that request on every turn. These checks stop such a release without a person comparing the two sides.
+
+## When they run
+
+The `Egress (real agents)` workflow runs both checks when its caller passes `release-checks: true`:
+
+- **On the release pull request** (`changeset-release/main`), as the `release-checks` job of `CI`. `ci-result`
+  needs that job, and the `main` ruleset requires `ci-result`, so a failed check blocks the merge.
+- **On `main`, before `Release` publishes.** Production can change between the check on the pull request and the
+  merge. A push with a changeset still pending publishes nothing, so it runs only the real-agent egress test;
+  otherwise an ordinary merge would fail while the server is still being prepared.
+
+## The path check
+
+`scripts/check-ingest-paths.mjs` runs before the real agents start.
+
+- **The paths are derived, never listed by hand.** They are the members of `IngestPath` in
+  `packages/agent-core/src/ingest.ts`, plus every ingest path in the build output of the CLI and the plugin.
+  The build output is needed because some requests (OTLP, recordings, analysis reports) do not use that type.
+- **It sends `GET` with no body and no credentials.** Production answers 405 to a `GET` on a path it serves only
+  for `POST`, and 404 on a path it does not have. Nothing is stored.
+- **It first asks for a path that cannot exist** and fails unless the answer is 404. Without that, a server that
+  answers every path alike would pass.
+- **An answer that decides nothing is a failure**, after three attempts: a check that could not run has not passed.
+- The output names each path production does not accept.
+
+## The staging check
+
+`packages/cli/test/egress/real/release.staging.ts` runs after `pnpm egress:real`, on the same temporary home,
+real Claude Code and Codex, and model stand-in. It does not repeat that test: it adds what a local receiver
+cannot show, whether a real server accepts and returns what was sent.
+
+- **It runs what will be published.** The CLI and the plugin are packed from the commit and installed from the
+  tarballs. Only the default connection differs: the build points to localhost, so nothing can reach production.
+- **Login stays local; only ingest goes to staging.** The local stand-in issues synthetic keys and relays ingest
+  requests to staging with the staging key. The agents, their settings and their logs never hold the real key.
+- **It sends to every member of `IngestPath`.** A path that nothing was sent to is a failure, so a new path makes
+  the check fail until the check exercises it. Staging must accept every item.
+- **It reads back through `GET /api/v1/sessions`**, for up to two minutes, and fails unless every session it sent
+  is listed. The public API returns sessions only, so for turns, waits, work locations, config snapshots and usage
+  summaries the evidence is that staging accepted every item.
+- **It sends no conversation text.** It uses the combination that turns content off, with a made-up repository.
+- **It runs only where `CI` is `true`.** The packed CLI saves its key in the OS keychain, which must not be a
+  user's own.
+
+## Secrets
+
+| Repository secret | What it must be |
+| --- | --- |
+| `HARNESSFORCE_STG_INGEST_KEY` | A user ingest key for a staging Workspace. Staging refuses session imports from a Workspace key |
+| `HARNESSFORCE_STG_API_TOKEN` | A token that can read the sessions of the same Workspace and is still valid when the check runs |
+
+A missing secret fails the check and names the secret. It is never skipped, and no value is printed.
+
+## Not covered
+
+- The Claude Code marketplace installs `distribution/` from `main`, not a release (see
+  [the marketplace spec](./claude-code-marketplace.md)). A plugin change merged to `main` reaches those users before
+  these checks run.
+- Grok Build and Claude Code cloud sessions are not started. Their paths are still in the path check.

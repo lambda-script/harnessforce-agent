@@ -14,6 +14,8 @@ export type CapturedRequest = {
 	path: string;
 	headers: Record<string, string>;
 	body: string;
+	// 受けたままのbyte列。OTLPのprotobufやgzipを、文字列を経ずに中継するために持つ。
+	bytes: Buffer;
 };
 
 export type Reply = {
@@ -23,7 +25,9 @@ export type Reply = {
 };
 
 // 要求ごとの応答。undefinedを返した要求は既定の応答（200の空のJSON object）で答える。
-export type Responder = (request: CapturedRequest) => Reply | undefined;
+export type Responder = (
+	request: CapturedRequest,
+) => Reply | undefined | Promise<Reply | undefined>;
 
 export type Receiver = {
 	// `http://127.0.0.1:<port>`。
@@ -41,10 +45,10 @@ const DEFAULT_REPLY: Reply = {
 	body: "{}",
 };
 
-async function readBody(request: IncomingMessage): Promise<string> {
+async function readBody(request: IncomingMessage): Promise<Buffer> {
 	const chunks: Buffer[] = [];
 	for await (const chunk of request) chunks.push(chunk as Buffer);
-	return Buffer.concat(chunks).toString("utf8");
+	return Buffer.concat(chunks);
 }
 
 const headersOf = (request: IncomingMessage): Record<string, string> =>
@@ -65,19 +69,19 @@ export async function startReceiver(): Promise<Receiver> {
 	const requests: CapturedRequest[] = [];
 	let responder: Responder = () => undefined;
 	const server = createServer((request, response) => {
-		void readBody(request).then(
-			(body) => {
+		void readBody(request)
+			.then(async (bytes) => {
 				const captured: CapturedRequest = {
 					method: request.method ?? "",
 					path: request.url ?? "",
 					headers: headersOf(request),
-					body,
+					body: bytes.toString("utf8"),
+					bytes,
 				};
 				requests.push(captured);
-				write(response, responder(captured) ?? DEFAULT_REPLY);
-			},
-			() => response.destroy(),
-		);
+				write(response, (await responder(captured)) ?? DEFAULT_REPLY);
+			})
+			.catch(() => response.destroy());
 	});
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
