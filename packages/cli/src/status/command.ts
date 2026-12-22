@@ -35,6 +35,11 @@ import {
 	outdatedAgentLine,
 	readOutdatedAgents,
 } from "./agent-versions.js";
+import {
+	type CodexHooksReader,
+	codexHookTrustLines,
+	readCodexHookTrust,
+} from "./codex-hooks.js";
 import { collectionLines, readCollectionStatus } from "./collection.js";
 import { forwarderLine } from "./forwarder.js";
 import { heldJson, heldLines } from "./held.js";
@@ -58,6 +63,7 @@ export type StatusDeps = {
 	now: () => number;
 	sleep: (ms: number) => Promise<void>;
 	agentVersion: AgentVersionReader;
+	codexHooks: CodexHooksReader;
 	// `claude plugin list`で、版を渡さない古いpluginの版を読む。
 	agentRun: AgentRun;
 	platform: NodeJS.Platform;
@@ -151,6 +157,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	// agentの起動（それぞれ上限1秒）を、Harnessforceへの読み取りと並べて待つ。
 	const outdatedAgents = readOutdatedAgents(deps.agentVersion);
 	const stalePlugin = stalePluginLine(deps).catch(() => undefined);
+	const codexHooks = readCodexHookTrust(deps);
 	const onboarding = unwrap(
 		await fetchOnboarding(access.readApiBase, access.accessToken, readFetch),
 	);
@@ -204,11 +211,13 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 	if (json) {
 		// stdoutはJSONの1つのobjectだけとし、書き換えの行はstderrへ書く。
 		if (hook.rewritten) deps.stderr(`${hook.rewritten}\n`);
+		const codex_hooks = await codexHooks;
 		deps.stdout(
 			`${JSON.stringify({
 				...onboarding,
 				repository,
 				outdated_agents,
+				codex_hooks,
 				hook_cli: hook.hookCli,
 				otel_headers_helper: hook.otelHeadersHelper,
 				collection: collection.status,
@@ -250,6 +259,7 @@ async function runStatus(json: boolean, deps: StatusDeps): Promise<number> {
 			...heldLines(held, localeOf(deps.env)),
 			...(forwarder ? [forwarder] : []),
 			...(legacy ? [legacy] : []),
+			...codexHookTrustLines(await codexHooks),
 			...outdated_agents.map(outdatedAgentLine),
 			...[vulnerableNodeLine(deps.nodeVersion)].filter(
 				(line) => line !== undefined,
@@ -291,7 +301,8 @@ export function statusCommand(
 			const line = await readSendingLine(allowDeps, (agent) =>
 				decideHere(allowDeps, deps.cwd, agent),
 			);
-			deps.stdout(`${line}\n`);
+			const trust = codexHookTrustLines(await readCodexHookTrust(deps));
+			deps.stdout(`${[line, ...trust].join("\n")}\n`);
 			if (READ_FAILURES.has(stopped)) throw error;
 			deps.stderr(`${stopped}\n`);
 			return 0;

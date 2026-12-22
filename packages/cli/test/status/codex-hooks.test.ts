@@ -17,7 +17,9 @@ function fakeCodex(onHooksList: string): NodeJS.ProcessEnv {
 	writeFileSync(
 		file,
 		`#!${process.execPath}
-if (process.argv[2] !== "app-server") process.exit(2);
+// otelを止めずに起動すると、Codexは\`headers_helper\`を動かし、statusが転送口を起動してしまう。
+const off = ["exporter", "trace_exporter", "metrics_exporter"].flatMap((key) => ["-c", "otel." + key + "=none"]);
+if (process.argv.slice(2).join(" ") !== ["app-server", ...off].join(" ")) process.exit(2);
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
 	const { id, method, params } = JSON.parse(line);

@@ -357,6 +357,7 @@ describe("harnessforce status", () => {
 		expect(result.code).toBe(0);
 		expect(JSON.parse(result.out)).toEqual({
 			...OWNER,
+			codex_hooks: null,
 			repository: { name: "github.com/acme/web", connected: false },
 			outdated_agents: [],
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
