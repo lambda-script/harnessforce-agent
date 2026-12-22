@@ -33,7 +33,7 @@ import {
 } from "@harnessforce/agent-core/telemetry-settings";
 import { grokHookEnv } from "./grok.js";
 import { runHook } from "./hook.js";
-import { parseHookInput } from "./input.js";
+import { NAMED_AGENTS, parseHookInput } from "./input.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
 	createAllowReader,
@@ -104,11 +104,12 @@ async function main(): Promise<void> {
 		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
 		"settings.json",
 	);
-	// Grok Buildのpluginのhookだけが、agentを引数で名乗る（agent-coverage.md「Grok Build」）。
-	const agentsWindow = process.argv[3] === "grok_build";
-	// Grok Buildはuser settingsの`env`をhookへ渡さないため、送信先を読み足す。
+	// Grok BuildとAntigravityのhookは、agentを引数で名乗る（agent-coverage.md「Grok Build」「Antigravity」）。
+	const namedAgent = NAMED_AGENTS.find((agent) => agent === process.argv[3]);
+	const agent = parseHookInput(raw, process.env, namedAgent)?.agent;
+	// この2つはuser settingsの`env`をhookへ渡さないため、送信先を読み足す。
 	const env =
-		parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build"
+		agent !== undefined && agent !== "claude_code"
 			? await grokHookEnv(process.env, { userSettingsPath, managedDir })
 			: process.env;
 	const hfOptions = {
@@ -121,7 +122,7 @@ async function main(): Promise<void> {
 		pluginVersion: __HF_PLUGIN_VERSION__,
 	};
 	await runHook(process.argv[2] ?? "", raw, {
-		agentsWindow,
+		namedAgent,
 		env,
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。

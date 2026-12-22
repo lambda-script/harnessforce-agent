@@ -88,15 +88,23 @@ import type {
 	SessionRegistration,
 } from "@harnessforce/semconv";
 import { agentsWindowDataDir } from "./agents-window.js";
+import {
+	antigravityDataDir,
+	antigravityIdentifiers,
+	antigravityReply,
+	eagerMcpToolName,
+	injectedContext,
+} from "./antigravity.js";
 import { readFixedKey } from "./fixed-key.js";
-import { grokScratchDir } from "./grok.js";
-import { type HookInput, parseHookInput } from "./input.js";
+import { type HookInput, type NamedAgent, parseHookInput } from "./input.js";
+import { scratchDirOf } from "./scratch-dir.js";
 import {
 	claimFirstPrompt,
 	isFirstPromptSent,
 	isMarkedUnauthorized,
 	loadRegistration,
 	markUnauthorized,
+	type Scratchpad,
 	saveRegistration,
 } from "./scratchpad.js";
 import { COUNTING_EVENTS, countedOf } from "./usage/count.js";
@@ -104,6 +112,7 @@ import { sendSessionUsage, sendUnsentUsage } from "./usage/send.js";
 import {
 	appendRecord,
 	createState,
+	type Identifiers,
 	identifiersOf,
 	type RecordLine,
 	readRecord,
@@ -162,8 +171,8 @@ export type HookDeps = {
 	nodeVersion: string;
 	// HarnessforceのMCP serverが設定されているのに、接続できないか認証が要るか。読めない、設定が無い、接続済みならfalse。
 	isMcpNotReady: () => Promise<boolean>;
-	// Grok Buildのpluginのhookから起動した（Agents Window）。
-	agentsWindow?: boolean;
+	// hookが引数で名乗ったagent。
+	namedAgent?: NamedAgent;
 };
 
 // runHookが、要求に版を申告するfetchへ差し替えた依存。baseFetchは差し替える前のfetchとする。
@@ -535,14 +544,14 @@ async function createUsageState(
 	usage: UsageStore,
 	agent: HookInput["agent"],
 	destination: Destination,
-	components: readonly ConfigComponent[],
+	identifiers: Identifiers,
 ): Promise<void> {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === undefined) return;
 	await createState(usage, {
-		...(agent === "grok_build" ? { agent } : {}),
+		...(agent === "claude_code" ? {} : { agent }),
 		workspaceId,
-		identifiers: identifiersOf(components),
+		identifiers,
 		sentLength: 0,
 		allowed: true,
 	});
@@ -559,19 +568,29 @@ async function appendIfRecording(
 const promptIdOf = (input: HookInput) =>
 	input.promptId === undefined ? {} : { promptId: input.promptId };
 
+// 利用の要約の名前に使う識別子。Antigravityは、構成の収集の代わりにMCP serverの名前を読む。
+const identifiersFor = async (
+	input: HookInput,
+	collected: Promise<ConfigComponent[] | undefined>,
+	deps: Deps,
+): Promise<Identifiers> =>
+	input.agent === "antigravity"
+		? antigravityIdentifiers(deps.homeDir, input.cwd)
+		: identifiersOf((await collected) ?? []);
+
 // SessionStartの利用の要約: このsessionの状態のfileを作り、他のsessionの送れていない要約を送る。
 // 401は登録とsnapshotの401と同じく扱うため、送信の結果を返す。それ以外の失敗は次のsessionの開始で送り直す。
 async function startUsage(
 	usage: UsageStore,
-	agent: HookInput["agent"],
+	input: HookInput,
 	destination: Destination,
 	collected: Promise<ConfigComponent[] | undefined>,
 	deps: Deps,
 ): Promise<SendOutcome | undefined> {
 	const [, unsent] = await Promise.all([
-		collected
-			.then((components) =>
-				createUsageState(usage, agent, destination, components ?? []),
+		identifiersFor(input, collected, deps)
+			.then((identifiers) =>
+				createUsageState(usage, input.agent, destination, identifiers),
 			)
 			.catch(logError(deps)),
 		sendUnsentUsage(usage, destination, deps).catch(logError(deps)),
@@ -620,18 +639,23 @@ async function sendResolved(
 	if (!destination) return registers ? warning : undefined;
 	// config snapshotと利用の要約を送らない端末では、状態のfileも作らない。
 	const recordsUsage = omitsConfigAndUsage ? undefined : usage;
-	const isGrok = input.agent === "grok_build";
-	// agent-coverage.md「Grok Build」: config snapshotは送らない。名前を数えるための識別子は集める。
-	const sendsSnapshot = registers && !omitsConfigAndUsage && !isGrok;
+	const isClaude = input.agent === "claude_code";
+	// agent-coverage.md「Grok Build」「Antigravity」: config snapshotは送らない。Grok Buildは、名前を数えるための識別子は集める。
+	const sendsSnapshot = registers && !omitsConfigAndUsage && isClaude;
 	// resumeとcompactはsnapshotを送らないが、状態のfileを作るなら識別子のために構成を集める。
+	// AntigravityはClaude Codeの構成を読まない。
 	const collects =
-		sendsSnapshot || (recordsUsage && !(await readState(recordsUsage)));
+		sendsSnapshot ||
+		(input.agent !== "antigravity" &&
+			recordsUsage &&
+			!(await readState(recordsUsage)));
 	const collected = collects
 		? collectComponents(input, deps)
 		: Promise.resolve(undefined);
 	// Workspace用のkeyを配る組織は、テレメトリの設定をhookが読めない経路で配りうるため判定しない。
-	// Claude Codeのテレメトリの設定は、Grok Buildの送信に関わらない。
-	const checksSettings = registers && destination.keyKind === "user" && !isGrok;
+	// Claude Codeのテレメトリの設定は、Grok BuildとAntigravityの送信に関わらない。
+	const checksSettings =
+		registers && destination.keyKind === "user" && isClaude;
 	const isConfigured = checksSettings
 		? deps.isTelemetryConfigured()
 		: Promise.resolve(true);
@@ -655,7 +679,7 @@ async function sendResolved(
 						.catch(logError(deps))
 				: undefined,
 			recordsUsage
-				? startUsage(recordsUsage, input.agent, destination, collected, deps)
+				? startUsage(recordsUsage, input, destination, collected, deps)
 				: undefined,
 			isConfigured,
 			isHelperRunnable,
@@ -859,8 +883,10 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			context.statusLine,
 			contextNoticeLines(
 				(await mcpNotReady) ? mcpNotReadyLine("claude_code") : undefined,
-				// cloudのsessionの画面は`systemMessage`を示さない。送れなかったことを、agentが利用者へ伝えられるようにする。
-				isClaudeCodeCloud(deps.env) ? message : undefined,
+				// cloudのsessionの画面は`systemMessage`を示さず、Antigravityは持たない。送れなかったことを、agentが利用者へ伝えられるようにする。
+				isClaudeCodeCloud(deps.env) || input.agent === "antigravity"
+					? message
+					: undefined,
 			),
 		),
 		...(message === undefined ? {} : { systemMessage: message }),
@@ -882,7 +908,23 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 			...promptIdOf(input),
 		}).catch(logError(deps));
 	const pad = input.scratchpad;
-	if (!input.promptId || !pad || (await isMarkedUnauthorized(pad))) return;
+	if (!input.promptId || !pad) return;
+	await resendRegistration(
+		input,
+		pad,
+		{ first_prompt_id: input.promptId },
+		deps,
+	);
+}
+
+// SessionStartが保存した登録を、sessionで1回だけ送り直す。
+async function resendRegistration(
+	input: HookInput,
+	pad: Scratchpad,
+	added: Partial<SessionRegistration>,
+	deps: Deps,
+): Promise<void> {
+	if (await isMarkedUnauthorized(pad)) return;
 	if (await isPluginBlocked(deps, false)) return;
 	const saved = await loadRegistration(pad);
 	if (!saved || (await isFirstPromptSent(pad))) return;
@@ -897,7 +939,7 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 	const outcome = await send(
 		destination,
 		"v1/sessions",
-		{ ...saved, first_prompt_id: input.promptId },
+		{ ...saved, ...added },
 		"session registration",
 		deps,
 	);
@@ -1015,6 +1057,42 @@ const onCountingEvent =
 			});
 	};
 
+// agent-coverage.md「Antigravity」: promptの送信のhookが無いため、登録の再送はmodelの呼び出しの前に行う。
+async function onPreInvocation(input: HookInput, deps: Deps): Promise<void> {
+	const pad = input.scratchpad;
+	if (input.fields.is_subagent || !pad) return;
+	await resendRegistration(input, pad, {}, deps);
+}
+
+// Antigravityは失敗もPostToolUseで伝える。eagerなMCPのtool名は設定のserver名で分け、subagentは1つずつ数える。
+async function onAntigravityToolUse(
+	input: HookInput,
+	deps: Deps,
+): Promise<void> {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	const state = usage && (await readState(usage));
+	if (!state) return;
+	const count = onCountingEvent(
+		input.fields.is_failed ? "post-tool-use-failure" : "post-tool-use",
+	);
+	const types = input.fields.subagent_types;
+	const calls = Array.isArray(types)
+		? types.map((type) => ({
+				tool_name: "Agent",
+				tool_input: { subagent_type: type },
+			}))
+		: [
+				{
+					tool_name: eagerMcpToolName(
+						input.fields.tool_name,
+						state.identifiers,
+					),
+				},
+			];
+	for (const call of calls)
+		await count({ ...input, fields: { ...input.fields, ...call } }, deps);
+}
+
 const locationStatePathOf = (input: HookInput) =>
 	input.scratchpad
 		? claudeLocationStatePath(input.scratchpad.dir, input.sessionId)
@@ -1064,8 +1142,8 @@ async function sendCloudSessionImport(
 // correlation.md「送る契機」のStop: 1回の送信を待つ上限。
 const STOP_USAGE_BUDGET_MS = 5000;
 
-// agent-coverage.md「Grok Build」: `SessionEnd`に送信を頼らず、利用の要約を`Stop`ごとに累積で送る。
-async function sendGrokUsage(input: HookInput, deps: Deps): Promise<void> {
+// agent-coverage.md「Grok Build」「Antigravity」: `SessionEnd`に送信を頼らず、利用の要約を`Stop`ごとに累積で送る。
+async function sendUsageAtStop(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
@@ -1100,7 +1178,9 @@ const onLocationEvent =
 	async (input: HookInput, deps: Deps): Promise<void> => {
 		const statePath = locationStatePathOf(input);
 		if (!statePath) return;
-		// Grok Buildの入力はClaude Codeの形に写してあり、観測の規則も同じである。
+		// Grok BuildとAntigravityの入力はClaude Codeの形に写してあり、観測の規則も同じである。
+		// 失敗したtoolは観測しない（Claude CodeのPostToolUseFailureと同じ）。
+		if (event === "post-tool-use" && input.fields.is_failed) return;
 		const directories = observedDirectories(
 			"claude_code",
 			event,
@@ -1112,8 +1192,8 @@ const onLocationEvent =
 		});
 		if (event === "stop" && isClaudeCodeCloud(deps.env))
 			await sendCloudSessionImport(input, deps).catch(logError(deps));
-		if (event === "stop" && input.agent === "grok_build")
-			await sendGrokUsage(input, deps).catch(logError(deps));
+		if (event === "stop" && input.agent !== "claude_code")
+			await sendUsageAtStop(input, deps).catch(logError(deps));
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
 		if (!hasPendingWork(state)) return;
@@ -1277,31 +1357,39 @@ const HANDLERS = new Map<string, Handler>([
 	),
 ]);
 
-// Agents Windowは、contextの外で`--agent`の値を知る手段を持たない。record-sessionのskillはClaude CodeとCodexの値だけを持つ。
-const AGENTS_WINDOW_SESSION_LINE =
-	"In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
+// Agents WindowとAntigravityは、contextの外で`--agent`の値を知る手段を持たない。record-sessionのskillはClaude Codeと
+// Codexの値だけを持つ。
+const AGENT_NAMES = {
+	grok_build: "Grok Build",
+	antigravity: "Antigravity",
+} as const;
+const sessionAgentLine = (agent: NamedAgent) =>
+	`In ${AGENT_NAMES[agent]}, pass \`--agent ${agent}\` to \`harnessforce session start\`.`;
 
-// SessionStartの出力をAgents Windowの`additional_context`にする。他の出力（`systemMessage`）は、Agents Windowが持たない。
-const agentsWindowStdout = (stdout: Deps["stdout"]) => (text: string) => {
-	const context = (
-		JSON.parse(text) as {
+const contextOf = (output: string) =>
+	(
+		JSON.parse(output) as {
 			hookSpecificOutput?: { additionalContext?: string };
 		}
 	).hookSpecificOutput?.additionalContext;
+
+// SessionStartの出力をAgents Windowの`additional_context`にする。他の出力（`systemMessage`）は、Agents Windowが持たない。
+const agentsWindowStdout = (stdout: Deps["stdout"]) => (text: string) => {
+	const context = contextOf(text);
 	if (context === undefined) return;
 	stdout(
-		`${JSON.stringify({ additional_context: `${context}\n\n${AGENTS_WINDOW_SESSION_LINE}` })}\n`,
+		`${JSON.stringify({ additional_context: `${context}\n\n${sessionAgentLine("grok_build")}` })}\n`,
 	);
 };
 
 /**
- * agent-coverage.md「Grok Build」: Terminal UIではstdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
- * Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
+ * agent-coverage.md「Grok Build」「Antigravity」: Claude Code以外のagentの依存。端末の判定は同じCLIにそのagentとして尋ねる。
+ * Grok BuildのTerminal UIは`SessionStart`の出力を使わず、他のeventの出力はClaude Codeの形として解釈されうるため、何も書かない。
+ * Antigravityの出力は`runAntigravityHook`が書く。
  */
-async function forGrok(deps: Deps): Promise<Deps> {
-	const agent = "grok_build" as const;
+async function forOtherAgent(agent: NamedAgent, deps: Deps): Promise<Deps> {
 	// 登録の控え、印、作業位置の置き場所。作れなければ、書き込みが失敗して送らないだけである。
-	const dir = grokScratchDir(deps.env);
+	const dir = scratchDirOf(agent, deps.env);
 	if (dir) {
 		await mkdir(dir, { recursive: true }).catch(logError(deps));
 		await removeExpiredFiles({ dir, sessionId: "" }, deps.now()).catch(
@@ -1310,7 +1398,12 @@ async function forGrok(deps: Deps): Promise<Deps> {
 	}
 	return {
 		...deps,
-		stdout: deps.agentsWindow ? agentsWindowStdout(deps.stdout) : () => {},
+		stdout:
+			agent === "antigravity"
+				? deps.stdout
+				: deps.namedAgent
+					? agentsWindowStdout(deps.stdout)
+					: () => {},
 		readAllowance: (request) => deps.readAllowance({ ...request, agent }),
 		reportUnauthorized: (report) =>
 			deps.reportUnauthorized({ ...report, agent }),
@@ -1323,16 +1416,56 @@ export async function runHook(
 	rawInput: string,
 	hookDeps: HookDeps,
 ): Promise<void> {
-	const handler = HANDLERS.get(event);
-	// Agents WindowのhookはpluginのCLAUDE_PLUGIN_DATAを持たない。
-	const env = hookDeps.agentsWindow
+	if (hookDeps.namedAgent !== "antigravity")
+		return runParsedHook(event, rawInput, hookDeps);
+	// Antigravityは、何もしないhookにもJSONのobjectを1つ求める。
+	let reply = antigravityReply(event);
+	await runParsedHook(event, rawInput, {
+		...hookDeps,
+		// 利用者へ直接表示する`systemMessage`は持たないため、注入するcontextだけを返す。
+		stdout: (text) => {
+			const context = contextOf(text);
+			if (context !== undefined)
+				reply = injectedContext(
+					`${context}\n\n${sessionAgentLine("antigravity")}`,
+				);
+		},
+	}).catch((error) => hookDeps.stderr(`harnessforce: ${String(error)}\n`));
+	hookDeps.stdout(`${JSON.stringify(reply)}\n`);
+}
+
+// Claude Codeと同じhookの引数を使い、Antigravityだけが異なる処理を持つevent。
+const handlerFor = (event: string, agent: HookInput["agent"]) =>
+	agent !== "antigravity"
+		? HANDLERS.get(event)
+		: event === "post-tool-use"
+			? onAntigravityToolUse
+			: event === "pre-invocation"
+				? onPreInvocation
+				: HANDLERS.get(event);
+
+async function runParsedHook(
+	event: string,
+	rawInput: string,
+	hookDeps: HookDeps,
+): Promise<void> {
+	const { namedAgent } = hookDeps;
+	// この2つのagentのhookは、pluginのCLAUDE_PLUGIN_DATAを持たない。
+	const env = namedAgent
 		? {
 				...hookDeps.env,
-				CLAUDE_PLUGIN_DATA: agentsWindowDataDir(hookDeps.homeDir),
+				CLAUDE_PLUGIN_DATA:
+					namedAgent === "antigravity"
+						? antigravityDataDir(hookDeps.homeDir)
+						: agentsWindowDataDir(hookDeps.homeDir),
 			}
 		: hookDeps.env;
-	const input = parseHookInput(rawInput, env, hookDeps.agentsWindow);
-	if (!handler || !input) return;
+	const input = parseHookInput(rawInput, env, namedAgent);
+	if (!input) return;
+	const handler = handlerFor(event, input.agent);
+	if (!handler) return;
+	// Antigravityは、subagentの会話でもSessionStartを出す。親のSessionを登録し直さず、contextも注入しない。
+	if (event === "session-start" && input.fields.is_subagent) return;
 	// Harnessforceへの要求に版を申告し、応答の更新の状態を保存する（client-updates.md「版の申告」）。
 	const deps: Deps = {
 		...hookDeps,
@@ -1346,7 +1479,10 @@ export async function runHook(
 		),
 	};
 	// fail-open: どの失敗でもsessionを止めない。stderrはdebug logにだけ出る。
-	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps))
+	await (input.agent === "claude_code"
+		? Promise.resolve(deps)
+		: forOtherAgent(input.agent, deps)
+	)
 		.then((own) => handler(input, own))
 		.catch(logError(deps));
 }

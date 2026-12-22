@@ -275,6 +275,67 @@ describe.each(EGRESS_SCENARIOS)(
 	},
 );
 
+// agent-coverage.md「Antigravity」の受入条件: `lastUserInput`とtoolの引数と結果は、どの構成でも端末から出ない。
+describe.each(EGRESS_SCENARIOS)(
+	"egress of the hooks in Antigravity: $name",
+	(scenario) => {
+		it("sends only what the decision of the CLI allows, as antigravity", async () => {
+			const device = await egressDevice(scenario);
+			const deps = {
+				...claudeHookDeps(device),
+				namedAgent: "antigravity" as const,
+			};
+			const hook = (event: string, input: Record<string, unknown> = {}) =>
+				runHook(
+					event,
+					JSON.stringify({
+						conversationId: "egress-antigravity-1",
+						rootConversationId: "egress-antigravity-1",
+						cwd: device.sessionCwd,
+						workspacePaths: [device.sessionCwd],
+						transcriptPath: CONTENT_MARKERS.response,
+						lastUserInput: `${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
+						...input,
+					}),
+					deps,
+				);
+
+			await hook("session-start");
+			await hook("pre-invocation", { invocationNum: 0 });
+			for (const cwd of [device.sessionCwd, device.otherCwd])
+				await hook("work-location", {
+					toolCall: {
+						name: "write_file",
+						args: {
+							Path: join(cwd, "src/a.ts"),
+							Content: `${CONTENT_MARKERS.toolInput} ${SECRET_SHAPED.awsAccessKey}`,
+						},
+					},
+					result: CONTENT_MARKERS.toolOutput,
+				});
+			await hook("stop");
+
+			expect(
+				findLeaks(device.sessionRequests(), [
+					...SECRET_MARKERS,
+					...BODY_MARKERS,
+					...DISALLOWED_MARKERS,
+				]),
+			).toEqual([]);
+			const agents = device.hf
+				.allIngestRequests()
+				.flatMap((request) => JSON.parse(request.body) as { agent: string }[])
+				.map((item) => item.agent);
+			// 開始の判定が`send`でなくても、許可したrepositoryで作業した分は送る。
+			const sendsAnything =
+				scenario.expects.isSessionSent || scenario.location !== "allowed";
+			expect(new Set(agents)).toEqual(
+				new Set(sendsAnything ? ["antigravity"] : []),
+			);
+		});
+	},
+);
+
 // client-collection-control.md「Workspaceと端末」: 2つのWorkspaceが割り当てたrepositoryのsessionは、どこへも送らない。
 // 片方のWorkspaceの写しが無い間も、もう片方へ送らない。
 describe("egress of the Claude Code hooks: a repository two workspaces assigned", () => {

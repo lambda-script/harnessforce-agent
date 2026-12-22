@@ -53,7 +53,7 @@ function session(options: HarnessOptions = {}) {
 	const run = (event: string, input: Record<string, unknown> = {}) =>
 		runHook(event, JSON.stringify(windowInput(input)), {
 			...h.deps,
-			agentsWindow: true,
+			namedAgent: "grok_build",
 		});
 	return { h, run, home };
 }
