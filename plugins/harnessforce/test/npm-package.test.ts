@@ -172,6 +172,7 @@ describe("@harnessforce/claude-code-plugin", () => {
 				".antigravity-plugin/plugin.json",
 				".cursor-plugin/plugin.json",
 				"grok/hooks.json",
+				"hooks.json",
 				"assets/logo.svg",
 				"hooks/hooks.json",
 				"scripts/harnessforce-hook.cjs",

@@ -13,6 +13,7 @@ import {
 } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import type { SendConfiguration } from "@harnessforce/semconv";
+import type { NamedAgent } from "./input.js";
 
 // `harnessforce allow`で、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読んだ結果
 // （client-collection-control.md「hookの送信」、correlation.md「実行環境」）。
@@ -50,7 +51,7 @@ export type AllowRead =
 // startsは、sessionの開始の判定（判定して記録する）。偽なら、開始時の記録だけを読む。
 export type AllowRequest = {
 	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
-	agent?: "grok_build";
+	agent?: NamedAgent;
 	cwd: string;
 	sessionId: string;
 	starts: boolean;
@@ -61,7 +62,7 @@ export type AllowRequest = {
 // ingestが利用者用のkeyを401で拒否したsession。CLIが、そのWorkspaceの許可の写しを消す。
 export type UnauthorizedReport = {
 	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
-	agent?: "grok_build";
+	agent?: NamedAgent;
 	cwd: string;
 	sessionId: string;
 };
@@ -362,7 +363,7 @@ const WORK_DELIVERY_TIMEOUT_MS = 15_000;
 
 export type WorkDelivery = {
 	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
-	agent?: "grok_build";
+	agent?: NamedAgent;
 	cwd: string;
 	sessionId: string;
 	statePath: string;

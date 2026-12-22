@@ -963,6 +963,47 @@ describe("harnessforce allow --agent grok_build", () => {
 	});
 });
 
+// agent-coverage.md「Antigravity」「端末の判定は1か所に置く」: hookは`antigravity`として、同じ判定を尋ねる。
+describe("harnessforce allow --agent antigravity", () => {
+	const startAntigravity = (selected: string[], cwd: string) => {
+		const home = tempDir("hf-allow-home-");
+		mergeDeviceConfig(home, { agents: selected });
+		allowRepositories(home, "ws1", [WEB]);
+		return run(
+			[
+				"allow",
+				"--agent",
+				"antigravity",
+				"--session-start",
+				"--session-id",
+				"a-1",
+				"--cwd",
+				cwd,
+			],
+			{ homeDir: home },
+		);
+	};
+
+	it("follows what this machine chose for claude_code", async () => {
+		const result = await startAntigravity(["claude_code"], "/work/web");
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.out)).toMatchObject({ result: "send" });
+	});
+
+	it("does not send on a machine that selected only codex", async () => {
+		const result = await startAntigravity(["codex"], "/work/web");
+		expect(result.code).toBe(6);
+		expect(JSON.parse(result.out)).toMatchObject({
+			result: "agent_not_selected",
+		});
+	});
+
+	it("does not send a repository that is not allowed", async () => {
+		const result = await startAntigravity(["claude_code"], "/work/other");
+		expect(result.code).toBe(6);
+	});
+});
+
 // client-collection-control.md「写しの鮮度」。
 describe("harnessforce allow --refresh", () => {
 	async function setup(options: Parameters<typeof startImportServer>[0] = {}) {

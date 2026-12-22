@@ -1019,6 +1019,7 @@ const isGrokHook = (fields, env) => Boolean(env.GROK_SESSION_ID) && typeof field
 * Claude Codeは`settings.json`の`env`をhookへ渡すが、Grok Buildはtoolのshellにだけ渡す。`harnessforce login`が書く送信先を
 * ここで読み、hookとCLIの両方の環境にする。CLIは、環境の送信先がkeyを発行した送信先と同じことを確かめてkeyを返すためである。
 * repositoryの`.claude/settings.json`は読まない。repositoryが送信先を変えられないようにする。
+* Antigravityのhookも、Claude Codeの`env`を受け取らないため同じに読む。
 */
 async function grokHookEnv(env, { userSettingsPath, managedDir }) {
 	const name = "HARNESSFORCE_ENDPOINT";
@@ -1031,7 +1032,6 @@ async function grokHookEnv(env, { userSettingsPath, managedDir }) {
 		[name]: endpoint
 	} : env;
 }
-const grokScratchDir = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "grok") : void 0;
 const TOOL_NAMES$1 = {
 	run_terminal_command: "Bash",
 	search_replace: "Edit",
@@ -1765,7 +1765,7 @@ function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 	} };
 }
 // ../../packages/agent-core/src/session-turn.ts
-const objectOf = (value) => isObject(value) ? value : {};
+const objectOf$1 = (value) => isObject(value) ? value : {};
 const count$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
 const instantOf = (value) => typeof value === "string" && isInstant(value) ? value : void 0;
 const isAfter = (instant, since) => Date.parse(instant) > Date.parse(since);
@@ -1810,7 +1810,7 @@ function promptAttachments(content) {
 			texts.push(block.text);
 			continue;
 		}
-		const source = objectOf(block.source);
+		const source = objectOf$1(block.source);
 		if (typeof source.data !== "string") continue;
 		if (block.type !== "image" && block.type !== "document") continue;
 		attachments.push({
@@ -1825,8 +1825,8 @@ function promptAttachments(content) {
 }
 function fileAttachment(attachment) {
 	if (attachment.type !== "file") return void 0;
-	const content = objectOf(attachment.content);
-	const file = objectOf(content.file);
+	const content = objectOf$1(attachment.content);
+	const file = objectOf$1(content.file);
 	const size = count$1(file.originalSize) ?? (typeof file.content === "string" ? Buffer.byteLength(file.content) : void 0);
 	return size === void 0 ? void 0 : {
 		kind: content.type === "image" ? "image" : "file",
@@ -1834,7 +1834,7 @@ function fileAttachment(attachment) {
 	};
 }
 function claudeCompaction(row) {
-	const metadata = objectOf(row.compactMetadata);
+	const metadata = objectOf$1(row.compactMetadata);
 	const occurredAt = instantOf(row.timestamp);
 	const pre = count$1(metadata.preTokens);
 	const post = count$1(metadata.postTokens);
@@ -1848,7 +1848,7 @@ function claudeCompaction(row) {
 	};
 }
 function claudeUsedTokens(message) {
-	const usage = objectOf(message.usage);
+	const usage = objectOf$1(message.usage);
 	const input = count$1(usage.input_tokens);
 	if (input === void 0 || message.model === "<synthetic>") return void 0;
 	return input + (count$1(usage.cache_read_input_tokens) ?? 0) + (count$1(usage.cache_creation_input_tokens) ?? 0);
@@ -1882,7 +1882,7 @@ async function scanClaudeTurn(path, source, windowTokens, finalText) {
 	const attachments = [];
 	if (!await eachRow(path, (row) => {
 		if (row.isSidechain === true) return;
-		const message = objectOf(row.message);
+		const message = objectOf$1(row.message);
 		if (row.type === "system" && row.subtype === "compact_boundary") {
 			const compaction = claudeCompaction(row);
 			if (compaction && (!since || isAfter(compaction.occurred_at, since))) compactions.push(compaction);
@@ -1898,7 +1898,7 @@ async function scanClaudeTurn(path, source, windowTokens, finalText) {
 			if (blocksOf(message.content).some((b) => b.type === "tool_result")) return;
 			attachments.push(...promptAttachments(message.content));
 		} else if (row.type === "attachment" && isStarted && !isAnswered) {
-			const attachment = fileAttachment(objectOf(row.attachment));
+			const attachment = fileAttachment(objectOf$1(row.attachment));
 			if (attachment) attachments.push(attachment);
 		}
 	}) || !isStarted) return {
@@ -2696,7 +2696,7 @@ function toolNameOf(name) {
 	if (name.startsWith("MCP:")) return `mcp__${name.slice(4)}`;
 	return Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : name;
 }
-const stringOf$1 = (value) => typeof value === "string" ? value : void 0;
+const stringOf$2 = (value) => typeof value === "string" ? value : void 0;
 /**
 * Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文、
 * `transcript_path`は持ち込まない。subagentのhookは`parent_conversation_id`で親と同じSessionにする。
@@ -2704,9 +2704,9 @@ const stringOf$1 = (value) => typeof value === "string" ? value : void 0;
 */
 function claudeFieldsOfAgentsWindow(fields) {
 	const input = isObject(fields.tool_input) ? fields.tool_input : {};
-	const root = Array.isArray(fields.workspace_roots) ? stringOf$1(fields.workspace_roots[0]) : void 0;
-	const path = stringOf$1(input.file_path) ?? stringOf$1(input.path);
-	const base = stringOf$1(fields.cwd) || root;
+	const root = Array.isArray(fields.workspace_roots) ? stringOf$2(fields.workspace_roots[0]) : void 0;
+	const path = stringOf$2(input.file_path) ?? stringOf$2(input.path);
+	const base = stringOf$2(fields.cwd) || root;
 	return {
 		session_id: fields.parent_conversation_id ?? fields.conversation_id,
 		cwd: root,
@@ -2720,6 +2720,120 @@ function claudeFieldsOfAgentsWindow(fields) {
 		}
 	};
 }
+// src/usage/names.ts
+const PLUGIN_COMPONENT = /^([A-Za-z0-9._-]+)@[A-Za-z0-9._-]+:(.+)$/;
+function pluginPartsOf(identifier) {
+	const parts = identifier.plugin ? PLUGIN_COMPONENT.exec(identifier.id) : null;
+	return parts ? {
+		plugin: parts[1],
+		name: parts[2]
+	} : void 0;
+}
+function onlyOne(candidates) {
+	const ids = new Set(candidates.map((c) => c.id));
+	return ids.size === 1 ? [...ids][0] : void 0;
+}
+function identifierOfName(name, candidates) {
+	const colon = name.indexOf(":");
+	if (colon >= 0) {
+		const plugin = name.slice(0, colon);
+		const rest = name.slice(colon + 1);
+		return onlyOne(candidates.filter((c) => {
+			const parts = pluginPartsOf(c);
+			return parts?.plugin === plugin && parts.name === rest;
+		}));
+	}
+	const direct = candidates.filter((c) => !c.plugin && c.id === name);
+	return onlyOne(direct.length > 0 ? direct : candidates.filter((c) => pluginPartsOf(c)?.name === name));
+}
+const toToolName = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+function toolPrefixOf(server) {
+	if (!server.plugin) return `mcp__${toToolName(server.id)}__`;
+	const parts = pluginPartsOf(server);
+	return parts && `mcp__plugin_${toToolName(parts.plugin)}_${toToolName(parts.name)}__`;
+}
+const mcpServerOfTool = (toolName, servers) => onlyOne(servers.filter((server) => {
+	const prefix = toolPrefixOf(server);
+	return prefix !== void 0 && toolName.startsWith(prefix);
+}));
+// src/antigravity.ts
+const antigravityDataDir = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "antigravity");
+const stringOf$1 = (value) => typeof value === "string" && value !== "" ? value : void 0;
+const objectOf = (value) => isObject(value) ? value : {};
+function toolOf(toolCall, base) {
+	const { name, args } = objectOf(toolCall);
+	const tool = stringOf$1(name);
+	const input = objectOf(args);
+	if (tool === "run_command") return {
+		tool_name: "Bash",
+		tool_input: { command: input.CommandLine }
+	};
+	if (tool === "write_file" || tool === "edit_file") {
+		const path = stringOf$1(input.Path);
+		return {
+			tool_name: tool === "write_file" ? "Write" : "Edit",
+			tool_input: { file_path: path && base ? (0, node_path.resolve)(base, path) : void 0 }
+		};
+	}
+	if (tool === "call_mcp_tool") {
+		const server = stringOf$1(input.ServerName);
+		const called = stringOf$1(input.ToolName);
+		return server && called ? { tool_name: `mcp__${toToolName(server)}__${toToolName(called)}` } : {};
+	}
+	return { tool_name: tool };
+}
+function subagentTypesOf(toolCall) {
+	const { name, args } = objectOf(toolCall);
+	if (name !== "invoke_subagent") return void 0;
+	const { Subagents: subagents } = objectOf(args);
+	return Array.isArray(subagents) ? subagents.map((subagent) => stringOf$1(objectOf(subagent).TypeName)) : [];
+}
+/**
+* Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`lastUserInput`、toolの本文と結果、
+* `transcriptPath`は持ち込まない。session IDは`rootConversationId`で、これを送らない版では何もしない。
+* subagentを別のSessionにしないためである。
+*/
+function claudeFieldsOfAntigravity(fields) {
+	const workspace = Array.isArray(fields.workspacePaths) ? stringOf$1(fields.workspacePaths[0]) : void 0;
+	const cwd = stringOf$1(fields.cwd) ?? workspace;
+	return {
+		session_id: fields.rootConversationId,
+		cwd,
+		is_subagent: fields.conversationId !== fields.rootConversationId,
+		is_failed: stringOf$1(fields.error) !== void 0,
+		subagent_types: subagentTypesOf(fields.toolCall),
+		...toolOf(fields.toolCall, cwd)
+	};
+}
+/**
+* config snapshotは送らないため、MCP serverの名前だけを`mcp_config.json`から読み、利用の要約の名前にする。
+* 値（URL、header）は読み捨てる。
+*/
+async function antigravityIdentifiers(homeDir, workspace) {
+	const files = [(0, node_path.join)(homeDir, ".gemini", "config", "mcp_config.json"), (0, node_path.join)(workspace, ".agents", "mcp_config.json")];
+	const names = /* @__PURE__ */ new Set();
+	for (const file of files) {
+		const config = await readJsonObjectFile(file, () => {}).catch(() => void 0);
+		for (const name of Object.keys(objectOf(config?.mcpServers))) if (isToken$1(name)) names.add(name);
+	}
+	return {
+		skill: [],
+		command: [],
+		agent: [],
+		mcp_server: [...names].map((id) => ({
+			id,
+			plugin: false
+		}))
+	};
+}
+function eagerMcpToolName(tool, identifiers) {
+	if (typeof tool !== "string" || tool.startsWith("mcp__")) return tool;
+	const server = identifiers.mcp_server.map(({ id }) => toToolName(id)).filter((name) => tool.startsWith(`mcp_${name}_`)).sort((a, b) => b.length - a.length)[0];
+	if (server) return `mcp__${server}__${tool.slice(`mcp_${server}_`.length)}`;
+	return tool.startsWith("mcp_") ? `mcp__${tool.slice(4)}` : tool;
+}
+const antigravityReply = (event) => event === "stop" ? { decision: "stop" } : {};
+const injectedContext = (context) => ({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
 // src/fixed-key.ts
 const PLUGIN_KEY_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_KEY";
 const PLUGIN_ENDPOINT_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_ENDPOINT";
@@ -2761,7 +2875,10 @@ async function readFixedKey(managedDir, env) {
 		keyKind: "plugin"
 	};
 }
+// src/scratch-dir.ts
+const scratchDirOf = (agent, env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, agent === "grok_build" ? "grok" : "antigravity") : void 0;
 // src/input.ts
+const NAMED_AGENTS = ["grok_build", "antigravity"];
 const FILE_SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
 const isFileSafeSessionId = (sessionId) => FILE_SAFE_SESSION_ID.test(sessionId);
 const token = (value) => typeof value === "string" && isToken$1(value) ? value : void 0;
@@ -2774,18 +2891,19 @@ function parseJsonObject(raw) {
 		return;
 	}
 }
-function parseHookInput(raw, env = {}, agentsWindow = false) {
+function parseHookInput(raw, env = {}, namedAgent) {
 	const received = parseJsonObject(raw);
 	if (!received) return void 0;
-	if (!agentsWindow && isAgentsWindowInput(received)) return void 0;
-	const isGrok = !agentsWindow && isGrokHook(received, env);
-	const fields = agentsWindow ? claudeFieldsOfAgentsWindow(received) : isGrok ? claudeFieldsOfGrok(received) : received;
+	if (!namedAgent && isAgentsWindowInput(received)) return void 0;
+	const isGrok = !namedAgent && isGrokHook(received, env);
+	const agent = namedAgent ?? (isGrok ? "grok_build" : "claude_code");
+	const fields = namedAgent === "antigravity" ? claudeFieldsOfAntigravity(received) : namedAgent === "grok_build" ? claudeFieldsOfAgentsWindow(received) : isGrok ? claudeFieldsOfGrok(received) : received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
 	if (!sessionId || !cwd) return void 0;
-	const scratchpadDir = isGrok || agentsWindow ? grokScratchDir(env) : absolutePath(fields.scratchpad_dir);
+	const scratchpadDir = agent === "claude_code" ? absolutePath(fields.scratchpad_dir) : scratchDirOf(agent, env);
 	return {
-		agent: isGrok || agentsWindow ? "grok_build" : "claude_code",
+		agent,
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
@@ -2824,42 +2942,6 @@ async function isFirstPromptSent(pad) {
 async function claimFirstPrompt(pad) {
 	return (0, node_fs_promises.writeFile)(firstPromptSentMark(pad), "", { flag: "wx" }).then(() => true, () => false);
 }
-// src/usage/names.ts
-const PLUGIN_COMPONENT = /^([A-Za-z0-9._-]+)@[A-Za-z0-9._-]+:(.+)$/;
-function pluginPartsOf(identifier) {
-	const parts = identifier.plugin ? PLUGIN_COMPONENT.exec(identifier.id) : null;
-	return parts ? {
-		plugin: parts[1],
-		name: parts[2]
-	} : void 0;
-}
-function onlyOne(candidates) {
-	const ids = new Set(candidates.map((c) => c.id));
-	return ids.size === 1 ? [...ids][0] : void 0;
-}
-function identifierOfName(name, candidates) {
-	const colon = name.indexOf(":");
-	if (colon >= 0) {
-		const plugin = name.slice(0, colon);
-		const rest = name.slice(colon + 1);
-		return onlyOne(candidates.filter((c) => {
-			const parts = pluginPartsOf(c);
-			return parts?.plugin === plugin && parts.name === rest;
-		}));
-	}
-	const direct = candidates.filter((c) => !c.plugin && c.id === name);
-	return onlyOne(direct.length > 0 ? direct : candidates.filter((c) => pluginPartsOf(c)?.name === name));
-}
-const toToolName = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
-function toolPrefixOf(server) {
-	if (!server.plugin) return `mcp__${toToolName(server.id)}__`;
-	const parts = pluginPartsOf(server);
-	return parts && `mcp__plugin_${toToolName(parts.plugin)}_${toToolName(parts.name)}__`;
-}
-const mcpServerOfTool = (toolName, servers) => onlyOne(servers.filter((server) => {
-	const prefix = toolPrefixOf(server);
-	return prefix !== void 0 && toolName.startsWith(prefix);
-}));
 // src/usage/count.ts
 const COUNTING_EVENTS = [
 	"post-tool-use",
@@ -2958,7 +3040,7 @@ const isIdentifier = (value) => isObject(value) && typeof value.id === "string" 
 function parseState(value) {
 	if (!isObject(value) || !isObject(value.identifiers)) return void 0;
 	const { workspaceId, identifiers, sentLength } = value;
-	return (value.agent === void 0 || value.agent === "grok_build") && typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
+	return (value.agent === void 0 || NAMED_AGENTS.includes(value.agent)) && typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
 		const list = identifiers[kind];
 		return Array.isArray(list) && list.every(isIdentifier);
 	}) ? value : void 0;
@@ -3421,14 +3503,14 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
 */
 const waitsForStopFailure = (env) => env.CLAUDE_CODE_SESSION_ATTENDED !== "0" && !env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
-async function createUsageState(usage, agent, destination, components, env) {
+async function createUsageState(usage, agent, destination, identifiers, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
-		...agent === "grok_build" ? { agent } : {},
+		...agent === "claude_code" ? {} : { agent },
 		...agent === "claude_code" && waitsForStopFailure(env) ? { countsLimitHits: true } : {},
 		workspaceId,
-		identifiers: identifiersOf(components),
+		identifiers,
 		sentLength: 0,
 		allowed: true
 	});
@@ -3437,8 +3519,9 @@ async function appendIfRecording(usage, line) {
 	if (await readState(usage)) await appendRecord(usage, line);
 }
 const promptIdOf = (input) => input.promptId === void 0 ? {} : { promptId: input.promptId };
-async function startUsage(usage, agent, destination, collected, deps) {
-	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, agent, destination, components ?? [], deps.env)).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
+const identifiersFor = async (input, collected, deps) => input.agent === "antigravity" ? antigravityIdentifiers(deps.homeDir, input.cwd) : identifiersOf(await collected ?? []);
+async function startUsage(usage, input, destination, collected, deps) {
+	const [, unsent] = await Promise.all([identifiersFor(input, collected, deps).then((identifiers) => createUsageState(usage, input.agent, destination, identifiers, deps.env)).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
 	if (unsent?.kind === "failed") report(deps, "session usage", `failed (${unsent.reason})`);
 	return unsent ?? void 0;
 }
@@ -3461,17 +3544,17 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	const { destination, warning, omitsConfigAndUsage, sendConfiguration } = resolved;
 	if (!destination) return registers ? warning : void 0;
 	const recordsUsage = omitsConfigAndUsage ? void 0 : usage;
-	const isGrok = input.agent === "grok_build";
-	const sendsSnapshot = registers && !omitsConfigAndUsage && !isGrok;
-	const collected = sendsSnapshot || recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
-	const checksSettings = registers && destination.keyKind === "user" && !isGrok;
+	const isClaude = input.agent === "claude_code";
+	const sendsSnapshot = registers && !omitsConfigAndUsage && isClaude;
+	const collected = sendsSnapshot || input.agent !== "antigravity" && recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
+	const checksSettings = registers && destination.keyKind === "user" && isClaude;
 	const isConfigured = checksSettings ? deps.isTelemetryConfigured() : Promise.resolve(true);
 	const isHelperRunnable = checksSettings ? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true) : Promise.resolve(true);
 	const rules = sendsSnapshot ? prepareRules(input, deps) : Promise.resolve(void 0);
 	const [registration, snapshot, unsent, configured, helperRunnable] = await Promise.all([
 		registers ? registerSession(input, destination, deps, sendConfiguration).catch(logError(deps)) : void 0,
 		sendsSnapshot ? Promise.all([collected, rules]).then(([components, found]) => components ? sendConfigSnapshot(input, components, found, destination, deps) : void 0).catch(logError(deps)) : void 0,
-		recordsUsage ? startUsage(recordsUsage, input.agent, destination, collected, deps) : void 0,
+		recordsUsage ? startUsage(recordsUsage, input, destination, collected, deps) : void 0,
 		isConfigured,
 		isHelperRunnable
 	]);
@@ -3591,7 +3674,7 @@ async function onSessionStart(input, deps) {
 	}).catch(logError(deps));
 	const context = started.context ?? await contextWithoutCli(deps).catch(() => ({ level: "full" }));
 	writeJson(deps, {
-		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) ? message : void 0)),
+		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) || input.agent === "antigravity" ? message : void 0)),
 		...message === void 0 ? {} : { systemMessage: message }
 	});
 	if (isClaude && sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
@@ -3607,7 +3690,11 @@ async function onUserPromptSubmit(input, deps) {
 		...promptIdOf(input)
 	}).catch(logError(deps));
 	const pad = input.scratchpad;
-	if (!input.promptId || !pad || await isMarkedUnauthorized(pad)) return;
+	if (!input.promptId || !pad) return;
+	await resendRegistration(input, pad, { first_prompt_id: input.promptId }, deps);
+}
+async function resendRegistration(input, pad, added, deps) {
+	if (await isMarkedUnauthorized(pad)) return;
 	if (await isPluginBlocked(deps, false)) return;
 	const saved = await loadRegistration(pad);
 	if (!saved || await isFirstPromptSent(pad)) return;
@@ -3619,7 +3706,7 @@ async function onUserPromptSubmit(input, deps) {
 	if (!destination || !await claimFirstPrompt(pad)) return;
 	if ((await send(destination, "v1/sessions", {
 		...saved,
-		first_prompt_id: input.promptId
+		...added
 	}, "session registration", deps)).kind === "unauthorized") writeJson(deps, { systemMessage: await reportRevokedKey(destination, input, deps) });
 }
 /**
@@ -3683,6 +3770,29 @@ const onCountingEvent = (event) => async (input, deps) => {
 		...counted
 	});
 };
+async function onPreInvocation(input, deps) {
+	const pad = input.scratchpad;
+	if (input.fields.is_subagent || !pad) return;
+	await resendRegistration(input, pad, {}, deps);
+}
+async function onAntigravityToolUse(input, deps) {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	const state = usage && await readState(usage);
+	if (!state) return;
+	const count = onCountingEvent(input.fields.is_failed ? "post-tool-use-failure" : "post-tool-use");
+	const types = input.fields.subagent_types;
+	const calls = Array.isArray(types) ? types.map((type) => ({
+		tool_name: "Agent",
+		tool_input: { subagent_type: type }
+	})) : [{ tool_name: eagerMcpToolName(input.fields.tool_name, state.identifiers) }];
+	for (const call of calls) await count({
+		...input,
+		fields: {
+			...input.fields,
+			...call
+		}
+	}, deps);
+}
 const locationStatePathOf = (input) => input.scratchpad ? claudeLocationStatePath(input.scratchpad.dir, input.sessionId) : void 0;
 /**
 * correlation.md「sessionの作業位置」、session-scope.md「commit」: 観測した時点のworking treeのrepositoryとbranchと、そのworking tree
@@ -3710,7 +3820,7 @@ async function sendCloudSessionImport(input, deps) {
 	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
 }
 const STOP_USAGE_BUDGET_MS = 5e3;
-async function sendGrokUsage(input, deps) {
+async function sendUsageAtStop(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
@@ -3730,9 +3840,10 @@ async function sendGrokUsage(input, deps) {
 const onLocationEvent = (event) => async (input, deps) => {
 	const statePath = locationStatePathOf(input);
 	if (!statePath) return;
+	if (event === "post-tool-use" && input.fields.is_failed) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
 	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
-	if (event === "stop" && input.agent === "grok_build") await sendGrokUsage(input, deps).catch(logError(deps));
+	if (event === "stop" && input.agent !== "claude_code") await sendUsageAtStop(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
@@ -3851,19 +3962,24 @@ const HANDLERS = new Map([
 	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
-const AGENTS_WINDOW_SESSION_LINE = "In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
+const AGENT_NAMES = {
+	grok_build: "Grok Build",
+	antigravity: "Antigravity"
+};
+const sessionAgentLine = (agent) => `In ${AGENT_NAMES[agent]}, pass \`--agent ${agent}\` to \`harnessforce session start\`.`;
+const contextOf = (output) => JSON.parse(output).hookSpecificOutput?.additionalContext;
 const agentsWindowStdout = (stdout) => (text) => {
-	const context = JSON.parse(text).hookSpecificOutput?.additionalContext;
+	const context = contextOf(text);
 	if (context === void 0) return;
-	stdout(`${JSON.stringify({ additional_context: `${context}\n\n${AGENTS_WINDOW_SESSION_LINE}` })}\n`);
+	stdout(`${JSON.stringify({ additional_context: `${context}\n\n${sessionAgentLine("grok_build")}` })}\n`);
 };
 /**
-* agent-coverage.md「Grok Build」: Terminal UIではstdoutへ何も書かない。Terminal UIは`SessionStart`の出力を使わず、他のeventの出力は
-* Claude Codeの形として解釈されうる。端末の判定は同じCLIに`grok_build`として尋ねる。
+* agent-coverage.md「Grok Build」「Antigravity」: Claude Code以外のagentの依存。端末の判定は同じCLIにそのagentとして尋ねる。
+* Grok BuildのTerminal UIは`SessionStart`の出力を使わず、他のeventの出力はClaude Codeの形として解釈されうるため、何も書かない。
+* Antigravityの出力は`runAntigravityHook`が書く。
 */
-async function forGrok(deps) {
-	const agent = "grok_build";
-	const dir = grokScratchDir(deps.env);
+async function forOtherAgent(agent, deps) {
+	const dir = scratchDirOf(agent, deps.env);
 	if (dir) {
 		await (0, node_fs_promises.mkdir)(dir, { recursive: true }).catch(logError(deps));
 		await removeExpiredFiles({
@@ -3873,7 +3989,7 @@ async function forGrok(deps) {
 	}
 	return {
 		...deps,
-		stdout: deps.agentsWindow ? agentsWindowStdout(deps.stdout) : () => {},
+		stdout: agent === "antigravity" ? deps.stdout : deps.namedAgent ? agentsWindowStdout(deps.stdout) : () => {},
 		readAllowance: (request) => deps.readAllowance({
 			...request,
 			agent
@@ -3889,20 +4005,36 @@ async function forGrok(deps) {
 	};
 }
 async function runHook(event, rawInput, hookDeps) {
-	const handler = HANDLERS.get(event);
-	const env = hookDeps.agentsWindow ? {
+	if (hookDeps.namedAgent !== "antigravity") return runParsedHook(event, rawInput, hookDeps);
+	let reply = antigravityReply(event);
+	await runParsedHook(event, rawInput, {
+		...hookDeps,
+		stdout: (text) => {
+			const context = contextOf(text);
+			if (context !== void 0) reply = injectedContext(`${context}\n\n${sessionAgentLine("antigravity")}`);
+		}
+	}).catch((error) => hookDeps.stderr(`harnessforce: ${String(error)}\n`));
+	hookDeps.stdout(`${JSON.stringify(reply)}\n`);
+}
+const handlerFor = (event, agent) => agent !== "antigravity" ? HANDLERS.get(event) : event === "post-tool-use" ? onAntigravityToolUse : event === "pre-invocation" ? onPreInvocation : HANDLERS.get(event);
+async function runParsedHook(event, rawInput, hookDeps) {
+	const { namedAgent } = hookDeps;
+	const env = namedAgent ? {
 		...hookDeps.env,
-		CLAUDE_PLUGIN_DATA: agentsWindowDataDir(hookDeps.homeDir)
+		CLAUDE_PLUGIN_DATA: namedAgent === "antigravity" ? antigravityDataDir(hookDeps.homeDir) : agentsWindowDataDir(hookDeps.homeDir)
 	} : hookDeps.env;
-	const input = parseHookInput(rawInput, env, hookDeps.agentsWindow);
-	if (!handler || !input || env.HARNESSFORCE_RULES_BUILD) return;
+	const input = parseHookInput(rawInput, env, namedAgent);
+	if (!input || env.HARNESSFORCE_RULES_BUILD) return;
+	const handler = handlerFor(event, input.agent);
+	if (!handler) return;
+	if (event === "session-start" && input.fields.is_subagent) return;
 	const deps = {
 		...hookDeps,
 		env,
 		baseFetch: hookDeps.fetch,
 		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(env), hookDeps.now)
 	};
-	await (input.agent === "grok_build" ? forGrok(deps) : Promise.resolve(deps)).then((own) => handler(input, own)).catch(logError(deps));
+	await (input.agent === "claude_code" ? Promise.resolve(deps) : forOtherAgent(input.agent, deps)).then((own) => handler(input, own)).catch(logError(deps));
 }
 // src/required-cli-version.ts
 const REQUIRED_CLI_VERSION = "0.18.0";
@@ -4196,8 +4328,9 @@ async function main() {
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
 	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
-	const agentsWindow = process.argv[3] === "grok_build";
-	const env = parseHookInput(raw, process.env, agentsWindow)?.agent === "grok_build" ? await grokHookEnv(process.env, {
+	const namedAgent = NAMED_AGENTS.find((agent) => agent === process.argv[3]);
+	const agent = parseHookInput(raw, process.env, namedAgent)?.agent;
+	const env = agent !== void 0 && agent !== "claude_code" ? await grokHookEnv(process.env, {
 		userSettingsPath,
 		managedDir
 	}) : process.env;
@@ -4211,7 +4344,7 @@ async function main() {
 		pluginVersion: "0.16.0"
 	};
 	await runHook(process.argv[2] ?? "", raw, {
-		agentsWindow,
+		namedAgent,
 		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,

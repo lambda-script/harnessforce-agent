@@ -1,4 +1,4 @@
-import { isAbsolute, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { readJsonObjectFile } from "@harnessforce/agent-core/config/files";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { isObject } from "@harnessforce/agent-core/object";
@@ -18,6 +18,7 @@ export const isGrokHook = (fields: Record<string, unknown>, env: Env) =>
  * Claude Codeは`settings.json`の`env`をhookへ渡すが、Grok Buildはtoolのshellにだけ渡す。`harnessforce login`が書く送信先を
  * ここで読み、hookとCLIの両方の環境にする。CLIは、環境の送信先がkeyを発行した送信先と同じことを確かめてkeyを返すためである。
  * repositoryの`.claude/settings.json`は読まない。repositoryが送信先を変えられないようにする。
+ * Antigravityのhookも、Claude Codeの`env`を受け取らないため同じに読む。
  */
 export async function grokHookEnv(
 	env: Env,
@@ -36,12 +37,6 @@ export async function grokHookEnv(
 		managed[name] ?? (typeof user === "string" ? user : undefined);
 	return endpoint ? { ...env, [name]: endpoint } : env;
 }
-
-// Grok Buildのhookが作るfile（登録の控え、印、作業位置）の置き場所。入力は`scratchpad_dir`を持たない。
-export const grokScratchDir = (env: Env) =>
-	env.CLAUDE_PLUGIN_DATA && isAbsolute(env.CLAUDE_PLUGIN_DATA)
-		? join(env.CLAUDE_PLUGIN_DATA, "grok")
-		: undefined;
 
 const TOOL_NAMES: Record<string, string> = {
 	run_terminal_command: "Bash",

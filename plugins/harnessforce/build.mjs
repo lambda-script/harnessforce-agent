@@ -95,6 +95,31 @@ const agentsWindowHooksJson = () => ({
 	),
 });
 
+// agent-coverage.md「Antigravity」: pluginの根の`hooks.json`（native形式）。commandは、pluginの根をcwdにして動く。
+// `Stop`は利用の要約と作業位置を送るため、他のhookより長くする。
+const antigravityHook = (arg, timeout = HOOK_TIMEOUT_SECONDS) => ({
+	type: "command",
+	command: `node ./${HOOK_ENTRY} ${arg} antigravity`,
+	timeout,
+});
+const antigravityHooksJson = () => ({
+	harnessforce: {
+		SessionStart: [antigravityHook("session-start")],
+		PreInvocation: [antigravityHook("pre-invocation")],
+		PostToolUse: [
+			{
+				matcher: "invoke_subagent|call_mcp_tool|mcp_.*",
+				hooks: [antigravityHook("post-tool-use")],
+			},
+			{
+				matcher: "run_command|write_file|edit_file",
+				hooks: [antigravityHook("work-location")],
+			},
+		],
+		Stop: [antigravityHook("stop", AGENTS_WINDOW_STOP_TIMEOUT_SECONDS)],
+	},
+});
+
 const hooksJson = () => ({
 	description:
 		"Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
@@ -269,6 +294,10 @@ async function writePlugin(
 	writeFileSync(
 		join(plugin, "grok/hooks.json"),
 		`${JSON.stringify(agentsWindowHooksJson(), null, 2)}\n`,
+	);
+	writeFileSync(
+		join(plugin, "hooks.json"),
+		`${JSON.stringify(antigravityHooksJson(), null, 2)}\n`,
 	);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {

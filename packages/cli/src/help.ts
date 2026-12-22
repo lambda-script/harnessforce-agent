@@ -381,7 +381,7 @@ Examples:
 	session: {
 		summary:
 			"Link this agent session to an Issue (used by the record-session skill)",
-		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex|grok_build>
+		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex|grok_build|antigravity>
                                   --agent-session-id <ID> [--json]
        harnessforce session candidates --agent-session-id <ID> <word>... [--json]
        harnessforce session complete --session-id <session_id> [--json]
@@ -744,11 +744,11 @@ Examples:
 	},
 	allow: {
 		summary: "Decide whether a session is sent (used by the plugin hooks)",
-		text: `Usage: harnessforce allow --agent <claude_code|codex|grok_build> --session-start --session-id <id> --cwd <dir>
-       harnessforce allow --agent <claude_code|codex|grok_build> --session-id <id> [--repository <host/owner/name>]...
-       harnessforce allow --agent <claude_code|codex|grok_build> --session-id <id> --unauthorized
-       harnessforce allow --agent <claude_code|codex|grok_build> --session-id <id> --notice-shown
-       harnessforce allow --agent <claude_code|codex|grok_build> --session-id <id> --work-state <file>
+		text: `Usage: harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-start --session-id <id> --cwd <dir>
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> [--repository <host/owner/name>]...
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --unauthorized
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --notice-shown
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --work-state <file>
        harnessforce allow --refresh
 
 When to use:
@@ -756,8 +756,8 @@ When to use:
   anything. "harnessforce check" shows the same decision for people.
 
 What it does:
-  --agent grok_build is a Grok Build session that runs the Claude Code plugin's
-  hooks: it follows what you chose for claude_code.
+  --agent grok_build is a Grok Build session and --agent antigravity is an
+  Antigravity session: both follow what you chose for claude_code.
 
   --session-start decides whether the session that starts in <dir> is sent,
   with the same decision as "harnessforce check", and records the result for
