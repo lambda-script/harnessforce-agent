@@ -67,6 +67,8 @@ function setup(
 		);
 	}
 	const requests: AgentRequest[] = [];
+	// `codex exec --output-schema`のfileは、buildが終わると消える。起動の時点で読む。
+	const outputSchemas: unknown[] = [];
 	const runRulesAgent: RunRulesAgent = async (request) => {
 		requests.push(request);
 		const reply = options.reply ?? JSON.stringify(answer);
@@ -83,6 +85,11 @@ function setup(
 			};
 		if (request.args.includes("mcp_servers.from-plugin.enabled=false"))
 			return { ok: false, stdout: "", timedOut: false };
+		const schemaAt = request.args.indexOf("--output-schema");
+		if (schemaAt !== -1)
+			outputSchemas.push(
+				JSON.parse(readFileSync(request.args[schemaAt + 1] ?? "", "utf8")),
+			);
 		const stdout =
 			request.agent === "claude"
 				? `\`\`\`json\n${reply}\n\`\`\``
@@ -108,7 +115,7 @@ function setup(
 	const change = () => {
 		writeFileSync(join(root, "CLAUDE.md"), "# changed\n");
 	};
-	return { root, homeDir, requests, build, state, change };
+	return { root, homeDir, requests, outputSchemas, build, state, change };
 }
 
 describe("harnessforce rules build", () => {
@@ -155,6 +162,55 @@ describe("harnessforce rules build", () => {
 		const s = setup();
 		expect(await s.build("codex")).toMatchObject({ code: 0 });
 		expect((await s.state())?.rules).toBeDefined();
+	});
+
+	it("gives codex exec the shape of the answer as a strict output schema", async () => {
+		const s = setup();
+		await s.build("codex");
+		const [schema] = s.outputSchemas;
+		const keywords = new Set<string>();
+		const objects: Record<string, unknown>[] = [];
+		const walk = (node: Record<string, unknown>) => {
+			for (const key of Object.keys(node)) keywords.add(key);
+			if (node.type === "object") objects.push(node);
+			for (const child of Object.values(node.properties ?? {})) walk(child);
+			for (const child of (node.anyOf as Record<string, unknown>[]) ?? [])
+				walk(child);
+			if (node.items) walk(node.items as Record<string, unknown>);
+		};
+		walk(schema as Record<string, unknown>);
+		// OpenAIのstrictな形式は、全項目のrequiredとadditionalProperties: falseを求め、長さや個数の制約を持たない。
+		expect([...keywords].sort()).toEqual([
+			"additionalProperties",
+			"anyOf",
+			"enum",
+			"items",
+			"properties",
+			"required",
+			"type",
+		]);
+		for (const object of objects) {
+			expect(object.additionalProperties).toBe(false);
+			expect(object.required).toEqual(
+				Object.keys(object.properties as object),
+			);
+		}
+	});
+
+	it("keeps an answer that sets the optional values it has none of to null", async () => {
+		const s = setup({
+			reply: JSON.stringify({
+				...answer,
+				verification_context: null,
+				detectors: [
+					{ rule: "CLAUDE.md", patterns: ["export default"], files: null },
+				],
+			}),
+		});
+		expect(await s.build("codex")).toMatchObject({ code: 0 });
+		const state = await s.state();
+		expect(state?.rules).not.toHaveProperty("verification_context");
+		expect(state?.detectors).toEqual([answer.detectors[0]]);
 	});
 
 	it("starts the agent once for the same inputs", async () => {
