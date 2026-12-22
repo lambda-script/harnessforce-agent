@@ -56,16 +56,32 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
 1. After the first release, each pull request that changes what users of `@harnessforce/cli`,
    `@harnessforce/semconv` or `@harnessforce/claude-code-plugin` see carries a changeset (`pnpm changeset`). Before it, see step 8 above. Private packages (`@harnessforce/agent-core`,
    `@harnessforce/test-support`) are never published and need none.
-2. Merging to `main` makes the `Release` workflow open or update the "chore: version packages" pull
-   request, which bumps the versions and writes the changelogs.
-   The `Release` workflow runs `pnpm egress:real` (the `Egress (real agents)` workflow) before it publishes,
-   so a failed run stops the release. It starts the real agents in a temporary home against a local receiver
-   and fails when something a combination must not send leaves the machine. The same workflow runs every Monday
-   with the latest agent versions, and on pull requests that change the egress tests: read a failed scheduled run
-   before the next release.
-3. Merging that pull request runs `pnpm run release` (`turbo run build && changeset publish`), which
-   publishes the new versions with provenance through trusted publishing.
-4. The workflow then runs `scripts/verify-published.mjs`, which fails unless every published version
+   Write a separate changeset for `@harnessforce/semconv`: one that names it together with another package stops
+   the `Release` workflow until it is split in two.
+2. Merging to `main` makes the `Release` workflow open or update up to two pull requests, one per release. Why
+   they are separate is in [the release spec](../specs/releasing.md).
+
+   | Pull request | Branch | Releases |
+   | --- | --- | --- |
+   | `chore: version semconv` | `changeset-release/semconv` | `@harnessforce/semconv` alone |
+   | `chore: version packages` | `changeset-release/main` | `@harnessforce/cli` and the two plugins |
+
+3. Merge `chore: version semconv` whenever its schemas are ready to be public, whatever is pending for the CLI and
+   the plugins. A person merges it, because npm does not let a published version be replaced. The `semconv` job
+   then publishes it and does not wait for the real-agent check.
+4. While semconv has unreleased changes, the other pull request is titled `[WIP] chore: version packages`. Do not
+   merge it: release semconv first, and the same `Release` run removes the `[WIP]`. If it was merged anyway, the
+   `release` job stops before it publishes anything. Merge `chore: version semconv`, and that run publishes the CLI
+   and the plugins after semconv. If the job stopped because the semconv version is not on npm, fix the `semconv`
+   job and re-run the workflow.
+5. Merging `chore: version packages` runs `pnpm run release` (`turbo run build && changeset publish`), which
+   publishes the CLI and the plugins with provenance through trusted publishing.
+   Before that job, and before the pull request is updated, the workflow runs `pnpm egress:real` (the
+   `Egress (real agents)` workflow), so a failed run stops this release. It starts the real agents in a temporary
+   home against a local receiver and fails when something a combination must not send leaves the machine. The same
+   workflow runs every Monday with the latest agent versions, and on pull requests that change the egress tests:
+   read a failed scheduled run before the next release.
+6. Both jobs then run `scripts/verify-published.mjs`, which fails unless every published version
    resolves with `npm view <name>@<version> version`. A merged version pull request alone does not
    mean the release succeeded: check that the `Release` run is green.
 
@@ -90,7 +106,7 @@ path: each source is `"./distribution/<plugin>"`. The directory listing and the 
 GitHub) do not accept npm sources, and claude.ai's sync refused the earlier `git-subdir` sources with the
 release tag as `ref`; see [the Claude Code marketplace spec](../specs/claude-code-marketplace.md).
 `pnpm run version-packages` runs `scripts/write-marketplace-versions.mjs` after `changeset version`, then
-builds and runs `scripts/write-distribution.mjs`, so the version pull request writes the bumped versions
+builds and runs `scripts/write-distribution.mjs`, so `chore: version packages` writes the bumped versions
 into the Codex marketplace and rebuilds `distribution/` with the new version, and `changeset publish` tags that commit
 (`@harnessforce/claude-code-plugin@<version>`). `scripts/check-release-pr.mjs` accepts a change under
 `distribution/` only when it replaces the old version with the new one and changes nothing else.
