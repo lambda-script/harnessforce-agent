@@ -359,8 +359,8 @@ when collection takes over 1 second or finds more than 1,000 components. The col
 The hooks count, per session, the calls and failures of skills (started through the Skill tool),
 commands (typed by you), subagents (started through the Agent tool) and MCP servers, plus permission
 requests, compactions and the turns a rate limit ended (`StopFailure` with `rate_limit`; only the count,
-never the error text; `claude -p` exits without waiting for that hook, so its sessions send no
-number), and send one summary per session to
+never the error text; `claude -p` and the Agent SDK can exit without waiting for that hook, so
+sessions without a screen send no number), and send one summary per session to
 `POST <HARNESSFORCE_ENDPOINT>/v1/session-usage`. Claude Code's telemetry hides the names of your own
 skills, commands, subagents and MCP servers, and the setting that reveals them also sends Bash
 commands and file paths, so the hooks count the names themselves.

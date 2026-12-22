@@ -562,6 +562,14 @@ async function sendConfigSnapshot(
 }
 
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
+/**
+ * 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+ * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+ */
+const waitsForStopFailure = (env: Env) =>
+	env.CLAUDE_CODE_SESSION_ATTENDED !== "0" &&
+	!env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
+
 async function createUsageState(
 	usage: UsageStore,
 	agent: HookInput["agent"],
@@ -573,9 +581,8 @@ async function createUsageState(
 	if (workspaceId === undefined) return;
 	await createState(usage, {
 		...(agent === "grok_build" ? { agent } : {}),
-		// Grok Buildは上限を知る手段を配線していない。`claude -p`（entrypointは`sdk-cli`）は`StopFailure`のhookを待たずに
-		// 終わる。どちらも0回と言えないため、数えるsessionにしない。
-		...(agent === "claude_code" && env.CLAUDE_CODE_ENTRYPOINT !== "sdk-cli"
+		// Grok Buildは上限を知る手段を配線していないため、0回と言えない。
+		...(agent === "claude_code" && waitsForStopFailure(env)
 			? { countsLimitHits: true }
 			: {}),
 		workspaceId,

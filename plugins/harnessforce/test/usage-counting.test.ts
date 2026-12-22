@@ -325,14 +325,33 @@ describe("counting the session usage", () => {
 		expect(JSON.stringify(summary)).not.toContain("Rate limit");
 	});
 
-	// `claude -p`は`StopFailure`のhookを待たずに終わるため、0回と言えない。
-	it("leaves limit hits out of a `claude -p` session", async () => {
-		const s = await session(homeWithComponents(), pluginData(), {
-			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
-		});
+	// 画面の無い実行は、最後の`StopFailure`のhookを待たずに終わるため、回数を言えない。
+	it.each([
+		["a `claude -p` session", { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }],
+		["a TypeScript Agent SDK session", { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }],
+		["a Python Agent SDK session", { CLAUDE_CODE_ENTRYPOINT: "sdk-py" }],
+		[
+			"an unattended session that kept its parent's entrypoint",
+			{
+				CLAUDE_CODE_ENTRYPOINT: "claude-code-github-action",
+				CLAUDE_CODE_SESSION_ATTENDED: "0",
+			},
+		],
+	])("leaves limit hits out of %s", async (_, env) => {
+		const s = await session(homeWithComponents(), pluginData(), env);
+		await s.event("stop-failure", { error: "rate_limit" });
 		const summary = await s.summary();
 		expect(summary).toBeDefined();
 		expect(summary).not.toHaveProperty("limit_hits");
+	});
+
+	it("counts limit hits of an attended interactive session", async () => {
+		const s = await session(homeWithComponents(), pluginData(), {
+			CLAUDE_CODE_ENTRYPOINT: "cli",
+			CLAUDE_CODE_SESSION_ATTENDED: "1",
+		});
+		await s.event("stop-failure", { error: "rate_limit" });
+		expect(await s.summary()).toMatchObject({ limit_hits: 1 });
 	});
 
 	// semantic-conventions.md「Session usage summary」: 欠けた項目は0ではなく未計測である。

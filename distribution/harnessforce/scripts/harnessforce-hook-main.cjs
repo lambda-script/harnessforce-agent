@@ -3356,12 +3356,17 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 		...snapshotRules(rules, components)
 	}, "config snapshot", deps);
 }
+/**
+* 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+* entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+*/
+const waitsForStopFailure = (env) => env.CLAUDE_CODE_SESSION_ATTENDED !== "0" && !env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
 async function createUsageState(usage, agent, destination, components, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
 		...agent === "grok_build" ? { agent } : {},
-		...agent === "claude_code" && env.CLAUDE_CODE_ENTRYPOINT !== "sdk-cli" ? { countsLimitHits: true } : {},
+		...agent === "claude_code" && waitsForStopFailure(env) ? { countsLimitHits: true } : {},
 		workspaceId,
 		identifiers: identifiersOf(components),
 		sentLength: 0,
