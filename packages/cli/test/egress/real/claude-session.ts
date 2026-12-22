@@ -27,6 +27,10 @@ export async function claudeSession(
 		moveTo?: string;
 		// sessionを起動するshellの環境変数に足すもの。
 		env?: Record<string, string>;
+		// 読み込むplugin。既定は、手元のmarketplaceのbuildである。
+		pluginDir?: string;
+		// `claude`へ足す引数。
+		args?: readonly string[];
 	} = {},
 ) {
 	const model = await startModelStub({
@@ -40,9 +44,10 @@ export async function claudeSession(
 		"-p",
 		`${CONTENT_MARKERS.prompt} ${SECRET_SHAPED.githubToken}`,
 		"--plugin-dir",
-		PLUGIN_DIR,
+		options.pluginDir ?? PLUGIN_DIR,
 		"--allowedTools",
 		"Bash",
+		...(options.args ?? []),
 	];
 	const [command, ...args] = options.via
 		? ["harnessforce", ...options.via, ...agent]

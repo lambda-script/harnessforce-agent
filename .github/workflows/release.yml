@@ -64,11 +64,17 @@ jobs:
           }
           EOF
 
-  # 実物のagentで送信を確かめる。失敗すれば、CLIとpluginのpublishへ進まない。semconvは何も送らないため待たない。
+  # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
+  # （docs/specs/release-checks.md）。失敗すれば、CLIとpluginのpublishへ進まない。semconvは何も送らないため待たない。
   egress:
     needs: plan
     if: needs.plan.outputs.clients-release == 'true'
     uses: ./.github/workflows/egress-real.yml
+    with:
+      release-checks: true
+    secrets:
+      HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
+      HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
   semconv:
     needs: plan

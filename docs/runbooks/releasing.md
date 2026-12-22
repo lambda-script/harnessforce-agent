@@ -81,6 +81,12 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
    home against a local receiver and fails when something a combination must not send leaves the machine. The same
    workflow runs every Monday with the latest agent versions, and on pull requests that change the egress tests:
    read a failed scheduled run before the next release.
+   This pull request and the run that publishes it also check that production accepts every path the release sends
+   to, and that staging accepts and returns what the packed CLI and plugin send
+   ([Release checks](../specs/release-checks.md)). When the path check names a path, deploy the server that serves
+   it to production, then re-run the failed job. Do not merge the version pull request around it. When the staging
+   check says that staging refused `HARNESSFORCE_STG_API_TOKEN`, register a new one that meets
+   [the conditions of the secret](../specs/release-checks.md#secrets); a token from `harnessforce login` does not.
 6. Both jobs then run `scripts/verify-published.mjs`, which fails unless every published version
    resolves with `npm view <name>@<version> version`. A merged version pull request alone does not
    mean the release succeeded: check that the `Release` run is green.

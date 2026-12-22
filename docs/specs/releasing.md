@@ -21,6 +21,7 @@ is in [the runbook](../runbooks/releasing.md).
   - Why: the check observes what leaves a machine when the real agents run with the CLI and the plugins. semconv
     holds types and schemas and sends nothing, and its release puts no new CLI or plugin on a machine. The next
     release of the CLI and the plugins runs the check with that semconv.
+  - [The path check and the staging check](./release-checks.md) run in the same job, so they gate the same release.
 - **Both jobs are in `release.yml` and run in the `release` environment.** npm's trusted publisher accepts only
   that workflow file and that environment.
 
