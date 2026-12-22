@@ -1279,7 +1279,7 @@ const HANDLERS = new Map<string, Handler>([
 
 // Agents Windowは、contextの外で`--agent`の値を知る手段を持たない。record-sessionのskillはClaude CodeとCodexの値だけを持つ。
 const AGENTS_WINDOW_SESSION_LINE =
-	"In Grok Build, pass `--agent grok_build` to the `harnessforce session` commands.";
+	"In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
 
 // SessionStartの出力をAgents Windowの`additional_context`にする。他の出力（`systemMessage`）は、Agents Windowが持たない。
 const agentsWindowStdout = (stdout: Deps["stdout"]) => (text: string) => {

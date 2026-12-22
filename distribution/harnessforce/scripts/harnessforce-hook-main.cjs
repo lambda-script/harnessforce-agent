@@ -3593,7 +3593,7 @@ const HANDLERS = new Map([
 	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
-const AGENTS_WINDOW_SESSION_LINE = "In Grok Build, pass `--agent grok_build` to the `harnessforce session` commands.";
+const AGENTS_WINDOW_SESSION_LINE = "In Grok Build, pass `--agent grok_build` to `harnessforce session start`.";
 const agentsWindowStdout = (stdout) => (text) => {
 	const context = JSON.parse(text).hookSpecificOutput?.additionalContext;
 	if (context === void 0) return;

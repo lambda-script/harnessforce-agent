@@ -105,7 +105,9 @@ describe("a session of the Grok Build Agents Window", () => {
 		expect(output.additional_context).toContain(
 			"harnessforce agent_session_id: c-1",
 		);
-		expect(output.additional_context).toContain("--agent grok_build");
+		expect(output.additional_context).toContain(
+			"In Grok Build, pass `--agent grok_build` to `harnessforce session start`.",
+		);
 	});
 
 	it("injects nothing when this machine chose no session context", async () => {
