@@ -617,7 +617,7 @@ describe("harnessforce config get|set send-recordings", () => {
 	it("turns it on and shows the readers and the retention of the Workspace", async () => {
 		const r = await loggedIn(true);
 		expect(r.out).toBe(
-			"Sending recordings of the verification browser is now enabled. Input values are masked, but the text on the pages is not. Within the workspace, only you can read it. It is deleted after 14 days. To stop sending them, run `harnessforce config set send-recordings off`.\n",
+			"Sending recordings of the verification browser is now enabled. The recordings include the text on the pages, the console output (including uncaught errors) and the URLs of requests. Only the values in input fields and the page text matched by recording.mask are masked; nothing in the console output is. Within the workspace, only you can read it. It is deleted after 14 days. To stop sending them, run `harnessforce config set send-recordings off`.\n",
 		);
 		expect(r.code).toBe(0);
 		expect(r.device).toMatchObject({ send_recordings: true });

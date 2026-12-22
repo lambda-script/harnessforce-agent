@@ -234,7 +234,7 @@ export function recordingsEnabledMessage(content: ContentSettings): string {
 		"To stop sending them, run `harnessforce config set send-recordings off`.";
 	if (!content.isModelAndToolsStored)
 		return `send-recordings is on, but this Workspace does not store model and tool content, so it discards recordings until an owner or admin turns that on. ${off}`;
-	return `Sending recordings of the verification browser is now enabled. Input values are masked, but the text on the pages is not. ${CONTENT_READERS[content.visibility]}. It is deleted after ${content.retentionDays} days. ${off}`;
+	return `Sending recordings of the verification browser is now enabled. The recordings include the text on the pages, the console output (including uncaught errors) and the URLs of requests. Only the values in input fields and the page text matched by recording.mask are masked; nothing in the console output is. ${CONTENT_READERS[content.visibility]}. It is deleted after ${content.retentionDays} days. ${off}`;
 }
 
 // correlation.md「端末の本文の送信の設定」が定める文言。

@@ -439,10 +439,13 @@ Options:
   --help              Show this help.
 
 Sends:
-  The recording as it is (the DOM and the actions of the verification browser),
-  the repository, the commit, the agent session ID, the journey name, the
-  result, the start and end times, the event count, and the names of what was
-  not recorded.
+  The recording as it is (the DOM, the text on the pages and the actions of the
+  verification browser, the console output (including uncaught errors) and the
+  URLs of requests), the repository, the commit, the agent session ID, the
+  journey name, the result, the start and end times, the event count, and the
+  names of what was not recorded. Only the values in input fields and the page
+  text matched by recording.mask in .claude/verification.json are masked;
+  nothing in the console output is masked.
 
 Does not send:
   Anything when send-recordings is off, when this repository is not sent, or
