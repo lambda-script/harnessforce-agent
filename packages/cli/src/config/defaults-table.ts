@@ -10,6 +10,7 @@ type PresetValue = boolean | string;
 // （`send-content`の`off`はその表示であり、保存された値ではない）。`defaults-table.test.ts`が実際のcommandの出力と照合する。
 const NO_PRESET: Readonly<Record<string, PresetValue>> = {
 	"send-content": false,
+	"send-recordings": false,
 	mcp: false,
 	"session-context": "full",
 	"require-link": true,
@@ -46,6 +47,7 @@ export function defaultsOf(presets: Presets): DefaultsTable {
 		versions: { metadata: metadata.version, team: team.version },
 		rows: [
 			row("send-content", (p) => p.values.send_content),
+			row("send-recordings", (p) => p.values.send_recordings),
 			row("mcp", (p) => p.values.mcp),
 			row("session-context", (p) => p.values.session_context),
 			row("require-link", (p) => p.firstChoice.require_link),

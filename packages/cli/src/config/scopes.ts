@@ -24,6 +24,7 @@ export function scopeOfPreset(
 		preset: name,
 		preset_version: version,
 		send_content: values.send_content,
+		send_recordings: values.send_recordings,
 		session_context: values.session_context,
 		require_link: firstChoice.require_link,
 		omit_config_and_usage: firstChoice.omit_config_and_usage,
@@ -55,6 +56,8 @@ function narrow(
 	const value: Record<string, unknown> = { ...device };
 	if ("send_content" in scope && scope.send_content !== true)
 		value.send_content = false;
+	if ("send_recordings" in scope && scope.send_recordings !== true)
+		value.send_recordings = false;
 	for (const key of ["require_link", "omit_config_and_usage"] as const)
 		if (key in scope && scope[key] !== false) value[key] = true;
 	if ("session_context" in scope) {

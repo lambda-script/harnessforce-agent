@@ -14,7 +14,10 @@ export default defineConfig({
 	deps: {
 		// semconvは利用者が同じpackageを直接読むため共有する。
 		neverBundle: ["@harnessforce/semconv"],
-		// agent-coreはnpmへ公開しないsourceのpackageであり、利用者の環境では解決できない。
-		alwaysBundle: [/^@harnessforce\/agent-core\//],
+		// agent-coreとrecorderはnpmへ公開しないsourceのpackageであり、利用者の環境では解決できない。
+		alwaysBundle: [
+			/^@harnessforce\/agent-core\//,
+			/^@harnessforce\/recorder\/format$/,
+		],
 	},
 });

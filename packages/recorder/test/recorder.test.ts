@@ -306,6 +306,12 @@ describe("recorder", () => {
 			JSON.parse(await readFile(installedPackageJson, "utf8")).version,
 		);
 		expect(metadata.tooLarge).toBe(false);
+		const times = events.map(
+			(event) => (event as unknown as { timestamp: number }).timestamp,
+		);
+		expect(metadata.startedAt).toBe(new Date(Math.min(...times)).toISOString());
+		expect(metadata.endedAt).toBe(new Date(Math.max(...times)).toISOString());
+		expect(metadata.notRecorded).toEqual(["canvas", "cross_origin_iframe"]);
 	});
 });
 

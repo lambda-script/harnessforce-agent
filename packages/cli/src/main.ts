@@ -29,7 +29,13 @@ import {
 	collectionConfig,
 	parseCollectionConfigArgs,
 } from "./config/collection.js";
-import { configGet, configSet, parseConfigArgs } from "./config/command.js";
+import {
+	configGet,
+	configGetRecordings,
+	configSet,
+	configSetRecordings,
+	parseConfigArgs,
+} from "./config/command.js";
 import {
 	parsePluginAutoUpdateArgs,
 	pluginAutoUpdateCommand,
@@ -66,6 +72,7 @@ import { linkCommand, parseLinkArgs } from "./link/command.js";
 import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
 import { otelHeaders } from "./otel-headers.js";
+import { parseRecordingsArgs, recordingsUpload } from "./recordings/command.js";
 import {
 	type RunArgs,
 	type RunDeps,
@@ -566,6 +573,16 @@ export async function run(
 			}),
 		);
 	}
+	if (command === "recordings") {
+		const recordingsArgs = parseRecordingsArgs(rest);
+		if ("error" in recordingsArgs)
+			return fail(usageError(command, recordingsArgs.error));
+		// `send-recordings`がoffの端末は更新の状態の確かめも通信しないため、`guarded`を通さない。
+		return recordingsUpload(recordingsArgs, {
+			...(await allowDeps()),
+			git: cli.git,
+		});
+	}
 	if (command === "link") {
 		const linkArgs = parseLinkArgs(rest);
 		if ("error" in linkArgs) return fail(usageError(command, linkArgs.error));
@@ -610,8 +627,10 @@ export async function run(
 		if (collectionArgs) return collectionConfig(collectionArgs, cli);
 		if (!configArgs) return fail(`${CONFIG_MESSAGES.usage}\n`);
 		if (configArgs.kind === "get") return configGet(cli);
+		if (configArgs.kind === "get-recordings") return configGetRecordings(cli);
+		const set = configArgs.kind === "set" ? configSet : configSetRecordings;
 		return noticed(() =>
-			configSet(configArgs.value, {
+			set(configArgs.value, {
 				...cli,
 				fetch: gatedFetch,
 				now: () => cli.now().getTime(),

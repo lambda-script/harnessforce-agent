@@ -1,4 +1,6 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import {
 	EGRESS_SCENARIOS,
 	type EgressScenario,
@@ -11,8 +13,27 @@ import {
 	SECRET_MARKERS,
 	SECRET_SHAPED,
 } from "@harnessforce/test-support/egress/sensitive";
+import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import { CONTEXT, egressDevice } from "./device.js";
+
+function writeRecording(): string {
+	const directory = tempDir("hf-egress-recording-");
+	writeFileSync(
+		join(directory, "journey.rrweb.ndjson.gz"),
+		gzipSync('{"type":4}\n'),
+	);
+	writeFileSync(
+		join(directory, "journey.rrweb.json"),
+		JSON.stringify({
+			eventCount: 1,
+			startedAt: "2026-12-21T00:00:00.000Z",
+			endedAt: "2026-12-21T00:00:01.000Z",
+			notRecorded: [],
+		}),
+	);
+	return join(directory, "journey.rrweb.ndjson.gz");
+}
 
 // client-collection-control.md「送信の実物の回帰test」: 組み合わせごとに、CLIが書く設定と、CLIのhook（Codex）と
 // helper（Claude Code）が端末から出すものを、手元の受け口が受けた要求で確かめる。
@@ -67,6 +88,46 @@ describe.each(EGRESS_SCENARIOS)("egress of the CLI: $name", (scenario) => {
 			ingest_endpoint: device.hf.ingestEndpoint,
 			workspace_id: CONTEXT.workspaceId,
 		});
+	});
+
+	// runtime-verification-recording.md「送信の選択」: 録画は、端末が選んだときだけ、送るrepositoryからだけ出る。
+	it("uploads a recording only when chosen, and only from a repository that sends", async () => {
+		const device = await egressDevice(scenario);
+		const path = writeRecording();
+		const upload = () =>
+			device.run([
+				"recordings",
+				"upload",
+				path,
+				"--agent",
+				"codex",
+				"--agent-session-id",
+				"egress-codex-recording",
+				"--result",
+				"passed",
+			]);
+		const sentRecordings = () =>
+			device.hf
+				.allIngestRequests()
+				.filter((request) => request.path === "/v1/recordings");
+
+		const configPath = join(device.home, ".harnessforce", "config.json");
+		const choose = (sendRecordings: boolean) =>
+			writeFileSync(
+				configPath,
+				JSON.stringify({
+					...JSON.parse(readFileSync(configPath, "utf8")),
+					send_recordings: sendRecordings,
+				}),
+			);
+
+		choose(false);
+		await upload();
+		expect(sentRecordings()).toEqual([]);
+
+		choose(true);
+		await upload();
+		expect(sentRecordings()).toHaveLength(isSessionSent ? 1 : 0);
 	});
 
 	it("sends from the Codex hooks only what the decision allows", async () => {

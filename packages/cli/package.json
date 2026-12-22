@@ -45,6 +45,7 @@
 		"@biomejs/biome": "2.6.11",
 		"@decimalturn/toml-patch": "3.3.6",
 		"@harnessforce/agent-core": "workspace:*",
+		"@harnessforce/recorder": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",
 		"@napi-rs/keyring": "^2.1.0",
 		"@types/node": "^26.0.0",

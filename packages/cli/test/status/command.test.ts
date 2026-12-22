@@ -81,10 +81,11 @@ const COLLECTION_LINES = [
 	"Collection here: sending (Workspace ws1)",
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"Codex: session registration and work locations sent, config snapshot sent, usage summary not sent, logs, metrics, and traces sent, content sent",
-	"preset: team (version 1)",
+	"preset: team (version 2)",
 	"Preset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on",
 	"Agents: Claude Code, Codex (this machine's choice)",
 	"send-content: on (not chosen)",
+	"send-recordings: off (not chosen)",
 	"require-link: off (this machine's choice)",
 	"omit-config-and-usage: off (this machine's choice)",
 	"plugin-auto-update: on (not chosen)",
@@ -148,7 +149,7 @@ describe("harnessforce status", () => {
 		expect(lines).toEqual(
 			expect.arrayContaining([
 				"Collection here: not sending: this machine sends linked repositories only (require-link is on) and this repository is not linked. Run `harnessforce link`",
-				"preset: metadata (version 1)",
+				"preset: metadata (version 2)",
 				"Preset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off",
 				"require-link: on (this machine's choice)",
 				"plugin-auto-update: off (this machine's choice)",
@@ -218,7 +219,7 @@ describe("harnessforce status", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toContain("Collection here: sending (Workspace ws1)\n");
 		expect(result.out).toContain(
-			"preset: team (version 1)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
+			"preset: team (version 2)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n/etc/harnessforce/managed.json cannot be read, so its preset and Workspaces are not applied, and no preset can be chosen until it is fixed\n",
 		);
 	});
 

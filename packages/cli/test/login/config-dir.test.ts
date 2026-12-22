@@ -58,8 +58,9 @@ describe("harnessforce login --agent --config-dir", () => {
 			scopes: {
 				[dir]: {
 					preset: "metadata",
-					preset_version: 1,
+					preset_version: 2,
 					send_content: false,
+					send_recordings: false,
 					session_context: "minimal",
 					require_link: true,
 					omit_config_and_usage: false,
