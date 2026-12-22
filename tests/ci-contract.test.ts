@@ -77,7 +77,6 @@ describe("ci workflow", () => {
 		expect(test.strategy?.["fail-fast"]).toBe(false);
 		expect(test.strategy?.matrix.include).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ os: "macos-latest" }),
 				expect.objectContaining({ os: "windows-latest" }),
 				expect.objectContaining({
 					os: expect.stringMatching(/^ubuntu-/),
@@ -85,11 +84,27 @@ describe("ci workflow", () => {
 				}),
 			]),
 		);
-		expect(runs(test)).toContainEqual(
-			expect.stringMatching(
-				/^pnpm turbo run test --filter=@harnessforce\/agent-core --filter=@harnessforce\/cli --filter=@harnessforce\/claude-code-plugin$/,
-			),
-		);
+		const macos = ci.jobs["test-macos"] as Job;
+		expect(macos["runs-on"]).toBe("macos-latest");
+		for (const job of [test, macos])
+			expect(runs(job)).toContainEqual(
+				expect.stringMatching(
+					/^pnpm turbo run test --filter=@harnessforce\/agent-core --filter=@harnessforce\/cli --filter=@harnessforce\/claude-code-plugin --concurrency=\S.* -- --maxWorkers=\S.*$/,
+				),
+			);
+	});
+
+	// macOSの分単価はLinuxの約10倍である。rulesetが必須とするcheckの名前は、matrixの外に出しても変えない。
+	it("runs the macOS tests under the required check name only after the check job passed", () => {
+		const macos = ci.jobs["test-macos"] as Job & {
+			name?: string;
+			needs?: string;
+			if?: string;
+		};
+		expect(macos.name).toBe("test (macos-latest, node from .node-version)");
+		expect(macos.needs).toBe("check");
+		// ifを書くと、checkの成功を待つ既定の条件を外せてしまう。release PRではcheckのskipに続いてskipされる。
+		expect(macos.if).toBeUndefined();
 	});
 
 	// mainのrulesetはci-resultだけで全jobの結果を見る。needsから漏れたjobは落ちてもmergeできる。
@@ -117,7 +132,7 @@ describe("ci workflow", () => {
 			"node scripts/check-release-pr.mjs",
 		);
 		expect(jobs["release-checks"]?.if).toBe(`\${{ ${isReleasePr} }}`);
-		for (const name of ["check", "version-packages", "test", "node18-runtime"])
+		for (const name of ["check", "test", "node18-runtime"])
 			expect(jobs[name]?.if).toBe(`\${{ !(${isReleasePr}) }}`);
 	});
 
@@ -170,11 +185,14 @@ describe("ci workflow", () => {
 			step.uses?.startsWith("changesets/action@"),
 		)?.with?.["version-script"];
 		expect(versionScript).toBeDefined();
-		const versionCheck = runs(ci.jobs["version-packages"] as Job);
+		const versionCheck = runs(ci.jobs.check as Job);
 		const addChangeset = versionCheck.findIndex((run) =>
 			/> \.changeset\/[\w-]+\.md\b/.test(run),
 		);
-		expect(addChangeset).toBeGreaterThan(-1);
+		// changesetと生成物はcheckoutを書き換えるため、commitそのものの検査を先に終える。
+		expect(addChangeset).toBeGreaterThan(
+			versionCheck.findLastIndex((run) => run.includes("plugin validate")),
+		);
 		expect(versionCheck.indexOf(versionScript as string)).toBeGreaterThan(
 			addChangeset,
 		);
