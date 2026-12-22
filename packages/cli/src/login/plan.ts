@@ -1,6 +1,9 @@
 import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import type { FixedCliContext } from "@harnessforce/agent-core/cli-location";
+import {
+	type FixedCliContext,
+	fixedCommand,
+} from "@harnessforce/agent-core/cli-location";
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
 import { LEGACY_DEFAULTS_KEY } from "../allow/choices.js";
@@ -30,6 +33,7 @@ import {
 	contentEnv,
 	loginEnv,
 } from "../shared/login-settings.js";
+import { USAGE_LIMITS_REPLACED_LINE } from "../shared/messages.js";
 import {
 	hasWritableMarketplaces,
 	mergeUserSettings,
@@ -41,6 +45,11 @@ import {
 	withPluginAutoUpdate,
 } from "../shared/settings.js";
 import { readContent, type StagedFile } from "../shared/staged-write.js";
+import {
+	parseStatusLineRecord,
+	statusLineRecordPath,
+	wrapStatusLine,
+} from "../status-line/wrap.js";
 import { type LoginChoices, withAdditions } from "./choices.js";
 import {
 	hasRetiredStatusLine,
@@ -79,6 +88,8 @@ export type LoginPlan = {
 	claudePin: PluginPin | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
+	// 他の道具が置き換えたstatusLineを残したため、Claude Codeの消費率を取得しない端末の1行。
+	usageLimitsNotice: string | undefined;
 };
 
 // user settingsと、書いた後の`config.json`の`plugin_auto_update`から、書く自動更新と固定を決める。固定できなければPinFailedを投げる。
@@ -228,7 +239,7 @@ export async function planLogin(
 		? await planClaudeCode(
 				args,
 				device.value,
-				nextDevice.plugin_auto_update,
+				nextDevice,
 				deps,
 				files,
 				userValues,
@@ -243,13 +254,15 @@ export async function planLogin(
 		claudePin: claude?.claudePin,
 		statusLineNotice: claude?.statusLineNotice,
 		hasRetiredStatusLine: claude?.hasRetiredStatusLine ?? true,
+		usageLimitsNotice: claude?.usageLimitsNotice,
 	};
 }
 
 async function planClaudeCode(
 	args: PlanArgs,
 	device: Readonly<Table>,
-	pluginAutoUpdate: unknown,
+	// このloginが書く`config.json`。
+	nextDevice: Readonly<Table>,
 	deps: PlanDeps,
 	files: PlannedFile[],
 	userValues: KeptUserValue[],
@@ -259,6 +272,7 @@ async function planClaudeCode(
 	claudePin: PluginPin | undefined;
 	statusLineNotice: string | undefined;
 	hasRetiredStatusLine: boolean;
+	usageLimitsNotice: string | undefined;
 }> {
 	const { issued, connection, choices } = args;
 	const path = userSettingsPath(deps.env, deps.homeDir);
@@ -306,28 +320,40 @@ async function planClaudeCode(
 	);
 	const decided = await args.decidePluginPin(
 		before,
-		pluginAutoUpdate,
+		nextDevice.plugin_auto_update,
 		device.plugin_auto_update === undefined,
 	);
 	const { settings, isOn, isPinned } = withPluginAutoUpdate(
 		merged.settings,
 		decided.pin,
 	);
-	const includesStatusLine = repair.settings !== before;
+	const statusLine = await planStatusLine(
+		settings,
+		path,
+		args,
+		nextDevice.send_usage_limits,
+		deps,
+		files,
+	);
+	const includesStatusLine =
+		repair.settings !== before || statusLine.settings !== settings;
 	guard(
 		label,
 		withoutHarnessforceSettings(before, { ...merge, includesStatusLine }),
-		withoutHarnessforceSettings(settings, { ...merge, includesStatusLine }),
+		withoutHarnessforceSettings(statusLine.settings, {
+			...merge,
+			includesStatusLine,
+		}),
 	);
 	for (const value of merged.userValues)
 		userValues.push({ file: label, ...value });
 	files.push({
 		path,
 		label,
-		content: `${JSON.stringify(settings, null, 2)}\n`,
+		content: `${JSON.stringify(statusLine.settings, null, 2)}\n`,
 		readContent: settingsContent,
 		mode: await modeOf(path),
-		changes: changesOf(before, settings),
+		changes: changesOf(before, statusLine.settings),
 	});
 	return {
 		isPluginAutoUpdateOn: isOn,
@@ -335,6 +361,48 @@ async function planClaudeCode(
 		claudePin: isPinned ? decided.pin : undefined,
 		statusLineNotice: repair.notice,
 		hasRetiredStatusLine: hasRetiredStatusLine(settings),
+		usageLimitsNotice: statusLine.notice,
+	};
+}
+
+// catch-layers.md「Weekly limit」: 消費率を送る端末のstatusLineを包み、元の記録を`settings.json`より先に書く。
+async function planStatusLine(
+	settings: Table,
+	settingsPath: string,
+	args: PlanArgs,
+	sendUsageLimits: unknown,
+	deps: PlanDeps,
+	files: PlannedFile[],
+): Promise<{ settings: Table; notice: string | undefined }> {
+	if (sendUsageLimits !== undefined && sendUsageLimits !== true)
+		return { settings, notice: undefined };
+	const recordPath = statusLineRecordPath(deps.homeDir);
+	const recordContent = await readContent(recordPath);
+	const record = parseStatusLineRecord(recordContent ?? undefined);
+	const wrapped = wrapStatusLine({
+		settings,
+		settingsPath,
+		record,
+		fixedCommand: await fixedCommand(deps.context),
+		isOurHead: recognizers(deps.context).isOurHead,
+		isRequested: args.additions.send_usage_limits === true,
+	});
+	if (wrapped.record !== record)
+		files.push({
+			path: recordPath,
+			label: tilde(recordPath, deps.homeDir),
+			content: `${JSON.stringify(wrapped.record)}\n`,
+			readContent: recordContent,
+			mode: FILE_MODE,
+			dirMode: DIR_MODE,
+			changes: changesOf(record, wrapped.record),
+		});
+	return {
+		// 包んだ内容が同じなら、元のobjectを返す。
+		settings: isDeepStrictEqual(wrapped.settings, settings)
+			? settings
+			: wrapped.settings,
+		notice: wrapped.isReplaced ? USAGE_LIMITS_REPLACED_LINE : undefined,
 	};
 }
 

@@ -46,6 +46,7 @@ describe("harnessforce --help", () => {
 			"otel-headers",
 			"hook",
 			"collect",
+			"status-line",
 			"insights record",
 		]) {
 			expect(yours).not.toMatch(new RegExp(`^  ${command} {2,}\\S`, "m"));
@@ -55,8 +56,8 @@ describe("harnessforce --help", () => {
 
 	it("keeps the overview short enough to scan", async () => {
 		const r = await runCli(["--help"]);
-		// 1つのcommandが1行。`rules`を足して33行になった。
-		expect(r.out.split("\n").length).toBeLessThan(34);
+		// 1つのcommandが1行。`status-line`を足して34行になった。
+		expect(r.out.split("\n").length).toBeLessThan(35);
 	});
 });
 

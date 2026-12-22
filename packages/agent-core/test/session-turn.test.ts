@@ -409,6 +409,78 @@ describe("turn from a Codex rollout", () => {
 		expect((await readCodexTurn(path, source()))?.context).toBeUndefined();
 	});
 
+	const windowOf = (
+		used: number,
+		minutes: number,
+		resetsAt = 1_790_000_000,
+	) => ({
+		used_percent: used,
+		window_minutes: minutes,
+		resets_at: resetsAt,
+	});
+	const rateLimits = (rate_limits: unknown) =>
+		event("token_count", { info: null, rate_limits });
+	const limitsOf = async (rows: unknown[]) => {
+		const path = await jsonl([started("p-2"), ...rows]);
+		const turn = await readCodexTurn(path, source());
+		expect(isTurn(turn)).toBe(true);
+		return turn?.usage_limits;
+	};
+	const resetsAt = "2026-09-21T14:13:20.000Z";
+
+	it("takes each window's used percentage and reset from the last rate_limits of the turn", async () => {
+		expect(
+			await limitsOf([
+				rateLimits({ primary: windowOf(1, 300) }),
+				rateLimits({
+					limit_id: "codex",
+					primary: windowOf(12.5, 300),
+					secondary: windowOf(40, 10080),
+				}),
+				// rate_limitsの無いtoken_countは、前の値を消さない。
+				rateLimits(null),
+			]),
+		).toEqual([
+			{ window_minutes: 300, used_percent: 12.5, resets_at: resetsAt },
+			{ window_minutes: 10080, used_percent: 40, resets_at: resetsAt },
+		]);
+	});
+
+	it("reports a window used beyond its allowance as 100 percent", async () => {
+		expect(
+			await limitsOf([rateLimits({ primary: windowOf(104, 300) })]),
+		).toEqual([
+			{ window_minutes: 300, used_percent: 100, resets_at: resetsAt },
+		]);
+	});
+
+	it.each([
+		["no rate_limits", undefined],
+		["a window without its length", { primary: { used_percent: 1 } }],
+		["a window without a reset", { primary: windowOf(1, 300, null as never) }],
+		["a negative percentage", { primary: windowOf(-1, 300) }],
+		["a length of zero", { primary: windowOf(1, 0) }],
+		["a reset no date can hold", { primary: windowOf(1, 300, 1e13) }],
+		["a reset after the year 9999", { primary: windowOf(1, 300, 1e12) }],
+		[
+			"the limit of one model",
+			{ limit_id: "codex_other", primary: windowOf(1, 300) },
+		],
+	])("leaves out the usage for %s", async (_, value) => {
+		expect(await limitsOf([rateLimits(value)])).toEqual([]);
+	});
+
+	it("does not take the usage of an earlier turn", async () => {
+		const path = await jsonl([
+			started("p-1"),
+			rateLimits({ primary: windowOf(1, 300) }),
+			completed("p-1"),
+			started("p-2"),
+		]);
+
+		expect((await readCodexTurn(path, source()))?.usage_limits).toEqual([]);
+	});
+
 	it("returns nothing when the rollout does not have the turn", async () => {
 		const path = await jsonl([started("p-1")]);
 
@@ -479,6 +551,24 @@ describe("pending turns", () => {
 			expect(ids(s.bodies)).toEqual([["p-1"], ["p-1", "p-2"]]);
 		},
 	);
+
+	it("leaves the usage out of the turns it sends on a machine that does not send it", async () => {
+		const path = statePath();
+		const s = server(() => 200);
+		await queueTurn(path, source({ turnId: "p-1" }), async (turnSource) => ({
+			...(await read(turnSource)),
+			usage_limits: [
+				{ window_minutes: 300, used_percent: 1, resets_at: at(1) },
+			],
+		}));
+		await sendPendingTurns(path, destination, s.fetch, {
+			isSendingUsageLimits: false,
+		});
+		await sendPendingTurns(path, destination, s.fetch);
+
+		expect(s.bodies).toMatchObject([[{ turn_id: "p-1", usage_limits: [] }]]);
+		expect(s.bodies).toHaveLength(1);
+	});
 
 	it("keeps a turn queued while earlier turns are being sent", async () => {
 		const path = statePath();

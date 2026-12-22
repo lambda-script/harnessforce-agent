@@ -170,6 +170,20 @@ const issuedApiToken = {
 	refresh_token_expires_at: issued.refresh_token_expires_at,
 };
 
+const WRAPPED = { type: "command", command: "harnessforce status-line" };
+// loginが包む前のstatusLineとして記録したもの。
+const wrappedOriginal = (homeDir: string) =>
+	(
+		Object.values(
+			JSON.parse(
+				readFileSync(
+					join(homeDir, ".harnessforce", "status-line.json"),
+					"utf8",
+				),
+			),
+		)[0] as { original?: unknown }
+	).original;
+
 describe("harnessforce login", () => {
 	it("logs in, issues credentials, stores them and writes user settings", async () => {
 		const server = await startCredentialsServer();
@@ -270,6 +284,8 @@ describe("harnessforce login", () => {
 				OTEL_METRIC_EXPORT_INTERVAL: "60000",
 			},
 			otelHeadersHelper: "harnessforce otel-headers",
+			// catch-layers.md「Weekly limit」: statusLineの無い利用者にも、消費率を読むcommandを置く。
+			statusLine: WRAPPED,
 			enabledPlugins: {
 				"other@market": true,
 				"harnessforce@harnessforce-agent": true,
@@ -1875,7 +1891,9 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 			`${restored(home.backupPath)}\n${finished(home.home)}`,
 		);
 		const settings = JSON.parse(home.read() ?? "{}");
-		expect(settings.statusLine).toEqual(HUD);
+		// 戻した元のstatusLineを、そのまま消費率を読むcommandで包む。
+		expect(settings.statusLine).toEqual({ ...HUD, ...WRAPPED });
+		expect(wrappedOriginal(home.home)).toEqual(HUD);
 		expect(settings.model).toBe("opus");
 		expect(JSON.parse(readFileSync(home.backupPath, "utf8"))).toEqual(before);
 		if (process.platform !== "win32")
@@ -1902,7 +1920,8 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 		expect(result.out).toBe(
 			`${removed(home.backupPath)}\n${finished(home.home)}`,
 		);
-		expect(JSON.parse(home.read() ?? "{}")).not.toHaveProperty("statusLine");
+		expect(JSON.parse(home.read() ?? "{}").statusLine).toEqual(WRAPPED);
+		expect(wrappedOriginal(home.home)).toBeUndefined();
 		expect(existsSync(home.backupPath)).toBe(true);
 		expect(existsSync(home.markPath)).toBe(false);
 		expect(existsSync(home.statePath)).toBe(false);
@@ -1915,7 +1934,11 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 		);
 		const result = await loginIn(home);
 		expect(result.out).toBe(finished(home.home));
-		expect(JSON.parse(home.read() ?? "{}").statusLine).toEqual(HUD);
+		expect(JSON.parse(home.read() ?? "{}").statusLine).toEqual({
+			...HUD,
+			...WRAPPED,
+		});
+		expect(wrappedOriginal(home.home)).toEqual(HUD);
 		expect(existsSync(home.backupPath)).toBe(false);
 		expect(existsSync(home.markPath)).toBe(false);
 		expect(existsSync(home.statePath)).toBe(false);
@@ -1932,7 +1955,9 @@ describe("harnessforce login and the retired usage-limits status line", () => {
 		expect(result.code).toBe(0);
 		expect(result.out).toBe(`${backupFailed}\n${finished(home.home)}`);
 		const settings = JSON.parse(home.read() ?? "{}");
-		expect(settings.statusLine).toEqual(RETIRED);
+		// 退役したcommandは元の表示を持たないため、包んでも表示は変わらない。
+		expect(settings.statusLine).toEqual(WRAPPED);
+		expect(wrappedOriginal(home.home)).toEqual(RETIRED);
 		expect(settings.otelHeadersHelper).toBe("harnessforce otel-headers");
 		expect(existsSync(home.markPath)).toBe(true);
 	});

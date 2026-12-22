@@ -53,6 +53,10 @@ function writePlugin(plugin, connection, version) {
 			version,
 		});
 	}
+	copyFileSync(
+		join(pluginDir, ".claude-plugin/icon.png"),
+		join(plugin, ".claude-plugin/icon.png"),
+	);
 	cpSync(join(pluginDir, "codex"), join(plugin, "codex"), { recursive: true });
 	writeJson(join(plugin, ".mcp.json"), mcpJson(connection));
 	copyFileSync(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));

@@ -14,6 +14,7 @@ const COMMANDS = {
 		summary: "Log in and connect this machine to a Workspace",
 		text: `Usage: harnessforce login [--preset metadata|team] [--projects <key,...>]
                           [--send-content on|off] [--mcp on|off] [--dry-run]
+                          [--usage-limits on|off]
                           [--port <port>] [--plugin-version <version>]
                           [--no-plugin-auto-update]
        harnessforce login --agent claude_code|codex [--config-dir <path>]
@@ -52,6 +53,14 @@ Options:
   --send-content on|off
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
+  --usage-limits on|off
+                    Send how much of your Claude Code and Codex usage limits you
+                    have used and when each resets (on unless you turn it off).
+                    The limits belong to your own plan and include use outside
+                    work. To read them from Claude Code, login wraps the status
+                    line in your user settings with "harnessforce status-line";
+                    what your status line shows stays the same. "on" also wraps
+                    a status line that something else put there since.
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
                     Codex. On a machine that is logged in, use "harnessforce
                     config set mcp on|off" instead: it changes the same choice
@@ -69,8 +78,8 @@ Options:
   --agent claude_code|codex
                     Configure only this agent. This machine must have chosen
                     its preset already. It cannot be used with --projects,
-                    --send-content, --mcp or --connect-only, which change
-                    this machine's choices.
+                    --send-content, --mcp, --usage-limits or --connect-only,
+                    which change this machine's choices.
   --config-dir <path>
                     With --agent: write that agent's settings into this
                     directory (the agent's CLAUDE_CONFIG_DIR or CODEX_HOME),
@@ -84,6 +93,8 @@ Options:
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
   telemetry (token counts, tool names, timings) with that key.
+  Each Claude Code and Codex turn also carries how much of your usage limits
+  you have used (--usage-limits off leaves it out).
 
 Does not send:
   Prompt text, model responses and tool input or output (unless send-content is
@@ -987,6 +998,33 @@ Examples:
   harnessforce hook session-start < hook-input.json
 `,
 	},
+	"status-line": {
+		summary: "Claude Code status line that keeps usage limits",
+		text: `Usage: harnessforce status-line
+
+When to use:
+  You normally never run it. Claude Code runs it as its status line command.
+
+What it does:
+  Reads the status line input from stdin, keeps the used percentage and reset
+  time of each usage limit window in ~/.harnessforce/claude-rate-limits/, then
+  runs the status line command recorded in ~/.harnessforce/status-line.json
+  with the same input and shows its output.
+
+Sends:
+  Nothing. It makes no network request.
+
+Does not send:
+  Anything.
+
+Exit codes:
+  The exit code of your status line command, or 0 when none is recorded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce status-line < status-line-input.json
+`,
+	},
 } as const satisfies Record<string, CommandHelp>;
 
 type CommandName = keyof typeof COMMANDS;
@@ -1020,6 +1058,7 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("hook"),
 	row("session"),
 	row("collect"),
+	row("status-line"),
 	{
 		name: "insights record",
 		summary: "Store one suggestion (used by /harnessforce:insights)",

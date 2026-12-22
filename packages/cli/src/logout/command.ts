@@ -21,6 +21,7 @@ import {
 	readDeviceDestinations,
 	readSettingsEnv,
 } from "../destinations.js";
+import { writeJsonFile } from "../insights/store.js";
 import { removeConnection } from "../login/connection.js";
 import {
 	codexConfigPath,
@@ -48,6 +49,12 @@ import {
 	writeUserSettings,
 } from "../shared/settings.js";
 import { runUntilStop, stopWith } from "../shared/stop.js";
+import {
+	isOurStatusLine,
+	readStatusLineRecord,
+	statusLineRecordPath,
+	unwrapStatusLine,
+} from "../status-line/wrap.js";
 
 export type LogoutDeps = {
 	env: Env;
@@ -107,6 +114,7 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 		workspaces.size === 0 &&
 		!hasDeviceLogin &&
 		!hasLoginSettings(settings.settings, recognize.isLoginHelper) &&
+		!isOurStatusLine(settings.settings.statusLine, recognize.isOurHead) &&
 		!hasCodexSettings(codexText, recognize.isOurHead)
 	) {
 		deps.stdout(`${LOGOUT_MESSAGES.nothing}\n`);
@@ -130,8 +138,8 @@ async function runLogout(deps: LogoutDeps): Promise<number> {
 	await removeFromKeychain(store, done);
 
 	// 手順5: 再実行は、残った設定の項目を手順2で見つけてここを行う。
-	await removeSettings(settingsPath, codexPath, recognize).catch(() =>
-		stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
+	await removeSettings(settingsPath, codexPath, deps.homeDir, recognize).catch(
+		() => stopWith(LOGOUT_MESSAGES.settingsRemoveFailed),
 	);
 
 	// `config.json`の宛先の3つの鍵とlogin済みのWorkspaceの一覧、すべてのWorkspaceの許可の写しを消す。紐付けと同意（端末の選択）は残す。
@@ -285,14 +293,23 @@ const exists = (path: string) =>
 async function removeSettings(
 	settingsPath: string,
 	codexPath: string,
+	homeDir: string,
 	{ isLoginHelper, isOurHead }: ReturnType<typeof recognizers>,
 ): Promise<void> {
 	if (await exists(settingsPath)) {
 		const current = await readUserSettings(settingsPath);
 		if (current.kind === "invalid") throw new Error("user settings");
-		const next = withoutLoginSettings(current.settings, isLoginHelper);
-		if (!isDeepStrictEqual(next, current.settings))
-			await writeUserSettings(settingsPath, next);
+		const record = await readStatusLineRecord(homeDir);
+		const unwrapped = unwrapStatusLine({
+			settings: withoutLoginSettings(current.settings, isLoginHelper),
+			settingsPath,
+			record,
+			isOurHead,
+		});
+		if (!isDeepStrictEqual(unwrapped.settings, current.settings))
+			await writeUserSettings(settingsPath, unwrapped.settings);
+		if (unwrapped.record !== record)
+			await writeJsonFile(statusLineRecordPath(homeDir), unwrapped.record);
 	}
 	const text = await readExistingCodexConfig(codexPath);
 	if (text === undefined) return;

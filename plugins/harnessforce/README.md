@@ -328,6 +328,9 @@ that is not allowed sends nothing.
 - The window's size comes from the hook's input, which Claude Code gives from 2.1.345. With an earlier
   version the context is left out.
 - For Codex, only images count as attachments: its rollout does not mark pasted text or mentioned files.
+- The element also carries the percentage used of each usage-limit window of your plan and when it resets.
+  `harnessforce login --usage-limits off` leaves them out. For Claude Code, the CLI's `harnessforce status-line`
+  keeps these numbers on the machine, so a session without the CLI's login sends none.
 - A turn that could not be sent is kept (in `scratchpad_dir` for Claude Code, next to the Codex work
   location record for Codex) and sent with the next one; after a `401` the session stops sending. A
   Claude Code session without a `scratchpad_dir` sends each turn once and keeps nothing.
