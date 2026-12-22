@@ -289,6 +289,42 @@
 				"required": ["from", "to", "metrics"],
 				"additionalProperties": false
 			}
+		},
+		{
+			"name": "search_artifacts",
+			"description": "Returns one page of the pull requests of the project opened in the time range that match q.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"q": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"sort": {
+						"type": "string",
+						"enum": ["opened", "merged", "cost", "sessions"]
+					},
+					"cursor": {
+						"type": ["string", "null"],
+						"maxLength": 1000
+					},
+					"limit": {
+						"type": ["integer", "null"],
+						"minimum": 1,
+						"maximum": 100
+					},
+					"from": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"to": {
+						"type": "string",
+						"format": "date-time"
+					}
+				},
+				"required": ["from", "to"],
+				"additionalProperties": false
+			}
 		}
 	]
 }

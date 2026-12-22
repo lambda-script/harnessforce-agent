@@ -88,6 +88,10 @@ import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
 import type { HookCliReader } from "./status/hook-cli.js";
+import {
+	type StatusLineDeps,
+	statusLineCommand,
+} from "./status-line/command.js";
 import { topCommand } from "./top/command.js";
 import type { TopIo } from "./top/io.js";
 
@@ -136,6 +140,7 @@ export type CliDeps = LoginDeps &
 		isAlive: (pid: number) => boolean;
 		execGit: ExecGit;
 		spawnWatcher: () => void;
+		runStatusLine: StatusLineDeps["runStatusLine"];
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -220,7 +225,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let agent: Agent | undefined;
 	let configDir: string | undefined;
 	const choices: LoginArgs["choices"] = {};
-	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
+	const onOff = {
+		"--send-content": "send_content",
+		"--mcp": "mcp",
+		"--usage-limits": "send_usage_limits",
+	} as const;
 	for (let i = 0; i < args.length; ) {
 		const arg = args[i] as string;
 		const value = args[i + 1];
@@ -306,7 +315,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 2;
 			continue;
 		}
-		if (arg === "--send-content" || arg === "--mcp") {
+		if (
+			arg === "--send-content" ||
+			arg === "--mcp" ||
+			arg === "--usage-limits"
+		) {
 			const choice = onOff[arg];
 			if (choices[choice] !== undefined) return twice(arg);
 			if (value === undefined) return needsValue(arg);
@@ -324,6 +337,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 		...(pluginVersion === undefined ? [] : ["--plugin-version"]),
 		...(isDryRun ? ["--dry-run"] : []),
 	][0];
@@ -339,6 +353,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 	][0];
 	if (agent !== undefined && deviceFlag !== undefined)
 		return { error: `"--agent" cannot be used with "${deviceFlag}"` };
@@ -475,6 +490,13 @@ export async function run(
 			self: cli.forwardSelf,
 			isUnsupported: unsupported,
 		});
+	}
+	// Claude Codeが表示の更新のたびに起動するため、端末の設定の移行も通信もせずに終える。
+	if (command === "status-line") {
+		const [extra] = rest;
+		if (extra !== undefined)
+			return fail(usageError(command, unexpectedArgument(extra)));
+		return statusLineCommand(cli);
 	}
 	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
 	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。

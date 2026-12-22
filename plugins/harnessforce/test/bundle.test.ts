@@ -314,6 +314,19 @@ describe("built marketplace", () => {
 		]);
 	});
 
+	// catch-layers.md「Weekly limit」: Claude Codeのerrorの種類のうち、上限に当たったものだけで起動する。
+	it("counts StopFailure with an async hook for rate limits only", () => {
+		const { hooks } = readJson(
+			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
+		);
+		expect(hooks.StopFailure).toEqual([
+			{
+				matcher: "rate_limit",
+				hooks: [{ ...hookCommand("stop-failure"), async: true }],
+			},
+		]);
+	});
+
 	it("counts PermissionRequest and sends its wait in separate groups", () => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),

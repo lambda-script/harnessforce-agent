@@ -57,6 +57,9 @@ const EVENTS = {
 		{ arg: "session-wait", async: true },
 	],
 	PostCompact: [{ arg: "post-compact", async: true }],
+	// catch-layers.md「Weekly limit」: 上限に当たった回数。他の失敗では起動しない。画面の無い実行は
+	// このhookを待たずに終わるため、未計測にする（src/hook.ts）。
+	StopFailure: [{ arg: "stop-failure", matcher: "rate_limit", async: true }],
 	CwdChanged: [{ arg: "cwd-changed", async: true }],
 	Stop: [
 		{ arg: "stop", async: true },
@@ -279,6 +282,10 @@ async function writePlugin(
 	writeFileSync(
 		join(plugin, ".claude-plugin/plugin.json"),
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
+	);
+	copy(
+		join(pluginDir, ".claude-plugin/icon.png"),
+		join(plugin, ".claude-plugin/icon.png"),
 	);
 	writeCodexManifest(plugin, version);
 	writeLogoManifest(plugin, ".antigravity-plugin/plugin.json", version);

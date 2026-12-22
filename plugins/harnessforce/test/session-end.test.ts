@@ -32,6 +32,7 @@ const NO_CALLS = {
 	mcp_servers: { items: [], other: { calls: 0, failures: 0 } },
 	permission_requests: 0,
 	compactions: { auto: 0, manual: 0 },
+	limit_hits: 0,
 };
 
 // managed settingsのfileのWorkspace用のkeyで始めたsession。
@@ -90,7 +91,7 @@ describe("session usage summary at SessionEnd", () => {
 			first_prompt_id: "p-1",
 			started_at: "2026-09-26T00:00:00.000Z",
 			last_event_at: "2026-09-26T00:01:00.000Z",
-			collector_version: "0.1.0",
+			collector_version: "0.2.0",
 			...NO_CALLS,
 		};
 		expect(end.bodies()).toEqual([[summary]]);
@@ -114,7 +115,7 @@ describe("session usage summary at SessionEnd", () => {
 					agent_session_id: "s-1",
 					started_at: "2026-09-26T00:00:00.000Z",
 					last_event_at: "2026-09-26T00:00:00.000Z",
-					collector_version: "0.1.0",
+					collector_version: "0.2.0",
 					...NO_CALLS,
 				},
 			],
@@ -306,6 +307,92 @@ describe("session usage summary at SessionEnd", () => {
 		expect(end.err()).toBe(
 			`harnessforce: session usage failed (HTTP ${status})\n`,
 		);
+	});
+
+	// 公開済みの契約にlimit_hitsが無い受け口は、200の`rejected`で要約ごと拒む。
+	const rejecting = (field: string) => (items: Record<string, unknown>[]) => {
+		const rejected = items.flatMap((item, index) =>
+			field in item ? [{ index, reason: "invalid_element", field }] : [],
+		);
+		return { accepted: items.length - rejected.length, rejected };
+	};
+	const { limit_hits: _, ...WITHOUT_LIMIT_HITS } = NO_CALLS;
+
+	it("sends a summary again without limit_hits when the receiver refuses that field", async () => {
+		const data = await startedSession();
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		const sent = end.bodiesTo("/v1/session-usage");
+		expect(sent).toHaveLength(2);
+		expect(sent[0]).toEqual([expect.objectContaining({ limit_hits: 0 })]);
+		expect(sent[1]).toEqual([
+			{
+				agent: "claude_code",
+				agent_session_id: "s-1",
+				started_at: "2026-09-26T00:00:00.000Z",
+				last_event_at: "2026-09-26T00:00:00.000Z",
+				collector_version: "0.2.0",
+				...WITHOUT_LIMIT_HITS,
+			},
+		]);
+		expect(end.err()).toBe("");
+		const next = await nextSessionStart(data);
+		expect(next.bodiesTo("/v1/session-usage")).toEqual([]);
+	});
+
+	it("sends again only the refused summaries of the next session start", async () => {
+		const data = await startedSession();
+		const idle = Date.parse("2026-09-26T00:05:00Z") / 1000;
+		utimesSync(join(data, "usage/s-1.jsonl"), idle, idle);
+		const next = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:16:00Z",
+		);
+		await run(next, "session-start", { session_id: "s-2", source: "startup" });
+		const sent = next.bodiesTo("/v1/session-usage");
+		expect(sent).toHaveLength(2);
+		expect(sent[1]).toEqual([
+			expect.not.objectContaining({ limit_hits: expect.anything() }),
+		]);
+	});
+
+	it("does not send again a summary refused for another field", async () => {
+		const data = await startedSession();
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("started_at"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		expect(end.bodiesTo("/v1/session-usage")).toHaveLength(1);
+	});
+
+	it("keeps the summary for the next session start when sending it again fails", async () => {
+		const data = await startedSession();
+		let requests = 0;
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				statusFor: () => (requests++ === 0 ? 200 : 503),
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		expect(end.err()).toBe("harnessforce: session usage failed (HTTP 503)\n");
+		const next = await nextSessionStart(data);
+		expect(next.bodiesTo("/v1/session-usage")).toHaveLength(1);
 	});
 
 	it("keeps the record under CLAUDE_PLUGIN_DATA/usage", async () => {

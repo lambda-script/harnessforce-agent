@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionTurnSchema } from "@harnessforce/semconv";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -125,6 +125,76 @@ describe("session turn from the Claude Code Stop hook", () => {
 		expect(turns(s.h)).toEqual([[turn("p-1")]]);
 		expect(s.h.allowRequests).toEqual([
 			{ cwd: REPO.cwd, sessionId: "s-1", starts: false },
+		]);
+	});
+
+	// catch-layers.md「Weekly limit」: `harnessforce status-line`が残した窓を、sessionのturnに載せる。
+	const limit = {
+		window_minutes: 300,
+		used_percent: 12,
+		resets_at: "2026-09-26T03:00:00.000Z",
+	};
+	function homeWithLimits(config?: string) {
+		const home = tempDir("hf-home-");
+		const dir = join(home, ".harnessforce");
+		mkdirSync(join(dir, "claude-rate-limits"), { recursive: true });
+		writeFileSync(
+			join(dir, "claude-rate-limits", "s-1.json"),
+			JSON.stringify([limit]),
+		);
+		if (config !== undefined) writeFileSync(join(dir, "config.json"), config);
+		return home;
+	}
+
+	it("sends the usage limits the status line kept for this session", async () => {
+		const s = session({ homeDir: homeWithLimits() });
+
+		await s.stop("p-1");
+
+		expect(turns(s.h)).toEqual([[{ ...turn("p-1"), usage_limits: [limit] }]]);
+		expect(turns(s.h).flat().every(isTurn)).toBe(true);
+	});
+
+	it.each([
+		["turned them off", JSON.stringify({ send_usage_limits: false })],
+		["has a config that cannot be read", "{"],
+	])("sends no usage limits from a machine that %s", async (_, config) => {
+		const s = session({ homeDir: homeWithLimits(config) });
+
+		await s.stop("p-1");
+
+		expect(turns(s.h)).toEqual([[turn("p-1")]]);
+	});
+
+	it("drops the usage limits of a waiting turn after they are turned off", async () => {
+		let status = 503;
+		const home = homeWithLimits();
+		const s = session({ homeDir: home, statusFor: () => status });
+
+		await s.stop("p-1");
+		writeFileSync(
+			join(home, ".harnessforce", "config.json"),
+			JSON.stringify({ send_usage_limits: false }),
+		);
+		status = 200;
+		await s.stop("p-2");
+
+		expect(turns(s.h).at(-1)).toEqual([turn("p-1"), turn("p-2")]);
+	});
+
+	it("does not keep the usage limits of a turn ended while they were off", async () => {
+		let status = 503;
+		const home = homeWithLimits(JSON.stringify({ send_usage_limits: false }));
+		const s = session({ homeDir: home, statusFor: () => status });
+
+		await s.stop("p-1");
+		writeFileSync(join(home, ".harnessforce", "config.json"), "{}");
+		status = 200;
+		await s.stop("p-2");
+
+		expect(turns(s.h).at(-1)).toEqual([
+			turn("p-1"),
+			{ ...turn("p-2"), usage_limits: [limit] },
 		]);
 	});
 
