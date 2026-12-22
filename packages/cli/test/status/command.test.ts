@@ -357,6 +357,7 @@ describe("harnessforce status", () => {
 		expect(result.code).toBe(0);
 		expect(JSON.parse(result.out)).toEqual({
 			...OWNER,
+			codex_hooks: null,
 			repository: { name: "github.com/acme/web", connected: false },
 			outdated_agents: [],
 			hook_cli: { path: "/usr/local/bin/harnessforce", version: "0.8.0" },
@@ -1097,5 +1098,152 @@ describe("harnessforce status and what this machine sends", () => {
 		const lines = linesOf((await run()).out);
 		expect(lines).toContain(`Codex: ${NOTHING_SENT}`);
 		expect(lines).toContain("Agents: Claude Code (this machine's choice)");
+	});
+});
+
+// issue #367: Codexは信頼していないhookを何も示さず飛ばすため、足りないhookをstatusが名指しする。
+describe("harnessforce status and the trust of the Codex hooks", () => {
+	const HANDLERS = [
+		["SessionStart", "session-start"],
+		["UserPromptSubmit", "user-prompt-submit"],
+		["UserPromptSubmit", "session-wait"],
+		["SubagentStart", "subagent-start"],
+		["Stop", "stop"],
+	] as const;
+
+	async function setupWithHooks() {
+		const context = await setup();
+		mkdirSync(join(context.home, ".codex"), { recursive: true });
+		writeFileSync(
+			join(context.home, ".codex", "config.toml"),
+			HANDLERS.map(
+				([event, subcommand]) =>
+					`[[hooks.${event}]]\n[[hooks.${event}.hooks]]\ntype = "command"\ncommand = "harnessforce hook ${subcommand}"\n`,
+			).join(""),
+		);
+		return context;
+	}
+
+	// app-serverの`hooks/list`の形。eventNameは先頭が小文字である。
+	const listed = (trust: Record<string, string> = {}) => ({
+		codexHooks: async () =>
+			HANDLERS.map(([event, subcommand]) => ({
+				eventName: `${event[0]?.toLowerCase()}${event.slice(1)}`,
+				command: `harnessforce hook ${subcommand}`,
+				trustStatus: trust[subcommand] ?? "trusted",
+			})),
+	});
+
+	const trustLines = (out: string) =>
+		out.split("\n").filter((line) => line.includes("`/hooks`"));
+
+	it("names each hook Codex does not run, once for each event", async () => {
+		const { run } = await setupWithHooks();
+		const deps = listed({
+			"user-prompt-submit": "untrusted",
+			"session-wait": "untrusted",
+			"subagent-start": "modified",
+		});
+
+		expect(trustLines((await run([], deps)).out)).toEqual([
+			"Codex does not run these Harnessforce hooks: UserPromptSubmit (not trusted), SubagentStart (changed since you trusted it). Run `/hooks` in Codex and trust them",
+		]);
+		expect(JSON.parse((await run(["--json"], deps)).out).codex_hooks).toEqual({
+			is_checked: true,
+			is_unrecorded: false,
+			blocked: [
+				{ event: "UserPromptSubmit", trust: "untrusted" },
+				{ event: "SubagentStart", trust: "modified" },
+			],
+		});
+	});
+
+	it("says sessions are not recorded when neither hook that registers one runs", async () => {
+		const { run } = await setupWithHooks();
+		const deps = listed({
+			"session-start": "modified",
+			"user-prompt-submit": "untrusted",
+		});
+
+		expect(trustLines((await run([], deps)).out)).toEqual([
+			"Codex does not run these Harnessforce hooks: SessionStart (changed since you trusted it), UserPromptSubmit (not trusted). Run `/hooks` in Codex and trust them. Until you do, Codex sessions are not recorded",
+		]);
+	});
+
+	// UserPromptSubmitには、登録するhandlerと待ちを送るhandlerがある。
+	it("does not say sessions are not recorded while the handler that registers one runs", async () => {
+		const { run } = await setupWithHooks();
+		const deps = listed({
+			"session-start": "untrusted",
+			"session-wait": "untrusted",
+		});
+
+		expect(trustLines((await run([], deps)).out)).toEqual([
+			"Codex does not run these Harnessforce hooks: SessionStart (not trusted), UserPromptSubmit (not trusted). Run `/hooks` in Codex and trust them",
+		]);
+	});
+
+	it("does not name a hook that is not from Harnessforce", async () => {
+		const { run } = await setupWithHooks();
+		const codexHooks = async () => [
+			{
+				eventName: "preCompact",
+				command: "my-own-hook.sh",
+				trustStatus: "untrusted",
+			},
+		];
+
+		expect(trustLines((await run([], { codexHooks })).out)).toEqual([]);
+	});
+
+	it("adds no line when Codex trusts every hook", async () => {
+		const { run } = await setupWithHooks();
+
+		expect(trustLines((await run([], listed())).out)).toEqual([]);
+		expect(
+			JSON.parse((await run(["--json"], listed())).out).codex_hooks,
+		).toEqual({ is_checked: true, is_unrecorded: false, blocked: [] });
+	});
+
+	it("says it could not check when Codex does not answer", async () => {
+		const { run } = await setupWithHooks();
+
+		expect(trustLines((await run()).out)).toEqual([
+			"Could not ask Codex whether it trusts the Harnessforce hooks. Check them with `/hooks` in Codex",
+		]);
+		expect(JSON.parse((await run(["--json"])).out).codex_hooks).toEqual({
+			is_checked: false,
+			is_unrecorded: false,
+			blocked: [],
+		});
+	});
+
+	it("does not start Codex on a machine without the Harnessforce hooks", async () => {
+		const { run } = await setup();
+		let asked = 0;
+		const deps = {
+			codexHooks: async () => {
+				asked += 1;
+				return [];
+			},
+		};
+
+		expect(
+			JSON.parse((await run(["--json"], deps)).out).codex_hooks,
+		).toBeNull();
+		expect(asked).toBe(0);
+	});
+
+	it("names the hooks on a machine that is not logged in", async () => {
+		const { run } = await setupWithHooks();
+
+		const result = await run([], {
+			...listed({ "session-start": "untrusted" }),
+			keychain: initializedKeychain("http://127.0.0.1:1").keychain,
+		});
+
+		expect(trustLines(result.out)).toEqual([
+			"Codex does not run these Harnessforce hooks: SessionStart (not trusted). Run `/hooks` in Codex and trust them",
+		]);
 	});
 });
