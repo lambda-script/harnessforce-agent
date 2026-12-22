@@ -66,6 +66,21 @@ async function askClaude(
 // `-c`のkeyにそのまま書けるMCP serverの名前。
 const BARE_KEY = /^[A-Za-z0-9_-]+$/;
 
+const CODEX_OVERRIDES = [
+	'otel.exporter="none"',
+	'otel.trace_exporter="none"',
+	'otel.metrics_exporter="none"',
+	"features.shell_tool=false",
+	// repositoryの本文に誘導されても、repositoryの外の画像をmodelの提供者へ送らせない。
+	"features.view_image=false",
+	"features.apps=false",
+	"features.plugins=false",
+	"features.hooks=false",
+	"features.multi_agent=false",
+	"features.image_generation=false",
+	'web_search="disabled"',
+].flatMap((override) => ["-c", override]);
+
 // `-c mcp_servers={}`は設定のserverを消さないため、serverごとに無効にする。一覧を読めない、または無効にできない
 // 名前があれば、toolを持つagentを起動しない。
 async function disableMcpArgs(
@@ -77,7 +92,9 @@ async function disableMcpArgs(
 		cwd,
 		input: "",
 		env: { [RULES_BUILD_ENV]: "1" },
-		args: ["mcp", "list", "--json"],
+		// 一覧は`exec`と同じ設定で読む。pluginを切らない一覧にはpluginのserverが載り、それを`-c`で無効にすると
+		// transportの無い設定になって`exec`が起動しない。
+		args: ["mcp", "list", "--json", ...CODEX_OVERRIDES],
 	});
 	if (!result?.ok) return undefined;
 	try {
@@ -91,19 +108,6 @@ async function disableMcpArgs(
 		return undefined;
 	}
 }
-
-const CODEX_OVERRIDES = [
-	'otel.exporter="none"',
-	'otel.trace_exporter="none"',
-	'otel.metrics_exporter="none"',
-	"features.shell_tool=false",
-	"features.apps=false",
-	"features.plugins=false",
-	"features.hooks=false",
-	"features.multi_agent=false",
-	"features.image_generation=false",
-	'web_search="disabled"',
-];
 
 function eventsOf(stdout: string): Record<string, unknown>[] {
 	return stdout.split("\n").flatMap((line) => {
@@ -137,7 +141,7 @@ async function askCodex(
 			"--skip-git-repo-check",
 			"--sandbox",
 			"read-only",
-			...CODEX_OVERRIDES.flatMap((override) => ["-c", override]),
+			...CODEX_OVERRIDES,
 			...disabled,
 			"-",
 		],

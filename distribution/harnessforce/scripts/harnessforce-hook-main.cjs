@@ -1619,10 +1619,19 @@ const PATTERNS = [
 const MAX_FILE_BYTES = 65536;
 const MAX_TOTAL_BYTES = 524288;
 const MAX_HASHED_BYTES = 1048576;
-async function readInside(root, path) {
+async function readInside(root, path, git) {
 	try {
-		const real = await (0, node_fs_promises.realpath)((0, node_path.join)(root, path));
+		const joined = (0, node_path.join)(root, path);
+		const real = await (0, node_fs_promises.realpath)(joined);
 		if (!real.startsWith(`${root}${node_path.sep}`)) return void 0;
+		if (real !== joined) {
+			if (!await git(root, [
+				"ls-files",
+				"-z",
+				"--",
+				`:(top,literal)${(0, node_path.relative)(root, real).split(node_path.sep).join("/")}`
+			])) return void 0;
+		}
 		const stats = await (0, node_fs_promises.lstat)(real);
 		if (!stats.isFile() || stats.size > MAX_HASHED_BYTES) return void 0;
 		return await (0, node_fs_promises.readFile)(real);
@@ -1648,7 +1657,7 @@ async function collectRuleInputs(projectRoot, git) {
 	const files = [];
 	let total = 0;
 	for (const path of paths) {
-		const content = await readInside(root, path);
+		const content = await readInside(root, path, git);
 		if (content === void 0) continue;
 		const digest = (0, node_crypto.createHash)("sha256").update(content).digest("hex");
 		hash.update(`${path}\0${digest}\0`);

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { RunGit } from "../process/git.js";
 
 // catch-layers.md「規則を作る処理」: 入力はruleとskillのfile、CLAUDE.md、AGENTS.md、道具の設定file、package scripts、
@@ -57,14 +57,26 @@ export type RuleInput = { path: string; text: string };
 
 export type RuleInputs = { hash: string; files: RuleInput[] };
 
-// repositoryが置いたsymlinkで、repositoryの外のfileをmodelの提供者へ送らない。
+// repositoryが置いたsymlinkで、repositoryの外のfileや、gitが追跡しないfileをmodelの提供者へ送らない。
 async function readInside(
 	root: string,
 	path: string,
+	git: RunGit,
 ): Promise<Buffer | undefined> {
 	try {
-		const real = await realpath(join(root, path));
+		const joined = join(root, path);
+		const real = await realpath(joined);
 		if (!real.startsWith(`${root}${sep}`)) return undefined;
+		if (real !== joined) {
+			const target = relative(root, real).split(sep).join("/");
+			const tracked = await git(root, [
+				"ls-files",
+				"-z",
+				"--",
+				`:(top,literal)${target}`,
+			]);
+			if (!tracked) return undefined;
+		}
 		const stats = await lstat(real);
 		if (!stats.isFile() || stats.size > MAX_HASHED_BYTES) return undefined;
 		return await readFile(real);
@@ -102,7 +114,7 @@ export async function collectRuleInputs(
 	const files: RuleInput[] = [];
 	let total = 0;
 	for (const path of paths) {
-		const content = await readInside(root, path);
+		const content = await readInside(root, path, git);
 		if (content === undefined) continue;
 		const digest = createHash("sha256").update(content).digest("hex");
 		hash.update(`${path}\0${digest}\0`);
