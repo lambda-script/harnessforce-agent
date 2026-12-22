@@ -581,6 +581,7 @@ export async function run(
 		return recordingsUpload(recordingsArgs, {
 			...(await allowDeps()),
 			git: cli.git,
+			defaultUrl: cli.defaultUrl,
 		});
 	}
 	if (command === "link") {
