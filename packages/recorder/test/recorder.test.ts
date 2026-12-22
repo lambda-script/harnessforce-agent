@@ -39,9 +39,12 @@ let browser: Browser;
 let fixtures: Fixture[] = [];
 let directories: string[] = [];
 
+// CIのrunnerは他のpackageのbuildとtestを並べて走らせるため、Chromeの最初の起動が既定の10秒を超えることがある。
+const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
+
 beforeAll(async () => {
 	browser = await launchChromium();
-});
+}, BROWSER_LAUNCH_TIMEOUT_MS);
 afterAll(() => browser.close());
 afterEach(async () => {
 	await Promise.all(fixtures.map((fixture) => fixture.close()));
