@@ -165,8 +165,15 @@ The settings a preset decides, and the value each shows with `harnessforce confi
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |
 | `omit-config-and-usage` | on | off | off |
+| `repository-rules` | on | off | on |
 | `plugin-auto-update` | on | off | on |
 <!-- defaults-table:end -->
+
+On a machine that sends the config snapshot, `repository-rules` lets the SessionStart hooks run `harnessforce rules build` when the rules or tool settings of a
+repository change. It starts your own agent once, with your login and usage allowance and with no tool that runs commands or reads files, gives it those
+tracked files (so their content reaches your agent's model provider, not Harnessforce), and sends only the globs,
+regular expressions, counts and identifiers it returns, with the config snapshot.
+`harnessforce config set repository-rules off` stops it.
 
 `harnessforce run` never turns on prompt or body logging. `harnessforce login` sets `OTEL_LOG_USER_PROMPTS`,
 `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT` in the Claude Code user

@@ -1,3 +1,4 @@
+import { isRepositoryRulesOn } from "@harnessforce/agent-core/repository-rules/switch";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import {
@@ -41,6 +42,8 @@ import { hasWorkspaceKey } from "./send-content.js";
 export type CollectionConfigArgs =
 	| { kind: "get"; name: RestrictionName }
 	| { kind: "get-context" }
+	| { kind: "get-repository-rules" }
+	| { kind: "set-repository-rules"; isOn: boolean }
 	| { kind: "get-preset" }
 	| { kind: "preset"; name: PresetName }
 	| { kind: "get-agents" }
@@ -113,6 +116,15 @@ export function parseCollectionConfigArgs(
 			(value === "on" || value === "off") &&
 			rest.length === 0
 			? { kind: "set-mcp", isOn: value === "on" }
+			: undefined;
+	}
+	if (name === "repository-rules") {
+		if (action === "get" && value === undefined)
+			return { kind: "get-repository-rules" };
+		return action === "set" &&
+			(value === "on" || value === "off") &&
+			rest.length === 0
+			? { kind: "set-repository-rules", isOn: value === "on" }
 			: undefined;
 	}
 	if (name === "session-context") {
@@ -556,6 +568,27 @@ async function getMcp(deps: CollectionConfigDeps): Promise<number> {
 	return 0;
 }
 
+// 組織の値がある端末では、保存した値と効く値が違いうる。効く値を示す。
+async function getRepositoryRules(deps: CollectionConfigDeps): Promise<number> {
+	const isOn = await isRepositoryRulesOn({
+		homeDir: deps.homeDir,
+		organizationFile: deps.managedFile,
+	});
+	deps.stdout(`${onOff(isOn)}\n`);
+	return 0;
+}
+
+async function setRepositoryRules(
+	isOn: boolean,
+	deps: CollectionConfigDeps,
+): Promise<number> {
+	const saved = await updateDeviceSettings(deps.homeDir, (current) => ({
+		...current,
+		repository_rules: isOn,
+	}));
+	return report(saved, `repository-rules is ${onOff(isOn)}`, deps);
+}
+
 export async function collectionConfig(
 	args: CollectionConfigArgs,
 	deps: CollectionConfigDeps,
@@ -567,6 +600,9 @@ export async function collectionConfig(
 	if (args.kind === "get-mcp") return getMcp(deps);
 	if (args.kind === "set-mcp") return setMcp(args.isOn, deps);
 	if (args.kind === "get-context") return getContext(deps);
+	if (args.kind === "get-repository-rules") return getRepositoryRules(deps);
+	if (args.kind === "set-repository-rules")
+		return setRepositoryRules(args.isOn, deps);
 	if (args.kind === "set-context") return setContext(args.level, deps);
 	if (args.kind === "get")
 		return withKeepVersion(await getRestriction(args.name, deps), deps);
