@@ -150,7 +150,17 @@ describe("harnessforce login is idempotent", () => {
 		);
 		const { result } = await loginIn(home);
 		expect(result.code).toBe(0);
-		expect(JSON.parse(home.read() ?? "{}")).toMatchObject(settings);
+		// statusLineは包むため`command`だけが変わる。元のcommandは記録に残り、表示は変わらない。
+		expect(JSON.parse(home.read() ?? "{}")).toMatchObject({
+			...settings,
+			statusLine: { type: "command", command: "harnessforce status-line" },
+		});
+		expect(
+			readFileSync(
+				join(home.home, ".harnessforce", "status-line.json"),
+				"utf8",
+			),
+		).toContain('"command":"my-status"');
 		const codex = parse(readFileSync(codexPath(home.home), "utf8")) as Record<
 			string,
 			Record<string, unknown>
@@ -402,6 +412,52 @@ describe("harnessforce login and the choices of this machine", () => {
 		expect(result.code).toBe(0);
 		expect(readDevice(home.home).legacy_defaults).toEqual(["include_projects"]);
 		expect(readDevice(home.home).send_content).toBe(true);
+	});
+
+	// catch-layers.md「Weekly limit」: 利用枠の消費率を送るかはloginで本人が選び、選ばなければ送る。
+	it("records --usage-limits and keeps it when a later login leaves it out", async () => {
+		const home = metadataHome();
+		await loginIn(home);
+		expect(readDevice(home.home)).not.toHaveProperty("send_usage_limits");
+
+		const off = await loginIn(home, ["--usage-limits", "off"], {
+			keepsDiff: true,
+		});
+		expect(off.result.err).toContain("  + send_usage_limits = false\n");
+		await loginIn(home);
+		expect(readDevice(home.home).send_usage_limits).toBe(false);
+
+		await loginIn(home, ["--usage-limits", "on"]);
+		expect(readDevice(home.home).send_usage_limits).toBe(true);
+	});
+
+	it("records --usage-limits given with the preset asked after logging in", async () => {
+		const home = makeHome("{}");
+		const server = await startCredentialsServer();
+		const result = await runLogin(["--usage-limits", "off"], {
+			homeDir: home.home,
+			defaultUrl: server.base,
+			keychain: fakeKeychain().keychain,
+			openBrowser: fakeBrowser().open,
+			selectsAgents: false,
+			ask: async () => "1",
+		});
+		expect(result.code).toBe(0);
+		expect(readDevice(home.home).send_usage_limits).toBe(false);
+	});
+
+	it.each([
+		[["--usage-limits"]],
+		[["--usage-limits", "no"]],
+		[["--usage-limits", "off", "--usage-limits", "off"]],
+		[["--connect-only", "--usage-limits", "off"]],
+		[["--agent", "codex", "--usage-limits", "off"]],
+	])("rejects the arguments %j without logging in", async (argv) => {
+		const home = makeHome("{}");
+		const { result, server } = await loginIn(home, argv);
+		expect(result.code).toBe(2);
+		expect(result.err).toContain("Usage: harnessforce login");
+		expect(server.metadataRequests()).toEqual([]);
 	});
 
 	// 接続した後に止まっても、発行したkeyと接続の記録は残し、次のloginは認証をやり直さない。

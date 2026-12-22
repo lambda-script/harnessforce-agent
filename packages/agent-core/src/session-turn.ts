@@ -7,9 +7,11 @@ import {
 	isToken,
 	MAX_TURN_ATTACHMENTS,
 	MAX_TURN_COMPACTIONS,
+	MAX_TURN_USAGE_LIMITS,
 	type SessionTurn,
 	type TurnAttachment,
 	type TurnCompaction,
+	type TurnUsageLimit,
 } from "@harnessforce/semconv";
 import { type Destination, postItems, type SendOutcome } from "./ingest.js";
 import { isObject } from "./object.js";
@@ -70,12 +72,13 @@ type Turn = {
 	context: SessionTurn["context"];
 	compactions: TurnCompaction[];
 	attachments: TurnAttachment[];
+	usageLimits?: TurnUsageLimit[];
 };
 
 const turnOf = (
 	agent: Agent,
 	source: TurnSource,
-	{ context, compactions, attachments }: Turn,
+	{ context, compactions, attachments, usageLimits = [] }: Turn,
 ): SessionTurn => ({
 	agent,
 	agent_session_id: source.sessionId,
@@ -85,8 +88,7 @@ const turnOf = (
 	// 上限を超える分は、圧縮は古いものから、添付は後のものから落とす。
 	compactions: compactions.slice(-MAX_TURN_COMPACTIONS),
 	attachments: attachments.slice(0, MAX_TURN_ATTACHMENTS),
-	// 利用枠の消費率は、まだどのagentからも読まない。
-	usage_limits: [],
+	usage_limits: usageLimits.slice(0, MAX_TURN_USAGE_LIMITS),
 });
 
 // Claude Code 2.1.354の実物の記録で観測した、貼った長い文の形。開始と終了のtagは同じidを持つ。
@@ -179,12 +181,19 @@ export async function readClaudeTurn(
 	source: TurnSource,
 	windowTokens: number | undefined,
 	finalText?: string,
+	// Claude Codeの消費率はtranscriptに無く、`status-line`が残した値を受け取る。
+	usageLimits?: TurnUsageLimit[],
 ): Promise<SessionTurn | undefined> {
 	const deadline = Date.now() + WRITE_WAIT_MS;
 	for (;;) {
 		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
 		if (!finalText || read.isFinalWritten || Date.now() >= deadline)
-			return read.turn;
+			return (
+				read.turn && {
+					...read.turn,
+					usage_limits: (usageLimits ?? []).slice(0, MAX_TURN_USAGE_LIMITS),
+				}
+			);
 		await sleep(WRITE_POLL_MS);
 	}
 }
@@ -254,6 +263,34 @@ function codexUsedTokens(usage: Row): number | undefined {
 	return used > 0 ? used : count(usage.total_tokens);
 }
 
+// catch-layers.md「Weekly limit」: `primary`と`secondary`が窓ごとの値。`resets_at`はUnix時刻の秒。
+function codexUsageLimit(value: unknown): TurnUsageLimit[] {
+	const window = objectOf(value);
+	const minutes = count(window.window_minutes);
+	const used = window.used_percent;
+	const resetsAt = count(window.resets_at);
+	if (!minutes || typeof used !== "number" || !(used >= 0) || !resetsAt)
+		return [];
+	const reset = new Date(resetsAt * 1000);
+	if (Number.isNaN(reset.getTime()) || !isInstant(reset.toISOString()))
+		return [];
+	return [
+		{
+			window_minutes: minutes,
+			// Codexは枠を超えた分を100より大きい値で示すことがある。schemaの上限へそろえる。
+			used_percent: Math.min(used, 100),
+			resets_at: reset.toISOString(),
+		},
+	];
+}
+
+// 特定のmodelだけの枠は`limit_id`が別の値になる。窓の長さだけでは利用者の枠と区別できないため、数えない。
+function codexUsageLimits(rateLimits: Row): TurnUsageLimit[] {
+	const id = rateLimits.limit_id;
+	if (typeof id === "string" && id !== "codex") return [];
+	return [rateLimits.primary, rateLimits.secondary].flatMap(codexUsageLimit);
+}
+
 function codexImages(content: unknown): TurnAttachment[] {
 	return blocksOf(content).flatMap((block) => {
 		if (block.type !== "input_image" || typeof block.image_url !== "string")
@@ -277,6 +314,7 @@ export async function readCodexTurn(
 	let isStarted = false;
 	let isEnded = false;
 	let context: SessionTurn["context"];
+	let usageLimits: TurnUsageLimit[] = [];
 	let lastUsed: number | undefined;
 	let open: { occurredAt: string; pre: number } | undefined;
 	let compactions: TurnCompaction[] = [];
@@ -302,6 +340,9 @@ export async function readCodexTurn(
 			if (isStarted) isEnded = true;
 			else if (!since) compactions = [];
 		} else if (payload.type === "token_count") {
+			// `info`が無い`token_count`も`rate_limits`を持つ。
+			const limits = codexUsageLimits(objectOf(payload.rate_limits));
+			if (isStarted && limits.length > 0) usageLimits = limits;
 			const info = objectOf(payload.info);
 			const used = codexUsedTokens(objectOf(info.last_token_usage));
 			if (used === undefined) return;
@@ -319,7 +360,12 @@ export async function readCodexTurn(
 		}
 	});
 	if (!isRead || !isStarted) return undefined;
-	return turnOf("codex", source, { context, compactions, attachments });
+	return turnOf("codex", source, {
+		context,
+		compactions,
+		attachments,
+		usageLimits,
+	});
 }
 
 // ingest-api.md「汎用ingest API」: `/v1/sessions/turns`の1 requestの上限。送れていないturnもここまで持つ。
@@ -376,18 +422,28 @@ export async function queueTurn(
 	});
 }
 
+/** 利用枠の消費率を送らない端末のturn。 */
+export const withoutUsageLimits = (turn: SessionTurn): SessionTurn => ({
+	...turn,
+	usage_limits: [],
+});
+
 /** 送っていないturnをまとめて送る。受け付けられなければ残し、次の`Stop`が送る。 */
 export async function sendPendingTurns(
 	statePath: string,
 	destination: Destination,
 	fetchImpl: Fetch,
+	// 列に積んだ後で送らないと選んだ場合にも、消費率を端末から出さない。
+	{ isSendingUsageLimits = true } = {},
 ): Promise<SendOutcome | undefined> {
 	const state = await readState(statePath);
 	if (!state || state.pending.length === 0) return undefined;
 	const outcome = await postItems(
 		destination,
 		"v1/sessions/turns",
-		state.pending,
+		isSendingUsageLimits
+			? state.pending
+			: state.pending.map(withoutUsageLimits),
 		fetchImpl,
 	);
 	if (outcome.kind !== "accepted") return outcome;
