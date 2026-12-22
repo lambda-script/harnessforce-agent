@@ -183,6 +183,28 @@ describe("a session of the Grok Build terminal UI", () => {
 		]);
 	});
 
+	// 作業位置をcommandから読むのは`Bash`だけであり、Grok Buildのtool名のままでは観測されない。
+	it("has the CLI send the work of the directory its terminal command moved into", async () => {
+		const root = tempDir("hf-root-");
+		writeTree(root, { "web/a.ts": "" });
+		const tree = join(root, "web");
+		const answer = fakeGit({ "rev-parse --show-toplevel": tree });
+		const { h, run } = userSession({
+			git: async (cwd, args) =>
+				cwd.startsWith(tree) ? answer(REPO.cwd, args) : undefined,
+		});
+		await run("session-start", { source: "new", cwd: root });
+		await run("work-location", {
+			cwd: root,
+			toolName: "run_terminal_command",
+			toolInput: { command: `cd ${tree} && git commit -m x` },
+		});
+		await run("stop", { cwd: root });
+		expect(h.workDeliveries).toEqual([
+			expect.objectContaining({ agent: "grok_build", sessionId: "g-1" }),
+		]);
+	});
+
 	it("sends nothing and writes nothing for a session the machine does not allow", async () => {
 		const { h, run } = userSession({
 			userKey: { kind: "notAllowed", message: "not sent" },
