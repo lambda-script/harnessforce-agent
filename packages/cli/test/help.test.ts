@@ -55,8 +55,8 @@ describe("harnessforce --help", () => {
 
 	it("keeps the overview short enough to scan", async () => {
 		const r = await runCli(["--help"]);
-		// 1つのcommandが1行。`collect`を足して32行になった。
-		expect(r.out.split("\n").length).toBeLessThan(33);
+		// 1つのcommandが1行。`rules`を足して33行になった。
+		expect(r.out.split("\n").length).toBeLessThan(34);
 	});
 });
 

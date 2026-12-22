@@ -437,7 +437,7 @@ describe("SessionStart hook", () => {
 		});
 		await expect(start(h)).resolves.toBeUndefined();
 		expect(h.out()).toBe(sessionContextLine());
-		// session registrationとconfig snapshotは別々にgitを使い、それぞれの失敗を書く。
-		expect(h.err()).toBe("harnessforce: boom\nharnessforce: boom\n");
+		// session registration、config snapshot、repositoryの規則は別々にgitを使い、それぞれの失敗を書く。
+		expect(h.err()).toBe("harnessforce: boom\n".repeat(3));
 	});
 });

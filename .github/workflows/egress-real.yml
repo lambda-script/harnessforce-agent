@@ -1,12 +1,22 @@
 name: Egress (real agents)
 
 # 実物のClaude CodeとCodexを起動し、端末から出る送信を確かめる（`pnpm egress:real`）。agentは手元の受け口と、modelの代わりの受け口へだけ
-# つなぐため、どちらのloginも秘密値も要らない。
+# つなぐため、どちらのloginも秘密値も要らない。`release-checks`を渡した呼び出しだけは、公開するcommitのreleaseの確認
+# （docs/specs/release-checks.md）も行い、stagingのsecretを使う。
 # - Release workflowは、publishの前にこれを呼ぶ。失敗すればreleaseは止まる。
 # - 週に1回は、agentの最新版で回す。agentの更新で送信が変わったら、releaseの前に気づく。
 # - このworkflowかtestを変えるpull requestでも回す。
 on:
   workflow_call:
+    inputs:
+      release-checks:
+        type: boolean
+        default: false
+    secrets:
+      HARNESSFORCE_STG_INGEST_KEY:
+        required: false
+      HARNESSFORCE_STG_API_TOKEN:
+        required: false
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * 1"
@@ -43,5 +53,19 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 未消化のchangesetが残るmainへのpushは何も公開しない。release PRでは、条件の読み違いで確認を飛ばさないよう、常に確かめる。
+      - id: ingest-paths
+        name: Check that production accepts every path this release sends to
+        if: inputs.release-checks && (github.event_name == 'pull_request' || hashFiles('.changeset/*.md', '!.changeset/README.md') == '')
+        run: pnpm build && node scripts/check-ingest-paths.mjs
       - run: npm install -g "@anthropic-ai/claude-code@${AGENT_VERSION_CLAUDE}" "@openai/codex@${AGENT_VERSION_CODEX}"
       - run: pnpm egress:real
+      - name: Send with the packed CLI and plugin to staging and read it back
+        if: steps.ingest-paths.outcome == 'success'
+        env:
+          HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
+          HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
+        # packしたCLIはkernelのkeyringへkeyを保存する。runnerのprocessはsessionのkeyringを持たないため、新しく作る。
+        run: |
+          sudo apt-get update && sudo apt-get install -y keyutils
+          keyctl session - pnpm --filter @harnessforce/cli exec vitest run --config vitest.staging.config.ts

@@ -73,6 +73,8 @@ import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
 import { otelHeaders } from "./otel-headers.js";
 import { parseRecordingsArgs, recordingsUpload } from "./recordings/command.js";
+import { RULES_BUILD_ENV, type RunRulesAgent } from "./rules/agents.js";
+import { parseRulesArgs, rulesBuild } from "./rules/build.js";
 import {
 	type RunArgs,
 	type RunDeps,
@@ -120,6 +122,8 @@ export type CliDeps = LoginDeps &
 		hookCli: HookCliReader;
 		// 自身を、端末から切り離した背景のprocessとして起動する（許可の写しの取得）。
 		spawnBackground: (args: readonly string[]) => void;
+		// `harnessforce rules build`が利用者のagentを起動する。
+		runRulesAgent: RunRulesAgent;
 		// 自身の祖先のagentのprocess。`harnessforce otel-headers`が判定を再利用する単位。
 		agentProcess: () => Promise<AgentProcess | undefined>;
 		// CodexにHarnessforceのMCP serverが設定されているのに、ログインしていないか。読めない、設定が無い、ログイン済みならfalse。
@@ -652,6 +656,14 @@ export async function run(
 			}),
 		);
 	}
+	if (command === "rules") {
+		const rulesArgs = parseRulesArgs(rest);
+		if (!rulesArgs)
+			return fail(
+				usageError(command, "expected build --agent claude_code|codex"),
+			);
+		return rulesBuild(rulesArgs, cli);
+	}
 	if (command === "insights")
 		return guarded(() =>
 			insightsCommand(rest, {
@@ -661,6 +673,8 @@ export async function run(
 			}),
 		);
 	if (command === "hook") {
+		// catch-layers.md「自身のtelemetryを数えない」: 規則を作るagentのsessionは、何も送らず何も出力しない。
+		if (cli.env[RULES_BUILD_ENV]) return 0;
 		const [event, ...hookExtra] = rest;
 		const hookDeps = {
 			env: cli.env,

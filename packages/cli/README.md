@@ -84,8 +84,9 @@ no context percentage.
 Harnessforce holds the sessions, costs, failures and merges of your team. When an agent counts them itself, the numbers
 differ from what Harnessforce shows and the agent never learns which values Harnessforce lacks. A `PreToolUse` hook for
 `Bash` (the Claude Code plugin's `pre-tool-use`, and `harnessforce hook pre-tool-use` in Codex) blocks these commands and tells
-the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs` and `list_evaluations`, to ask you to connect
-the MCP server when the tools are missing, and to report a value Harnessforce does not return instead of counting it:
+the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs`, `list_evaluations`,
+`search_artifacts`, `get_metric_catalog` and `get_metric_series`, to ask you to connect the MCP server when the tools are
+missing, and to report a value Harnessforce does not return instead of counting it:
 
 - `gh pr list` or `gh search prs` that takes 100 or more pull requests including merged ones (`--state merged` or `all`,
   `--merged`, or a search for `is:merged`; `gh search prs` without `--state open`) with `mergedAt`, `createdAt` or `closedAt`
@@ -165,8 +166,15 @@ The settings a preset decides, and the value each shows with `harnessforce confi
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |
 | `omit-config-and-usage` | on | off | off |
+| `repository-rules` | on | off | on |
 | `plugin-auto-update` | on | off | on |
 <!-- defaults-table:end -->
+
+On a machine that sends the config snapshot, `repository-rules` lets the SessionStart hooks run `harnessforce rules build` when the rules or tool settings of a
+repository change. It starts your own agent once, with your login and usage allowance and with no tool that runs commands or reads files, gives it those
+tracked files (so their content reaches your agent's model provider, not Harnessforce), and sends only the globs,
+regular expressions, counts and identifiers it returns, with the config snapshot.
+`harnessforce config set repository-rules off` stops it.
 
 `harnessforce run` never turns on prompt or body logging. `harnessforce login` sets `OTEL_LOG_USER_PROMPTS`,
 `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT` in the Claude Code user

@@ -199,7 +199,7 @@ async function commandLineFor(file, args, context, { quoteArgs = true } = {}) {
 	};
 }
 // src/required-cli-version.ts
-const REQUIRED_CLI_VERSION = "0.13.0";
+const REQUIRED_CLI_VERSION = "0.18.0";
 // src/insights-summary.mjs
 const USAGE = "Usage: /harnessforce:insights [--all] [--no-send]";
 const HF_MISSING = "`harnessforce` was not found. Install the CLI with `/harnessforce:setup`";

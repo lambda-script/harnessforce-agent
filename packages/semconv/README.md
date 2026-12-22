@@ -62,6 +62,10 @@ A session usage summary of `collector_version` 0.2.0 or later may carry the catc
 `agent_pushes`, `rule_detectors`, `local_stops`, `secrets`, `local_coverage` and `limit_hits`. Each is optional, and
 a summary without one has not measured it, which is not the same as 0.
 
+A session registration may carry `model`, the model the session works with, as a token of 1 to 128 characters.
+It is for an agent that sends no OpenTelemetry signals, so its token counts and cost stay unmeasured. In a session
+import `model` is required.
+
 A session registration and a session import may carry `send_configuration` (`SendConfigurationSchema`, type
 `SendConfiguration`): what the machine sends for that session. Its optional `host_metrics` is one of
 `HOST_METRICS_STATES` (`on`, `off`, `windows`, `container`); `windows` and `container` say the machine does not
