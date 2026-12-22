@@ -20,11 +20,17 @@ process.exitCode = await createStatusLineRunner(process.platform, process.env)($
 		);
 	});
 
+// WindowsではPowerShellかGit Bashが実行するため、どのshellでも同じ意味になるcommandを使う。
+const ECHO_STDIN_THEN_EXIT_4 =
+	"node -e 'process.stdin.pipe(process.stdout)'; exit 4";
+
 describe("the user's status line command", () => {
-	it("gets the input on stdin and its output and exit code pass through", async () => {
-		expect(await runIn("cat; exit 4", "in\n")).toEqual({
-			stdout: "in\n",
-			code: 4,
-		});
+	// WindowsのCIでは、PowerShellの最初の起動がvitestの既定の5秒を超えうる。
+	it("gets the input on stdin and its output and exit code pass through", {
+		timeout: 30_000,
+	}, async () => {
+		const { stdout, code } = await runIn(ECHO_STDIN_THEN_EXIT_4, "in\n");
+		// PowerShellは改行をCRLFにする。
+		expect({ stdout: stdout.trim(), code }).toEqual({ stdout: "in", code: 4 });
 	});
 });
