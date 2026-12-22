@@ -193,6 +193,22 @@ function writeCodexManifest(plugin, version) {
 }
 
 /**
+ * Antigravityは`.antigravity-plugin/plugin.json`を、rootや他のagent向けのmanifestより先に読む。
+ * buildはmanifestに版を足し、manifestが指すlogoのあるassetsを写す。
+ */
+function writeAntigravityManifest(plugin, version) {
+	cpSync(join(pluginDir, "assets"), join(plugin, "assets"), {
+		recursive: true,
+	});
+	const manifest = ".antigravity-plugin/plugin.json";
+	mkdirSync(dirname(join(plugin, manifest)), { recursive: true });
+	writeFileSync(
+		join(plugin, manifest),
+		`${JSON.stringify({ ...readJson(join(pluginDir, manifest)), version }, null, 2)}\n`,
+	);
+}
+
+/**
  * pluginの本体（plugin.json、skill、command、hook）を`plugin`に書く。MCP serverは`harnessforce-mcp`のpluginが持つ。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
  * repositoryのhooks/hooks.jsonは空のままにし、scriptを持つこの出力にだけhookを配線する。
@@ -212,6 +228,7 @@ async function writePlugin(
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
 	writeCodexManifest(plugin, version);
+	writeAntigravityManifest(plugin, version);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {
 		recursive: true,

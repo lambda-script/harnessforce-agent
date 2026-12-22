@@ -168,6 +168,8 @@ describe("@harnessforce/claude-code-plugin", () => {
 		expect(packed).toEqual(
 			expect.arrayContaining([
 				".claude-plugin/plugin.json",
+				".antigravity-plugin/plugin.json",
+				"assets/logo.svg",
 				"hooks/hooks.json",
 				"scripts/harnessforce-hook.cjs",
 				"package.json",
