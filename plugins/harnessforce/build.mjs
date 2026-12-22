@@ -255,6 +255,10 @@ async function writePlugin(
 		join(plugin, ".claude-plugin/plugin.json"),
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
+	copy(
+		join(pluginDir, ".claude-plugin/icon.png"),
+		join(plugin, ".claude-plugin/icon.png"),
+	);
 	writeCodexManifest(plugin, version);
 	writeLogoManifest(plugin, ".antigravity-plugin/plugin.json", version);
 	writeLogoManifest(plugin, ".cursor-plugin/plugin.json", version);

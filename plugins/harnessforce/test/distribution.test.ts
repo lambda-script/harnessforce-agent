@@ -21,6 +21,10 @@ const readText = (path: string) =>
 		.replace(/\r\n/g, "\n")
 		.replace(/\\r\\n/g, "\\n");
 
+// PNGはUTF-8として読むと違うbyteが同じ置換文字になるため、byteのまま比べる。
+const readContent = (path: string) =>
+	path.endsWith(".png") ? readFileSync(path) : readText(path);
+
 describe.each(["harnessforce", "harnessforce-mcp"])(
 	"the committed %s plugin",
 	(name) => {
@@ -30,9 +34,21 @@ describe.each(["harnessforce", "harnessforce-mcp"])(
 		it("is the build output; run pnpm build, then node scripts/write-distribution.mjs", () => {
 			expect(filesUnder(committed)).toEqual(filesUnder(built));
 			for (const file of filesUnder(built))
-				expect(readText(join(committed, file)), file).toBe(
-					readText(join(built, file)),
+				expect(readContent(join(committed, file)), file).toEqual(
+					readContent(join(built, file)),
 				);
+		});
+
+		// docs/specs/claude-code-marketplace.md: 一覧のiconは、developer portalで最初に保存した後は変えられない。
+		it("has a square PNG listing icon of 512 to 2048 px, under 2 MB", () => {
+			const icon = readFileSync(join(committed, ".claude-plugin/icon.png"));
+			expect(icon.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+			// PNGの先頭のchunk（IHDR）は、幅と高さを16 byte目と20 byte目に持つ。
+			const width = icon.readUInt32BE(16);
+			expect(icon.readUInt32BE(20)).toBe(width);
+			expect(width).toBeGreaterThanOrEqual(512);
+			expect(width).toBeLessThanOrEqual(2048);
+			expect(icon.length).toBeLessThan(2 * 1000 * 1000);
 		});
 
 		// 公式の一覧は256 KiB以上のfileを人の審査へ回す。
