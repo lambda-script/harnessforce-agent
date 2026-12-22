@@ -658,8 +658,8 @@ What it does:
   Starts your own agent once (claude -p or codex exec, with your login and your
   usage allowance) with no tool that runs commands or reads files, gives it those
   tracked files, and keeps the globs, regular expressions and counts it returns
-  in ~/.harnessforce/rules/. An answer that does not match the schema is
-  discarded.
+  in ~/.harnessforce/rules/. Values that the schema cannot hold are left out, and
+  an answer that still does not match it is discarded.
   The next session start sends the rules with the config snapshot.
   "harnessforce config set repository-rules off" stops it.
 

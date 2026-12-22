@@ -229,6 +229,7 @@ describe("harnessforce rules build", () => {
 						],
 						test_skips: ["*.skip"],
 					},
+					{ ...tool, tool: "" },
 				],
 				test_files: ["", "**/*.test.ts"],
 				ci_jobs: [
@@ -248,7 +249,7 @@ describe("harnessforce rules build", () => {
 				],
 			}),
 		});
-		expect(await s.build("codex")).toMatchObject({ code: 0, err: "" });
+		expect(await s.build()).toMatchObject({ code: 0, err: "" });
 		const state = await s.state();
 		expect(state?.rules).toMatchObject({
 			tools: [

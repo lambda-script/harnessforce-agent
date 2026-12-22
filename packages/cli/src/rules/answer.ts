@@ -1,10 +1,16 @@
 import type { Detector } from "@harnessforce/agent-core/repository-rules/store";
 import {
+	isToken,
 	REPOSITORY_RULES_MAX_BYTES,
 	type RepositoryRules,
 	RepositoryRulesSchema,
 } from "@harnessforce/semconv";
-import { FormatRegistry, type TSchema, Type } from "@sinclair/typebox";
+import {
+	FormatRegistry,
+	type Static,
+	type TSchema,
+	Type,
+} from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 
 // Instantは形をpatternで確かめる。typeboxは登録の無いformatを持つ値をすべて拒否するため、登録する。
@@ -37,9 +43,30 @@ export const ANSWER_SCHEMA = Type.Object(
 	{ additionalProperties: false },
 );
 
+type Answer = Static<typeof ANSWER_SCHEMA>;
+
+/** `ANSWER_SCHEMA`から、strictな形式が持たない文字列と個数の制約を除いた形。 */
+function withoutLimits<T extends TSchema>(schema: T): T {
+	const { pattern: _p, minLength: _l, minItems: _i, ...rest } = schema;
+	return {
+		...rest,
+		...(schema.items ? { items: withoutLimits(schema.items) } : {}),
+		...(schema.properties
+			? {
+					properties: Object.fromEntries(
+						Object.entries(schema.properties as Record<string, TSchema>).map(
+							([key, property]) => [key, withoutLimits(property)],
+						),
+					),
+				}
+			: {}),
+	} as unknown as T;
+}
+const ANSWER_SHAPE = withoutLimits(ANSWER_SCHEMA);
+
 /**
  * OpenAIのstrictな形式。全項目をrequiredにして省略はnullで表し、長さや個数の制約は持たせない。
- * ここで省いた制約は`rulesFrom`が確かめる。
+ * ここで省いた制約に合わない値は、`fitted`が除く。
  */
 export function strictSchema(schema: TSchema): Record<string, unknown> {
 	// このschemaのunionは、文字列のliteralの並びだけである。
@@ -70,7 +97,8 @@ export function strictSchema(schema: TSchema): Record<string, unknown> {
 	};
 }
 
-const compiles = (pattern: string) => {
+const isRegex = (pattern: string) => {
+	if (pattern === "") return false;
 	try {
 		new RegExp(pattern);
 		return true;
@@ -78,6 +106,58 @@ const compiles = (pattern: string) => {
 		return false;
 	}
 };
+const isFilled = (text: string) => text !== "";
+
+/**
+ * 規則のschemaが持てない値だけを除く。modelは形を守っても、種類の無いCIのjob、空白を含む名前、正規表現の欄のglobを
+ * 返すことがあり、1つの値のために規則の全体を捨てると、そのrepositoryの規則がいつまでも作れない。
+ */
+function fitted({ verification_context, ...answer }: Answer): Answer {
+	const scope = ({ include, exclude }: Answer["lint_scope"]) => ({
+		include: include.filter(isFilled),
+		exclude: exclude.filter(isFilled),
+	});
+	return {
+		...answer,
+		tools: answer.tools
+			.map((tool) => ({
+				// 道具の名前はrepositoryの値と突き合わせないため、空白を置き換えて残す。
+				tool: tool.tool.trim().replace(/\s+/g, "-"),
+				suppressions: tool.suppressions.filter(isRegex),
+				gate_loosenings: tool.gate_loosenings.filter(isRegex),
+				commands: tool.commands.filter(({ pattern }) => isRegex(pattern)),
+				test_skips: tool.test_skips.filter(isRegex),
+			}))
+			.filter(({ tool }) => isToken(tool)),
+		test_files: answer.test_files.filter(isFilled),
+		code_files: answer.code_files.filter(isFilled),
+		lint_scope: scope(answer.lint_scope),
+		type_scope: scope(answer.type_scope),
+		ci_jobs: answer.ci_jobs.filter(
+			({ job, kinds }) => isToken(job) && kinds.length > 0,
+		),
+		coverage_reports: answer.coverage_reports.filter(({ path }) =>
+			isFilled(path),
+		),
+		...(verification_context !== undefined && isToken(verification_context)
+			? { verification_context }
+			: {}),
+		change_classes: answer.change_classes.filter(({ path }) => isFilled(path)),
+		detectors: answer.detectors.flatMap(({ rule, patterns, files }) => {
+			const valid = patterns.filter(isRegex);
+			const globs = files?.filter(isFilled) ?? [];
+			return valid.length === 0
+				? []
+				: [
+						{
+							rule,
+							patterns: valid,
+							...(globs.length > 0 ? { files: globs } : {}),
+						},
+					];
+		}),
+	};
+}
 
 // 応答の文のうち、最初の`{`から最後の`}`まで。前後の説明やcode fenceは読まない。
 function jsonIn(text: string): unknown {
@@ -96,27 +176,17 @@ function jsonIn(text: string): unknown {
 
 type Stamp = Pick<RepositoryRules, "built_at" | "input_hash" | "built_by">;
 
-/** agentの応答から規則と検出器を作る。schema、正規表現、大きさのどれかを満たさなければundefined。 */
+/** agentの応答から規則と検出器を作る。応答の形、schema、大きさのどれかを満たさなければundefined。 */
 export function rulesFrom(
 	text: string,
 	stamp: Stamp,
 	ruleIds: ReadonlySet<string>,
 ): { rules: RepositoryRules; detectors: Detector[] } | undefined {
 	const value = jsonIn(text);
-	if (!Value.Check(ANSWER_SCHEMA, value)) return undefined;
-	const { detectors: found, ...answer } = value;
+	if (!Value.Check(ANSWER_SHAPE, value)) return undefined;
+	const { detectors: found, ...answer } = fitted(value);
 	// 端末に無いruleの検出器は、数えても結び付く先が無い。
 	const detectors = found.filter((detector) => ruleIds.has(detector.rule));
-	const patterns = [
-		...detectors.flatMap((detector) => detector.patterns),
-		...answer.tools.flatMap((tool) => [
-			...tool.suppressions,
-			...tool.gate_loosenings,
-			...tool.test_skips,
-			...tool.commands.map((command) => command.pattern),
-		]),
-	];
-	if (!patterns.every(compiles)) return undefined;
 	const rules = {
 		...stamp,
 		...answer,
