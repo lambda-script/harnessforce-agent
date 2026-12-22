@@ -674,6 +674,15 @@
 				"first": "0.13.0"
 			},
 			"status": "active"
+		},
+		{
+			"command": "harnessforce status-line",
+			"location": "claude-code-user-settings:statusLine.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
 		}
 	]
 }

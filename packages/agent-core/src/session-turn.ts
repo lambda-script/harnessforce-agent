@@ -181,12 +181,19 @@ export async function readClaudeTurn(
 	source: TurnSource,
 	windowTokens: number | undefined,
 	finalText?: string,
+	// Claude Codeの消費率はtranscriptに無く、`status-line`が残した値を受け取る。
+	usageLimits?: TurnUsageLimit[],
 ): Promise<SessionTurn | undefined> {
 	const deadline = Date.now() + WRITE_WAIT_MS;
 	for (;;) {
 		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
 		if (!finalText || read.isFinalWritten || Date.now() >= deadline)
-			return read.turn;
+			return (
+				read.turn && {
+					...read.turn,
+					usage_limits: (usageLimits ?? []).slice(0, MAX_TURN_USAGE_LIMITS),
+				}
+			);
 		await sleep(WRITE_POLL_MS);
 	}
 }

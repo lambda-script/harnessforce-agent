@@ -185,6 +185,9 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		isAlive: () => false,
 		execGit: async () => ({ ok: true, stdout: "" }),
 		spawnWatcher: () => {},
+		runStatusLine: async () => {
+			throw new Error("the status line must not be run");
+		},
 		agentProcess: async () => undefined,
 		isMcpNotReady: async () => false,
 		hookCli: async () => ({

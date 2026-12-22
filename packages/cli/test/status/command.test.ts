@@ -81,6 +81,8 @@ const COLLECTION_LINES = [
 	"Collection here: sending (Workspace ws1)",
 	"Claude Code: session registration and work locations sent, config snapshot sent, usage summary sent, logs, metrics, and traces sent, content sent",
 	"Codex: session registration and work locations sent, config snapshot sent, usage summary not sent, logs, metrics, and traces sent, content sent",
+	// この端末はstatusLineを包む前にloginしたので、消費率を取得していない。
+	"Claude Code usage limits: not collected, because the status line is not wrapped yet. `harnessforce login` wraps it",
 	"preset: team (version 2)",
 	"Preset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on",
 	"Agents: Claude Code, Codex (this machine's choice)",
@@ -124,6 +126,39 @@ describe("harnessforce status", () => {
 				"Harnessforce hooks use CLI 0.8.0 at /usr/local/bin/harnessforce",
 				"",
 			].join("\n"),
+		);
+	});
+
+	// catch-layers.md「Weekly limit」: 他の道具がstatusLineを書き換えた端末は「取得しない」と分かる。
+	it.each([
+		["collected", "harnessforce status-line", undefined],
+		["replaced", "other-hud", "something else replaced"],
+		["off", "other-hud", undefined],
+	])("tells the usage limits are %s", async (state, command, expected) => {
+		const { run, home } = await setup();
+		const path = join(home, ".claude", "settings.json");
+		mkdirSync(join(home, ".claude"), { recursive: true });
+		writeFileSync(
+			path,
+			JSON.stringify({
+				...JSON.parse(readFileSync(path, "utf8")),
+				statusLine: { type: "command", command },
+			}),
+		);
+		writeFileSync(
+			join(home, ".harnessforce", "status-line.json"),
+			JSON.stringify({ [path]: {} }),
+		);
+		if (state === "off") mergeDeviceConfig(home, { send_usage_limits: false });
+
+		const { out } = await run();
+		const json = JSON.parse((await run(["--json"])).out);
+
+		const line = out.split("\n").find((l) => l.startsWith("Claude Code usage"));
+		if (expected === undefined) expect(line).toBeUndefined();
+		else expect(line).toContain(expected);
+		expect(json.collection.claude_code_usage_limits).toBe(
+			state === "off" ? null : state,
 		);
 	});
 

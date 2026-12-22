@@ -150,7 +150,17 @@ describe("harnessforce login is idempotent", () => {
 		);
 		const { result } = await loginIn(home);
 		expect(result.code).toBe(0);
-		expect(JSON.parse(home.read() ?? "{}")).toMatchObject(settings);
+		// statusLineは包むため`command`だけが変わる。元のcommandは記録に残り、表示は変わらない。
+		expect(JSON.parse(home.read() ?? "{}")).toMatchObject({
+			...settings,
+			statusLine: { type: "command", command: "harnessforce status-line" },
+		});
+		expect(
+			readFileSync(
+				join(home.home, ".harnessforce", "status-line.json"),
+				"utf8",
+			),
+		).toContain('"command":"my-status"');
 		const codex = parse(readFileSync(codexPath(home.home), "utf8")) as Record<
 			string,
 			Record<string, unknown>

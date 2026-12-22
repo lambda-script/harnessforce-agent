@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
+import { readClaudeRateLimits } from "@harnessforce/agent-core/claude-rate-limits";
 import {
 	type ClientIdentity,
 	cliBelowRequiredLine,
@@ -76,6 +77,7 @@ import {
 	transcriptSessionImport,
 } from "@harnessforce/agent-core/transcript";
 import type { Env, Fetch } from "@harnessforce/agent-core/types";
+import { readSendUsageLimits } from "@harnessforce/agent-core/usage-limits-choice";
 import { resolveProjectRoot, resolveVcs } from "@harnessforce/agent-core/vcs";
 import {
 	claudeLocationStatePath,
@@ -1237,19 +1239,26 @@ async function sendTurn(input: HookInput, deps: Deps): Promise<void> {
 		endedAt: deps.now().toISOString(),
 	};
 	const finalText = input.fields.last_assistant_message;
+	const isSendingUsageLimits = await readSendUsageLimits(deps.homeDir);
+	// 送らない間のturnは列にも消費率を積まない。後で送ると選び直しても出ないためである。
+	const usageLimits = isSendingUsageLimits
+		? await readClaudeRateLimits(deps.homeDir, input.sessionId, deps.now())
+		: [];
 	const read = (from: typeof source) =>
 		readClaudeTurn(
 			transcriptPath,
 			from,
 			windowTokens,
 			typeof finalText === "string" ? finalText : undefined,
+			usageLimits,
 		);
 	// scratchpadの無いsession（Claude Code 2.1.354の`-p`で観測した）のturnは、保存せずに1回だけ送る。
 	const statePath = pad && join(pad.dir, `turns-${pad.sessionId}.json`);
 	let send: (to: Destination) => Promise<SendOutcome | undefined>;
 	if (statePath) {
 		await queueTurn(statePath, source, read);
-		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+		send = (to) =>
+			sendPendingTurns(statePath, to, deps.fetch, { isSendingUsageLimits });
 	} else {
 		const turn = await read(source);
 		if (!turn) return;
