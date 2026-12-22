@@ -10,7 +10,7 @@ The `Egress (real agents)` workflow runs both checks when its caller passes `rel
 
 - **On the release pull request** (`changeset-release/main`), as the `release-checks` job of `CI`. `ci-result`
   needs that job, and the `main` ruleset requires `ci-result`, so a failed check blocks the merge.
-- **On `main`, before `Release` publishes.** Production can change between the check on the pull request and the
+- **On `main`, before `Release` publishes the CLI and the plugins.** Production can change between the check on the pull request and the
   merge. A push with a changeset still pending publishes nothing, so it runs only the real-agent egress test;
   otherwise an ordinary merge would fail while the server is still being prepared.
 

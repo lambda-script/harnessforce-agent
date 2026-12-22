@@ -12,10 +12,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
-  # （docs/specs/release-checks.md）。失敗すれば、publishへ進まない。
-  egress:
+  # semconvと、CLIとpluginを、別のreleaseとして進める。理由はdocs/specs/releasing.mdを参照。
+  plan:
+    # productionのドメインがHarnessforceのenvironments.md「接続先」に記録され、npm scopeが作られるまで無効にしておく。
+    # それまでは一般への配布（npmへのpublish）が対象外である。有効にする手順はdocs/runbooks/releasing.mdを参照。
     if: vars.NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      semconv-changesets: ${{ steps.plan.outputs.semconv-changesets }}
+      clients-changesets: ${{ steps.plan.outputs.clients-changesets }}
+      semconv-release: ${{ steps.plan.outputs.semconv-release }}
+      clients-release: ${{ steps.plan.outputs.clients-release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # *-changesetsは溜まっているchangesetのpath（空白区切り）、*-releaseはversion PRかpublishの仕事があるか。
+      - id: plan
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+          import { npmHasVersion, parseChangeset } from "./scripts/check-first-release.mjs";
+
+          const SEMCONV = "@harnessforce/semconv";
+          const pending = { semconv: [], clients: [] };
+          for (const file of readdirSync(".changeset")) {
+            if (!/^(?!readme).*\.md$/i.test(file)) continue;
+            const path = `.changeset/${file}`;
+            const names = parseChangeset(readFileSync(path, "utf8"));
+            if (names.includes(SEMCONV) && names.some((name) => name !== SEMCONV))
+              throw new Error(`${path} names ${SEMCONV} and another package: split it into two changesets (docs/runbooks/releasing.md)`);
+            pending[names.includes(SEMCONV) ? "semconv" : "clients"].push(path);
+          }
+
+          const unpublished = { semconv: false, clients: false };
+          for (const group of ["packages", "plugins"])
+            for (const dir of readdirSync(group)) {
+              const pkg = JSON.parse(readFileSync(`${group}/${dir}/package.json`, "utf8"));
+              if (pkg.private || (await npmHasVersion(`${pkg.name}@${pkg.version}`))) continue;
+              unpublished[pkg.name === SEMCONV ? "semconv" : "clients"] = true;
+            }
+
+          for (const release of ["semconv", "clients"]) {
+            const output = `${release}-changesets=${pending[release].join(" ")}\n${release}-release=${pending[release].length > 0 || unpublished[release]}\n`;
+            process.stdout.write(output);
+            appendFileSync(process.env.GITHUB_OUTPUT, output);
+          }
+          EOF
+
+  # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
+  # （docs/specs/release-checks.md）。失敗すれば、CLIとpluginのpublishへ進まない。semconvは何も送らないため待たない。
+  egress:
+    needs: plan
+    if: needs.plan.outputs.clients-release == 'true'
     uses: ./.github/workflows/egress-real.yml
     with:
       release-checks: true
@@ -23,11 +76,114 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
+  semconv:
+    needs: plan
+    if: needs.plan.outputs.semconv-release == 'true'
+    # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
+    runs-on: ubuntu-26.04
+    # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。
+    # main以外のbranchに置いたrelease.ymlからは公開できない。設定はdocs/runbooks/releasing.mdを参照。
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          # registry-urlは付けない。setup-nodeが環境変数のtokenを読む.npmrcを書き、trusted publishingのOIDCと競合する。
+      - run: pnpm install --frozen-lockfile
+      # changeset publishはpnpm publishを通じてnpm publishを実行する。trusted publishingはnpm 11.5.1以上を要する。
+      - run: npm install -g npm@11.20.0
+      # GITHUB_TOKENで開いたversion PRのCIは承認待ちになるため、orgのApp tokenで開く。設定はdocs/runbooks/releasing.mdを参照。
+      # このAppは他のrepositoryのためにAdministrationなども持つため、このrepositoryのContentsとPull requestsだけに絞る。
+      - id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.GITHUBAPP_AUTH_APP_ID }}
+          private-key: ${{ secrets.GITHUBAPP_AUTH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      # semconvを上げてもCLIとpluginの版を上げず、publishもしない。この設定はcommitしない。
+      - name: Limit changesets to semconv
+        run: |
+          node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const path = ".changeset/config.json";
+          const config = JSON.parse(readFileSync(path, "utf8"));
+          config.ignore = ["@harnessforce/!(semconv)"];
+          writeFileSync(path, JSON.stringify(config));
+          EOF
+      # changesets/actionはversion PRのbranchを`changeset-release/<base>`に固定し、CLIとpluginのPRと同じbranchになるため、ここで開く。
+      - name: Open or update the semconv version pull request
+        if: needs.plan.outputs.semconv-changesets != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: changeset-release/semconv
+          TITLE: "chore: version semconv"
+        run: |
+          pnpm exec changeset version
+          git checkout -- .changeset/config.json
+          version="$(node -p 'require("./packages/semconv/package.json").version')"
+          body="$RUNNER_TEMP/semconv-version-pr.md"
+          {
+            echo "Merging this pull request publishes \`@harnessforce/semconv@${version}\` alone to npm. The CLI and the plugins are released by their own pull request."
+            echo
+            awk '/^## /{ if (seen++) exit } seen' packages/semconv/CHANGELOG.md
+          } > "$body"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "$TITLE"
+          gh auth setup-git
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          pulls="repos/$GITHUB_REPOSITORY/pulls"
+          number="$(gh api "$pulls?state=open&base=$GITHUB_REF_NAME&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api --method PATCH "$pulls/$number" --raw-field title="$TITLE" --field body=@"$body" --jq .html_url
+          else
+            gh api --method POST "$pulls" --raw-field title="$TITLE" --raw-field head="$BRANCH" --raw-field base="$GITHUB_REF_NAME" --field body=@"$body" --jq .html_url
+          fi
+      # changesets/actionはchangesetが1つでも見えるとpublishしない。CLIとpluginのchangesetが溜まっていてもsemconvをpublishできるよう外す。
+      # sparse-checkoutで外したfileは、changesetsから見えず、version PRの差分で消したことにもならない。
+      - if: needs.plan.outputs.semconv-changesets == '' && needs.plan.outputs.clients-changesets != ''
+        env:
+          LEAVE_OUT: ${{ needs.plan.outputs.clients-changesets }}
+        run: |
+          { echo '/*'; tr ' ' '\n' <<< "$LEAVE_OUT" | sed 's|^|!/|'; } | git sparse-checkout set --no-cone --stdin
+      - if: needs.plan.outputs.semconv-changesets == ''
+        run: pnpm turbo run build --filter=@harnessforce/semconv
+      - id: changesets
+        if: needs.plan.outputs.semconv-changesets == ''
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          publish-script: pnpm exec changeset publish
+        env:
+          # npmへの認証はtrusted publishing（id-token: writeで得るOIDC token）だけで行い、長期のtokenを渡さない。
+          NPM_CONFIG_PROVENANCE: "true"
+      - name: Verify registry versions
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs['published-packages'] }}
+        run: node scripts/verify-published.mjs
+
   release:
-    needs: egress
-    # productionのドメインがHarnessforceのenvironments.md「接続先」に記録され、npm scopeが作られるまで無効にしておく。
-    # それまでは一般への配布（npmへのpublish）が対象外である。有効にする手順はdocs/runbooks/releasing.mdを参照。
-    if: vars.NPM_PUBLISH_ENABLED == 'true'
+    # semconvのpublishが同じ実行にあれば、先に終わらせる。semconvのjobが失敗しても止めず、下のstepがnpmを見て決める。
+    needs: [plan, egress, semconv]
+    if: ${{ !cancelled() && needs.egress.result == 'success' }}
     # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
     runs-on: ubuntu-26.04
     # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。
@@ -54,6 +210,32 @@ jobs:
       - run: npm install -g npm@11.20.0
       # 最初の公開を0.1.0にする。0.1.0がnpmに無いpackageへのchangesetがあると、version PRが0.1.0を飛ばすため止める。手順はdocs/runbooks/releasing.mdを参照。
       - run: node scripts/check-first-release.mjs
+      # CLIはsemconvをnpmから読む。npmに無いsemconvを前提にしたCLIとpluginを公開すると、端末で起動しない。
+      - name: Require the semconv release on npm before publishing
+        if: needs.plan.outputs.clients-changesets == ''
+        env:
+          SEMCONV_CHANGESETS: ${{ needs.plan.outputs.semconv-changesets }}
+        run: |
+          if [ -n "$SEMCONV_CHANGESETS" ]; then
+            echo "::error::semconv has unreleased changes. Merge the 'chore: version semconv' pull request; the CLI and the plugins are then published by the same run."
+            exit 1
+          fi
+          node --input-type=module <<'EOF'
+          import { readFileSync } from "node:fs";
+          import { npmHasVersion } from "./scripts/check-first-release.mjs";
+          const { name, version } = JSON.parse(readFileSync("packages/semconv/package.json", "utf8"));
+          if (!(await npmHasVersion(`${name}@${version}`))) {
+            console.log(`::error::${name}@${version} is not on npm. Fix the semconv job and run this workflow again.`);
+            process.exit(1);
+          }
+          EOF
+      # semconvのchangesetは、semconvのversion PRだけが読む。
+      # sparse-checkoutで外したfileは、changesetsから見えず、version PRの差分で消したことにもならない。
+      - if: needs.plan.outputs.semconv-changesets != ''
+        env:
+          LEAVE_OUT: ${{ needs.plan.outputs.semconv-changesets }}
+        run: |
+          { echo '/*'; tr ' ' '\n' <<< "$LEAVE_OUT" | sed 's|^|!/|'; } | git sparse-checkout set --no-cone --stdin
       # GITHUB_TOKENで開いたversion PRのCIは承認待ちになるため、orgのApp tokenで開く。設定はdocs/runbooks/releasing.mdを参照。
       # このAppは他のrepositoryのためにAdministrationなども持つため、このrepositoryのContentsとPull requestsだけに絞る。
       - id: app-token
@@ -72,7 +254,8 @@ jobs:
           version-script: pnpm run version-packages
           publish-script: pnpm run release
           commit-message: "chore: version packages"
-          pr-title: "chore: version packages"
+          # semconvのreleaseが残る間はpublishが上のstepで止まるため、mergeしないPRとして示す。
+          pr-title: "${{ (needs.plan.outputs.semconv-changesets != '' || needs.semconv.result == 'failure') && '[WIP] ' || '' }}chore: version packages"
         env:
           # npmへの認証はtrusted publishing（id-token: writeで得るOIDC token）だけで行い、長期のtokenを渡さない。
           NPM_CONFIG_PROVENANCE: "true"
