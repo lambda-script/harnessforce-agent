@@ -39,13 +39,6 @@ let browser: Browser;
 let fixtures: Fixture[] = [];
 let directories: string[] = [];
 
-// CIのrunnerは他のpackageのbuildとtestを並べて走らせるため、Chromeの最初の起動が既定の10秒を超えることがある。
-const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
-
-beforeAll(async () => {
-	browser = await launchChromium();
-}, BROWSER_LAUNCH_TIMEOUT_MS);
-afterAll(() => browser.close());
 afterEach(async () => {
 	await Promise.all(fixtures.map((fixture) => fixture.close()));
 	await Promise.all(
@@ -134,6 +127,18 @@ async function app(
 	fixtures.push(fixture);
 	return fixture;
 }
+
+// CIの遅いrunnerでは、Chromeの起動が10秒を、起動直後の最初の録画が数秒を使う。どちらもtestの時間に含めない。
+const BROWSER_WARM_UP_TIMEOUT_MS = 60_000;
+
+beforeAll(async () => {
+	browser = await launchChromium();
+	const { origin } = await app();
+	await record({}, async (context) => {
+		await (await context.newPage()).goto(`${origin}/signin`);
+	});
+}, BROWSER_WARM_UP_TIMEOUT_MS);
+afterAll(() => browser.close());
 
 describe("recorder", () => {
 	it("records a full snapshot of every page under a strict CSP without a CSP violation in the verification", async () => {
