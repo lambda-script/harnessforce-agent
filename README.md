@@ -150,9 +150,10 @@ regular expressions, counts and identifiers it returns, with the config snapshot
   logging, and `harnessforce import` sends no content, only session and first prompt IDs, start and end times, repository,
   branch, model, token counts and per-tool call and failure counts, and, for a Claude Code session that moved to
   other branches, the repository and branch pairs it worked on (never paths).
-- **Codex usage limits:** each Codex turn carries the percentage used of each usage-limit window and when it
-  resets. The limits belong to your own plan and include use outside work.
-  `harnessforce login --usage-limits off` leaves them out.
+- **Usage limits:** each Claude Code and Codex turn carries the percentage used of each usage-limit window and
+  when it resets. The limits belong to your own plan and include use outside work.
+  `harnessforce login --usage-limits off` leaves them out. Claude Code gives these numbers only to its status
+  line, so `harnessforce login` wraps yours; what it shows stays the same.
 - **Hashes only:** the config snapshot describes CLAUDE.md files, rules, skills, agents, commands,
   settings and MCP servers by kind, scope, identifier and SHA-256 hash. Their contents, settings
   values and MCP server URLs, headers and environment are never sent. Hook and MCP server hashes

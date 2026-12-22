@@ -1193,6 +1193,8 @@ async function writePlanned(
 	// 退役した利用枠のstatusLineを修復した1行。書いた後に出す。
 	if (planned.statusLineNotice !== undefined)
 		deps.stdout(`${planned.statusLineNotice}\n`);
+	if (planned.usageLimitsNotice !== undefined)
+		deps.stdout(`${planned.usageLimitsNotice}\n`);
 	// backupを写せずにstatusLineを残した場合は、次のloginで戻せるよう記録を残す。
 	if (!planned.hasRetiredStatusLine)
 		await removeRetiredUsageLimitsFiles(deps.homeDir);

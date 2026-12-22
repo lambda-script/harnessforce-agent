@@ -1,6 +1,7 @@
 import { MCP_PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import type { SessionContextLevel } from "@harnessforce/agent-core/session-context";
 import { parseAllowedUrl, withoutExtras } from "@harnessforce/agent-core/url";
+import { readSendUsageLimits } from "@harnessforce/agent-core/usage-limits-choice";
 import { AGENTS, type Agent, parseDeviceChoices } from "../allow/choices.js";
 import { readPluginVersion } from "../allow/command.js";
 import type { Decision } from "../allow/decide.js";
@@ -35,9 +36,14 @@ import {
 	collectionLimits,
 	limitLines,
 } from "../shared/collection-limits.js";
+import { fixedCliContext, recognizers } from "../shared/fixed-cli.js";
 import { hasManagedContentEnv } from "../shared/login-settings.js";
 import { MCP_CONNECTS_LINE, mcpCheckLines } from "../shared/mcp-guide.js";
-import { SESSION_CONTEXT_NONE_LINE } from "../shared/messages.js";
+import {
+	SESSION_CONTEXT_NONE_LINE,
+	USAGE_LIMITS_NOT_WRAPPED_LINE,
+	USAGE_LIMITS_REPLACED_LINE,
+} from "../shared/messages.js";
 import {
 	mcpPluginEntry,
 	pluginAutoUpdateOf,
@@ -45,6 +51,7 @@ import {
 	userSettingsPath,
 } from "../shared/settings.js";
 import { printable } from "../shared/terminal.js";
+import { isOurStatusLine, readStatusLineRecord } from "../status-line/wrap.js";
 import {
 	AGENT_LABELS,
 	readSending,
@@ -90,6 +97,9 @@ export type CollectionStatus = {
 		};
 		session_context: { value: SessionContextLevel; source: Source };
 	};
+	// catch-layers.md「Weekly limit」: Claude Codeの利用枠の消費率を、この端末が取得できるか。Claude Codeを選んでいない端末と、
+	// 送らないと選んだ端末はnull。`replaced`はstatusLineを他の道具が書き換えた端末。
+	claude_code_usage_limits: "collected" | "replaced" | "not_wrapped" | null;
 	// 選んだ構成と、今の版の構成との差（client-collection-control.md「構成」）。選んでいなければnull。
 	preset: PresetStatus | null;
 	// 組織が配った構成とWorkspace（`/etc/harnessforce/managed.json`）。fileが無ければnull。
@@ -148,6 +158,23 @@ function shownUrl(value: string | null | undefined): string | null {
 	} catch {
 		return null;
 	}
+}
+
+async function claudeCodeUsageLimits(
+	deps: CollectionStatusDeps,
+): Promise<CollectionStatus["claude_code_usage_limits"]> {
+	if (!(await readSendUsageLimits(deps.homeDir))) return null;
+	const path = userSettingsPath(deps.env, deps.homeDir);
+	const read = await readUserSettings(path);
+	const isWrapped =
+		read.kind === "ok" &&
+		isOurStatusLine(
+			read.settings.statusLine,
+			recognizers(fixedCliContext(deps)).isOurHead,
+		);
+	if (isWrapped) return "collected";
+	const record = await readStatusLineRecord(deps.homeDir);
+	return record[path] === undefined ? "not_wrapped" : "replaced";
 }
 
 async function readMcpState(deps: CollectionStatusDeps, isOn: boolean) {
@@ -274,6 +301,10 @@ export async function readCollectionStatus(
 						source: sourceOf("session_context"),
 					},
 		},
+		claude_code_usage_limits:
+			choices.hasPreset && choices.agents.has("claude_code")
+				? await claudeCodeUsageLimits(deps)
+				: null,
 		preset: presetStatus(value),
 		managed:
 			state.managed.kind === "absent"
@@ -431,6 +462,11 @@ export function collectionLines(
 				]
 			: []),
 		...AGENTS.map((agent) => sendsLine(agent, status.sends[agent])),
+		...(status.claude_code_usage_limits === "replaced"
+			? [USAGE_LIMITS_REPLACED_LINE]
+			: status.claude_code_usage_limits === "not_wrapped"
+				? [USAGE_LIMITS_NOT_WRAPPED_LINE]
+				: []),
 		...presetLines(status.preset, hasPreset, status.key === "workspace"),
 		...managedStatusLines(status.managed),
 		`Agents: ${choices.agents.value.map((agent) => AGENT_LABELS[agent]).join(", ") || "none"} (${SOURCE_LABELS[choices.agents.source]})`,

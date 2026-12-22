@@ -1066,6 +1066,20 @@ function claudeFieldsOfGrok(fields) {
 		}
 	};
 }
+// ../../packages/agent-core/src/claude-rate-limits.ts
+const SESSION_ID = /^[A-Za-z0-9_-]+$/;
+const directory = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "claude-rate-limits");
+const isFileName = (sessionId) => typeof sessionId === "string" && SESSION_ID.test(sessionId) && isToken$1(sessionId);
+const isAhead = (limit, now) => Date.parse(limit.resets_at) > now.getTime();
+/** sessionの、まだresetしていない窓。保存が無い、読めない場合は空。 */
+async function readClaudeRateLimits(homeDir, sessionId, now) {
+	if (!isFileName(sessionId)) return [];
+	try {
+		return JSON.parse(await (0, node_fs_promises.readFile)((0, node_path.join)(directory(homeDir), `${sessionId}.json`), "utf8")).filter((limit) => isAhead(limit, now));
+	} catch {
+		return [];
+	}
+}
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
 const UPDATE_COMMANDS = {
@@ -1846,11 +1860,14 @@ const WRITE_POLL_MS = 100;
 * `context_window.context_window_size`を受け取る。`finalText`（`Stop`の入力の`last_assistant_message`）を渡すと、
 * その応答が書かれるまで待ち、書かれなければある分を読む。記録を読めない、turnが無い場合はundefinedを返す。
 */
-async function readClaudeTurn(path, source, windowTokens, finalText) {
+async function readClaudeTurn(path, source, windowTokens, finalText, usageLimits) {
 	const deadline = Date.now() + WRITE_WAIT_MS;
 	for (;;) {
 		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
-		if (!finalText || read.isFinalWritten || Date.now() >= deadline) return read.turn;
+		if (!finalText || read.isFinalWritten || Date.now() >= deadline) return read.turn && {
+			...read.turn,
+			usage_limits: (usageLimits ?? []).slice(0, 4)
+		};
 		await (0, node_timers_promises.setTimeout)(WRITE_POLL_MS);
 	}
 }
@@ -2365,6 +2382,18 @@ function transcriptSessionImport(session, repository, branch) {
 		tool_calls: session.toolCalls,
 		parser_version: PARSER_VERSION
 	};
+}
+// ../../packages/agent-core/src/usage-limits-choice.ts
+async function readSendUsageLimits(homeDir) {
+	let settings;
+	try {
+		settings = JSON.parse(await (0, node_fs_promises.readFile)((0, node_path.join)(homeDir, ".harnessforce", "config.json"), "utf8"));
+	} catch (error) {
+		return error.code === "ENOENT";
+	}
+	if (!isObject(settings)) return false;
+	if (!("send_usage_limits" in settings)) return true;
+	return settings.send_usage_limits === true;
 }
 // ../../packages/agent-core/src/work-location.ts
 const absolute = (value) => typeof value === "string" && (0, node_path.isAbsolute)(value) ? value : void 0;
@@ -3761,12 +3790,14 @@ async function sendTurn(input, deps) {
 		endedAt: deps.now().toISOString()
 	};
 	const finalText = input.fields.last_assistant_message;
-	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens, typeof finalText === "string" ? finalText : void 0);
+	const isSendingUsageLimits = await readSendUsageLimits(deps.homeDir);
+	const usageLimits = isSendingUsageLimits ? await readClaudeRateLimits(deps.homeDir, input.sessionId, deps.now()) : [];
+	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens, typeof finalText === "string" ? finalText : void 0, usageLimits);
 	const statePath = pad && (0, node_path.join)(pad.dir, `turns-${pad.sessionId}.json`);
 	let send;
 	if (statePath) {
 		await queueTurn(statePath, source, read);
-		send = (to) => sendPendingTurns(statePath, to, deps.fetch);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch, { isSendingUsageLimits });
 	} else {
 		const turn = await read(source);
 		if (!turn) return;
