@@ -211,6 +211,80 @@ describe("harnessforce rules build", () => {
 		expect(state?.detectors).toEqual([answer.detectors[0]]);
 	});
 
+	// `codex exec --output-schema`は、空の配列、空白を含む名前、正規表現の欄のglobを禁じられない。
+	it("leaves out only the values that the rules schema cannot hold", async () => {
+		const [tool] = answer.tools;
+		const s = setup({
+			reply: JSON.stringify({
+				...answer,
+				tools: [
+					{
+						...tool,
+						tool: "node build scripts",
+						suppressions: ["biome-ignore\\b", ""],
+						gate_loosenings: ["**/biome.json", "\\boff\\b"],
+						commands: [
+							{ pattern: "(?i)biome", kind: "lint" },
+							{ pattern: "\\bbiome\\b", kind: "lint" },
+						],
+						test_skips: ["*.skip"],
+					},
+				],
+				test_files: ["", "**/*.test.ts"],
+				ci_jobs: [
+					{ job: "ci-result", kinds: [] },
+					{ job: "test (ubuntu, node 24)", kinds: ["test"] },
+					{ job: "check", kinds: ["lint"] },
+				],
+				coverage_reports: [{ path: "", format: "lcov" }],
+				verification_context: "",
+				change_classes: [
+					{ path: "", class: "external" },
+					{ path: "migrations/**", class: "irreversible" },
+				],
+				detectors: [
+					{ rule: "CLAUDE.md", patterns: ["(", "export default"], files: [] },
+					{ rule: "AGENTS.md", patterns: [], files: null },
+				],
+			}),
+		});
+		expect(await s.build("codex")).toMatchObject({ code: 0, err: "" });
+		const state = await s.state();
+		expect(state?.rules).toMatchObject({
+			tools: [
+				{
+					tool: "node-build-scripts",
+					suppressions: ["biome-ignore\\b"],
+					gate_loosenings: ["\\boff\\b"],
+					commands: [{ pattern: "\\bbiome\\b", kind: "lint" }],
+					test_skips: [],
+				},
+			],
+			test_files: ["**/*.test.ts"],
+			ci_jobs: [{ job: "check", kinds: ["lint"] }],
+			coverage_reports: [],
+			change_classes: [{ path: "migrations/**", class: "irreversible" }],
+			detector_rules: ["CLAUDE.md"],
+		});
+		expect(state?.rules).not.toHaveProperty("verification_context");
+		expect(state?.detectors).toEqual([
+			{ rule: "CLAUDE.md", patterns: ["export default"] },
+		]);
+	});
+
+	it("keeps no rule of a detector whose patterns are all broken", async () => {
+		const s = setup({
+			reply: JSON.stringify({
+				...answer,
+				detectors: [{ rule: "CLAUDE.md", patterns: ["("] }],
+			}),
+		});
+		expect(await s.build()).toMatchObject({ code: 0 });
+		const state = await s.state();
+		expect(state?.rules?.detector_rules).toEqual([]);
+		expect(state?.detectors).toEqual([]);
+	});
+
 	it("starts the agent once for the same inputs", async () => {
 		const s = setup();
 		await s.build();
@@ -222,11 +296,8 @@ describe("harnessforce rules build", () => {
 		["not JSON", "no"],
 		["outside the schema", JSON.stringify({ ...answer, files: ["a.ts"] })],
 		[
-			"a broken regular expression",
-			JSON.stringify({
-				...answer,
-				detectors: [{ rule: "CLAUDE.md", patterns: ["("] }],
-			}),
+			"without a required value",
+			JSON.stringify({ ...answer, tools: undefined }),
 		],
 	])(
 		"discards an answer that is %s and keeps the previous rules",
