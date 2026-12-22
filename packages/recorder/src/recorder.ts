@@ -9,6 +9,7 @@ import {
 	METADATA_SUFFIX,
 	RECORDING_SUFFIX,
 	type RecordingMetadata,
+	RRWEB_VERSION_TAG,
 } from "./format.js";
 import {
 	buildInitScript,
@@ -75,8 +76,6 @@ export async function attachRecorder(
 			await Promise.all(
 				context.pages().map((page) => page.evaluate(() => 0).catch(() => 0)),
 			);
-			const ndjson = events.map((event) => JSON.stringify(event)).join("\n");
-			const compressed = gzipSync(`${ndjson}\n`);
 			const blocked = events.some(
 				(event) => (event as RrwebEvent).data?.tag === CSP_BLOCKED_TAG,
 			);
@@ -87,15 +86,26 @@ export async function attachRecorder(
 					: "recorded";
 			const times = events.map((event) => (event as RrwebEvent).timestamp);
 			const finishedAt = Date.now();
-			const instant = (pick: (a: number, b: number) => number) =>
-				new Date(
-					times.length > 0 ? times.reduce((a, b) => pick(a, b)) : finishedAt,
-				).toISOString();
+			const bound = (pick: (a: number, b: number) => number) =>
+				times.length > 0 ? times.reduce((a, b) => pick(a, b)) : finishedAt;
+			const startedAt = bound(Math.min);
+			// 時刻を最初のeventに揃え、再生の長さを変えない。
+			const versionEvent = {
+				type: 5,
+				data: {
+					tag: RRWEB_VERSION_TAG,
+					payload: { version: RRWEB_VERSION },
+				},
+				timestamp: startedAt,
+			};
+			const lines = [versionEvent, ...events];
+			const ndjson = lines.map((event) => JSON.stringify(event)).join("\n");
+			const compressed = gzipSync(`${ndjson}\n`);
 			const metadata: RecordingMetadata = {
 				rrwebVersion: RRWEB_VERSION,
-				eventCount: events.length,
-				startedAt: instant(Math.min),
-				endedAt: instant(Math.max),
+				eventCount: lines.length,
+				startedAt: new Date(startedAt).toISOString(),
+				endedAt: new Date(bound(Math.max)).toISOString(),
 				notRecorded: notRecordedOf(config, canvas),
 				rawBytes: Buffer.byteLength(ndjson),
 				gzipBytes: compressed.byteLength,

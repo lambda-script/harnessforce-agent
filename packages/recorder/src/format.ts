@@ -9,6 +9,12 @@ export const MAX_RECORDING_GZIP_BYTES = 10 * 1024 * 1024;
 export const RECORDING_SUFFIX = ".rrweb.ndjson.gz";
 export const METADATA_SUFFIX = ".rrweb.json";
 
+/**
+ * 録画した版を再生する側へ知らせるcustom eventの名前。録画の先頭に1件だけ置く。
+ * 再生する側は、majorが違う録画を再生せず、このeventが無い録画を2.xとみなす。
+ */
+export const RRWEB_VERSION_TAG = "harnessforce:rrweb-version";
+
 export type CanvasStatus = "off" | "recorded" | "blocked_by_csp";
 
 export type RecordingMetadata = {
