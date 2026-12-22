@@ -22,7 +22,7 @@ at once kept the CPU at 100%, one `git` process in the `agent-core` tests took 1
 CI keeps this limit on every system. With two packages at once or six workers, the macOS tests ran up to 40 seconds faster but failed in some runs,
 in tests that depend on wall-clock time or on the cleanup of a temporary directory.
 The macOS tests start only after the `static` job (lint, knip, typecheck, build and the CLI contract scripts) passes, because a macOS
-minute costs about ten Linux minutes and most failed runs fail there.
+minute costs about ten Linux minutes and about two thirds of the failures of `pnpm check` in CI were in these checks.
 
 | Path | Contents |
 | --- | --- |

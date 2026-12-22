@@ -41,7 +41,7 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
-  # 落ちたrunの多くは、数十秒で分かる静的な検査で落ちる。高いmacOSのjobの前に、それだけを先に終える。
+  # checkの失敗の約3分の2は、数十秒で分かる静的な検査で起きる。高いmacOSのjobの前に、それだけを先に終える。
   static:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-26.04
