@@ -326,16 +326,18 @@ describe("harnessforce recordings upload in a Claude Code cloud session", () => 
 			configuration?: () => Response;
 			reply?: () => Response;
 			env?: Record<string, string>;
-			path?: string;
+			remote?: string;
 		} = {},
 	) {
 		const requests: { url: string; headers: Headers }[] = [];
-		const git = fakeGit({ [CWD]: "git@github.com:acme/app.git" });
+		const git = fakeGit({
+			[CWD]: options.remote ?? "git@github.com:acme/app.git",
+		});
 		const result = await runCli(
 			[
 				"recordings",
 				"upload",
-				options.path ?? recording(),
+				recording(),
 				"--agent",
 				"claude_code",
 				"--agent-session-id",
@@ -443,6 +445,29 @@ describe("harnessforce recordings upload in a Claude Code cloud session", () => 
 			expect(uploads).toEqual([]);
 		},
 	);
+
+	it("says why and does not fail when the recording cannot reach the ingest", async () => {
+		const { code, out, err, uploads } = await cloudUpload({
+			reply: () => {
+				throw new Error("offline");
+			},
+		});
+		expect(uploads).toHaveLength(1);
+		expect(out).toBe(
+			"Recording not uploaded: could not reach ingest.harnessforce.dev\n",
+		);
+		expect(err).toBe("");
+		expect(code).toBe(0);
+	});
+
+	it("sends nothing and does not fail without a repository remote", async () => {
+		const { code, out, uploads } = await cloudUpload({ remote: "" });
+		expect(out).toBe(
+			"Recording not uploaded: this directory has no repository remote\n",
+		);
+		expect(code).toBe(0);
+		expect(uploads).toEqual([]);
+	});
 
 	it("fails when the ingest does not accept the recording", async () => {
 		const { code, err } = await cloudUpload({
