@@ -4,6 +4,7 @@ import {
 	queueTurn,
 	readCodexTurn,
 	sendPendingTurns,
+	withoutUsageLimits,
 } from "@harnessforce/agent-core/session-turn";
 import {
 	codexLocationStatePath,
@@ -17,6 +18,7 @@ import { isToken } from "@harnessforce/semconv";
 import { deliverWork } from "../allow/deliver.js";
 import { releaseHeldSilently } from "../allow/engine.js";
 import { isSendingBlocked } from "../client-update.js";
+import { readSendUsageLimits } from "../config/device-settings.js";
 import {
 	codexRegistrationState,
 	hasMark,
@@ -75,6 +77,7 @@ async function sendTurn(input: Input, deps: SessionStartDeps): Promise<void> {
 		return;
 	const state = await codexRegistrationState(deps.hookTmpDir, input.sessionId);
 	if (!state || (await hasMark(state.unauthorized))) return;
+	const isSendingUsageLimits = await readSendUsageLimits(deps.homeDir);
 	await queueTurn(
 		state.turns,
 		{
@@ -82,7 +85,11 @@ async function sendTurn(input: Input, deps: SessionStartDeps): Promise<void> {
 			turnId,
 			endedAt: deps.now().toISOString(),
 		},
-		(source) => readCodexTurn(rolloutPath, source),
+		async (source) => {
+			const turn = await readCodexTurn(rolloutPath, source);
+			// 後で送ると選び直しても、送らない間のturnの消費率が出ないよう、列にも積まない。
+			return !turn || isSendingUsageLimits ? turn : withoutUsageLimits(turn);
+		},
 	);
 	// 送信先が無い理由は、SessionStartのhookが警告する。
 	const { destination, workspaceId } = await resolveDestination(
@@ -90,7 +97,9 @@ async function sendTurn(input: Input, deps: SessionStartDeps): Promise<void> {
 		{ sessionId: input.sessionId },
 	);
 	if (!destination) return;
-	const outcome = await sendPendingTurns(state.turns, destination, deps.fetch);
+	const outcome = await sendPendingTurns(state.turns, destination, deps.fetch, {
+		isSendingUsageLimits,
+	});
 	await forgetUnauthorized(deps, outcome, workspaceId);
 	if (outcome?.kind === "unauthorized") await putMark(state.unauthorized);
 	if (outcome && outcome.kind !== "accepted")
