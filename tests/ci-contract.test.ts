@@ -87,36 +87,76 @@ describe("ci workflow", () => {
 	});
 
 	it("tests the cli, the plugin and their shared core on macOS, Windows and Node.js 24", () => {
-		const test = ci.jobs.test as Job;
-		expect(test.strategy?.["fail-fast"]).toBe(false);
-		expect(test.strategy?.matrix.include).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ os: "windows-latest" }),
-				expect.objectContaining({
-					os: expect.stringMatching(/^ubuntu-/),
-					node: 24,
-				}),
-			]),
-		);
+		const windows = ci.jobs["test-windows"] as Job;
+		expect(windows["runs-on"]).toBe("windows-latest");
+		expect(windows.strategy?.["fail-fast"]).toBe(false);
+		// Windowsは分けて走らせる。全ての組が揃わないと、走らないtestが出る。
+		expect(
+			windows.strategy?.matrix.include.map((entry) => entry.shard),
+		).toEqual(["1/2", "2/2"]);
+		const ubuntu = ci.jobs["test-ubuntu"] as Job & {
+			env?: Record<string, unknown>;
+		};
+		expect(ubuntu["runs-on"]).toMatch(/^ubuntu-/);
+		expect(ubuntu.env?.TEST_NODE).toBe(24);
+		expect(setupNodes(ubuntu)[0]?.with).toMatchObject({
+			"node-version": "${{ env.TEST_NODE }}",
+		});
 		const macos = ci.jobs["test-macos"] as Job;
 		expect(macos["runs-on"]).toBe("macos-latest");
-		for (const job of [test, macos])
+		for (const job of [windows, ubuntu, macos])
 			expect(runs(job)).toContain(
-				"pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin",
+				"pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin ${{ matrix.shard && format('-- --shard={0}', matrix.shard) || '' }}",
 			);
+	});
+
+	// mainのrulesetが名前で必須とするcheckは、testを省くpull requestでも報告される必要がある。
+	// matrixのjobは、skipされると名前が展開されず、checkが届かないままmergeが止まる。
+	it("reports every check the main ruleset requires under a fixed job name", () => {
+		const jobs = Object.entries(
+			ci.jobs as Record<
+				string,
+				Job & { name?: string; needs?: string[]; if?: string }
+			>,
+		);
+		for (const required of [
+			"test (macos-latest, node from .node-version)",
+			"test (ubuntu-24.04, node 24)",
+			"test (windows-latest, node from .node-version)",
+			"node18-runtime",
+			"ci-result",
+		]) {
+			const [, job] =
+				jobs.find(([id, { name }]) => (name ?? id) === required) ?? [];
+			expect(job, required).toBeDefined();
+			expect(job?.strategy, required).toBeUndefined();
+		}
+		// Windowsの必須checkは分割したjobの結果を写す。分割したjobがskipでも報告し、失敗は通さない。
+		const windows = ci.jobs["test-windows-result"] as Job & {
+			needs?: string;
+			if?: string;
+		};
+		expect(windows.needs).toBe("test-windows");
+		expect(windows.if).toBe("always()");
+		expect(windows.steps).toEqual([
+			{
+				if: "needs.test-windows.result == 'failure' || needs.test-windows.result == 'cancelled'",
+				run: "exit 1",
+			},
+		]);
 	});
 
 	// macOSの分単価はLinuxの約10倍である。rulesetが必須とするcheckの名前は、matrixの外に出しても変えない。
 	it("runs the macOS tests under the required check name only after the static checks passed", () => {
 		const macos = ci.jobs["test-macos"] as Job & {
 			name?: string;
-			needs?: string;
+			needs?: string[];
 			if?: string;
 		};
 		expect(macos.name).toBe("test (macos-latest, node from .node-version)");
-		expect(macos.needs).toBe("static");
-		// ifを書くと、staticの成功を待つ既定の条件を外せてしまう。release PRではstaticのskipに続いてskipされる。
-		expect(macos.if).toBeUndefined();
+		expect(macos.needs).toEqual(["static", "scope"]);
+		// ifにalways()などを書くと、staticの成功を待つ既定の条件が外れる。
+		expect(macos.if).toBe("needs.scope.outputs.os != 'false'");
 	});
 
 	// mainのrulesetはci-resultだけで全jobの結果を見る。needsから漏れたjobは落ちてもmergeできる。
@@ -144,8 +184,52 @@ describe("ci workflow", () => {
 			"node scripts/check-release-pr.mjs",
 		);
 		expect(jobs["release-checks"]?.if).toBe(`\${{ ${isReleasePr} }}`);
-		for (const name of ["static", "check", "test", "node18-runtime"])
+		// 残りのjobは、skipされるscopeを待つため、release PRでは走らない。
+		for (const name of ["static", "scope"])
 			expect(jobs[name]?.if).toBe(`\${{ !(${isReleasePr}) }}`);
+	});
+
+	// scripts/check-scope.mjsの出力が欠けたときは、testを走らせる側に倒す。
+	it("skips a test job only when the scope says so", () => {
+		const jobs = ci.jobs as Record<string, Job & { if?: string }>;
+		expect(jobs.check?.if).toBe("needs.scope.outputs.tests != 'false'");
+		expect(jobs.documents?.if).toBe("needs.scope.outputs.tests == 'false'");
+		for (const name of [
+			"test-windows",
+			"test-ubuntu",
+			"test-macos",
+			"node18-runtime",
+		])
+			expect(jobs[name]?.if).toBe("needs.scope.outputs.os != 'false'");
+		const scope = runs(ci.jobs.scope as Job).join("\n");
+		expect(scope).toContain(
+			"git diff --name-only --no-renames HEAD^1 HEAD | node scripts/check-scope.mjs",
+		);
+		expect(scope).toContain("node scripts/check-scope.mjs all");
+	});
+
+	// docs/specs/release-checks.md: publishの前に全ての検査が通る。手でも起動できる。
+	it("runs every check before publishing and by hand", () => {
+		const { on } = parse(
+			readFileSync(new URL("ci.yml", workflowsDir), "utf8"),
+		) as { on: Record<string, unknown> };
+		expect(Object.keys(on)).toEqual(
+			expect.arrayContaining(["workflow_call", "workflow_dispatch"]),
+		);
+		const jobs = workflow("release.yml").jobs as unknown as Record<
+			string,
+			{ uses?: string; needs?: string | string[]; if?: string }
+		>;
+		expect(jobs.tests).toMatchObject({
+			uses: "./.github/workflows/ci.yml",
+			if: "needs.plan.outputs.publishes == 'true'",
+		});
+		for (const name of ["semconv", "release"]) {
+			expect(jobs[name]?.needs).toContain("tests");
+			expect(jobs[name]?.if).toContain(
+				"(needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')",
+			);
+		}
 	});
 
 	// docs/specs/release-checks.md: release PRとReleaseは同じ確認を通り、stagingのsecretは名前で渡す。
