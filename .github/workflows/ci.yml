@@ -61,9 +61,7 @@ jobs:
           # pull requestのmerge commitと、その第1親（base）の差分を読む。
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
+      # scriptは依存を持たないため、runnerに入っているNode.jsで動かす。全jobがこのjobを待ち、Node.jsの取得は約20秒かかる。
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
