@@ -23,7 +23,9 @@ at once kept the CPU at 100%, one `git` process in the `agent-core` tests took 1
 CI keeps this limit on every system. With two packages at once or six workers, the macOS tests ran up to 40 seconds faster but failed in some runs,
 in tests that depend on wall-clock time or on the cleanup of a temporary directory.
 CI splits the Windows tests over two runners with Vitest's `--shard`: they are the slowest job, and running the
-tests, not preparing the runner, takes most of it.
+tests, not preparing the runner, takes most of it. The `main` ruleset requires checks by job name, and a skipped
+matrix job does not report its expanded name, so a job with a required name has no matrix:
+`test (windows-latest, node from .node-version)` reports the result of the two shards.
 The macOS tests start only after the `static` job (lint, knip, typecheck, build and the CLI contract scripts) passes, because a macOS
 minute costs about ten Linux minutes and about two thirds of the failures of `pnpm check` in CI were in these checks.
 

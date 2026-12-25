@@ -162,23 +162,21 @@ jobs:
       # 2つのpluginが同じ版へ上がり、marketplaceのnpmのsourceがその版を持つこと（client-collection-control.md「Claude Codeのplugin」）。
       - run: pnpm exec vitest run tests/plugin.test.ts tests/release-contract.test.ts
 
-  test:
+  # mainのrulesetが必須とするcheckは、jobの名前で決まる。matrixのjobは、skipされると名前が展開されず、
+  # checkが届かないままmergeが止まる。必須の名前は、matrixを持たないjobに付ける。
+  test-windows:
     needs: scope
     if: needs.scope.outputs.os != 'false'
-    name: test (${{ matrix.os }}, node ${{ matrix.node || 'from .node-version' }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
+    name: test (windows-latest, shard ${{ matrix.shard }})
     strategy:
-      # 1つのOSの失敗で他のOSの結果を捨てない。
+      # 1つのshardの失敗で他のshardの結果を捨てない。
       fail-fast: false
       matrix:
         include:
           # Windowsは最も遅く、時間の大半がtestの実行なので、2台に分ける（docs/development.md）。
-          - os: windows-latest
-            shard: 1/2
-          - os: windows-latest
-            shard: 2/2
-          - os: ubuntu-24.04
-            node: 24
-    runs-on: ${{ matrix.os }}
+          - shard: 1/2
+          - shard: 2/2
+    runs-on: windows-latest
     timeout-minutes: 20
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
@@ -189,8 +187,8 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # node-versionが空ならnode-version-fileを使う。
-          node-version: ${{ matrix.node }}
+          # TEST_NODEを持たないjobは空になり、node-version-fileを使う。
+          node-version: ${{ env.TEST_NODE }}
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
@@ -198,6 +196,28 @@ jobs:
       # shardが空なら全件を走らせる。`--`をPowerShellに解釈させないため、bashで実行する。
       - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin ${{ matrix.shard && format('-- --shard={0}', matrix.shard) || '' }}
         shell: bash
+
+  # 分けたWindowsのtestの結果を、必須の名前の1つのcheckに写す。
+  test-windows-result:
+    needs: test-windows
+    if: always()
+    name: test (windows-latest, node from .node-version)
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - if: needs.test-windows.result == 'failure' || needs.test-windows.result == 'cancelled'
+        run: exit 1
+
+  test-ubuntu:
+    needs: scope
+    if: needs.scope.outputs.os != 'false'
+    name: test (ubuntu-24.04, node 24)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+      TEST_NODE: 24
+    steps: *test-steps
 
   # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
@@ -244,7 +264,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [scope, documents, static, check, test, test-macos, node18-runtime, release-pr, release-checks]
+    needs: [scope, documents, static, check, test-windows, test-windows-result, test-ubuntu, test-macos, node18-runtime, release-pr, release-checks]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
