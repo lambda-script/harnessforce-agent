@@ -4,12 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # pull requestが省いた検査を、手で全て走らせる。
+  workflow_dispatch:
+  # Release workflowは、publishの前にこれを呼んで全ての検査を走らせる（docs/specs/release-checks.md）。
+  workflow_call:
 
 permissions:
   contents: read
 
+# 呼び出したworkflowの名前を含める。含めないと、Releaseからの呼び出しとmainへのpushのCIが、互いを止める。
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,6 +46,56 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
+  # pull requestは、差分に関係するtestだけを走らせる（scripts/check-scope.mjs）。それ以外の起動は全てを走らせる。
+  # 後のjobは`!= 'false'`で読む。出力が欠けたときに、全部がskipされて緑になることを防ぐ。
+  scope:
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.scope.outputs.tests }}
+      os: ${{ steps.scope.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # pull requestのmerge commitと、その第1親（base）の差分を読む。
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | node scripts/check-scope.mjs
+          else
+            node scripts/check-scope.mjs all
+          fi
+
+  # 文書だけの差分ではtestのsuiteを走らせず、文書そのものを読む検査だけを走らせる。
+  documents:
+    needs: scope
+    if: needs.scope.outputs.tests == 'false'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      HARNESSFORCE_BUILD_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@harnessforce/cli...
+      - run: pnpm exec vitest run tests/release-contract.test.ts
+      - run: pnpm --filter @harnessforce/cli exec vitest run test/config/defaults-table.test.ts
+
   # checkの失敗の約3分の2は、数十秒で分かる静的な検査で起きる。高いmacOSのjobの前に、それだけを先に終える。
   static:
     if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -69,7 +124,8 @@ jobs:
       - run: node scripts/check-command-ledger.mjs
 
   check:
-    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: scope
+    if: needs.scope.outputs.tests != 'false'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -109,14 +165,19 @@ jobs:
       - run: pnpm exec vitest run tests/plugin.test.ts tests/release-contract.test.ts
 
   test:
-    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
-    name: test (${{ matrix.os }}, node ${{ matrix.node || 'from .node-version' }})
+    needs: scope
+    if: needs.scope.outputs.os != 'false'
+    name: test (${{ matrix.os }}, node ${{ matrix.node || 'from .node-version' }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     strategy:
       # 1つのOSの失敗で他のOSの結果を捨てない。
       fail-fast: false
       matrix:
         include:
+          # Windowsは最も遅く、時間の大半がtestの実行なので、2台に分ける（docs/development.md）。
           - os: windows-latest
+            shard: 1/2
+          - os: windows-latest
+            shard: 2/2
           - os: ubuntu-24.04
             node: 24
     runs-on: ${{ matrix.os }}
@@ -136,12 +197,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # 並列度は既定のまま使う。上げると数十秒縮むが、時間に依存するtestがときどき落ちる（docs/development.md）。
-      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin
+      # shardが空なら全件を走らせる。`--`をPowerShellに解釈させないため、bashで実行する。
+      - run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin ${{ matrix.shard && format('-- --shard={0}', matrix.shard) || '' }}
+        shell: bash
 
   # macOSの分単価はLinuxの約10倍で、CIの費用の半分以上を占める。staticが落ちたcommitでは走らせない。
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
   test-macos:
-    needs: static
+    needs: [static, scope]
+    if: needs.scope.outputs.os != 'false'
     name: test (macos-latest, node from .node-version)
     runs-on: macos-latest
     timeout-minutes: 20
@@ -152,7 +216,8 @@ jobs:
   # correlation.md「実行環境」: hookは端末のNode.js 18以上で動き、harnessforceも同じNode.jsで起動される。
   # 開発とbuildは.node-versionのNode.jsで行い、build済みの成果物だけを18で実行する。
   node18-runtime:
-    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: scope
+    if: needs.scope.outputs.os != 'false'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -181,7 +246,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs: [static, check, test, test-macos, node18-runtime, release-pr, release-checks]
+    needs: [scope, documents, static, check, test, test-macos, node18-runtime, release-pr, release-checks]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

@@ -24,6 +24,7 @@ jobs:
       clients-changesets: ${{ steps.plan.outputs.clients-changesets }}
       semconv-release: ${{ steps.plan.outputs.semconv-release }}
       clients-release: ${{ steps.plan.outputs.clients-release }}
+      publishes: ${{ steps.plan.outputs.publishes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,11 +58,16 @@ jobs:
               unpublished[pkg.name === SEMCONV ? "semconv" : "clients"] = true;
             }
 
+          // publishesは、この実行がnpmへ公開しうるか。changesetが残るreleaseは、version PRを作るだけで公開しない。
+          let publishes = false;
           for (const release of ["semconv", "clients"]) {
+            publishes ||= pending[release].length === 0 && unpublished[release];
             const output = `${release}-changesets=${pending[release].join(" ")}\n${release}-release=${pending[release].length > 0 || unpublished[release]}\n`;
             process.stdout.write(output);
             appendFileSync(process.env.GITHUB_OUTPUT, output);
           }
+          process.stdout.write(`publishes=${publishes}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `publishes=${publishes}\n`);
           EOF
 
   # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
@@ -76,9 +82,18 @@ jobs:
       HARNESSFORCE_STG_INGEST_KEY: ${{ secrets.HARNESSFORCE_STG_INGEST_KEY }}
       HARNESSFORCE_STG_API_TOKEN: ${{ secrets.HARNESSFORCE_STG_API_TOKEN }}
 
-  semconv:
+  # 公開するcommitでは、pull requestが省きうる検査を全て走らせる（docs/specs/release-checks.md）。
+  # 失敗すれば、semconvもCLIもpluginもpublishへ進まない。
+  tests:
     needs: plan
-    if: needs.plan.outputs.semconv-release == 'true'
+    if: needs.plan.outputs.publishes == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  semconv:
+    needs: [plan, tests]
+    if: >-
+      !cancelled() && needs.plan.outputs.semconv-release == 'true' &&
+      (needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')
     # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
     runs-on: ubuntu-26.04
     # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。
@@ -182,8 +197,10 @@ jobs:
 
   release:
     # semconvのpublishが同じ実行にあれば、先に終わらせる。semconvのjobが失敗しても止めず、下のstepがnpmを見て決める。
-    needs: [plan, egress, semconv]
-    if: ${{ !cancelled() && needs.egress.result == 'success' }}
+    needs: [plan, tests, egress, semconv]
+    if: >-
+      !cancelled() && needs.egress.result == 'success' &&
+      (needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')
     # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
     runs-on: ubuntu-26.04
     # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。
