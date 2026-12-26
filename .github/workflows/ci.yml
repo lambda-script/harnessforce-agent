@@ -90,9 +90,9 @@ jobs:
       # staticと合わせて、pnpm checkの全てのtaskを走らせる（tests/ci-contract.test.ts）。
       - run: pnpm turbo run test test:root build
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce-mcp/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.358 plugin validate --strict .
+      - run: npx --yes @anthropic-ai/claude-code@2.1.358 plugin validate --strict plugins/harnessforce/dist/npm
+      - run: npx --yes @anthropic-ai/claude-code@2.1.358 plugin validate --strict plugins/harnessforce-mcp/dist/npm
       # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
       # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。checkoutを書き換えるため、他の検査の後に置く。
       - run: |

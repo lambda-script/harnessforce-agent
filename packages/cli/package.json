@@ -42,7 +42,7 @@
 		"docs:defaults": "node scripts/sync-defaults-docs.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
+		"@biomejs/biome": "2.6.12",
 		"@decimalturn/toml-patch": "3.3.6",
 		"@harnessforce/agent-core": "workspace:*",
 		"@harnessforce/recorder": "workspace:*",
