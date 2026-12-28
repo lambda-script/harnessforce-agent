@@ -200,7 +200,7 @@ describe("ci workflow", () => {
 			expect(jobs[name]?.if).toBe("needs.scope.outputs.runtimes != 'false'");
 		const scope = runs(ci.jobs.scope as Job).join("\n");
 		expect(scope).toContain(
-			"git diff --name-only --no-renames HEAD^1 HEAD | node scripts/check-scope.mjs",
+			"git diff --name-only --no-renames -z HEAD^1 HEAD | node scripts/check-scope.mjs",
 		);
 		expect(scope).toContain("node scripts/check-scope.mjs all");
 	});

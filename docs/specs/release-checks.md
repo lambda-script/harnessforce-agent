@@ -31,7 +31,9 @@ Code depends on the system when it matches one of these. `scripts/check-scope.mj
 
 | Changed files | Why |
 | --- | --- |
-| A source file (`packages/*/src/`, `plugins/*/src/`) that contains `process.platform`, `win32`, `darwin` or `node:child_process`, before or after the change | It branches on the system, or starts a process, whose lookup, quoting and signals differ. Read from the content so that no list has to be kept by hand |
+| JavaScript or TypeScript under `packages/` or `plugins/`, outside `test/`, that before or after the change contains `process.platform`, `win32`, `darwin`, `child_process`, a signal name, `chmod`, `symlink` or `execPath`, or imports `fs`, `path`, `os` or `net` | It branches on the system, starts a process, or handles paths, files, permissions or sockets, which differ between systems. Read from the content so that no list has to be kept by hand |
+| A test file (`packages/*/test/`, `plugins/*/test/`) with one of those words, `execPath` excepted | It has lines that only one system runs, or behaves differently on it. Its imports of `fs` and `path` do not count: almost every test makes a temporary directory with them, so counting them would run all three systems for most diffs |
+| A shell script (`*.sh`) under `packages/` or `plugins/` | Each system has its own shell |
 | `credentials/` in the CLI, source and tests | Each system has its own keychain |
 | `run/` and `forward/` in the CLI and `process/` in agent-core, source and tests | Processes, signals, ports and file locks |
 | `plugins/*/build.mjs`, `plugins/*/hooks/`, `plugins/*/codex/` | What gets installed, and the commands an agent runs through the system's shell |

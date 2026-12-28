@@ -83,10 +83,32 @@ describe("checks a pull request runs", () => {
 		'if (process.platform === "win32") {}',
 		'const shell = os === "darwin";',
 		'import { spawn } from "node:child_process";',
+		'import { spawn } from "child_process";',
+		'import { chmod } from "node:fs/promises";',
+		'import { readFileSync } from "fs";',
+		'import { isAbsolute, sep } from "node:path";',
+		'import { homedir } from "node:os";',
+		'import { createServer } from "node:net";',
+		'process.on("SIGHUP", stop);',
+		"const hook = `'${process.execPath}' hook`;",
 	])("tests on macOS and Windows too for a source file with %s", (content) => {
 		const file = "packages/cli/src/status/command.ts";
 		expect(scope([file], { [file]: [content] })).toEqual(ALL);
 	});
+
+	// srcの外にも配るcodeがある（buildのscript、skillが実行するscript）。非ASCIIの名前も同じに読む。
+	it.each([
+		"packages/cli/scripts/build-config.mjs",
+		"plugins/harnessforce/skills/diagram/scripts/render.mjs",
+		"packages/cli/src/import/帰属.ts",
+	])("reads the content of %s", (file) =>
+		expect(scope([file], { [file]: ["process.platform"] })).toEqual(ALL),
+	);
+
+	it("tests on macOS and Windows too for a shell script", () =>
+		expect(scope(["packages/cli/test/egress/real/isolated-cli.sh"])).toEqual(
+			ALL,
+		));
 
 	// 分岐を消した差分は、消す前の中身で分かる。
 	it("reads the content before the change too", () => {
@@ -96,10 +118,25 @@ describe("checks a pull request runs", () => {
 		).toEqual(ALL);
 	});
 
-	// testの中の分岐は、配る物を変えない。OSごとの失敗は、公開の前の全件で分かる。
-	it("does not read the content of a test file", () => {
+	// OSで分岐するtestは、そのOSでしか走らない行を持つ。
+	it.each([
+		'it.skipIf(process.platform === "win32")("x", () => {});',
+		'const windows = "win32";',
+		"await chmod(file, 0o600);",
+		"await symlink(target, link);",
+		'process.kill(pid, "SIGTERM");',
+		'import { execFileSync } from "node:child_process";',
+	])("tests on macOS and Windows too for a test file with %s", (content) => {
 		const file = "packages/cli/test/login/login.test.ts";
-		expect(scope([file], { [file]: ["process.platform"] })).toEqual(LINUX);
+		expect(scope([file], { [file]: [content] })).toEqual(ALL);
+	});
+
+	// ほぼ全てのtestが一時directoryを作る。importだけで3つのOSを走らせると、絞る意味が無くなる。
+	it("does not take the imports of a test file as OS dependent", () => {
+		const file = "packages/cli/test/login/login.test.ts";
+		const imports =
+			'import { mkdtemp } from "node:fs/promises";\nimport { join } from "node:path";';
+		expect(scope([file], { [file]: [imports] })).toEqual(LINUX);
 	});
 
 	it("takes the widest scope among the changed files", () => {

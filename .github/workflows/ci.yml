@@ -67,7 +67,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only --no-renames HEAD^1 HEAD | node scripts/check-scope.mjs
+            git diff --name-only --no-renames -z HEAD^1 HEAD | node scripts/check-scope.mjs
           else
             node scripts/check-scope.mjs all
           fi

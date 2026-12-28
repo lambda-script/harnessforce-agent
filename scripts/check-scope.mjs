@@ -28,15 +28,28 @@ const UBUNTU_ONLY = [
 const OS_DEPENDENT_PATHS = [
 	/^\.node-version$/,
 	/^\.github\/workflows\/ci\.yml$/,
+	/^(packages|plugins)\/.*\.sh$/,
 	/^packages\/agent-core\/(src|test)\/process\//,
 	/^packages\/cli\/(src|test)\/(credentials|forward|run)\//,
 	/^plugins\/[^/]+\/(build\.mjs$|hooks\/|codex\/)/,
 ];
 
-// 配るsourceは、OSを分岐するかprocessを起こす中身なら、置き場所に依らずOSで結果が変わる。一覧を手で保たない。
-const SOURCE = /^(packages|plugins)\/[^/]+\/src\/.*\.[cm]?[jt]s$/;
-const OS_DEPENDENT_CONTENT =
-	/process\.platform|\bwin32\b|\bdarwin\b|node:child_process/;
+// packageとpluginのcodeは、中身がOSに触れるなら、置き場所に依らずOSで結果が変わる。fileの一覧を手で保たない。
+const CODE = /^(packages|plugins)\/.*\.[cm]?[jt]s$/;
+const TEST_CODE = /^(packages|plugins)\/[^/]+\/test\//;
+// OSの分岐、process、signal、権限とlink。testは一時directoryのためにfsとpathをほぼ必ず使うので、これだけを読む。
+const OS_BRANCH =
+	/process\.platform|\bwin32\b|\bdarwin\b|child_process|\bSIG[A-Z]{3,}\b|\bchmod|[Ss]ymlink/;
+// 配る側は、path、file、socket、実行fileの場所の扱いもOSで変わる。
+const OS_API = /["'](node:)?(fs|fs\/promises|net|os|path)["']|\bexecPath\b/;
+
+function dependsOnOs(file, contentsOf) {
+	if (!CODE.test(file)) return false;
+	const test = TEST_CODE.test(file);
+	return contentsOf(file).some(
+		(text) => OS_BRANCH.test(text) || (!test && OS_API.test(text)),
+	);
+}
 
 const matches = (rules, file) => rules.some((rule) => rule.test(file));
 
@@ -49,9 +62,7 @@ export function scopeOf(files, contentsOf) {
 		runtimes: shipped.length > 0,
 		native: shipped.some(
 			(file) =>
-				matches(OS_DEPENDENT_PATHS, file) ||
-				(SOURCE.test(file) &&
-					contentsOf(file).some((text) => OS_DEPENDENT_CONTENT.test(text))),
+				matches(OS_DEPENDENT_PATHS, file) || dependsOnOs(file, contentsOf),
 		),
 	};
 }
@@ -73,13 +84,14 @@ function contentsAtMergeAndBase(file) {
 	return contents;
 }
 
-// 標準入力は`git diff --name-only`の出力。引数に`all`を渡すと、差分を読まずに全てを走らせる。
+// 標準入力は`git diff --name-only -z`の出力。-zでないと、gitは非ASCIIの名前を引用符で囲んで返す。
+//引数に`all`を渡すと、差分を読まずに全てを走らせる。
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 	let input = "";
 	if (process.argv[2] !== "all")
 		for await (const chunk of process.stdin) input += chunk;
 	const { tests, runtimes, native } = scopeOf(
-		input.split("\n").filter(Boolean),
+		input.split("\0").filter(Boolean),
 		contentsAtMergeAndBase,
 	);
 	const output = `tests=${tests}\nruntimes=${runtimes}\nnative=${native}\n`;
