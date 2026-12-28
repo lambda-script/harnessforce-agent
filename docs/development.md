@@ -10,9 +10,10 @@ HARNESSFORCE_BUILD_URL=http://localhost:3000 pnpm check
 
 `pnpm check` runs lint (Biome), knip, typecheck, tests (Vitest) and build through Turborepo, as CI does.
 `HARNESSFORCE_BUILD_URL` is the optional `apps/web` base URL baked into the CLI and the plugin as their
-default; without it the build uses `https://harnessforce.dev`. `http://localhost:3000` is the value CI uses. CI also runs the tests on macOS,
-Windows and Node.js 24 (a pull request runs only what its diff can affect, see
-[Release checks](specs/release-checks.md#the-test-suites)), runs the built CLI and hook on Node.js 18, and runs the Release workflow's
+default; without it the build uses `https://harnessforce.dev`. `http://localhost:3000` is the value CI uses. CI also runs the tests on Node.js 24,
+and on macOS and Windows when the diff touches code whose result depends on the system or before a publish (see
+[Release checks](specs/release-checks.md#the-test-suites); `gh workflow run ci.yml --ref <branch>` runs
+everything). It also runs the built CLI and hook on Node.js 18, and runs the Release workflow's
 `pnpm run version-packages` on a throwaway changeset.
 
 The table of preset defaults in `README.md`, `packages/cli/README.md` and `SECURITY.md` is generated from `packages/cli/src/config/presets.ts`. After changing a default, run `pnpm --filter @harnessforce/cli docs:defaults`; a test fails while a table differs from the code.

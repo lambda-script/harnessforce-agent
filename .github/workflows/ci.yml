@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # mainへのpushでは走らせない。pull requestで通したtestを繰り返さず、全件はpublishの前に走らせる。
   # pull requestが省いた検査を、手で全て走らせる。
   workflow_dispatch:
   # Release workflowは、publishの前にこれを呼んで全ての検査を走らせる（docs/specs/release-checks.md）。
@@ -12,7 +11,7 @@ on:
 permissions:
   contents: read
 
-# 呼び出したworkflowの名前を含める。含めないと、Releaseからの呼び出しとmainへのpushのCIが、互いを止める。
+# 呼び出したworkflowの名前を含める。含めないと、Releaseからの呼び出しと手で起動したmainのCIが、互いを止める。
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -54,7 +53,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       tests: ${{ steps.scope.outputs.tests }}
-      os: ${{ steps.scope.outputs.os }}
+      runtimes: ${{ steps.scope.outputs.runtimes }}
+      native: ${{ steps.scope.outputs.native }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +166,7 @@ jobs:
   # checkが届かないままmergeが止まる。必須の名前は、matrixを持たないjobに付ける。
   test-windows:
     needs: scope
-    if: needs.scope.outputs.os != 'false'
+    if: needs.scope.outputs.native != 'false'
     name: test (windows-latest, shard ${{ matrix.shard }})
     strategy:
       # 1つのshardの失敗で他のshardの結果を捨てない。
@@ -210,7 +210,7 @@ jobs:
 
   test-ubuntu:
     needs: scope
-    if: needs.scope.outputs.os != 'false'
+    if: needs.scope.outputs.runtimes != 'false'
     name: test (ubuntu-24.04, node 24)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -223,7 +223,7 @@ jobs:
   # skipされた必須checkは成功と扱われるが、staticの失敗でci-resultが落ちるため、mergeはできない。
   test-macos:
     needs: [static, scope]
-    if: needs.scope.outputs.os != 'false'
+    if: needs.scope.outputs.native != 'false'
     name: test (macos-latest, node from .node-version)
     runs-on: macos-latest
     timeout-minutes: 20
@@ -235,7 +235,7 @@ jobs:
   # 開発とbuildは.node-versionのNode.jsで行い、build済みの成果物だけを18で実行する。
   node18-runtime:
     needs: scope
-    if: needs.scope.outputs.os != 'false'
+    if: needs.scope.outputs.runtimes != 'false'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
