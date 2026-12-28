@@ -212,7 +212,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.os != 'false'
     name: test (ubuntu-24.04, node 24)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
