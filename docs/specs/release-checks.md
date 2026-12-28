@@ -14,6 +14,25 @@ The `Egress (real agents)` workflow runs both checks when its caller passes `rel
   merge. A push with a changeset still pending publishes nothing, so it runs only the real-agent egress test;
   otherwise an ordinary merge would fail while the server is still being prepared.
 
+## The test suites
+
+A pull request runs only the test suites its diff can affect, so `Release` runs all of them itself. On a push
+that can publish to npm (one of the two releases, semconv or the clients, has no pending changeset and has a
+version that npm does not have), it calls the `CI`
+workflow, which runs every check, including the tests on macOS, Windows and Node.js 24. `@harnessforce/semconv`,
+the CLI and the plugins publish only after it passed. The same checks can be started by hand
+(`gh workflow run ci.yml --ref <branch>`).
+
+What a pull request runs is decided by `scripts/check-scope.mjs` from the changed files:
+
+| Changed files | Test suites |
+| --- | --- |
+| Only documents (`docs/`, the Markdown files at the root, the README and CHANGELOG of a package) | None. The checks that read those documents still run |
+| Only files whose result does not depend on the operating system (the root `tests/` and `scripts/`, `distribution/`, changesets, plugin evals, marketplace and lint settings) | Ubuntu |
+| Anything else, including a file no rule names | Every operating system |
+
+Static checks run on every pull request. A push to `main` runs everything.
+
 ## The path check
 
 `scripts/check-ingest-paths.mjs` runs before the real agents start.
