@@ -312,6 +312,27 @@ describe("ci workflow", () => {
 		);
 	});
 
+	// docs/runbooks/codex-directory-submission.md: OpenAIの画面へは人がuploadするため、公開した版のZIPをrunに残す。
+	it("keeps the Codex directory package as an artifact of a release that publishes", () => {
+		const { steps } = workflow("release.yml").jobs.release as unknown as {
+			steps: (Step & { if?: string })[];
+		};
+		const build = steps.findIndex(
+			(step) => step.run === "pnpm build:codex-directory",
+		);
+		const upload = steps.findIndex((step) =>
+			step.uses?.startsWith("actions/upload-artifact@"),
+		);
+		expect(build).toBeGreaterThan(-1);
+		expect(upload).toBeGreaterThan(build);
+		for (const step of [steps[build], steps[upload]])
+			expect(step?.if).toBe("steps.changesets.outputs.published == 'true'");
+		expect(steps[upload]?.with).toMatchObject({
+			path: "dist/codex-directory/harnessforce-mcp.zip",
+			"if-no-files-found": "error",
+		});
+	});
+
 	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
 	it("runs the release version script on a pending changeset", () => {
 		const release = workflow("release.yml").jobs.release as Job;
