@@ -285,7 +285,7 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      `OTEL_LOGS_EXPORT_INTERVAL`, `OTEL_TRACES_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_INTERVAL` to `60000`,
      replacing values you set there, so Claude Code sends each signal once a minute instead of logs and traces
      every 5 seconds. Events therefore reach Harnessforce up to a minute later. What Claude Code has not sent
-     within its exit wait (`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`, 2 seconds by default) can be lost, and so can the
+     within its exit wait (about 2 seconds; the plugin adds about 1 second to `claude -p`) can be lost, and so can the
      last minute when it stops without exiting normally. Codex's `config.toml` has no key for this; see
      `harnessforce run` below.
    - `otelHeadersHelper`: `<launcher> otel-headers`, where `<launcher>` is the launcher in the fixed location

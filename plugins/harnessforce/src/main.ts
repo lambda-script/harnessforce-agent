@@ -129,6 +129,7 @@ async function main(): Promise<void> {
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。
 		processStartMs: performance.timeOrigin,
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		cloudIngest: cloudIngestBaseFor(__HF_BUILD_URL__),
 		git: createGitRunner({
 			platform: process.platform,

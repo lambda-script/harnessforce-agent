@@ -401,3 +401,44 @@ describe("session usage summary at SessionEnd", () => {
 		expect(existsSync(`${data}/usage/s-1.json`)).toBe(true);
 	});
 });
+
+// 画面の無い実行は、Claude Codeが終了時の送信を約2秒で打ち切る。SessionEndのhookが終わるまでprocessは残る。
+describe("SessionEnd of a session without a screen", () => {
+	const end = async (h: Harness) => {
+		await run(h, "session-end", { reason: "other" });
+		return h.sleeps;
+	};
+
+	it.each([
+		["claude -p", { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }],
+		["the Agent SDK", { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }],
+		[
+			"claude -p started inside a session",
+			{ CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "0" },
+		],
+	])("stays for Claude Code's telemetry after %s", async (_, env) => {
+		expect(await end(harness({ env }))).toEqual([1200]);
+	});
+
+	it("counts the time the hook's process has already used", async () => {
+		const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } });
+		h.deps.processStartMs -= 500;
+		expect(await end(h)).toEqual([700]);
+	});
+
+	it("does not stay when the time is already used up", async () => {
+		const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } });
+		h.deps.processStartMs -= 1200;
+		expect(await end(h)).toEqual([]);
+	});
+
+	it("does not delay an interactive session", async () => {
+		const env = { CLAUDE_CODE_ENTRYPOINT: "cli" };
+		expect(await end(harness({ env }))).toEqual([]);
+	});
+
+	it("does not delay a machine without the telemetry settings", async () => {
+		const env = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" };
+		expect(await end(harness({ env, telemetryConfigured: false }))).toEqual([]);
+	});
+});
