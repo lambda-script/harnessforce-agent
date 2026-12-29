@@ -52,11 +52,11 @@ const INGEST_KEY_WORKSPACE = /^hf_ik_([A-Za-z0-9-]{1,128})_/;
 export const workspaceIdOf = (key: string): string | undefined =>
 	INGEST_KEY_WORKSPACE.exec(key)?.[1];
 
-// keyを持たない送信先では、Workspaceを知らない。
+// keyを持たないcloudの送信先は、Workspaceを知らない。利用の要約の状態を結べるよう、VMの中の1つの帰属先として扱う。
 export const workspaceIdOfDestination = (
 	destination: Destination,
 ): string | undefined =>
-	destination.keyKind === "cloud" ? undefined : workspaceIdOf(destination.key);
+	destination.keyKind === "cloud" ? "cloud" : workspaceIdOf(destination.key);
 
 // HARNESSFORCE_ENDPOINTはpathを含んでよいbase URL。schemeを確かめ、末尾の/を除いたpathを持つbaseを返す。
 export function ingestBaseFrom(endpoint: string | undefined): URL | undefined {

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isClaudeCodeCloud } from "../cloud.js";
 import { isObject } from "../object.js";
 import type { Env } from "../types.js";
 import { byCodeUnit, sortComponents } from "./canonical.js";
@@ -9,7 +10,7 @@ import {
 	listFiles,
 	readJsonObjectFile,
 } from "./files.js";
-import { collectPlugins } from "./plugins.js";
+import { collectPlugins, collectSyncedPlugins } from "./plugins.js";
 import {
 	absoluteEnv,
 	collectHooks,
@@ -208,14 +209,19 @@ async function collectAll(
 	collectSettings(scopes.repository, settings.repository);
 	collectSettings(scopes.local, settings.local);
 	await collectAllMcpServers(at, scopes, settings, guard);
-	await collectPlugins(
+	const pluginsRoot =
 		absoluteEnv(options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR) ??
-			join(at.config, "plugins"),
-		// enabledPluginsを重ねる順（後ほど優先度が高い）。
-		[settings.user, settings.repository, settings.local, settings.managed],
-		scope,
-		guard,
-	);
+		join(at.config, "plugins");
+	// enabledPluginsを重ねる順（後ほど優先度が高い）。
+	const byPrecedence = [
+		settings.user,
+		settings.repository,
+		settings.local,
+		settings.managed,
+	];
+	await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
+	if (isClaudeCodeCloud(options.env))
+		await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard);
 }
 
 export async function collectConfig(

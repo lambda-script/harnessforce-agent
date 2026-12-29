@@ -32,12 +32,14 @@ import {
 	isTelemetryConfigured,
 	otelHeadersHelperState,
 } from "@harnessforce/agent-core/telemetry-settings";
+import { createCliInstaller } from "./cloud-cli.js";
 import { grokHookEnv } from "./grok.js";
 import { runHook } from "./hook.js";
 import { parseHookInput } from "./input.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
 	createAllowReader,
+	createCliFinder,
 	createCliVersionReader,
 	createNoticeShownReporter,
 	createRulesBuildStarter,
@@ -154,6 +156,14 @@ async function main(): Promise<void> {
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		nodeVersion: process.versions.node,
+		hasCli: createCliFinder(hfOptions),
+		startCliInstall: createCliInstaller({
+			platform: process.platform,
+			env: process.env,
+			processCwd: process.cwd(),
+			homeDir: homedir(),
+			execPath: process.execPath,
+		}),
 		isMcpNotReady: readClaudeMcpNotReady,
 		isTelemetryConfigured: () =>
 			isTelemetryConfigured({ userSettingsPath, managedDir }),

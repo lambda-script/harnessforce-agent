@@ -9,6 +9,7 @@ import {
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { compileSchema } from "@harnessforce/test-support/validator";
+import type { InstallRequest } from "../src/cloud-cli.js";
 import type { HookDeps } from "../src/hook.js";
 import type {
 	AllowRead,
@@ -96,6 +97,10 @@ export type HarnessOptions = {
 	workDelivered?: WorkDelivered;
 	// buildの、cloudのsessionの送信先（agent-coverage.md「cloudの動作」）。既定は無い。
 	cloudIngest?: string;
+	// `GET /v1/key-configuration`の応答。無ければ`metadata`。nullなら読めない（503）。
+	keyConfiguration?: { preset: string; send_content: boolean } | null;
+	// CLIを見つけられるか。既定は見つからない。
+	hasCli?: boolean;
 };
 
 // testのpluginが必要とするCLIの版（client-updates.md「pluginが必要とするCLIの版」）。
@@ -124,6 +129,14 @@ export function harness(options: HarnessOptions = {}) {
 	const workDeliveries: WorkDelivery[] = [];
 	const rulesBuilds: string[] = [];
 	const sleeps: number[] = [];
+	const cliInstalls: InstallRequest[] = [];
+	// testの途中で読めるようになるcaseのため、書き換えられる。
+	const keyConfiguration = {
+		current:
+			options.keyConfiguration === undefined
+				? { preset: "metadata", send_content: false }
+				: options.keyConfiguration,
+	};
 	// stdoutへの出力と、示した1行の記録の順。
 	const order: ("stdout" | "noticeShown")[] = [];
 	let cliVersionReads = 0;
@@ -155,6 +168,10 @@ export function harness(options: HarnessOptions = {}) {
 		fetch: async (url, init) => {
 			requests.push({ url: url.href, init });
 			if (options.fetchError) throw options.fetchError;
+			if (url.pathname.endsWith("/v1/key-configuration") && !options.hang)
+				return keyConfiguration.current
+					? Response.json(keyConfiguration.current)
+					: new Response(null, { status: 503 });
 			if (options.hang)
 				return new Promise((_, reject) =>
 					init.signal?.addEventListener("abort", () =>
@@ -181,6 +198,10 @@ export function harness(options: HarnessOptions = {}) {
 			return options.cliVersion;
 		},
 		nodeVersion: options.nodeVersion ?? "26.15.1",
+		hasCli: async () => options.hasCli ?? false,
+		startCliInstall: async (request) => {
+			cliInstalls.push(request);
+		},
 		isMcpNotReady: async () => options.mcpNotReady ?? false,
 		isPluginAutoUpdateEffective: async () => options.pluginAutoUpdate ?? false,
 		isPluginPinned: async () => options.pluginPinned ?? false,
@@ -232,6 +253,8 @@ export function harness(options: HarnessOptions = {}) {
 		workDeliveries,
 		rulesBuilds,
 		sleeps,
+		cliInstalls,
+		keyConfiguration,
 		order,
 		cliVersionReads: () => cliVersionReads,
 		mcpEnables: () => mcpEnables,
