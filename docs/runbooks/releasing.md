@@ -90,6 +90,51 @@ recorded, that spec keeps distributing the plugin and the CLI to the public out 
 6. Both jobs then run `scripts/verify-published.mjs`, which fails unless every published version
    resolves with `npm view <name>@<version> version`. A merged version pull request alone does not
    mean the release succeeded: check that the `Release` run is green.
+7. After the `release` job, the `directory` job moves the branch the Claude plugin directory follows. If the run
+   failed, see [When the branch did not move](#when-the-branch-did-not-move).
+
+## The Claude plugin directory
+
+The directory publishes `distribution/harnessforce` and `distribution/harnessforce-mcp` from the branch
+`directory`, not from `main` ([why](../specs/releasing.md)). The `directory` job of `Release` creates the branch
+and moves it after a successful release of the CLI and the plugins. The branch holds only `distribution/`. Do not
+commit to it or merge it. The Claude Code marketplace of this repository still installs from `main`.
+
+### The first submission (once, by a person)
+
+The steps are those of [the submit page](https://claude.com/docs/plugins/submit). Do them after the first release
+whose `directory` job passed, because the branch does not exist before that. You need a claude.ai account with a
+connected GitHub account that has push access to this repository, and admin access for the webhook.
+
+Open <https://claude.ai/directory/manage> and do these once for each of the two folders:
+
+1. **Submit new** → **Plugin bundle**.
+2. Source: repository `lambda-script/harnessforce-agent`, **Plugin path** `distribution/harnessforce` (then
+   `distribution/harnessforce-mcp`), **Branch or tag** `directory`. Leave none of them empty: an empty branch
+   follows `main`. **Validate**, and fix blocking findings in a pull request and a release.
+3. Listing details, Data handling and Compliance: check what was read from `plugin.json` and the README, answer
+   the questions and accept the acknowledgements.
+4. Review and submit: under **How new versions reach the directory**, keep **GitHub push webhook**, turn on
+   **Auto-publish passing versions**, then **Submit for review**.
+5. On **Plugin submitted for review**, select **Set up push updates** to add the webhook. It can be added later
+   from the listing's **Settings** tab, **Updates** → **Set up**.
+
+On the **Settings** tab, confirm that **Tracked branch or tag** is `directory` and that **Publish new versions
+automatically** is on. The repository and the folder cannot be changed after submitting; a wrong one needs a new
+submission.
+
+After the next release, the **Versions** tab lists a new commit of `directory`. If it does not, select **Check for
+new commits**, and check the webhook's recent deliveries under the repository's Settings → Webhooks. A version that
+is held or does not pass leaves the published one in place.
+
+### When the branch did not move
+
+It stays on the previous release while a release has not finished publishing.
+
+- Use **Re-run failed jobs** on the `Release` run. It publishes what is missing and then moves the branch.
+- **Re-run all jobs** does not move it once every version is on npm, because nothing is left to release. Then, on
+  the released commit (the tag `@harnessforce/claude-code-plugin@<version>`), a maintainer runs
+  `node scripts/publish-directory-branch.mjs`. It refuses while a version of that commit is not on npm.
 
 ## The plugin package
 

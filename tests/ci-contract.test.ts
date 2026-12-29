@@ -77,6 +77,8 @@ describe("ci workflow", () => {
 		expect(check).toContainEqual(validate("\\."));
 		expect(check).toContainEqual(validate("plugins/harnessforce/dist/npm"));
 		expect(check).toContainEqual(validate("plugins/harnessforce-mcp/dist/npm"));
+		expect(check).toContainEqual(validate("distribution/harnessforce"));
+		expect(check).toContainEqual(validate("distribution/harnessforce-mcp"));
 		const firstValidate = check.findIndex((run) =>
 			run.includes("plugin validate"),
 		);
@@ -236,6 +238,26 @@ describe("ci workflow", () => {
 		const lookup = jobs.plan?.steps?.find((step) => step.id === "tested")?.run;
 		expect(lookup).toContain(
 			"actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success",
+		);
+	});
+
+	// docs/specs/releasing.md: directoryが追うbranchは、publishまで成功したreleaseだけが進める。
+	it("moves the directory branch only after a successful publishing run", () => {
+		const { directory } = workflow("release.yml").jobs as unknown as Record<
+			string,
+			Job & {
+				needs?: string[];
+				if?: string;
+				permissions?: Record<string, string>;
+			}
+		>;
+		expect(directory?.needs).toEqual(["plan", "release"]);
+		expect(directory?.if).toBe(
+			"!cancelled() && needs.release.result == 'success' && needs.plan.outputs.clients-changesets == ''",
+		);
+		expect(directory?.permissions).toEqual({ contents: "write" });
+		expect(runs(directory as Job).join("\n")).toContain(
+			"node scripts/publish-directory-branch.mjs",
 		);
 	});
 

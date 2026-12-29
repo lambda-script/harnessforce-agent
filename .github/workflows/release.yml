@@ -308,3 +308,28 @@ jobs:
           name: codex-directory-package
           path: dist/codex-directory/harnessforce-mcp.zip
           if-no-files-found: error
+
+  # Claudeのdirectoryが追うbranchを進める。releaseがpublishまで成功した実行だけで走る（docs/specs/releasing.md）。
+  # changesetが残る実行は、version PRを作るだけでreleaseではない。
+  directory:
+    needs: [plan, release]
+    # semconvやtestsがskipされた実行でも走るよう、!cancelled()を付けて結果を名指しする。
+    if: "!cancelled() && needs.release.result == 'success' && needs.plan.outputs.clients-changesets == ''"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 古いrunの再実行を見分けるため、commitの前後を読む。
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          node scripts/publish-directory-branch.mjs
