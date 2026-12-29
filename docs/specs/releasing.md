@@ -24,6 +24,21 @@ is in [the runbook](../runbooks/releasing.md).
   - [The path check and the staging check](./release-checks.md) run in the same job, so they gate the same release.
 - **Both jobs are in `release.yml` and run in the `release` environment.** npm's trusted publisher accepts only
   that workflow file and that environment.
+- **The Claude plugin directory follows the branch `directory`, which only a successful release of the CLI and the
+  plugins moves** (the `directory` job). It moves after the `release` job passed and every public version of the
+  commit is on npm.
+  - Why not `main`: pull requests rebuild `distribution/` between releases. With automatic publishing, a version
+    that sends to a path production does not serve yet would reach users.
+  - Why a branch, not a tag: the directory's submit page says that a tag stays on its commit until the tag is
+    changed, so following a tag means moving it by force or editing the listing on every release.
+  - Why the branch holds only `distribution/`, in commits of its own: the job pushes with `GITHUB_TOKEN`, which
+    cannot push a commit that changes `.github/workflows/`. Pushing the release commit itself would need another
+    token with the `workflows` permission.
+  - The job never forces the push, and a re-run of an older release does not move the branch back.
+- **CI validates the plugins with `claude plugin validate --strict` alone, without the `validate-plugins` action of
+  `anthropics/claude-plugins-community`** (read at `d384e89`).
+  - Why: the action runs `claude plugin validate` without `--strict` and adds rules for a marketplace's entries
+    (order, duplicate names, pinned external sources). It has no check of the directory's own rules.
 
 ## Invariants
 
@@ -33,6 +48,7 @@ is in [the runbook](../runbooks/releasing.md).
   pending CLI or plugin changeset does not stop semconv from being published.
 - A changeset names semconv or the other packages, not both. The workflow stops on one that does.
 - In one run, semconv is published before the CLI and the plugins.
+- The branch `directory` holds the `distribution/` of a commit whose public versions are all on npm.
 
 ## Not covered
 
