@@ -16,7 +16,7 @@ Claude Code and Codex. To start in Claude Code, install the plugin from this rep
 
 # harnessforce-agent
 
-[![CI](https://github.com/lambda-script/harnessforce-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lambda-script/harnessforce-agent/actions/workflows/ci.yml)
+[![Release](https://github.com/lambda-script/harnessforce-agent/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/lambda-script/harnessforce-agent/actions/workflows/release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![npm @harnessforce/cli](https://img.shields.io/npm/v/@harnessforce/cli?label=%40harnessforce%2Fcli)](https://www.npmjs.com/package/@harnessforce/cli)
 [![npm @harnessforce/semconv](https://img.shields.io/npm/v/@harnessforce/semconv?label=%40harnessforce%2Fsemconv)](https://www.npmjs.com/package/@harnessforce/semconv)

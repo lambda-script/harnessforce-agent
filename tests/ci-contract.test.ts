@@ -156,7 +156,7 @@ describe("ci workflow", () => {
 		expect(macos.name).toBe("test (macos-latest, node from .node-version)");
 		expect(macos.needs).toEqual(["static", "scope"]);
 		// ifにalways()などを書くと、staticの成功を待つ既定の条件が外れる。
-		expect(macos.if).toBe("needs.scope.outputs.os != 'false'");
+		expect(macos.if).toBe("needs.scope.outputs.native != 'false'");
 	});
 
 	// mainのrulesetはci-resultだけで全jobの結果を見る。needsから漏れたjobは落ちてもmergeできる。
@@ -194,42 +194,80 @@ describe("ci workflow", () => {
 		const jobs = ci.jobs as Record<string, Job & { if?: string }>;
 		expect(jobs.check?.if).toBe("needs.scope.outputs.tests != 'false'");
 		expect(jobs.documents?.if).toBe("needs.scope.outputs.tests == 'false'");
-		for (const name of [
-			"test-windows",
-			"test-ubuntu",
-			"test-macos",
-			"node18-runtime",
-		])
-			expect(jobs[name]?.if).toBe("needs.scope.outputs.os != 'false'");
+		for (const name of ["test-windows", "test-macos"])
+			expect(jobs[name]?.if).toBe("needs.scope.outputs.native != 'false'");
+		for (const name of ["test-ubuntu", "node18-runtime"])
+			expect(jobs[name]?.if).toBe("needs.scope.outputs.runtimes != 'false'");
 		const scope = runs(ci.jobs.scope as Job).join("\n");
 		expect(scope).toContain(
-			"git diff --name-only --no-renames HEAD^1 HEAD | node scripts/check-scope.mjs",
+			"git diff --name-only --no-renames -z HEAD^1 HEAD | node scripts/check-scope.mjs",
 		);
 		expect(scope).toContain("node scripts/check-scope.mjs all");
 	});
 
-	// docs/specs/release-checks.md: publishの前に全ての検査が通る。手でも起動できる。
-	it("runs every check before publishing and by hand", () => {
-		const { on } = parse(
-			readFileSync(new URL("ci.yml", workflowsDir), "utf8"),
-		) as { on: Record<string, unknown> };
-		expect(Object.keys(on)).toEqual(
-			expect.arrayContaining(["workflow_call", "workflow_dispatch"]),
-		);
+	// docs/specs/release-checks.md: publishの前に全ての検査が通る。同じcommitで成功した手動の実行があれば、その結果を使う。
+	it("runs every check before publishing unless the commit already passed them", () => {
 		const jobs = workflow("release.yml").jobs as unknown as Record<
 			string,
-			{ uses?: string; needs?: string | string[]; if?: string }
+			{
+				uses?: string;
+				needs?: string | string[];
+				if?: string;
+				permissions?: Record<string, string>;
+				outputs?: Record<string, string>;
+				steps?: (Step & { id?: string; if?: string })[];
+			}
 		>;
 		expect(jobs.tests).toMatchObject({
 			uses: "./.github/workflows/ci.yml",
-			if: "needs.plan.outputs.publishes == 'true'",
+			if: "needs.plan.outputs.publishes == 'true' && needs.plan.outputs.tested != 'true'",
 		});
 		for (const name of ["semconv", "release"]) {
 			expect(jobs[name]?.needs).toContain("tests");
 			expect(jobs[name]?.if).toContain(
-				"(needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')",
+				"(needs.plan.outputs.publishes == 'false' || needs.plan.outputs.tested == 'true' || needs.tests.result == 'success')",
 			);
 		}
+		expect(jobs.plan?.permissions).toMatchObject({ actions: "read" });
+		expect(jobs.plan?.outputs?.tested).toBe(
+			`\${{ steps.tested.outputs.tested }}`,
+		);
+		// 全件を走らせるのは手動の実行だけである。pull requestの実行は、省いた検査があっても成功になる。
+		const lookup = jobs.plan?.steps?.find((step) => step.id === "tested")?.run;
+		expect(lookup).toContain(
+			"actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success",
+		);
+	});
+
+	// mainへのpushはpull requestで通したtestを繰り返さない。全件は、公開の前と手動で走らせる。
+	it("does not run on a push to main", () => {
+		const { on } = parse(
+			readFileSync(new URL("ci.yml", workflowsDir), "utf8"),
+		) as { on: Record<string, unknown> };
+		expect(Object.keys(on).sort()).toEqual([
+			"pull_request",
+			"workflow_call",
+			"workflow_dispatch",
+		]);
+	});
+
+	// mergeの後の観測は、ここに名指ししたworkflowのrunを待つ。mainへのpushで走らないworkflowは、現れない。
+	it("observes after a merge only workflows that run on a push to main", () => {
+		const { observe } = JSON.parse(
+			readFileSync(new URL("../.claude/harness.json", import.meta.url), "utf8"),
+		) as { observe: { workflows: string[] } };
+		const onMain = readdirSync(workflowsDir)
+			.map(
+				(file) =>
+					parse(readFileSync(new URL(file, workflowsDir), "utf8")) as {
+						name: string;
+						on: { push?: { branches?: string[] } };
+					},
+			)
+			.filter(({ on }) => on.push?.branches?.includes("main"))
+			.map(({ name }) => name);
+		expect(observe.workflows.length).toBeGreaterThan(0);
+		for (const name of observe.workflows) expect(onMain).toContain(name);
 	});
 
 	// docs/specs/release-checks.md: release PRとReleaseは同じ確認を通り、stagingのsecretは名前で渡す。

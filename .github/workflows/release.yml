@@ -19,12 +19,16 @@ jobs:
     if: vars.NPM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       semconv-changesets: ${{ steps.plan.outputs.semconv-changesets }}
       clients-changesets: ${{ steps.plan.outputs.clients-changesets }}
       semconv-release: ${{ steps.plan.outputs.semconv-release }}
       clients-release: ${{ steps.plan.outputs.clients-release }}
       publishes: ${{ steps.plan.outputs.publishes }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +73,19 @@ jobs:
           process.stdout.write(`publishes=${publishes}\n`);
           appendFileSync(process.env.GITHUB_OUTPUT, `publishes=${publishes}\n`);
           EOF
+      # このcommitで全件を走らせた手動の実行が成功していれば、その結果を使う。読めなければ走らせる。
+      # pull requestの実行は、省いた検査があっても成功になるため数えない。
+      - id: tested
+        if: steps.plan.outputs.publishes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success&per_page=1" \
+            --jq '.workflow_runs[0].html_url // empty')" || url=""
+          if [ -n "$url" ]; then
+            echo "::notice::All tests already passed on $GITHUB_SHA: $url"
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # 実物のagentで送信を確かめる。公開するcommitでは、その前に本番の受け口を、後にstagingでの動作を確かめる
   # （docs/specs/release-checks.md）。失敗すれば、CLIとpluginのpublishへ進まない。semconvは何も送らないため待たない。
@@ -86,14 +103,14 @@ jobs:
   # 失敗すれば、semconvもCLIもpluginもpublishへ進まない。
   tests:
     needs: plan
-    if: needs.plan.outputs.publishes == 'true'
+    if: needs.plan.outputs.publishes == 'true' && needs.plan.outputs.tested != 'true'
     uses: ./.github/workflows/ci.yml
 
   semconv:
     needs: [plan, tests]
     if: >-
       !cancelled() && needs.plan.outputs.semconv-release == 'true' &&
-      (needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')
+      (needs.plan.outputs.publishes == 'false' || needs.plan.outputs.tested == 'true' || needs.tests.result == 'success')
     # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
     runs-on: ubuntu-26.04
     # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。
@@ -200,7 +217,7 @@ jobs:
     needs: [plan, tests, egress, semconv]
     if: >-
       !cancelled() && needs.egress.result == 'success' &&
-      (needs.plan.outputs.publishes == 'false' || needs.tests.result == 'success')
+      (needs.plan.outputs.publishes == 'false' || needs.plan.outputs.tested == 'true' || needs.tests.result == 'success')
     # npmのtrusted publishingとprovenanceはGitHub-hosted runnerでしか使えない。
     runs-on: ubuntu-26.04
     # npmのtrusted publisherはこのenvironmentのOIDC tokenだけを受け付け、environmentはmainからの実行だけを許す。

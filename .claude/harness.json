@@ -1,7 +1,7 @@
 {
   "mode": "trust",
   "observe": {
-    "workflows": ["CI", "Release"]
+    "workflows": ["Release"]
   },
   "merge": {
     "admin": true
