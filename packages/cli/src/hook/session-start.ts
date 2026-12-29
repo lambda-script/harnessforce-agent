@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import {
+	CLI_UPDATE_STEP,
 	type ClientIdentity,
 	noticeLine,
 	updateLine,
@@ -530,7 +531,8 @@ async function selectWarning(
 	if (sent?.outcome.kind === "unauthorized")
 		return REVOKED_KEY_MESSAGES[sent.keyKind];
 	const state = await readCliUpdateState(deps.homeDir, deps.client.version);
-	if (state?.status === "unsupported") return updateLine("cli", state);
+	if (state?.status === "unsupported")
+		return updateLine("cli", state, CLI_UPDATE_STEP);
 	const sending =
 		registered.warning ??
 		(sent?.outcome.kind === "failed" ? REGISTRATION_FAILED_WARNING : undefined);
@@ -540,6 +542,7 @@ async function selectWarning(
 	if (nodeLine !== undefined) return nodeLine;
 	if (!state) return undefined;
 	return noticeLine("cli", updateStatePath(deps.homeDir), state, {
+		step: CLI_UPDATE_STEP,
 		now: deps.now(),
 		env: deps.env,
 	});

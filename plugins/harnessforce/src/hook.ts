@@ -5,6 +5,7 @@ import {
 	type ClientIdentity,
 	cliBelowRequiredLine,
 	noticeLine,
+	pluginUpdateStep,
 	readSavedUpdateState,
 	readUpdateState,
 	recheckClientStatus,
@@ -71,7 +72,10 @@ import {
 	readClaudeTurn,
 	sendPendingTurns,
 } from "@harnessforce/agent-core/session-turn";
-import { recordWaits } from "@harnessforce/agent-core/session-wait";
+import {
+	pendingToolCall,
+	recordWaits,
+} from "@harnessforce/agent-core/session-wait";
 import {
 	parseTranscript,
 	transcriptSessionImport,
@@ -188,7 +192,10 @@ const pluginStatePath = (env: Env) =>
 // CLIが自身の状態を置くfile。`harnessforce allow`が終了コード5で終わったときに確かめ直す。
 const cliStatePath = (homeDir: string) =>
 	join(homeDir, ".harnessforce", "update-status.json");
-const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
+// directoryはpackageを取ってくるshellの形の文字列を指摘するため、commandを書かずにpackageの名前を示す。
+const CLI_UPDATE_PROSE =
+	"Update the npm package `@harnessforce/cli` to its latest version";
+const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli", CLI_UPDATE_PROSE);
 
 // resumeとcompactは同じsessionの継続なので送らない。未知のsourceも送らない。
 const REGISTERING_SOURCES = new Set(["startup", "clear", "fork"]);
@@ -787,7 +794,7 @@ async function cliVersionLine(
 	const output = await deps.readCliVersion(input.cwd);
 	return output === undefined
 		? undefined
-		: cliBelowRequiredLine(output, deps.requiredCliVersion);
+		: cliBelowRequiredLine(output, deps.requiredCliVersion, CLI_UPDATE_PROSE);
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、CLIがpluginの必要とする版より古い、
@@ -805,7 +812,11 @@ async function withUpdateLine(
 		: undefined;
 	const isPinned = () => deps.isPluginPinned().catch(() => false);
 	if (state?.status === "unsupported")
-		return updateLine("claude-code-plugin", state, await isPinned());
+		return updateLine(
+			"claude-code-plugin",
+			state,
+			pluginUpdateStep(state.latest, await isPinned()),
+		);
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
@@ -816,7 +827,10 @@ async function withUpdateLine(
 		now: deps.now(),
 		env: deps.env,
 		isSuppressed: () => deps.isPluginAutoUpdateEffective(input.cwd),
-		isPinned: state.status === "current" ? false : await isPinned(),
+		step: pluginUpdateStep(
+			state.latest,
+			state.status === "current" ? false : await isPinned(),
+		),
 	});
 }
 
@@ -974,13 +988,18 @@ async function sendSessionWaits(
 ): Promise<void> {
 	const store = usageStoreOf(input.sessionId, deps.env);
 	if (!store) return;
+	const transcript = input.fields.transcript_path;
+	const asked =
+		event === "Notification" && typeof transcript === "string"
+			? await pendingToolCall(transcript)
+			: undefined;
 	const waits = await recordWaits(event, {
 		agent: "claude_code",
 		sessionId: input.sessionId,
-		toolName: input.fields.tool_name,
+		toolName: asked?.toolName,
 		// 利用の記録と同じdirectoryに置き、残った印を同じ保持期間で消す。
 		markOf: (kind) => join(store.dir, `${input.sessionId}.wait-${kind}`),
-		now: deps.now(),
+		now: asked?.askedAt ?? deps.now(),
 	});
 	if (waits.length === 0) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
