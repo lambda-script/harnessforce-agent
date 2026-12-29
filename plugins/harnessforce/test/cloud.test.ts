@@ -250,7 +250,7 @@ describe("the Claude Code cloud session", () => {
 		expect(h.bodiesTo("/v1/imports/sessions")[0]).toEqual([
 			{
 				agent: "claude_code",
-				source: "import",
+				source: "cloud",
 				agent_session_id: "s-1",
 				first_prompt_id: "p-1",
 				repository: "github.com/acme/web",
