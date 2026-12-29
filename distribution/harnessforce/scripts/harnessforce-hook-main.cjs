@@ -1082,11 +1082,8 @@ async function readClaudeRateLimits(homeDir, sessionId, now) {
 }
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
-const UPDATE_COMMANDS = {
-	cli: "npm install -g @harnessforce/cli@latest",
-	"claude-code-plugin": "claude plugin update harnessforce@harnessforce-agent"
-};
 const pinnedPluginUpdateCommand = (latest) => `harnessforce login --plugin-version ${latest ?? "<version>"}`;
+const pluginUpdateStep = (latest, isPinned) => `Update it: \`${isPinned ? pinnedPluginUpdateCommand(latest) : "claude plugin update harnessforce@harnessforce-agent"}\``;
 const DISPLAY_NAMES = {
 	cli: "CLI",
 	"claude-code-plugin": "plugin"
@@ -1188,17 +1185,16 @@ const utcDate = (instant) => new Intl.DateTimeFormat("en-CA", {
 	month: "2-digit",
 	day: "2-digit"
 }).format(new Date(instant));
-const unsupportedLine = (component, command = UPDATE_COMMANDS[component]) => `This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. Update it: \`${command}\``;
-function updateLine(component, update, isPinned = false) {
+const unsupportedLine = (component, step) => `This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. ${step}`;
+function updateLine(component, update, step) {
 	const name = DISPLAY_NAMES[component];
-	const command = isPinned && component === "claude-code-plugin" ? pinnedPluginUpdateCommand(update.latest) : UPDATE_COMMANDS[component];
 	switch (update.status) {
-		case "unsupported": return unsupportedLine(component, command);
+		case "unsupported": return unsupportedLine(component, step);
 		case "deprecated": {
 			const stops = `stops sending on ${utcDate(update.deadline ?? "")} (00:00 UTC)`;
-			return update.reason === "security" ? `A security update for Harnessforce ${name} is available. This version ${stops}. Update it: \`${command}\`` : `This Harnessforce ${name} version ${stops}. Update it: \`${command}\``;
+			return update.reason === "security" ? `A security update for Harnessforce ${name} is available. This version ${stops}. ${step}` : `This Harnessforce ${name} version ${stops}. ${step}`;
 		}
-		case "outdated": return `Harnessforce ${name} ${update.latest} is available. Update it: \`${command}\``;
+		case "outdated": return `Harnessforce ${name} ${update.latest} is available. ${step}`;
 		default: return;
 	}
 }
@@ -1208,13 +1204,13 @@ const versionParts = (version) => MAJOR_MINOR_PATCH.exec(version)?.slice(1).map(
 * client-updates.md「pluginが必要とするCLIの版」: 導入済みのCLIが必要な版より古いときの1行。出力が読めなければ判定しない。
 * 送信の可否はserverの判定だけで決まるため、この1行は送信を止めない。
 */
-function cliBelowRequiredLine(versionOutput, required) {
+function cliBelowRequiredLine(versionOutput, required, step) {
 	const installed = versionParts(versionOutput);
 	const needed = versionParts(required);
 	if (!installed || !needed) return void 0;
 	const differing = installed.findIndex((part, i) => part !== needed[i]);
 	if (differing < 0 || (installed[differing] ?? 0) > (needed[differing] ?? 0)) return void 0;
-	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. Update it: \`${UPDATE_COMMANDS.cli}\``;
+	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. ${step}`;
 }
 function shouldShowOutdated(state, now, env) {
 	if (state.status !== "outdated" || env.NO_UPDATE_NOTIFIER || env.CI) return false;
@@ -1234,7 +1230,7 @@ async function noticeLine(component, statePath, state, options) {
 		if (!shouldShowOutdated(state, options.now, options.env) || await options.isSuppressed?.()) return void 0;
 		await markOutdatedShown(statePath, state, options.now).catch(() => {});
 	}
-	return updateLine(component, state, options.isPinned);
+	return updateLine(component, state, options.step);
 }
 /**
 * unsupportedを受けてから24時間以上経っていれば、資格情報を送らずに`GET /v1/client-status`で確かめ直す
@@ -1743,7 +1739,7 @@ function snapshotRules(rules, components) {
 // skills/using-harnessforce/linking.md?raw
 var linking_default = "Harnessforce links work to Issues. Use the `record-session` skill; an agent that cannot load skills runs the `harnessforce session` commands (`start`, `candidates`, `complete`; see `harnessforce session --help`) with the session ID above:\n- The user names an Issue (such as `ENG-42`) or `HARNESSFORCE_ISSUE` is set: run `harnessforce session start` then, even mid-session.\n- The work commits changes and no Issue is named: run `harnessforce session start` with the Issue in the branch name if it resolves; otherwise run `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue.\nWhichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends. Otherwise record nothing. A delegated subagent does not record; its parent does. Never pass prompts, code, or secrets to these commands.\n";
 // skills/using-harnessforce/SKILL.md?raw
-var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session; `search_artifacts` for how many pull requests merge, how long they take, and what they cost; `get_metric_catalog`, then `get_metric_series` with names from the catalog, for the trend of cost and other metrics. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, the compactions, and the turns a rate limit ended. Names and counts only |\n| PermissionRequest, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. Never the prompt or the command. At SessionEnd, the open waits are ended |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent. Also sends the turn's numbers: the context used and its window, compactions, and the kind and size of attachments, without their contents or names |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
+var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session; `search_artifacts` for how many pull requests merge, how long they take, and what they cost; `get_metric_catalog`, then `get_metric_series` with names from the catalog, for the trend of cost and other metrics. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, Notification, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission prompts left unanswered for about 6 seconds, the compactions, and the turns a rate limit ended. Names and counts only |\n| PermissionRequest, Notification, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. A permission prompt is seen by `PermissionRequest` in Codex and by `Notification` in Claude Code, where the tool name and the start time are read from the end of the transcript on this machine. Never the prompt or the command. At SessionEnd, the open waits are ended |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent. Also sends the turn's numbers: the context used and its window, compactions, and the kind and size of attachments, without their contents or names |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
 // ../../packages/agent-core/src/using-harnessforce.ts
 const normalized = (text) => text.replace(/\r\n/g, "\n");
 const usingHarnessforceBody = normalized(SKILL_default).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd();
@@ -1970,6 +1966,10 @@ const WAIT_CHANGES = /* @__PURE__ */ new Map([
 		ends: [],
 		starts: "permission"
 	}],
+	["Notification", {
+		ends: [],
+		starts: "permission"
+	}],
 	["PostToolUse", { ends: ["permission"] }],
 	["PostToolUseFailure", { ends: ["permission"] }],
 	["UserPromptSubmit", { ends: ["permission", "turn"] }],
@@ -2011,6 +2011,64 @@ async function recordWaits(event, { agent, sessionId, toolName, markOf, now }) {
 		edge: "start"
 	});
 	return waits;
+}
+const TAIL_BYTES = 1048576;
+const SUBAGENT_TOOLS = /* @__PURE__ */ new Set([
+	"Agent",
+	"Task",
+	"Skill"
+]);
+async function readTail(path) {
+	const file = await (0, node_fs_promises.open)(path, "r");
+	try {
+		const { size } = await file.stat();
+		const length = Math.min(size, TAIL_BYTES);
+		const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, size - length);
+		return buffer.toString("utf8", 0, bytesRead);
+	} finally {
+		await file.close();
+	}
+}
+/**
+* correlation.md「agentの待ち」: Claude Codeの`Notification`は、tool名を持たず、許可の確認を出してから数秒後に発火する。
+* transcriptの結果の無い最初の呼び出しを、確認を出した呼び出しとする。確認を出した時刻は、その呼び出しと、直前に
+* 終わった呼び出しの結果の遅い方である。tool名と時刻の他は読まない。決められなければundefined。
+*/
+async function pendingToolCall(transcriptPath) {
+	const text = await readTail(transcriptPath).catch(() => "");
+	const pending = /* @__PURE__ */ new Map();
+	let lastResultAt = 0;
+	for (const line of text.split("\n")) {
+		let row;
+		try {
+			row = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (!isObject(row) || row.isSidechain === true) continue;
+		const at = Date.parse(String(row.timestamp));
+		const content = isObject(row.message) ? row.message.content : void 0;
+		if (Number.isNaN(at)) continue;
+		if (row.type === "user" && typeof content === "string" && !row.isMeta) pending.clear();
+		if (!Array.isArray(content)) continue;
+		for (const block of content) {
+			if (!isObject(block)) continue;
+			if (block.type === "tool_use" && typeof block.name === "string") pending.set(block.id, {
+				name: block.name,
+				at
+			});
+			if (block.type === "tool_result") {
+				pending.delete(block.tool_use_id);
+				lastResultAt = at;
+			}
+		}
+	}
+	const [first] = pending.values();
+	if (!first || [...pending.values()].some((c) => SUBAGENT_TOOLS.has(c.name))) return void 0;
+	return {
+		toolName: first.name,
+		askedAt: new Date(Math.max(first.at, lastResultAt))
+	};
 }
 // ../../packages/agent-core/src/transcript-evidence.ts
 const SUMMARY = /^\[(detached HEAD|[^\s\]]+)(?: \(root-commit\))? ([0-9a-f]{7,64})\](?: |$)/;
@@ -2359,14 +2417,15 @@ const claudeModels = (session) => session.models.length > 0 && session.models.le
 	cache_write_tokens: m.cacheCreationTokens
 })) : void 0;
 /**
-* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
-* 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。`source`、repository、branchは
+* 呼び出し側が決める。`harnessforce import`は`import`と帰属先、cloudのsessionのhookは`cloud`と登録の値とする。serverは
+* Workspace用のkeyで届いた要素のうち`cloud`だけを受け付ける（agent-coverage.md「Claude Codeのcloud」）。
 */
-function transcriptSessionImport(session, repository, branch) {
+function transcriptSessionImport(session, source, repository, branch) {
 	const models = claudeModels(session);
 	return {
 		agent: "claude_code",
-		source: "import",
+		source,
 		agent_session_id: session.sessionId,
 		...session.firstPromptId ? { first_prompt_id: session.firstPromptId } : {},
 		repository,
@@ -3264,7 +3323,8 @@ async function sendUnsentUsage(store, destination, deps) {
 // src/hook.ts
 const pluginStatePath = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "update-status.json") : void 0;
 const cliStatePath = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "update-status.json");
-const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
+const CLI_UPDATE_PROSE = "Update the npm package `@harnessforce/cli` to its latest version";
+const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli", CLI_UPDATE_PROSE);
 const REGISTERING_SOURCES = /* @__PURE__ */ new Set([
 	"startup",
 	"clear",
@@ -3499,16 +3559,16 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 	}, "config snapshot", deps);
 }
 /**
-* 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+* 画面の無い実行（`claude -p`とAgent SDK）か。
 * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
 */
-const waitsForStopFailure = (env) => env.CLAUDE_CODE_SESSION_ATTENDED !== "0" && !env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
+const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 async function createUsageState(usage, agent, destination, identifiers, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
 		...agent === "claude_code" ? {} : { agent },
-		...agent === "claude_code" && waitsForStopFailure(env) ? { countsLimitHits: true } : {},
+		...agent === "claude_code" && !isHeadless(env) ? { countsLimitHits: true } : {},
 		workspaceId,
 		identifiers,
 		sentLength: 0,
@@ -3605,14 +3665,14 @@ async function isPluginBlocked(deps, recheck) {
 async function cliVersionLine(input, deps) {
 	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return void 0;
 	const output = await deps.readCliVersion(input.cwd);
-	return output === void 0 ? void 0 : cliBelowRequiredLine(output, deps.requiredCliVersion);
+	return output === void 0 ? void 0 : cliBelowRequiredLine(output, deps.requiredCliVersion, CLI_UPDATE_PROSE);
 }
 async function withUpdateLine(notice, cliLine, input, deps) {
 	if (notice && notice.kind !== "sending") return notice.message;
 	const statePath = pluginStatePath(deps.env);
 	const state = statePath ? await readUpdateState(statePath, deps.client.version) : void 0;
 	const isPinned = () => deps.isPluginPinned().catch(() => false);
-	if (state?.status === "unsupported") return updateLine("claude-code-plugin", state, await isPinned());
+	if (state?.status === "unsupported") return updateLine("claude-code-plugin", state, pluginUpdateStep(state.latest, await isPinned()));
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
@@ -3622,7 +3682,7 @@ async function withUpdateLine(notice, cliLine, input, deps) {
 		now: deps.now(),
 		env: deps.env,
 		isSuppressed: () => deps.isPluginAutoUpdateEffective(input.cwd),
-		isPinned: state.status === "current" ? false : await isPinned()
+		step: pluginUpdateStep(state.latest, state.status === "current" ? false : await isPinned())
 	});
 }
 /**
@@ -3716,12 +3776,14 @@ async function resendRegistration(input, pad, added, deps) {
 async function sendSessionWaits(event, input, deps, deadlineMs) {
 	const store = usageStoreOf(input.sessionId, deps.env);
 	if (!store) return;
+	const transcript = input.fields.transcript_path;
+	const asked = event === "Notification" && typeof transcript === "string" ? await pendingToolCall(transcript) : void 0;
 	const waits = await recordWaits(event, {
 		agent: "claude_code",
 		sessionId: input.sessionId,
-		toolName: input.fields.tool_name,
+		toolName: asked?.toolName,
 		markOf: (kind) => (0, node_path.join)(store.dir, `${input.sessionId}.wait-${kind}`),
-		now: deps.now()
+		now: asked?.askedAt ?? deps.now()
 	});
 	if (waits.length === 0) return;
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
@@ -3743,8 +3805,18 @@ async function sendSessionWaits(event, input, deps, deadlineMs) {
 }
 const onWaitEvent = (input, deps) => sendSessionWaits(input.fields.hook_event_name, input, deps);
 const SESSION_END_BUDGET_MS = 1e3;
+const HEADLESS_EXIT_HOLD_MS = 1200;
+async function holdExitForTelemetry(deps) {
+	if (!isHeadless(deps.env) || !await deps.isTelemetryConfigured()) return;
+	const remainingMs = deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	if (remainingMs > 0) await deps.sleep(remainingMs);
+}
 async function onSessionEnd(input, deps) {
-	await Promise.all([sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)), sendUsageAtEnd(input, deps)]);
+	await Promise.all([
+		sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)),
+		sendUsageAtEnd(input, deps),
+		holdExitForTelemetry(deps).catch(logError(deps))
+	]);
 }
 async function sendUsageAtEnd(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
@@ -3817,7 +3889,7 @@ async function sendCloudSessionImport(input, deps) {
 	if (!destination) return;
 	const parsed = await parseTranscript(transcriptPath);
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
-	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, "cloud", registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
 }
 const STOP_USAGE_BUDGET_MS = 5e3;
 async function sendUsageAtStop(input, deps) {
@@ -4348,6 +4420,7 @@ async function main() {
 		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),
 		git: createGitRunner({
 			platform: process.platform,

@@ -1,0 +1,36 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "harnessforce-mcp",
+	"description": "See how far the work you hand to AI agents has gone on each issue, where it stopped, and what CI and review said. Record agent sessions against issues and look up sessions, traces and alerts.",
+	"author": {
+		"name": "Lambda Script",
+		"url": "https://harnessforce.dev"
+	},
+	"homepage": "https://harnessforce.dev",
+	"repository": "https://github.com/lambda-script/harnessforce-agent",
+	"license": "Apache-2.0",
+	"keywords": ["harnessforce", "mcp", "coding-agents", "observability"],
+	"extensions": {
+		"com.openai": {
+			"interface": {
+				"displayName": "Harnessforce",
+				"shortDescription": "AI agent work, issue by issue",
+				"longDescription": "Harnessforce shows how far the development work you hand to AI agents has gone on each issue, where it stopped, and what CI and review said, so your team can decide the next step with the evidence in front of it.\n\nWith this connector, your AI assistant works with the same permissions you have in your Harnessforce workspace:\n\n- Read an issue with its linked pull requests, agent sessions, CI runs and reviews, and the timeline of how the work went.\n- Record a session against an issue when you start work, and complete it when you finish.\n- Look up sessions, traces and logs to find the step that failed, and compare cost, time and outcome across sessions.\n- Check alerts, evaluations and the quality of merged pull requests.\n\nYou approve access once in the browser and choose one workspace and one project. Every call runs as you and follows your role in the workspace. Prompts and other content are returned only when your workspace stores them and lets you read them. Text that other people wrote, such as issue titles, is returned as data.\n\nRequires a Harnessforce account and membership in a workspace with at least one project.",
+				"developerName": "Lambda Script",
+				"category": "Developer Tools",
+				"capabilities": ["Read", "Write"],
+				"websiteURL": "https://harnessforce.dev",
+				"supportURL": "https://harnessforce.dev/en/about",
+				"privacyPolicyURL": "https://harnessforce.dev/en/legal/privacy",
+				"termsOfServiceURL": "https://harnessforce.dev/en/legal/terms",
+				"defaultPrompt": [
+					"What happened on issue ENG-1?",
+					"Show the agent sessions from the last 7 days with their cost.",
+					"Are any alerts firing right now?"
+				],
+				"logo": "./assets/logo.png",
+				"composerIcon": "./assets/logo.png"
+			}
+		}
+	}
+}

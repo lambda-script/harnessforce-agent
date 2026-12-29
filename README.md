@@ -16,7 +16,7 @@ Claude Code and Codex. To start in Claude Code, install the plugin from this rep
 
 # harnessforce-agent
 
-[![CI](https://github.com/lambda-script/harnessforce-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lambda-script/harnessforce-agent/actions/workflows/ci.yml)
+[![Release](https://github.com/lambda-script/harnessforce-agent/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/lambda-script/harnessforce-agent/actions/workflows/release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![npm @harnessforce/cli](https://img.shields.io/npm/v/@harnessforce/cli?label=%40harnessforce%2Fcli)](https://www.npmjs.com/package/@harnessforce/cli)
 [![npm @harnessforce/semconv](https://img.shields.io/npm/v/@harnessforce/semconv?label=%40harnessforce%2Fsemconv)](https://www.npmjs.com/package/@harnessforce/semconv)
@@ -231,7 +231,7 @@ flowchart LR
 - **Claude Code** runs the `harnessforce` plugin. Its hooks register each session and its config snapshot
   (`SessionStart`, `UserPromptSubmit`); count the skills, commands, subagents and MCP servers the session
   uses and send one usage summary per session (`PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`,
-  `PermissionRequest`, `PostCompact`, `StopFailure` on a rate limit, `SessionEnd`); and record the repository and branch the session works
+  `Notification` of a permission prompt, `PostCompact`, `StopFailure` on a rate limit, `SessionEnd`); and record the repository and branch the session works
   in, sending them at the end of a turn (`CwdChanged`, `PostToolUse` of `Write`, `Edit` and `Bash`, `Stop`). They use
   the Workspace key from managed settings, or the user key that `harnessforce otel-headers` reads from the
   keychain. The `using-harnessforce` skill tells the agent which skill fits a request and what is
@@ -281,6 +281,7 @@ Discussions and issues are public; do not post Workspace data, keys, tokens or p
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Building the local marketplace](docs/runbooks/local-marketplace.md)
 - [Releasing](docs/runbooks/releasing.md)
+- [Submitting to the Codex plugin directory](docs/runbooks/codex-directory-submission.md)
 
 ## License
 

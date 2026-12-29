@@ -3,23 +3,20 @@ import { constants } from "node:fs";
 import { access, open, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 // ../../packages/agent-core/src/client-update.ts
-const UPDATE_COMMANDS = {
-	cli: "npm install -g @harnessforce/cli@latest",
-	"claude-code-plugin": "claude plugin update harnessforce@harnessforce-agent"
-};
+const CLI_UPDATE_STEP = "Update it: `npm install -g @harnessforce/cli@latest`";
 const MAJOR_MINOR_PATCH = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\r?\n?$/;
 const versionParts = (version) => MAJOR_MINOR_PATCH.exec(version)?.slice(1).map(Number);
 /**
 * client-updates.md「pluginが必要とするCLIの版」: 導入済みのCLIが必要な版より古いときの1行。出力が読めなければ判定しない。
 * 送信の可否はserverの判定だけで決まるため、この1行は送信を止めない。
 */
-function cliBelowRequiredLine(versionOutput, required) {
+function cliBelowRequiredLine(versionOutput, required, step) {
 	const installed = versionParts(versionOutput);
 	const needed = versionParts(required);
 	if (!installed || !needed) return void 0;
 	const differing = installed.findIndex((part, i) => part !== needed[i]);
 	if (differing < 0 || (installed[differing] ?? 0) > (needed[differing] ?? 0)) return void 0;
-	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. Update it: \`${UPDATE_COMMANDS.cli}\``;
+	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. ${step}`;
 }
 // ../../packages/agent-core/src/process/lookup.ts
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
@@ -577,7 +574,7 @@ async function run(args) {
 			encoding: "utf8",
 			windowsVerbatimArguments: version.verbatim
 		});
-		const line = result.status === 0 ? cliBelowRequiredLine(result.stdout, REQUIRED_CLI_VERSION) : void 0;
+		const line = result.status === 0 ? cliBelowRequiredLine(result.stdout, REQUIRED_CLI_VERSION, CLI_UPDATE_STEP) : void 0;
 		if (line !== void 0) {
 			process.stderr.write(`${line}\n`);
 			return 1;

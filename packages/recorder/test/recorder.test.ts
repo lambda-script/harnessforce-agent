@@ -9,6 +9,7 @@ import {
 	DEFAULT_RECORDING_CONFIG,
 	type RecordingConfig,
 } from "../src/config.js";
+import { RRWEB_VERSION_TAG } from "../src/format.js";
 import {
 	MAX_CONSOLE_EVENTS,
 	MAX_CONSOLE_VALUE_LENGTH,
@@ -320,6 +321,45 @@ describe("recorder", () => {
 		expect(metadata.startedAt).toBe(new Date(Math.min(...times)).toISOString());
 		expect(metadata.endedAt).toBe(new Date(Math.max(...times)).toISOString());
 		expect(metadata.notRecorded).toEqual(["canvas", "cross_origin_iframe"]);
+	});
+
+	const versionEvents = (events: { type: number; data: unknown }[]) =>
+		events.filter(
+			(event) => (event.data as { tag?: string }).tag === RRWEB_VERSION_TAG,
+		);
+
+	it("starts the recording with one event that names the rrweb version, however many pages it has", async () => {
+		const { origin } = await app();
+		const { events, metadata } = await record({}, async (context) => {
+			await (await context.newPage()).goto(`${origin}/signin`);
+			await (await context.newPage()).goto(`${origin}/detail`);
+		});
+		const times = events.map(
+			(event) => (event as unknown as { timestamp: number }).timestamp,
+		);
+
+		expect(events[0]).toEqual({
+			type: 5,
+			data: {
+				tag: "harnessforce:rrweb-version",
+				payload: { version: metadata.rrwebVersion },
+			},
+			timestamp: Math.min(...times),
+		});
+		expect(versionEvents(events)).toHaveLength(1);
+	});
+
+	it("names the rrweb version in a recording of a journey that loaded no page", async () => {
+		const { events, metadata } = await record({}, async () => {});
+
+		expect(versionEvents(events)).toHaveLength(1);
+		expect(events).toHaveLength(1);
+		expect(metadata.eventCount).toBe(1);
+		expect(metadata.startedAt).toBe(metadata.endedAt);
+		expect(events[0]).toHaveProperty(
+			"timestamp",
+			Date.parse(metadata.startedAt),
+		);
 	});
 });
 

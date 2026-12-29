@@ -262,16 +262,16 @@ describe("built marketplace", () => {
 
 	// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
 	const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
-	// Grok Buildはexec形式の`args`を読まないため、shell形式とする（agent-coverage.md「Grok Build」）。
 	const hookCommand = (arg: string) => ({
 		type: "command",
-		command: `node "${pluginRoot}/scripts/harnessforce-hook.cjs" ${arg}`,
+		command: "node",
+		args: [`${pluginRoot}/scripts/harnessforce-hook.cjs`, arg],
 	});
 
 	it.each([
 		["SessionStart", "session-start"],
 		["SessionEnd", "session-end"],
-	])("runs the bundled hook for %s in shell form", (event, arg) => {
+	])("runs the bundled hook for %s in exec form", (event, arg) => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
 		);
@@ -327,13 +327,17 @@ describe("built marketplace", () => {
 		]);
 	});
 
-	it("counts PermissionRequest and sends its wait in separate groups", () => {
+	it("counts a permission prompt and sends its wait in separate groups", () => {
 		const { hooks } = readJson(
 			join(marketplace, "plugins/harnessforce/hooks/hooks.json"),
 		);
-		expect(hooks.PermissionRequest).toEqual([
-			{ hooks: [{ ...hookCommand("permission-request"), async: true }] },
-			waitGroup(),
+		const matcher = "^permission_prompt$";
+		expect(hooks.Notification).toEqual([
+			{
+				matcher,
+				hooks: [{ ...hookCommand("permission-request"), async: true }],
+			},
+			{ matcher, ...waitGroup() },
 		]);
 	});
 
@@ -370,25 +374,67 @@ describe("built marketplace", () => {
 	});
 
 	// correlation.md「接続先」: MCP serverのURLはCLIの既定の接続先と同じbuildの入力から作る。
-	// shell形のcommandは、pathの空白をquoteで守る。Grok Buildは`args`を読まないためshell形にしている。
+	// agent-coverage.md「Grok Build」: Terminal UIはexec形式の`args`を読まないため、自分のmanifestからshell形式のhookを読む。
+	it("gives the Grok Build terminal UI the shell form of the hooks from its own manifest", () => {
+		const root = join(marketplace, "plugins/harnessforce");
+		const manifest = readJson(join(root, ".grok-plugin/plugin.json"));
+		expect(manifest).toEqual({
+			name: "harnessforce",
+			version: readJson(join(root, ".claude-plugin/plugin.json")).version,
+			description: expect.any(String),
+			hooks: "./grok/terminal-hooks.json",
+		});
+		const { hooks } = readJson(join(root, manifest.hooks));
+		const claude = readJson(join(root, "hooks/hooks.json")).hooks;
+		expect(Object.keys(hooks).sort()).toEqual(
+			Object.keys(claude)
+				.map((event) =>
+					event === "Notification" ? "PermissionRequest" : event,
+				)
+				.sort(),
+		);
+		expect(hooks.SessionStart).toEqual([
+			{
+				hooks: [
+					{
+						type: "command",
+						command: `node "${pluginRoot}/scripts/harnessforce-hook.cjs" session-start`,
+						timeout: 10,
+					},
+				],
+			},
+		]);
+	});
+
+	// shell形のcommandはpathの空白をquoteで守り、exec形式はshellを通さない。
 	it.skipIf(process.platform === "win32")(
-		"runs the hook command from a plugin folder whose path has spaces and a dollar sign",
+		"runs both forms of the hook command from a plugin folder whose path has spaces and a dollar sign",
 		() => {
 			const root = join(tempDir("hf-shell-"), "a folder $x");
 			cpSync(join(marketplace, "plugins/harnessforce"), root, {
 				recursive: true,
 			});
-			const [{ hooks }] = readJson(join(root, "hooks/hooks.json")).hooks
-				.SessionStart;
-			const result = spawnSync("sh", ["-c", hooks[0].command], {
-				env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: root },
-				input: "not json",
-				encoding: "utf8",
-			});
-			expect({ status: result.status, stderr: result.stderr }).toEqual({
-				status: 0,
-				stderr: "",
-			});
+			const handlerOf = (file: string) =>
+				readJson(join(root, file)).hooks.SessionStart[0].hooks[0];
+			const env = { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: root };
+			const options = { env, input: "not json", encoding: "utf8" } as const;
+			const { command, args } = handlerOf("hooks/hooks.json");
+			for (const result of [
+				spawnSync(
+					command,
+					args.map((arg: string) => arg.replace(pluginRoot, () => root)),
+					options,
+				),
+				spawnSync(
+					"sh",
+					["-c", handlerOf("grok/terminal-hooks.json").command],
+					options,
+				),
+			])
+				expect({ status: result.status, stderr: result.stderr }).toEqual({
+					status: 0,
+					stderr: "",
+				});
 		},
 	);
 

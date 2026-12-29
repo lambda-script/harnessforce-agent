@@ -5,6 +5,7 @@ import {
 	type ClientIdentity,
 	cliBelowRequiredLine,
 	noticeLine,
+	pluginUpdateStep,
 	readSavedUpdateState,
 	readUpdateState,
 	recheckClientStatus,
@@ -71,7 +72,10 @@ import {
 	readClaudeTurn,
 	sendPendingTurns,
 } from "@harnessforce/agent-core/session-turn";
-import { recordWaits } from "@harnessforce/agent-core/session-wait";
+import {
+	pendingToolCall,
+	recordWaits,
+} from "@harnessforce/agent-core/session-wait";
 import {
 	parseTranscript,
 	transcriptSessionImport,
@@ -142,6 +146,7 @@ export type HookDeps = {
 	now: () => Date;
 	// hookのprocessが始まった時刻（ms）。SessionEndの送信の予算はここから数える。
 	processStartMs: number;
+	sleep: (ms: number) => Promise<void>;
 	git: RunGit;
 	// buildの接続先と同じ環境のingest。cloudのsessionはここへだけ送る（agent-coverage.md「cloudの動作」）。
 	cloudIngest: URL | undefined;
@@ -197,7 +202,10 @@ const pluginStatePath = (env: Env) =>
 // CLIが自身の状態を置くfile。`harnessforce allow`が終了コード5で終わったときに確かめ直す。
 const cliStatePath = (homeDir: string) =>
 	join(homeDir, ".harnessforce", "update-status.json");
-const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
+// directoryはpackageを取ってくるshellの形の文字列を指摘するため、commandを書かずにpackageの名前を示す。
+const CLI_UPDATE_PROSE =
+	"Update the npm package `@harnessforce/cli` to its latest version";
+const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli", CLI_UPDATE_PROSE);
 
 // resumeとcompactは同じsessionの継続なので送らない。未知のsourceも送らない。
 const REGISTERING_SOURCES = new Set(["startup", "clear", "fork"]);
@@ -574,12 +582,12 @@ async function sendConfigSnapshot(
 
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
 /**
- * 画面の無い実行（`claude -p`とAgent SDK）は、最後の`StopFailure`のhookを待たずに終わる（Claude Code 2.1.355で観測）。
+ * 画面の無い実行（`claude -p`とAgent SDK）か。
  * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
  */
-const waitsForStopFailure = (env: Env) =>
-	env.CLAUDE_CODE_SESSION_ATTENDED !== "0" &&
-	!env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-");
+const isHeadless = (env: Env) =>
+	env.CLAUDE_CODE_SESSION_ATTENDED === "0" ||
+	Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 
 async function createUsageState(
 	usage: UsageStore,
@@ -593,7 +601,7 @@ async function createUsageState(
 	await createState(usage, {
 		...(agent === "claude_code" ? {} : { agent }),
 		// Grok Buildは上限を知る手段を配線していないため、0回と言えない。
-		...(agent === "claude_code" && waitsForStopFailure(env)
+		...(agent === "claude_code" && !isHeadless(env)
 			? { countsLimitHits: true }
 			: {}),
 		workspaceId,
@@ -817,7 +825,7 @@ async function cliVersionLine(
 	const output = await deps.readCliVersion(input.cwd);
 	return output === undefined
 		? undefined
-		: cliBelowRequiredLine(output, deps.requiredCliVersion);
+		: cliBelowRequiredLine(output, deps.requiredCliVersion, CLI_UPDATE_PROSE);
 }
 
 // correlation.md「hookの警告」の順: 401、clientの版が対応外、送信の設定と失敗の警告、CLIがpluginの必要とする版より古い、
@@ -835,7 +843,11 @@ async function withUpdateLine(
 		: undefined;
 	const isPinned = () => deps.isPluginPinned().catch(() => false);
 	if (state?.status === "unsupported")
-		return updateLine("claude-code-plugin", state, await isPinned());
+		return updateLine(
+			"claude-code-plugin",
+			state,
+			pluginUpdateStep(state.latest, await isPinned()),
+		);
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
@@ -846,7 +858,10 @@ async function withUpdateLine(
 		now: deps.now(),
 		env: deps.env,
 		isSuppressed: () => deps.isPluginAutoUpdateEffective(input.cwd),
-		isPinned: state.status === "current" ? false : await isPinned(),
+		step: pluginUpdateStep(
+			state.latest,
+			state.status === "current" ? false : await isPinned(),
+		),
 	});
 }
 
@@ -1022,13 +1037,18 @@ async function sendSessionWaits(
 ): Promise<void> {
 	const store = usageStoreOf(input.sessionId, deps.env);
 	if (!store) return;
+	const transcript = input.fields.transcript_path;
+	const asked =
+		event === "Notification" && typeof transcript === "string"
+			? await pendingToolCall(transcript)
+			: undefined;
 	const waits = await recordWaits(event, {
 		agent: "claude_code",
 		sessionId: input.sessionId,
-		toolName: input.fields.tool_name,
+		toolName: asked?.toolName,
 		// 利用の記録と同じdirectoryに置き、残った印を同じ保持期間で消す。
 		markOf: (kind) => join(store.dir, `${input.sessionId}.wait-${kind}`),
-		now: deps.now(),
+		now: asked?.askedAt ?? deps.now(),
 	});
 	if (waits.length === 0) return;
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
@@ -1064,6 +1084,18 @@ const onWaitEvent = (input: HookInput, deps: Deps) =>
 // correlation.md「送る契機」: SessionEndのhook全体の1.5秒の予算のうち、processの開始から使う時間。残りは余裕とする。
 const SESSION_END_BUDGET_MS = 1000;
 
+// Claude Codeは終了時のテレメトリの送信を約2秒で打ち切り、`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`を大きくしても延びないが、
+// SessionEndのhookが動く間は送信が続く。短い`claude -p`は終了の間際に`otelHeadersHelper`の起動と全ての送信を行うため、
+// このprocessの開始からこの時間まで終わらずに待つ。SessionEndの予算の1.5秒を超えるとhookが打ち切られるため、残りを起動の余裕とする。
+const HEADLESS_EXIT_HOLD_MS = 1200;
+
+async function holdExitForTelemetry(deps: Deps): Promise<void> {
+	if (!isHeadless(deps.env) || !(await deps.isTelemetryConfigured())) return;
+	const remainingMs =
+		deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	if (remainingMs > 0) await deps.sleep(remainingMs);
+}
+
 // 利用の要約は`harnessforce allow`を起動せず、固定のkey（Workspace用のkeyかpluginの設定のkey）を選ぶ場合だけ送る。JSONの出力は捨てられるためstdoutへ書かない。
 async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 	await Promise.all([
@@ -1074,6 +1106,7 @@ async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 			deps.processStartMs + SESSION_END_BUDGET_MS,
 		).catch(logError(deps)),
 		sendUsageAtEnd(input, deps),
+		holdExitForTelemetry(deps).catch(logError(deps)),
 	]);
 }
 
@@ -1192,6 +1225,7 @@ async function sendCloudSessionImport(
 		"v1/imports/sessions",
 		transcriptSessionImport(
 			parsed.session,
+			"cloud",
 			registration.repository,
 			registration.branch ?? parsed.session.branch,
 		),

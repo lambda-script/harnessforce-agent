@@ -1,0 +1,6 @@
+{
+  "name": "harnessforce",
+  "version": "0.16.0",
+  "description": "Harnessforce plugin for Claude Code and Codex",
+  "hooks": "./grok/terminal-hooks.json"
+}

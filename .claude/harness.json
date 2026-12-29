@@ -1,11 +1,15 @@
 {
   "mode": "trust",
   "observe": {
-    "workflows": ["CI", "Release"]
+    "workflows": ["Release"]
   },
   "merge": {
     "admin": true
   },
+  "targets": [
+    { "base": "main", "head": "changeset-release/*", "rigor": "strict", "human": ["B", "C", "D", "F"] },
+    { "base": "main", "rigor": "standard", "human": ["C", "D"] }
+  ],
   "boundaries": {
     "F": [
       ".github/workflows/*",

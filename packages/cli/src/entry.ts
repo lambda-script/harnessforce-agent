@@ -33,6 +33,7 @@ import { createRulesAgentRunner } from "./rules/process.js";
 import { launchAgent } from "./run/process.js";
 import { createAgentRun } from "./shared/agent-plugins.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
+import { createCodexHooksReader } from "./status/codex-hooks.js";
 import { createHookCliReader } from "./status/hook-cli.js";
 import { createStatusLineRunner } from "./status-line/process.js";
 import { createProcessIo } from "./top/process-io.js";
@@ -268,6 +269,11 @@ export async function main(
 				execPath: process.execPath,
 			}),
 			agentVersion: createAgentVersionReader({
+				platform: process.platform,
+				env: process.env,
+				cwd: process.cwd(),
+			}),
+			codexHooks: createCodexHooksReader({
 				platform: process.platform,
 				env: process.env,
 				cwd: process.cwd(),
