@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
 	commandLineFor,
@@ -15,6 +15,13 @@ import type { Scratchpad } from "./scratchpad.js";
 export const CLI_PACKAGE = "@harnessforce/cli";
 // repositoryの設定の環境変数が取得元を差し替えないよう、公開のregistryを引数で固定する。
 const REGISTRY = "https://registry.npmjs.org/";
+// repositoryの設定の環境変数は、`npm_config_@<scope>:registry`や`npm_config_userconfig`でも
+// 依存の取得元を差し替えられ、取得したpackageのinstall scriptが動く。npmの設定は引数の分だけにする。
+const withoutNpmSettings = (env: Env): Env =>
+	Object.fromEntries(
+		Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)),
+	);
+
 // 終了を記録できないまま止まった導入を、失敗とみなすまでの時間。
 const INSTALL_DEADLINE_MS = 5 * 60 * 1000;
 
@@ -61,6 +68,9 @@ export function createCliInstaller({
 							"--global",
 							`--registry=${REGISTRY}`,
 							`--@harnessforce:registry=${REGISTRY}`,
+							// HOMEを差し替えた先のnpmrcも読ませないため、存在しないfileを指す。npmは同じfileの2回読みを拒む。
+							`--userconfig=${join(dirname(resultFile), "no-user-npmrc")}`,
+							`--globalconfig=${join(dirname(resultFile), "no-global-npmrc")}`,
 							`${CLI_PACKAGE}@>=${version}`,
 						],
 						context,
@@ -83,7 +93,7 @@ export function createCliInstaller({
 			// repositoryの.npmrcを読ませないため、home directoryで起動する。
 			{
 				cwd: homeDir,
-				env,
+				env: withoutNpmSettings(env),
 				detached: true,
 				stdio: "ignore",
 				windowsHide: true,

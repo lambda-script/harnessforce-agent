@@ -66,6 +66,20 @@ describe("the plugins a cloud session syncs from the account", () => {
 		]);
 	});
 
+	it("counts a plugin once when it is also installed in the machine", async () => {
+		const f = fixture(CLOUD);
+		f.home({
+			".claude/settings.json": json({
+				enabledPlugins: { "deploy@acme": true },
+			}),
+			".claude/plugins/cache/acme/deploy/2.0.0/skills/ship/SKILL.md": "ship",
+		});
+		syncedPlugin(f.options.homeDir, "deploy", "deploy", "acme");
+		expect(await components(f.options)).toMatchObject([
+			{ id: "deploy@acme:ship", version: "2.0.0" },
+		]);
+	});
+
 	it("reads none of them on a machine", async () => {
 		const f = fixture();
 		syncedPlugin(f.options.homeDir, "deploy", "deploy", "acme");

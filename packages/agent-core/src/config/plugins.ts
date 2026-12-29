@@ -60,7 +60,8 @@ export async function collectPlugins(
 	settingsByPrecedence: readonly Settings[],
 	scope: ScopeFactory,
 	guard: Guard,
-): Promise<void> {
+): Promise<ReadonlySet<string>> {
+	const collected = new Set<string>();
 	for (const id of enabledPluginIds(settingsByPrecedence)) {
 		const [, name, marketplace] = PLUGIN_ID.exec(id) ?? [];
 		if (
@@ -75,7 +76,9 @@ export async function collectPlugins(
 		const version = await liveVersion(pluginDir, guard);
 		if (version === undefined) continue;
 		await collectPlugin(join(pluginDir, version), id, version, scope, guard);
+		collected.add(id);
 	}
+	return collected;
 }
 
 async function collectPlugin(
@@ -121,11 +124,12 @@ export async function collectSyncedPlugins(
 	settingsByPrecedence: readonly Settings[],
 	scope: ScopeFactory,
 	guard: Guard,
+	installed: ReadonlySet<string>,
 ): Promise<void> {
 	const disabled = new Set(
 		disabledPluginIds(settingsByPrecedence).filter((id) => PLUGIN_ID.test(id)),
 	);
-	const collected = new Set<string>();
+	const collected = new Set(installed);
 	const synced = join(pluginsRoot, "synced");
 	for (const account of await listDirectories(synced, guard))
 		for (const directory of await listDirectories(

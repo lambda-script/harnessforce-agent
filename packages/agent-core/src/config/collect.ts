@@ -219,9 +219,20 @@ async function collectAll(
 		settings.local,
 		settings.managed,
 	];
-	await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
+	const installed = await collectPlugins(
+		pluginsRoot,
+		byPrecedence,
+		scope,
+		guard,
+	);
 	if (isClaudeCodeCloud(options.env))
-		await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard);
+		await collectSyncedPlugins(
+			pluginsRoot,
+			byPrecedence,
+			scope,
+			guard,
+			installed,
+		);
 }
 
 export async function collectConfig(

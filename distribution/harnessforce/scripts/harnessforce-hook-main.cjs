@@ -1039,6 +1039,7 @@ async function otelHeadersHelperState(options) {
 // src/cloud-cli.ts
 const CLI_PACKAGE = "@harnessforce/cli";
 const REGISTRY = "https://registry.npmjs.org/";
+const withoutNpmSettings = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)));
 const INSTALL_DEADLINE_MS = 3e5;
 const RECORD_EXIT = `const { spawnSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
@@ -1058,6 +1059,8 @@ function createCliInstaller({ platform, env, processCwd, homeDir, execPath }) {
 			"--global",
 			`--registry=${REGISTRY}`,
 			`--@harnessforce:registry=${REGISTRY}`,
+			`--userconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-user-npmrc")}`,
+			`--globalconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-global-npmrc")}`,
 			`${CLI_PACKAGE}@>=${version}`
 		], context, { quoteArgs: true });
 		if (!command) {
@@ -1073,7 +1076,7 @@ function createCliInstaller({ platform, env, processCwd, homeDir, execPath }) {
 			...command.args
 		], {
 			cwd: homeDir,
-			env,
+			env: withoutNpmSettings(env),
 			detached: true,
 			stdio: "ignore",
 			windowsHide: true
@@ -1365,6 +1368,7 @@ async function liveVersion(pluginDir, guard) {
 	return live.length === 1 ? live[0] : void 0;
 }
 async function collectPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
+	const collected = /* @__PURE__ */ new Set();
 	for (const id of enabledPluginIds(settingsByPrecedence)) {
 		const [, name, marketplace] = PLUGIN_ID.exec(id) ?? [];
 		if (!name || !marketplace || !isPathSegment(name) || !isPathSegment(marketplace) || NON_MARKETPLACE_ORIGINS.has(marketplace)) continue;
@@ -1372,7 +1376,9 @@ async function collectPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
 		const version = await liveVersion(pluginDir, guard);
 		if (version === void 0) continue;
 		await collectPlugin((0, node_path.join)(pluginDir, version), id, version, scope, guard);
+		collected.add(id);
 	}
+	return collected;
 }
 async function collectPlugin(root, id, version, scope, guard) {
 	const s = scope("plugin", `${id}:`, version !== void 0 && isToken$1(version, 64) ? version : void 0);
@@ -1391,9 +1397,9 @@ const isSegment = (value) => typeof value === "string" && /^[A-Za-z0-9._-]+$/.te
 * `plugins/synced/<account>/<directory>/`に置き、`enabledPlugins`に載せない。配置はdocsに無く、実物で確かめた。
 * marketplaceの名前はdirectoryの隣の`<directory>.meta.json`にあり、端末と同じ`<name>@<marketplace>`の識別子にする。
 */
-async function collectSyncedPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
+async function collectSyncedPlugins(pluginsRoot, settingsByPrecedence, scope, guard, installed) {
 	const disabled = new Set(disabledPluginIds(settingsByPrecedence).filter((id) => PLUGIN_ID.test(id)));
-	const collected = /* @__PURE__ */ new Set();
+	const collected = new Set(installed);
 	const synced = (0, node_path.join)(pluginsRoot, "synced");
 	for (const account of await listDirectories(synced, guard)) for (const directory of await listDirectories((0, node_path.join)(synced, account), guard)) {
 		const root = (0, node_path.join)(synced, account, directory);
@@ -1514,8 +1520,8 @@ async function collectAll(options, scope, guard) {
 		settings.local,
 		settings.managed
 	];
-	await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
-	if (isClaudeCodeCloud(options.env)) await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard);
+	const installed = await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
+	if (isClaudeCodeCloud(options.env)) await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard, installed);
 }
 async function collectConfig(options) {
 	const guard = () => {

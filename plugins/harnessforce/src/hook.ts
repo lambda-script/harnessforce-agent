@@ -840,7 +840,7 @@ async function cliVersionLine(
 	input: HookInput,
 	deps: Deps,
 ): Promise<string | undefined> {
-	// cloudのsessionはCLIを使わない。
+	// cloudのsessionのCLIはpluginが版を指定して入れるため、古い版を知らせない。
 	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return undefined;
 	const output = await deps.readCliVersion(input.cwd);
 	return output === undefined
