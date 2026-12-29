@@ -8,7 +8,7 @@
 	},
 	"scripts": {
 		"lint": "turbo run lint lint:root",
-		"lint:root": "biome check .changeset .agents .claude-plugin scripts tests biome.json knip.jsonc package.json renovate.json tsconfig.json turbo.json vitest.config.ts",
+		"lint:root": "biome check .changeset .agents .claude-plugin directory scripts tests biome.json knip.jsonc package.json renovate.json tsconfig.json turbo.json vitest.config.ts",
 		"knip": "knip",
 		"format": "biome format --write .",
 		"typecheck": "turbo run typecheck typecheck:root",
@@ -17,6 +17,7 @@
 		"test:root": "vitest run",
 		"egress:real": "turbo run build && pnpm --filter @harnessforce/cli egress:real",
 		"build": "turbo run build",
+		"build:codex-directory": "node scripts/build-codex-directory.mjs",
 		"check": "turbo run lint lint:root knip typecheck typecheck:root test test:root build",
 		"version-packages": "changeset version && node scripts/write-marketplace-versions.mjs && pnpm build && node scripts/write-distribution.mjs",
 		"release": "turbo run build && node scripts/check-publish-build.mjs && changeset publish"

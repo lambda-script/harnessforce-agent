@@ -146,9 +146,10 @@ jobs:
       # Claude Codeは解析できないfrontmatterや未知のfieldを黙って読み飛ばすため、配る形をstrictに検証する。認証は要らない。
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict .
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce/dist/npm
-      # directoryへ申請する形。
-      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict distribution/harnessforce
       - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict plugins/harnessforce-mcp/dist/npm
+      # GitHubのfolderから配る形。directoryが読むのはこのfolderである。
+      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict distribution/harnessforce
+      - run: npx --yes @anthropic-ai/claude-code@2.1.353 plugin validate --strict distribution/harnessforce-mcp
       # Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。
       # changesetを1つ足して同じscriptを走らせる。生成物はcommitもpushもしない。checkoutを書き換えるため、他の検査の後に置く。
       - run: |
@@ -266,20 +267,7 @@ jobs:
   # neededなjobが1つでも失敗かcancelなら失敗する。skipは成功とみなす（条件で走らないjobを必須にしないため）。
   ci-result:
     if: always()
-    needs:
-      [
-        scope,
-        documents,
-        static,
-        check,
-        test-windows,
-        test-windows-result,
-        test-ubuntu,
-        test-macos,
-        node18-runtime,
-        release-pr,
-        release-checks,
-      ]
+    needs: [scope, documents, static, check, test-windows, test-windows-result, test-ubuntu, test-macos, node18-runtime, release-pr, release-checks]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

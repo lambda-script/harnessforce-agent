@@ -36,7 +36,8 @@ minute costs about ten Linux minutes and about two thirds of the failures of `pn
 | `plugins/harnessforce` | Plugin source and its build (`build.mjs`) |
 | `.claude-plugin/marketplace.json` | The `harnessforce-agent` marketplace for Claude Code |
 | `.agents/plugins/marketplace.json` | The same marketplace for Codex, kept identical to the Claude Code one |
-| `scripts/` | Release scripts |
+| `directory/codex/` | Source of the package for the [Codex plugin directory](runbooks/codex-directory-submission.md) |
+| `scripts/` | Release and packaging scripts |
 | `tests/` | Repository-wide contract tests |
 | `docs/runbooks/` | Operator procedures |
 | `AGENTS.md` | Pointers for coding agents (Codex and Claude Code) to this guide and CONTRIBUTING.md |

@@ -281,6 +281,7 @@ Discussions and issues are public; do not post Workspace data, keys, tokens or p
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Building the local marketplace](docs/runbooks/local-marketplace.md)
 - [Releasing](docs/runbooks/releasing.md)
+- [Submitting to the Codex plugin directory](docs/runbooks/codex-directory-submission.md)
 
 ## License
 

@@ -78,6 +78,7 @@ describe("ci workflow", () => {
 		expect(check).toContainEqual(validate("plugins/harnessforce/dist/npm"));
 		expect(check).toContainEqual(validate("plugins/harnessforce-mcp/dist/npm"));
 		expect(check).toContainEqual(validate("distribution/harnessforce"));
+		expect(check).toContainEqual(validate("distribution/harnessforce-mcp"));
 		const firstValidate = check.findIndex((run) =>
 			run.includes("plugin validate"),
 		);
@@ -240,6 +241,26 @@ describe("ci workflow", () => {
 		);
 	});
 
+	// docs/specs/releasing.md: directoryが追うbranchは、publishまで成功したreleaseだけが進める。
+	it("moves the directory branch only after a successful publishing run", () => {
+		const { directory } = workflow("release.yml").jobs as unknown as Record<
+			string,
+			Job & {
+				needs?: string[];
+				if?: string;
+				permissions?: Record<string, string>;
+			}
+		>;
+		expect(directory?.needs).toEqual(["plan", "release"]);
+		expect(directory?.if).toBe(
+			"!cancelled() && needs.release.result == 'success' && needs.plan.outputs.clients-changesets == ''",
+		);
+		expect(directory?.permissions).toEqual({ contents: "write" });
+		expect(runs(directory as Job).join("\n")).toContain(
+			"node scripts/publish-directory-branch.mjs",
+		);
+	});
+
 	// mainへのpushはpull requestで通したtestを繰り返さない。全件は、公開の前と手動で走らせる。
 	it("does not run on a push to main", () => {
 		const { on } = parse(
@@ -311,6 +332,27 @@ describe("ci workflow", () => {
 		expect(steps[staging]?.if).toBe(
 			`steps.${steps[paths]?.id}.outcome == 'success'`,
 		);
+	});
+
+	// docs/runbooks/codex-directory-submission.md: OpenAIの画面へは人がuploadするため、公開した版のZIPをrunに残す。
+	it("keeps the Codex directory package as an artifact of a release that publishes", () => {
+		const { steps } = workflow("release.yml").jobs.release as unknown as {
+			steps: (Step & { if?: string })[];
+		};
+		const build = steps.findIndex(
+			(step) => step.run === "pnpm build:codex-directory",
+		);
+		const upload = steps.findIndex((step) =>
+			step.uses?.startsWith("actions/upload-artifact@"),
+		);
+		expect(build).toBeGreaterThan(-1);
+		expect(upload).toBeGreaterThan(build);
+		for (const step of [steps[build], steps[upload]])
+			expect(step?.if).toBe("steps.changesets.outputs.published == 'true'");
+		expect(steps[upload]?.with).toMatchObject({
+			path: "dist/codex-directory/harnessforce-mcp.zip",
+			"if-no-files-found": "error",
+		});
 	});
 
 	// Release workflowはmainへのpushでしか走らず、version scriptが壊れてもpull requestでは見えない。

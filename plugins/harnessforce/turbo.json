@@ -4,6 +4,7 @@
 	"tasks": {
 		"test": {
 			"dependsOn": ["^build", "build"],
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/distribution/**"],
 			"env": ["HARNESSFORCE_BUILD_URL"]
 		},
 		"build": {
