@@ -71,9 +71,9 @@ Agents Window: it follows the published documentation of Grok Build.
 | --- | --- |
 | `SessionStart` and `UserPromptSubmit` hooks | Register each session and its config snapshot with Harnessforce |
 | `PreToolUse` hook (`Bash`) | Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, a bulk read of the session files) and names the Harnessforce MCP tools to use. Sends nothing. `HARNESSFORCE_SELF_COUNT_GUARD=off` in `env` of `settings.json` turns it off. `SessionStart` also says in one line when the MCP server is set up but needs authentication |
-| `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
+| `Notification` (a permission prompt), `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
 | `CwdChanged`, `Stop` and `PostToolUse` (`Write`, `Edit` and `Bash`) hooks | Record the repository and branch of the Git working trees a session works in, and send them at the end of a turn in which they changed |
-| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact`, `StopFailure` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses and the turns a rate limit ended, and send the session usage summary |
+| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `Notification`, `PostCompact`, `StopFailure` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses and the turns a rate limit ended, and send the session usage summary |
 | Skill `using-harnessforce` | Which skill to use for which request, how to pass the session ID, what each hook sends, what is not collected, and the excuses to stop at. The `SessionStart` hook injects its body into the context of every session (the build embeds the same text into the hook and the CLI), and a test keeps its hook table equal to the hooks the plugin and Codex wire |
 | Skill `record-session` | Tells the agent when to start and complete a session |
 | Command `/harnessforce:setup` | Checks Node.js, installs the `harnessforce` CLI, connects with `harnessforce login --connect-only`, asks once for a preset (metadata or team) and, when the Workspace has more than one Project, for the Projects to send, writes the settings with `harnessforce login --preset`, imports past sessions with the team preset, and confirms the first event after a restart |
@@ -142,6 +142,8 @@ To connect to a staging or local `apps/web` instead, install the
 [local marketplace build](../../docs/runbooks/local-marketplace.md).
 
 ## Requirements
+
+Claude Code 2.1.139 or later: the hooks start `node` with `args`, which older versions do not read.
 
 Node.js 18 or later on `PATH`. Without it, Claude Code shows a non-blocking `hook error` and the session
 continues without sending anything. On a Node.js with unfixed security issues (before 22.24.0, 24.24.0 or 26.15.1)
@@ -307,12 +309,20 @@ At the end of each turn (`Stop`), when these pairs differ from the pairs sent la
 
 ## Session waits
 
-The plugin tells Harnessforce when the agent waits for you: a permission wait from `PermissionRequest` until the
+The plugin tells Harnessforce when the agent waits for you: a permission wait from a permission prompt until the
 next tool result (`PostToolUse` or `PostToolUseFailure`), prompt, `Stop` or `SessionEnd`, and a turn wait from
 `Stop` until your next prompt or `SessionEnd`. The hooks run asynchronously, except at `SessionEnd`, where the
 send fits in the same one second as the usage summary. A wait that cannot be sent is not sent again. The open
 waits are marked in `CLAUDE_PLUGIN_DATA` (`usage/<session_id>.wait-<kind>`); without it nothing is sent. With
 your own ingest key, `SessionEnd` also runs `harnessforce` to read the key when a wait is open.
+
+Claude Code tells the plugin about a permission prompt with a `Notification` hook, which fires when the prompt has
+had no answer for about 6 seconds. A prompt you answer sooner is neither sent as a wait nor counted. The
+notification does not name the tool, so the hook reads the tool name and the time it was called from the last
+megabyte of the session's transcript on your machine, and reads nothing else from it into the wait. While an
+`Agent` or `Skill` call is open, the wait starts at the time of the notification and has no tool name. A subagent
+running in the background is not seen: if it asks while a call of the session itself is open, the wait takes that
+call's name and time. Of several open calls, the wait takes the first one.
 
 ## Session turn
 

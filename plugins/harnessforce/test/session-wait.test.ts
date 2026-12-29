@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionWaitSchema } from "@harnessforce/semconv";
 import { compileSchema } from "@harnessforce/test-support/validator";
@@ -17,10 +17,34 @@ const isWait = compileSchema(SessionWaitSchema);
 const WAITS = "https://ingest.example.test/v1/sessions/waits";
 const BODY = "SECRET-BODY";
 
+// 許可の確認を出したtoolの呼び出しと、その結果の行。
+const ASKED_AT = "2026-09-25T23:59:54.000Z";
+const toolUse = (id: string, name: string, timestamp: string) => ({
+	type: "assistant",
+	timestamp,
+	message: {
+		content: [{ type: "tool_use", id, name, input: { command: BODY } }],
+	},
+});
+const toolResult = (id: string, timestamp: string) => ({
+	type: "user",
+	timestamp,
+	message: {
+		content: [{ type: "tool_result", tool_use_id: id, content: BODY }],
+	},
+});
+
 // correlation.md「agentの待ち」。同じdata directoryとscratchpadを共有する、1つのsessionのhook。
 function session(options: HarnessOptions = {}) {
 	const data = pluginData();
 	const pad = scratchpad();
+	const transcript = join(pad, "transcript.jsonl");
+	const write = (...rows: object[]) =>
+		writeFileSync(
+			transcript,
+			`${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+		);
+	write(toolUse("toolu_1", "Bash", ASKED_AT));
 	const fire = async (
 		event: string,
 		extra: HarnessOptions = {},
@@ -38,7 +62,14 @@ function session(options: HarnessOptions = {}) {
 				cwd: REPO.cwd,
 				scratchpad_dir: pad,
 				hook_event_name: event,
-				tool_name: "Bash",
+				// `Notification`の入力はtool名を持たず、transcriptのpathを持つ。
+				...(event === "Notification"
+					? {
+							notification_type: "permission_prompt",
+							message: BODY,
+							transcript_path: transcript,
+						}
+					: { tool_name: "Bash" }),
 				tool_input: { command: `${BODY} /home/me/file` },
 				prompt: BODY,
 				last_assistant_message: BODY,
@@ -47,7 +78,7 @@ function session(options: HarnessOptions = {}) {
 		);
 		return h;
 	};
-	return { data, pad, fire };
+	return { data, pad, fire, write };
 }
 
 const item = (kind: string, edge: string, extra: object = {}) => ({
@@ -65,12 +96,17 @@ describe("session waits of the Claude Code plugin", () => {
 	it("sends the start of a permission wait and one end at the first tool result, without any content", async () => {
 		const s = session();
 
-		const asked = await s.fire("PermissionRequest");
+		const asked = await s.fire("Notification");
 		const finished = await s.fire("PostToolUse");
 		const next = await s.fire("PostToolUse");
 
 		expect(sent(asked)).toEqual([
-			[item("permission", "start", { tool_name: "Bash" })],
+			[
+				item("permission", "start", {
+					tool_name: "Bash",
+					occurred_at: ASKED_AT,
+				}),
+			],
 		]);
 		expect(sent(finished)).toEqual([[item("permission", "end")]]);
 		expect(next.requests).toEqual([]);
@@ -86,6 +122,47 @@ describe("session waits of the Claude Code plugin", () => {
 			).toEqual([]);
 			expect(h.out()).toBe("");
 		}
+	});
+
+	// 通知は確認を出してから数秒後に発火するため、開始の時刻はtranscriptから取る。
+	it("starts the wait when the earlier calls of the same response have ended", async () => {
+		const s = session();
+		const earlier = "2026-09-25T23:59:58.000Z";
+		s.write(
+			toolUse("toolu_1", "Read", ASKED_AT),
+			toolUse("toolu_2", "Edit", ASKED_AT),
+			toolResult("toolu_1", earlier),
+		);
+
+		const asked = await s.fire("Notification");
+
+		expect(sent(asked)).toEqual([
+			[
+				item("permission", "start", {
+					tool_name: "Edit",
+					occurred_at: earlier,
+				}),
+			],
+		]);
+	});
+
+	it.each<[string, object[]]>([
+		// subagentの呼び出しは別のfileにあり、Agentの開始の時刻は待ちの開始ではない。
+		["a subagent is running", [toolUse("toolu_1", "Agent", ASKED_AT)]],
+		// forkするskillもsubagentで動き、確認を出した呼び出しは親のtranscriptに無い。
+		["a skill is running", [toolUse("toolu_1", "Skill", ASKED_AT)]],
+		[
+			"no call is open",
+			[toolUse("toolu_1", "Bash", ASKED_AT), toolResult("toolu_1", ASKED_AT)],
+		],
+		["the transcript has no readable row", []],
+	])("starts the wait at the notification when %s", async (_name, rows) => {
+		const s = session();
+		s.write(...rows);
+
+		const asked = await s.fire("Notification");
+
+		expect(sent(asked)).toEqual([[item("permission", "start")]]);
 	});
 
 	it("starts a turn wait at Stop and ends it at the next prompt", async () => {
@@ -124,7 +201,7 @@ describe("session waits of the Claude Code plugin", () => {
 	])("never resends a wait when %s", async (_name, failure) => {
 		const s = session();
 
-		const failed = await s.fire("PermissionRequest", failure);
+		const failed = await s.fire("Notification", failure);
 		const later = await s.fire("PostToolUse");
 
 		expect(failed.requests).toHaveLength(1);
@@ -136,7 +213,7 @@ describe("session waits of the Claude Code plugin", () => {
 	it("stops sending for the session after the key is rejected", async () => {
 		const s = session();
 
-		const rejected = await s.fire("PermissionRequest", { status: 401 });
+		const rejected = await s.fire("Notification", { status: 401 });
 		const later = await s.fire("PostToolUse");
 
 		expect(rejected.requests).toHaveLength(1);
@@ -155,7 +232,7 @@ describe("session waits of the Claude Code plugin", () => {
 			},
 		});
 
-		const asked = await s.fire("PermissionRequest");
+		const asked = await s.fire("Notification");
 
 		expect(asked.requests[0]?.url).toBe(WAITS);
 		expect(asked.allowRequests).toEqual([
@@ -170,7 +247,7 @@ describe("session waits of the Claude Code plugin", () => {
 			userKey: { kind: "notAllowed" },
 		});
 
-		const asked = await s.fire("PermissionRequest");
+		const asked = await s.fire("Notification");
 
 		expect(asked.requests).toEqual([]);
 	});

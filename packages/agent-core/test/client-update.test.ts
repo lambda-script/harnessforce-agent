@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+	CLI_UPDATE_STEP,
 	type ClientIdentity,
 	cliBelowRequiredLine,
 	parseClientUpdateHeader,
+	pluginUpdateStep,
 	readUpdateState,
 	recheckClientStatus,
 	recordingFetch,
@@ -189,6 +191,7 @@ describe("updateLine", () => {
 			updateLine(
 				"claude-code-plugin",
 				state({ status: "unsupported", reason: "security" }),
+				pluginUpdateStep(undefined, false),
 			),
 		).toBe(
 			"This Harnessforce plugin version is no longer supported, so nothing is being sent to Harnessforce. Update it: `claude plugin update harnessforce@harnessforce-agent`",
@@ -201,6 +204,7 @@ describe("updateLine", () => {
 					reason: "security",
 					deadline: "2026-11-08T00:00:00.000Z",
 				}),
+				CLI_UPDATE_STEP,
 			),
 		).toBe(
 			"A security update for Harnessforce CLI is available. This version stops sending on 2026-11-08 (00:00 UTC). Update it: `npm install -g @harnessforce/cli@latest`",
@@ -213,16 +217,21 @@ describe("updateLine", () => {
 					reason: "compatibility",
 					deadline: "2027-12-01T00:00:00.000Z",
 				}),
+				CLI_UPDATE_STEP,
 			),
 		).toBe(
 			"This Harnessforce CLI version stops sending on 2027-12-01 (00:00 UTC). Update it: `npm install -g @harnessforce/cli@latest`",
 		);
 		expect(
-			updateLine("cli", state({ status: "outdated", latest: "0.3.0" })),
+			updateLine(
+				"cli",
+				state({ status: "outdated", latest: "0.3.0" }),
+				CLI_UPDATE_STEP,
+			),
 		).toBe(
 			"Harnessforce CLI 0.3.0 is available. Update it: `npm install -g @harnessforce/cli@latest`",
 		);
-		expect(updateLine("cli", state())).toBeUndefined();
+		expect(updateLine("cli", state(), CLI_UPDATE_STEP)).toBeUndefined();
 	});
 });
 
@@ -322,11 +331,21 @@ describe("cliBelowRequiredLine", () => {
 		`Harnessforce plugin needs CLI 0.4.0 or later, but CLI ${installed} is installed. Update it: \`npm install -g @harnessforce/cli@latest\``;
 
 	it("words a CLI older than the plugin needs, by semver precedence", () => {
-		expect(cliBelowRequiredLine("0.3.9\n", "0.4.0")).toBe(line("0.3.9"));
-		expect(cliBelowRequiredLine("0.3.10\n", "0.4.0")).toBe(line("0.3.10"));
-		expect(cliBelowRequiredLine("0.10.0\n", "0.4.0")).toBeUndefined();
-		expect(cliBelowRequiredLine("0.4.0\n", "0.4.0")).toBeUndefined();
-		expect(cliBelowRequiredLine("1.0.0\r\n", "0.4.0")).toBeUndefined();
+		expect(cliBelowRequiredLine("0.3.9\n", "0.4.0", CLI_UPDATE_STEP)).toBe(
+			line("0.3.9"),
+		);
+		expect(cliBelowRequiredLine("0.3.10\n", "0.4.0", CLI_UPDATE_STEP)).toBe(
+			line("0.3.10"),
+		);
+		expect(
+			cliBelowRequiredLine("0.10.0\n", "0.4.0", CLI_UPDATE_STEP),
+		).toBeUndefined();
+		expect(
+			cliBelowRequiredLine("0.4.0\n", "0.4.0", CLI_UPDATE_STEP),
+		).toBeUndefined();
+		expect(
+			cliBelowRequiredLine("1.0.0\r\n", "0.4.0", CLI_UPDATE_STEP),
+		).toBeUndefined();
 	});
 
 	it("does not judge output that is not one major.minor.patch line", () => {
@@ -339,6 +358,8 @@ describe("cliBelowRequiredLine", () => {
 			"0.3.0\n0.3.0\n",
 			"harnessforce 0.3.0\n",
 		])
-			expect(cliBelowRequiredLine(output, "0.4.0")).toBeUndefined();
+			expect(
+				cliBelowRequiredLine(output, "0.4.0", CLI_UPDATE_STEP),
+			).toBeUndefined();
 	});
 });

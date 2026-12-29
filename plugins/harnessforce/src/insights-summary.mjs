@@ -2,7 +2,10 @@
 // 判定はimprovement-loop.md「作る条件」に従う。harnessforceの文言（stderr）と終了コードはそのまま渡す。
 // build.mjsがagent-coreとともに1つのfileへまとめ、`skills/propose-improvements/scripts/summarize.mjs`として配る。
 import { spawnSync } from "node:child_process";
-import { cliBelowRequiredLine } from "@harnessforce/agent-core/client-update";
+import {
+	CLI_UPDATE_STEP,
+	cliBelowRequiredLine,
+} from "@harnessforce/agent-core/client-update";
 import {
 	commandLineFor,
 	findCommand,
@@ -595,7 +598,11 @@ async function run(args) {
 		});
 		const line =
 			result.status === 0
-				? cliBelowRequiredLine(result.stdout, REQUIRED_CLI_VERSION)
+				? cliBelowRequiredLine(
+						result.stdout,
+						REQUIRED_CLI_VERSION,
+						CLI_UPDATE_STEP,
+					)
 				: undefined;
 		if (line !== undefined) {
 			process.stderr.write(`${line}\n`);
