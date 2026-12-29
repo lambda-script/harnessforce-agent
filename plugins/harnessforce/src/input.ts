@@ -6,10 +6,15 @@ import {
 	claudeFieldsOfAgentsWindow,
 	isAgentsWindowInput,
 } from "./agents-window.js";
-import { claudeFieldsOfGrok, grokScratchDir, isGrokHook } from "./grok.js";
+import { claudeFieldsOfAntigravity } from "./antigravity.js";
+import { claudeFieldsOfGrok, isGrokHook } from "./grok.js";
+import { scratchDirOf } from "./scratch-dir.js";
 import type { Scratchpad } from "./scratchpad.js";
 
-type HookAgent = "claude_code" | "grok_build";
+// pluginのhookが引数で名乗るagent。Grok BuildのAgents WindowとAntigravityである。
+export const NAMED_AGENTS = ["grok_build", "antigravity"] as const;
+export type NamedAgent = (typeof NAMED_AGENTS)[number];
+type HookAgent = "claude_code" | NamedAgent;
 
 export type HookInput = {
 	agent: HookAgent;
@@ -45,28 +50,31 @@ function parseJsonObject(raw: string): Record<string, unknown> | undefined {
 export function parseHookInput(
 	raw: string,
 	env: Env = {},
-	// Grok Buildのpluginのhookから起動した（Agents Window）。
-	agentsWindow = false,
+	namedAgent?: NamedAgent,
 ): HookInput | undefined {
 	const received = parseJsonObject(raw);
 	if (!received) return undefined;
 	// Agents Windowが動かしたClaude Codeのhookは、1つのsessionを二重に数えないため何もしない。
-	if (!agentsWindow && isAgentsWindowInput(received)) return undefined;
-	const isGrok = !agentsWindow && isGrokHook(received, env);
-	const fields = agentsWindow
-		? claudeFieldsOfAgentsWindow(received)
-		: isGrok
-			? claudeFieldsOfGrok(received)
-			: received;
+	if (!namedAgent && isAgentsWindowInput(received)) return undefined;
+	const isGrok = !namedAgent && isGrokHook(received, env);
+	const agent = namedAgent ?? (isGrok ? "grok_build" : "claude_code");
+	const fields =
+		namedAgent === "antigravity"
+			? claudeFieldsOfAntigravity(received)
+			: namedAgent === "grok_build"
+				? claudeFieldsOfAgentsWindow(received)
+				: isGrok
+					? claudeFieldsOfGrok(received)
+					: received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
 	if (!sessionId || !cwd) return undefined;
 	const scratchpadDir =
-		isGrok || agentsWindow
-			? grokScratchDir(env)
-			: absolutePath(fields.scratchpad_dir);
+		agent === "claude_code"
+			? absolutePath(fields.scratchpad_dir)
+			: scratchDirOf(agent, env);
 	return {
-		agent: isGrok || agentsWindow ? "grok_build" : "claude_code",
+		agent,
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
