@@ -79,7 +79,8 @@ export async function recordWaits(
 // 末尾だけを読む量。これより前に始まった呼び出しは、見つからないものとして扱う。
 const TAIL_BYTES = 1024 * 1024;
 // subagentの呼び出しは別のfileに書かれるため、確認を出した呼び出しがどれかを親のtranscriptからは決められない。
-const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
+// Skillはforkするとsubagentで動き、行からは区別できない。
+const SUBAGENT_TOOLS = new Set(["Agent", "Task", "Skill"]);
 
 export type PendingToolCall = { toolName: string; askedAt: Date };
 

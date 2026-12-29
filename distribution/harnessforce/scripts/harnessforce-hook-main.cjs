@@ -2013,7 +2013,11 @@ async function recordWaits(event, { agent, sessionId, toolName, markOf, now }) {
 	return waits;
 }
 const TAIL_BYTES = 1048576;
-const SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
+const SUBAGENT_TOOLS = /* @__PURE__ */ new Set([
+	"Agent",
+	"Task",
+	"Skill"
+]);
 async function readTail(path) {
 	const file = await (0, node_fs_promises.open)(path, "r");
 	try {

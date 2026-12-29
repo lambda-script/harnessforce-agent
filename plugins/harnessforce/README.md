@@ -319,8 +319,10 @@ your own ingest key, `SessionEnd` also runs `harnessforce` to read the key when 
 Claude Code tells the plugin about a permission prompt with a `Notification` hook, which fires when the prompt has
 had no answer for about 6 seconds. A prompt you answer sooner is neither sent as a wait nor counted. The
 notification does not name the tool, so the hook reads the tool name and the time it was called from the last
-megabyte of the session's transcript on your machine, and reads nothing else from it into the wait. While a
-subagent is running, the wait starts at the time of the notification and has no tool name.
+megabyte of the session's transcript on your machine, and reads nothing else from it into the wait. While an
+`Agent` or `Skill` call is open, the wait starts at the time of the notification and has no tool name. A subagent
+running in the background is not seen: if it asks while a call of the session itself is open, the wait takes that
+call's name and time. Of several open calls, the wait takes the first one.
 
 ## Session turn
 

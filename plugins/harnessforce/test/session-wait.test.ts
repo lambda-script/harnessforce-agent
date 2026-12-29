@@ -149,6 +149,8 @@ describe("session waits of the Claude Code plugin", () => {
 	it.each<[string, object[]]>([
 		// subagentの呼び出しは別のfileにあり、Agentの開始の時刻は待ちの開始ではない。
 		["a subagent is running", [toolUse("toolu_1", "Agent", ASKED_AT)]],
+		// forkするskillもsubagentで動き、確認を出した呼び出しは親のtranscriptに無い。
+		["a skill is running", [toolUse("toolu_1", "Skill", ASKED_AT)]],
 		[
 			"no call is open",
 			[toolUse("toolu_1", "Bash", ASKED_AT), toolResult("toolu_1", ASKED_AT)],
