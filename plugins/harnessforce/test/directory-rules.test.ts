@@ -44,12 +44,13 @@ describe("the Claude Code hooks of the distributed plugin", () => {
 	});
 
 	it("runs node with args, and names no variable other than the plugin root", () => {
+		// Claude Codeが展開するplaceholderであり、JSのtemplateではない。
+		const pluginRoot = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("");
 		expect(handlers.length).toBeGreaterThan(0);
 		for (const { command, args } of handlers) {
 			expect(command).toBe("node");
 			expect(args).toEqual([
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Codeのplaceholderである。
-				"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+				`${pluginRoot}/scripts/harnessforce-hook.cjs`,
 				expect.stringMatching(/^[a-z-]+$/),
 			]);
 		}
