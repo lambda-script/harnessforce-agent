@@ -2417,14 +2417,15 @@ const claudeModels = (session) => session.models.length > 0 && session.models.le
 	cache_write_tokens: m.cacheCreationTokens
 })) : void 0;
 /**
-* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
-* 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。`source`、repository、branchは
+* 呼び出し側が決める。`harnessforce import`は`import`と帰属先、cloudのsessionのhookは`cloud`と登録の値とする。serverは
+* Workspace用のkeyで届いた要素のうち`cloud`だけを受け付ける（agent-coverage.md「Claude Codeのcloud」）。
 */
-function transcriptSessionImport(session, repository, branch) {
+function transcriptSessionImport(session, source, repository, branch) {
 	const models = claudeModels(session);
 	return {
 		agent: "claude_code",
-		source: "import",
+		source,
 		agent_session_id: session.sessionId,
 		...session.firstPromptId ? { first_prompt_id: session.firstPromptId } : {},
 		repository,
@@ -3778,7 +3779,7 @@ async function sendCloudSessionImport(input, deps) {
 	if (!destination) return;
 	const parsed = await parseTranscript(transcriptPath);
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
-	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, "cloud", registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
 }
 const STOP_USAGE_BUDGET_MS = 5e3;
 async function sendGrokUsage(input, deps) {

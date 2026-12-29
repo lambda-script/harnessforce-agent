@@ -1141,6 +1141,7 @@ async function sendCloudSessionImport(
 		"v1/imports/sessions",
 		transcriptSessionImport(
 			parsed.session,
+			"cloud",
 			registration.repository,
 			registration.branch ?? parsed.session.branch,
 		),

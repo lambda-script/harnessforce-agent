@@ -555,18 +555,20 @@ const claudeModels = (session: TranscriptSession): ModelTokens[] | undefined =>
 		: undefined;
 
 /**
- * correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
- * 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+ * correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。`source`、repository、branchは
+ * 呼び出し側が決める。`harnessforce import`は`import`と帰属先、cloudのsessionのhookは`cloud`と登録の値とする。serverは
+ * Workspace用のkeyで届いた要素のうち`cloud`だけを受け付ける（agent-coverage.md「Claude Codeのcloud」）。
  */
 export function transcriptSessionImport(
 	session: TranscriptSession,
+	source: SessionImport["source"],
 	repository: string,
 	branch: string | undefined,
 ): SessionImport {
 	const models = claudeModels(session);
 	return {
 		agent: "claude_code",
-		source: "import",
+		source,
 		agent_session_id: session.sessionId,
 		...(session.firstPromptId
 			? { first_prompt_id: session.firstPromptId }
