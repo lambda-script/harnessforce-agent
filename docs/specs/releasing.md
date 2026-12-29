@@ -24,6 +24,10 @@ is in [the runbook](../runbooks/releasing.md).
   - [The path check and the staging check](./release-checks.md) run in the same job, so they gate the same release.
 - **Both jobs are in `release.yml` and run in the `release` environment.** npm's trusted publisher accepts only
   that workflow file and that environment.
+- **A release that publishes keeps the
+  [Codex directory package](../runbooks/codex-directory-submission.md) as an artifact of its run.**
+  - Why: OpenAI's public documentation shows no API to upload or publish it, so a person uploads the ZIP of the
+    released version.
 
 ## Invariants
 
