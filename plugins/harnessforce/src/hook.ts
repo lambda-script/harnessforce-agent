@@ -696,11 +696,11 @@ async function sendSessionStart(
 		sessionId: input.sessionId,
 		starts: registers,
 	});
-	// 再開したsessionは、状態のfileを作り直す場合にだけ読む。
+	// 状態のfileがある再開は、構成を読み直さない。
 	const resolved =
-		registers || (usage && !(await readState(usage)))
+		registers || !usage || !(await readState(usage))
 			? await withKeyConfiguration(destined, input, deps)
-			: { ...destined, omitsConfigAndUsage: true };
+			: destined;
 	if (resolved.destination?.keyKind === "cloud")
 		await startCliInstallOnce(input, deps).catch(logError(deps));
 	const notice = await sendResolved(input, usage, deps, registers, resolved);

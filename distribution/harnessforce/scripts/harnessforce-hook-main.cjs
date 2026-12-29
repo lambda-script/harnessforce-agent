@@ -3654,10 +3654,7 @@ async function sendSessionStart(input, usage, deps) {
 		sessionId: input.sessionId,
 		starts: registers
 	});
-	const resolved = registers || usage && !await readState(usage) ? await withKeyConfiguration(destined, input, deps) : {
-		...destined,
-		omitsConfigAndUsage: true
-	};
+	const resolved = registers || !usage || !await readState(usage) ? await withKeyConfiguration(destined, input, deps) : destined;
 	if (resolved.destination?.keyKind === "cloud") await startCliInstallOnce(input, deps).catch(logError(deps));
 	const notice = await sendResolved(input, usage, deps, registers, resolved);
 	return {
