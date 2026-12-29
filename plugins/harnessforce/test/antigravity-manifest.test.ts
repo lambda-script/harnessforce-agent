@@ -86,10 +86,6 @@ describe.each([
 		expect(manifest()).toEqual({ ...source, version });
 	});
 
-	// AntigravityはこのpluginのhookもCLIの`session start`も使えないため、Issueへの紐付けは約束しない（#317）。
-	it("does not promise to link work to Issues", () =>
-		expect(manifest().description).not.toMatch(/\bIssues?\b/));
-
 	it("names the same plugin and author as the Claude Code manifest", () => {
 		const { name, displayName, author } = readJson(
 			join(root, ".claude-plugin/plugin.json"),

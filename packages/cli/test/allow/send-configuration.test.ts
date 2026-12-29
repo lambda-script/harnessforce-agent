@@ -49,6 +49,16 @@ describe("readSendConfiguration", () => {
 		});
 	});
 
+	// agent-coverage.md「Claude CodeとCodexに対して持たない機能」: Antigravityはtokenと本文を持たない。
+	it("says an Antigravity session sends no telemetry and no content", async () => {
+		const home = homeWith({ send_content: true, omit_config_and_usage: false });
+		expect(await readSendConfiguration(home, "antigravity", {})).toEqual({
+			otlp: { logs: false, traces: false, metrics: false },
+			content: { prompts: false, model_and_tools: false },
+			config_and_usage: true,
+		});
+	});
+
 	it("narrows the configuration by the scope of the session's config directory", async () => {
 		const scoped = "/work/.codex";
 		const home = homeWith({

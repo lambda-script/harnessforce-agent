@@ -130,6 +130,32 @@ describe("harnessforce session start", () => {
 		]);
 	});
 
+	// agent-coverage.md「Antigravity」: 端末の選択はClaude Codeのものを使い、記録する値は`antigravity`にする。
+	it("records an Antigravity session as antigravity", async () => {
+		const { run, posts } = await setup(registered);
+		const result = await run([
+			"start",
+			"--issue",
+			"ENG-42",
+			"--agent",
+			"antigravity",
+			"--agent-session-id",
+			AGENT_SESSION_ID,
+			"--json",
+		]);
+		expect(result.code).toBe(0);
+		expect(posts()).toEqual([
+			{
+				url: "/api/v1/sessions",
+				body: {
+					issue_identifier: "ENG-42",
+					agent: "antigravity",
+					agent_session_id: AGENT_SESSION_ID,
+				},
+			},
+		]);
+	});
+
 	it("registers the session with the Issue, the agent and its session ID, and nothing else", async () => {
 		const { run, posts } = await setup(registered);
 		const result = await run(startArgs());

@@ -65,6 +65,20 @@ session, so the `record-session` skill can link it to an Issue. To read Harnessf
 the MCP server `https://harnessforce.dev/mcp` in its MCP settings. This has not been confirmed in a running
 Agents Window: it follows the published documentation of Grok Build.
 
+## Antigravity
+
+Antigravity (the App, the CLI and the IDE extensions) runs the hooks in `hooks.json` at the root of this plugin:
+add the [`distribution/harnessforce`](../../distribution/harnessforce) folder as an Antigravity plugin, install the
+CLI and run `harnessforce login`. What you chose for Claude Code (the preset, the Projects and `--config-dir`)
+applies to it. Its sessions are recorded as `antigravity` under their `rootConversationId`, with subagents in the
+Session of their parent, the work locations and commits, and the counts of subagents and MCP calls (MCP servers
+by the names in `mcp_config.json`); no model, tokens or cost, and no config snapshot, prompt, response or tool
+content. The last prompt that Antigravity gives every hook is never read. The session context is added at the
+start of a session. It needs Antigravity CLI 1.5.22 or App 2.38.0 or later (older versions send nothing) and a
+CLI that accepts `--agent antigravity`. To read Harnessforce from Antigravity, add the MCP server
+`https://harnessforce.dev/mcp` as a `serverUrl` in `mcp_config.json`. This has not been confirmed in a running
+Antigravity session: it follows the published documentation of Antigravity.
+
 ## What it contains
 
 | Part | Purpose |
