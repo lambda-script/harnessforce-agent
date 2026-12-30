@@ -3,13 +3,14 @@ import { identifierOfName, mcpServerOfTool } from "./names.js";
 import type { Identifiers, RecordLine } from "./store.js";
 
 // correlation.md「数えるhook」。hookの入力のうち、名前を決めるのに要る項目（Skill toolの`skill`、Agent toolの
-// `subagent_type`、tool名、`command_name`）と圧縮の契機だけを読む（privacy-and-retention.md「sessionの利用の要約」）。
+// `subagent_type`、tool名、`command_name`）と圧縮の契機、失敗の種類だけを読む（privacy-and-retention.md「sessionの利用の要約」）。
 export const COUNTING_EVENTS = [
 	"post-tool-use",
 	"post-tool-use-failure",
 	"user-prompt-expansion",
 	"permission-request",
 	"post-compact",
+	"stop-failure",
 ] as const;
 type CountingEvent = (typeof COUNTING_EVENTS)[number];
 type Counted = Pick<RecordLine, "kind" | "id" | "failed" | "trigger">;
@@ -83,5 +84,8 @@ export function countedOf(
 			return fields.trigger === "auto" || fields.trigger === "manual"
 				? { kind: "compaction", trigger: fields.trigger }
 				: undefined;
+		// matcherを読まないagentもあるため、errorの種類もここで確かめる。
+		case "stop-failure":
+			return fields.error === "rate_limit" ? { kind: "limit_hit" } : undefined;
 	}
 }

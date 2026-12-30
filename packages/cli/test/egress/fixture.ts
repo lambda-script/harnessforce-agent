@@ -7,6 +7,7 @@ import {
 	type FakeWorkspace,
 	startFakeHarnessforce,
 } from "@harnessforce/test-support/egress/fake-harnessforce";
+import type { Responder } from "@harnessforce/test-support/egress/receiver";
 import type {
 	EgressScenario,
 	ScenarioContext,
@@ -65,9 +66,11 @@ export async function egressFixture(
 		repositories?: FakeRepository[];
 		issues?: FakeIssue[];
 		workspaces?: FakeWorkspace[];
+		// ingestへの要求に答えるもの。releaseの前の確認が、stagingへの中継を渡す。
+		ingest?: Responder;
 	} = {},
 ): Promise<EgressFixture> {
-	const hf = await startFakeHarnessforce([
+	const workspaces: FakeWorkspace[] = [
 		...(extra.workspaces ?? []),
 		{
 			id: CONTEXT.workspaceId,
@@ -82,7 +85,11 @@ export async function egressFixture(
 			...(extra.issues ? { issues: extra.issues } : {}),
 			content: { prompts: true, modelAndTools: true },
 		},
-	]);
+	];
+	const hf = await startFakeHarnessforce(
+		workspaces,
+		extra.ingest ? { ingest: extra.ingest } : {},
+	);
 	onTestFinished(() => hf.close());
 
 	const home = tempDir("hf-egress-home-");

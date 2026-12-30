@@ -1,7 +1,9 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SessionTurnSchema } from "@harnessforce/semconv";
 import { managedDir } from "@harnessforce/test-support/managed-dir";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
+import { compileSchema } from "@harnessforce/test-support/validator";
 import { describe, expect, it } from "vitest";
 import {
 	holdSessionStart,
@@ -13,6 +15,7 @@ import {
 } from "../../src/credentials/keychain.js";
 import {
 	allowRepositories,
+	mergeDeviceConfig,
 	recordSentSession,
 	writeAllowCopy,
 } from "../support/allow.js";
@@ -23,6 +26,7 @@ const WORKSPACE = "019f0000-0000-7000-8000-000000000001";
 const ENDPOINT = "https://ingest.example.test/base";
 const KEY = "hf_ik_secretkeyvalue";
 const OTHER = "github.com/acme/other";
+const isTurn = compileSchema(SessionTurnSchema);
 
 function codexSession(
 	statusOf: () => number = () => 202,
@@ -108,7 +112,16 @@ function codexSession(
 	};
 	// keychainのwithTimeoutの呼び出し回数。利用者用のkeyの送信先の解決は、これを経てkeychainを読む。
 	const keychainWithTimeoutCalls = () => timeouts.length;
-	return { root, worktree, run, sent, keychainWithTimeoutCalls, home, reflogs };
+	return {
+		root,
+		worktree,
+		run,
+		sent,
+		keychainWithTimeoutCalls,
+		home,
+		reflogs,
+		recorded,
+	};
 }
 
 describe("harnessforce hook post-tool-use and stop", () => {
@@ -406,5 +419,194 @@ describe("harnessforce hook post-tool-use and stop", () => {
 				],
 			},
 		]);
+	});
+});
+
+describe("session turn from the Codex Stop hook", () => {
+	const rolloutOf = () => {
+		const path = join(tempDir("hf-codex-rollout-"), "rollout.jsonl");
+		const rows: unknown[] = [];
+		// turnを1つ書き足してから、そのturnの`Stop`の入力を返す。
+		return (turnId: string) => {
+			rows.push(
+				{
+					type: "event_msg",
+					payload: { type: "task_started", turn_id: turnId },
+				},
+				{
+					type: "response_item",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "input_text", text: "secret prompt" }],
+					},
+				},
+				{
+					type: "event_msg",
+					payload: {
+						type: "token_count",
+						rate_limits: {
+							primary: {
+								used_percent: 25,
+								window_minutes: 300,
+								resets_at: 1_790_000_000,
+							},
+						},
+						info: {
+							last_token_usage: { input_tokens: 5000 },
+							model_context_window: 258400,
+						},
+					},
+				},
+				{ type: "event_msg", payload: { type: "task_complete" } },
+			);
+			writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n"));
+			return { turn_id: turnId, transcript_path: path };
+		};
+	};
+	const turns = (sent: unknown[]) =>
+		(sent as { url: string; authorization?: string; body: unknown[] }[]).filter(
+			(request) => request.url.endsWith("/v1/sessions/turns"),
+		);
+	const turn = (turnId: string) => ({
+		agent: "codex",
+		agent_session_id: "sess-1",
+		turn_id: turnId,
+		ended_at: expect.any(String),
+		context: { used_tokens: 5000, window_tokens: 258400 },
+		compactions: [],
+		attachments: [],
+		usage_limits: [
+			{
+				window_minutes: 300,
+				used_percent: 25,
+				resets_at: "2026-09-21T14:13:20.000Z",
+			},
+		],
+	});
+
+	it.each([
+		["chose not to send it", '{"send_usage_limits":false}'],
+		["holds a value that is not a choice", '{"send_usage_limits":"off"}'],
+		["has settings that cannot be read", "{"],
+	])(
+		"sends the turn without the usage on a machine that %s",
+		async (_, config) => {
+			const s = codexSession();
+			// sessionを許可した記録を書き終えてから、端末の設定を書き換える。
+			await s.recorded;
+			if (config === "{")
+				writeFileSync(join(s.home, ".harnessforce", "config.json"), config);
+			else mergeDeviceConfig(s.home, JSON.parse(config));
+			await s.run("stop", rolloutOf()("t-1"));
+
+			expect(turns(s.sent).map((r) => r.body)).toEqual([
+				[{ ...turn("t-1"), usage_limits: [] }],
+			]);
+		},
+	);
+
+	it("does not send later the usage of a turn recorded while it was off", async () => {
+		let status = 503;
+		const s = codexSession(() => status);
+		const next = rolloutOf();
+		await s.recorded;
+		mergeDeviceConfig(s.home, { send_usage_limits: false });
+		await s.run("stop", next("t-1"));
+		const config = join(s.home, ".harnessforce", "config.json");
+		writeFileSync(
+			config,
+			JSON.stringify({
+				...JSON.parse(readFileSync(config, "utf8")),
+				send_usage_limits: true,
+			}),
+		);
+		status = 202;
+		await s.run("stop", next("t-2"));
+
+		expect(turns(s.sent).at(-1)?.body).toEqual([
+			{ ...turn("t-1"), usage_limits: [] },
+			turn("t-2"),
+		]);
+	});
+
+	it("removes the usage of a waiting turn when it was turned off before the turn was sent", async () => {
+		let status = 503;
+		const s = codexSession(() => status);
+		const next = rolloutOf();
+		await s.run("stop", next("t-1"));
+		mergeDeviceConfig(s.home, { send_usage_limits: false });
+		status = 202;
+		await s.run("stop", next("t-2"));
+
+		expect(turns(s.sent).map((r) => r.body)).toEqual([
+			[turn("t-1")],
+			[
+				{ ...turn("t-1"), usage_limits: [] },
+				{ ...turn("t-2"), usage_limits: [] },
+			],
+		]);
+	});
+
+	it("sends the numbers of the turn with the key of the session's Workspace, without the prompt", async () => {
+		const s = codexSession();
+		const stop = await s.run("stop", rolloutOf()("t-1"));
+
+		expect(stop).toMatchObject({ code: 0, out: "{}\n" });
+		expect(turns(s.sent)).toEqual([
+			{
+				url: "https://ingest.example.test/base/v1/sessions/turns",
+				authorization: `Bearer ${KEY}`,
+				body: [turn("t-1")],
+			},
+		]);
+		expect(turns(s.sent).every((r) => r.body.every(isTurn))).toBe(true);
+		expect(JSON.stringify(turns(s.sent).map((r) => r.body))).not.toContain(
+			"secret prompt",
+		);
+	});
+
+	it("sends a turn that could not be sent together with the next one", async () => {
+		let status = 503;
+		const s = codexSession(() => status);
+		const next = rolloutOf();
+		const failed = await s.run("stop", next("t-1"));
+		status = 202;
+		await s.run("stop", next("t-2"));
+
+		expect(failed.err).toContain(
+			"harnessforce: session turn failed (HTTP 503)",
+		);
+		expect(turns(s.sent).map((r) => r.body)).toEqual([
+			[turn("t-1")],
+			[turn("t-1"), turn("t-2")],
+		]);
+	});
+
+	it("stops sending turns for the session after a 401", async () => {
+		const s = codexSession(() => 401);
+		const next = rolloutOf();
+		await s.run("stop", next("t-1"));
+		await s.run("stop", next("t-2"));
+
+		expect(turns(s.sent)).toHaveLength(1);
+	});
+
+	it("sends nothing for a session that is not allowed", async () => {
+		const s = codexSession(() => 202, undefined, false);
+		await s.run("stop", rolloutOf()("t-1"));
+
+		expect(turns(s.sent)).toEqual([]);
+	});
+
+	it.each([
+		["no turn_id", { turn_id: undefined }],
+		["a null transcript_path", { transcript_path: null }],
+		["a transcript that does not exist", { transcript_path: "/nonexistent" }],
+	])("sends no turn when the input has %s", async (_, input) => {
+		const s = codexSession();
+		await s.run("stop", { ...rolloutOf()("t-1"), ...input });
+
+		expect(turns(s.sent)).toEqual([]);
 	});
 });

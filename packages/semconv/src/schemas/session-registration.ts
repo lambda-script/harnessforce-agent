@@ -57,6 +57,8 @@ export const registrationProperties = {
 	branch: Type.Optional(Token()),
 	commit: Type.Optional(CommitSha),
 	issue_identifier: Type.Optional(Token(300)),
+	// agent-coverage.md「Antigravity」: OTLPを送らないagentのSessionが、登録でmodelを知らせる。
+	model: Type.Optional(Token(128)),
 	source: Type.Union(REGISTRATION_SOURCES.map((s) => Type.Literal(s))),
 	started_at: Instant,
 	send_configuration: Type.Optional(SendConfigurationSchema),

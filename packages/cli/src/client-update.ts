@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+	CLI_UPDATE_STEP,
 	type ClientIdentity,
 	noticeLine,
 	readUpdateState,
@@ -72,6 +73,7 @@ export async function noticeUpdate(deps: CliUpdateDeps): Promise<void> {
 		(await noticeLine("cli", statePath, state, {
 			now: deps.now(),
 			env: deps.env,
+			step: CLI_UPDATE_STEP,
 		}));
 	if (line) deps.stderr(`${line}\n`);
 	// client-updates.md「pluginが必要とするCLIの版」: 受け付ける最小の版より古いpluginへ、更新の1行を示す。

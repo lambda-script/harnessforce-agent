@@ -1,9 +1,23 @@
 import { isAbsolute } from "node:path";
 import { isObject } from "@harnessforce/agent-core/object";
+import type { Env } from "@harnessforce/agent-core/types";
 import { isToken } from "@harnessforce/semconv";
+import {
+	claudeFieldsOfAgentsWindow,
+	isAgentsWindowInput,
+} from "./agents-window.js";
+import { claudeFieldsOfAntigravity } from "./antigravity.js";
+import { claudeFieldsOfGrok, isGrokHook } from "./grok.js";
+import { scratchDirOf } from "./scratch-dir.js";
 import type { Scratchpad } from "./scratchpad.js";
 
+// pluginのhookが引数で名乗るagent。Grok BuildのAgents WindowとAntigravityである。
+export const NAMED_AGENTS = ["grok_build", "antigravity"] as const;
+export type NamedAgent = (typeof NAMED_AGENTS)[number];
+type HookAgent = "claude_code" | NamedAgent;
+
 export type HookInput = {
+	agent: HookAgent;
 	sessionId: string;
 	cwd: string;
 	promptId: string | undefined;
@@ -33,13 +47,34 @@ function parseJsonObject(raw: string): Record<string, unknown> | undefined {
 	}
 }
 
-export function parseHookInput(raw: string): HookInput | undefined {
-	const fields = parseJsonObject(raw);
+export function parseHookInput(
+	raw: string,
+	env: Env = {},
+	namedAgent?: NamedAgent,
+): HookInput | undefined {
+	const received = parseJsonObject(raw);
+	if (!received) return undefined;
+	// Agents Windowが動かしたClaude Codeのhookは、1つのsessionを二重に数えないため何もしない。
+	if (!namedAgent && isAgentsWindowInput(received)) return undefined;
+	const isGrok = !namedAgent && isGrokHook(received, env);
+	const agent = namedAgent ?? (isGrok ? "grok_build" : "claude_code");
+	const fields =
+		namedAgent === "antigravity"
+			? claudeFieldsOfAntigravity(received)
+			: namedAgent === "grok_build"
+				? claudeFieldsOfAgentsWindow(received)
+				: isGrok
+					? claudeFieldsOfGrok(received)
+					: received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
-	if (!fields || !sessionId || !cwd) return undefined;
-	const scratchpadDir = absolutePath(fields.scratchpad_dir);
+	if (!sessionId || !cwd) return undefined;
+	const scratchpadDir =
+		agent === "claude_code"
+			? absolutePath(fields.scratchpad_dir)
+			: scratchDirOf(agent, env);
 	return {
+		agent,
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),

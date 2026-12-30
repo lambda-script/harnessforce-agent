@@ -13,6 +13,9 @@ export default defineConfig({
 	dts: false,
 	deps: {
 		neverBundle: ["@harnessforce/semconv"],
-		alwaysBundle: [/^@harnessforce\/agent-core\//],
+		alwaysBundle: [
+			/^@harnessforce\/agent-core\//,
+			/^@harnessforce\/recorder\/format$/,
+		],
 	},
 });

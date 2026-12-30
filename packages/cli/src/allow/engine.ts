@@ -9,7 +9,7 @@ import {
 	readSessionAttribution,
 	reapplyHolds,
 } from "./attribution.js";
-import { AGENTS, type Agent } from "./choices.js";
+import { SESSION_AGENTS, type SessionAgent } from "./choices.js";
 import type { Decision } from "./decide.js";
 import { releaseHeldWork } from "./deliver.js";
 import {
@@ -100,7 +100,7 @@ async function readStateAfterFirstCopies(deps: AllowDeps): Promise<AllowState> {
 async function decideAt(
 	deps: AllowDeps,
 	state: AllowState,
-	agent: Agent | undefined,
+	agent: SessionAgent | undefined,
 	cwd: string,
 ): Promise<Decision> {
 	return decideRepository(state, await identifyRepository(cwd, deps.git), {
@@ -114,7 +114,7 @@ async function decideAt(
 const isWaitingForFirstCopy = (state: AllowState, decision: Decision) =>
 	decision.result === "copy_stale" && workspacesWithoutCopy(state).length > 0;
 
-export type SessionRequest = { agent: Agent; sessionId: string };
+export type SessionRequest = { agent: SessionAgent; sessionId: string };
 
 /**
  * sessionの開始の判定。同じsessionの記録があればそれを返し、無ければ判定して記録する
@@ -201,7 +201,11 @@ export async function allowedLocations(
  */
 export async function decideForAgentProcess(
 	deps: AllowDeps,
-	request: { agent: Agent; cwd: string; process: AgentProcess | undefined },
+	request: {
+		agent: SessionAgent;
+		cwd: string;
+		process: AgentProcess | undefined;
+	},
 ): Promise<Decision> {
 	const { agent, cwd, process } = request;
 	const recorded = process
@@ -231,7 +235,7 @@ export async function decideForAgentProcess(
 export async function decideHere(
 	deps: AllowDeps,
 	cwd: string,
-	agent: Agent | undefined = undefined,
+	agent: SessionAgent | undefined = undefined,
 ): Promise<Decision> {
 	const state = await readAllowState(deps.env, deps.homeDir, deps.managedFile);
 	return decideAt(deps, state, agent, cwd);
@@ -241,7 +245,7 @@ export async function decideHere(
 export async function decideHereWithCopies(
 	deps: AllowDeps,
 	cwd: string,
-	agent: Agent | undefined = undefined,
+	agent: SessionAgent | undefined = undefined,
 ): Promise<Decision> {
 	return decideAt(deps, await readStateWithCopies(deps), agent, cwd);
 }
@@ -297,10 +301,10 @@ export const releaseHeldSilently = (deps: AllowDeps) =>
  */
 export async function readAttribution(
 	deps: Pick<AllowDeps, "homeDir">,
-	agent: Agent | undefined,
+	agent: SessionAgent | undefined,
 	sessionId: string,
 ): Promise<Attribution | undefined> {
-	for (const candidate of agent === undefined ? AGENTS : [agent]) {
+	for (const candidate of agent === undefined ? SESSION_AGENTS : [agent]) {
 		// 開始の判定が`send`なら、それが帰属先である（session-scope.md「帰属先」の1）。
 		const started = await readSessionDecision(
 			deps.homeDir,

@@ -12,6 +12,8 @@ export type CodexRegistrationState = {
 	registered: string;
 	unauthorized: string;
 	firstPromptSent: string;
+	// 送っていないturnの列。
+	turns: string;
 };
 
 /** 状態のdirectoryを使えない場合はundefinedを返す。 */
@@ -28,6 +30,7 @@ export async function codexRegistrationState(
 		registered: file("registered"),
 		unauthorized: file("unauthorized"),
 		firstPromptSent: file("first-prompt-sent"),
+		turns: file("turns.json"),
 	};
 }
 

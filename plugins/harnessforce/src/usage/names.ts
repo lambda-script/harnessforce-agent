@@ -44,7 +44,8 @@ export function identifierOfName(
 }
 
 // claude-code.md「MCP の tool 名」: 英数字、`_`、`-`以外の文字は`_`に置き換えられる。
-const toToolName = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+export const toToolName = (name: string) =>
+	name.replace(/[^A-Za-z0-9_-]/g, "_");
 
 // improvement-loop.md「MCP server」と同じ規則。pluginのserverは`plugin_<name>_<server>`の名前で呼ばれる。
 function toolPrefixOf(server: Identifier): string | undefined {

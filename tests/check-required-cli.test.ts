@@ -129,6 +129,7 @@ describe("the plugin's CLI invocations", () => {
 			},
 			{ command: ["logout"], options: [] },
 			{ command: ["otel-headers"], options: [] },
+			{ command: ["rules", "build"], options: ["--agent", "--cwd"] },
 			{ command: ["run"], options: ["--issue"] },
 			{ command: ["session"], options: ["--help"] },
 			{

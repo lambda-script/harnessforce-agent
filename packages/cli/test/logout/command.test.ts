@@ -26,7 +26,8 @@ const unrevoked = (workspaceId: string) =>
 
 const LOGGED_OUT_SETTINGS = {
 	theme: "dark",
-	env: { MY_OWN: "kept" },
+	// SessionEndの予算は利用者の自分のhookにも使う上限なので残す。
+	env: { MY_OWN: "kept", CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "6000" },
 	enabledPlugins: {
 		"harnessforce@harnessforce-agent": false,
 		// logoutはMCP serverのpluginを変えない。MCPのOAuthのApiTokenはlogoutの対象でないためである。

@@ -27,10 +27,11 @@ describe("presetAdditions", () => {
 			omit_config_and_usage: false,
 			plugin_auto_update: false,
 			send_content: false,
+			send_recordings: false,
 			mcp: false,
 			session_context: "minimal",
 			preset: "metadata",
-			preset_version: 1,
+			preset_version: 2,
 		});
 	});
 });
@@ -51,7 +52,7 @@ describe("presetStatus", () => {
 		).toEqual({
 			name: "team",
 			version: 1,
-			latest_version: 1,
+			latest_version: 2,
 			differences: [{ option: "send-content", value: false, preset: true }],
 			first_choice: {
 				"require-link": false,
@@ -132,13 +133,14 @@ describe("harnessforce config preset", () => {
 		});
 		expect(await config(home, "preset", "metadata")).toEqual({
 			code: 0,
-			out: "Preset metadata is chosen: send-content off, mcp off, session-context minimal\nRun `harnessforce login` to apply it to the agent settings\n",
+			out: "Preset metadata is chosen: send-content off, send-recordings off, mcp off, session-context minimal\nRun `harnessforce login` to apply it to the agent settings\n",
 			err: "",
 		});
 		expect(configOf(home)).toMatchObject({
 			preset: "metadata",
-			preset_version: 1,
+			preset_version: 2,
 			send_content: false,
+			send_recordings: false,
 			mcp: false,
 			session_context: "minimal",
 			// metadataは、この端末で`harnessforce link`したrepositoryだけを送り、pluginを確かめた版に留める。
@@ -154,13 +156,13 @@ describe("harnessforce config preset", () => {
 		await config(home, "preset", "team");
 		await config(home, "set", "mcp", "off");
 		expect((await config(home, "preset")).out).toBe(
-			"preset: team (version 1)\nmcp is off on this machine (preset team: on)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n",
+			"preset: team (version 2)\nmcp is off on this machine (preset team: on)\nPreset team sets these when first chosen: require-link off, omit-config-and-usage off, plugin-auto-update on\n",
 		);
 		mergeDeviceConfig(home, {});
 		const older = tempDir("hf-preset-home-");
 		mergeDeviceConfig(older, { preset: "metadata", preset_version: 0 });
 		expect((await config(older, "preset")).out).toBe(
-			"preset: metadata (version 0)\nPreset metadata is now version 1 (send-content off, mcp off, session-context minimal). Run `harnessforce config preset metadata` to choose it again\nPreset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off\n",
+			"preset: metadata (version 0)\nPreset metadata is now version 2 (send-content off, send-recordings off, mcp off, session-context minimal). Run `harnessforce config preset metadata` to choose it again\nPreset metadata sets these when first chosen: require-link on, omit-config-and-usage off, plugin-auto-update off\n",
 		);
 	});
 

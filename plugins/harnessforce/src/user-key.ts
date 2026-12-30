@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFixedEntry } from "@harnessforce/agent-core/cli-location";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
@@ -13,6 +13,7 @@ import {
 } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
 import type { SendConfiguration } from "@harnessforce/semconv";
+import type { NamedAgent } from "./input.js";
 
 // `harnessforce allow`で、送ってよいかの判定と、判定で決めたWorkspaceの利用者用IngestKeyを読んだ結果
 // （client-collection-control.md「hookの送信」、correlation.md「実行環境」）。
@@ -49,6 +50,8 @@ export type AllowRead =
 
 // startsは、sessionの開始の判定（判定して記録する）。偽なら、開始時の記録だけを読む。
 export type AllowRequest = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: NamedAgent;
 	cwd: string;
 	sessionId: string;
 	starts: boolean;
@@ -57,7 +60,12 @@ export type AllowRequest = {
 };
 
 // ingestが利用者用のkeyを401で拒否したsession。CLIが、そのWorkspaceの許可の写しを消す。
-export type UnauthorizedReport = { cwd: string; sessionId: string };
+export type UnauthorizedReport = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: NamedAgent;
+	cwd: string;
+	sessionId: string;
+};
 
 // 終了コード0で上限時間内に終わったときだけokとする。exitCodeは上限時間内に0以外で終わったときの終了コード。
 // timedOutは上限時間で止めたとき。
@@ -266,7 +274,7 @@ export function createAllowReader(
 ): (request: AllowRequest) => Promise<AllowRead> {
 	const run = createHfRunner(options);
 	return async (request) => {
-		const { cwd, sessionId } = request;
+		const { cwd, sessionId, agent = "claude_code" } = request;
 		const repositories = (request.repositories ?? []).flatMap((repository) => [
 			"--repository",
 			repository,
@@ -278,7 +286,7 @@ export function createAllowReader(
 					[
 						"allow",
 						"--agent",
-						"claude_code",
+						agent,
 						"--session-start",
 						"--session-id",
 						sessionId,
@@ -290,7 +298,7 @@ export function createAllowReader(
 			: await run(cwd, [
 					"allow",
 					"--agent",
-					"claude_code",
+					agent,
 					"--session-id",
 					sessionId,
 					...repositories,
@@ -308,16 +316,40 @@ export function createAllowReader(
 	};
 }
 
+// catch-layers.md「規則を作る処理」: hookの外のprocessとして起動し、終わりを待たない。`options.exec`には`startDetached`を渡す。
+export function createRulesBuildStarter(
+	options: ReaderOptions,
+): (cwd: string) => Promise<void> {
+	const run = createHfRunner(options);
+	return async (cwd) => {
+		await run(cwd, ["rules", "build", "--agent", "claude_code", "--cwd", cwd]);
+	};
+}
+
+export const startDetached: ExecHf = async (file, args, options) => {
+	// 起動できなくても、次のsessionがもう一度起動する。
+	spawn(file, [...args], {
+		env: options.env,
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+		windowsVerbatimArguments: options.windowsVerbatimArguments,
+	})
+		.on("error", () => {})
+		.unref();
+	return { ok: true, stdout: "" };
+};
+
 // client-collection-control.md「serverでの出来事」: hookがingestから受けた401をCLIへ渡す。結果は使わない。
 export function createUnauthorizedReporter(
 	options: ReaderOptions,
 ): (report: UnauthorizedReport) => Promise<void> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--unauthorized",
@@ -330,6 +362,8 @@ export function createUnauthorizedReporter(
 const WORK_DELIVERY_TIMEOUT_MS = 15_000;
 
 export type WorkDelivery = {
+	// 無ければ`claude_code`。Grok BuildのTerminal UIのsessionは`grok_build`を渡す。
+	agent?: NamedAgent;
 	cwd: string;
 	sessionId: string;
 	statePath: string;
@@ -353,13 +387,13 @@ export function createWorkDeliverer(
 	options: ReaderOptions,
 ): (delivery: WorkDelivery) => Promise<WorkDelivered> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId, statePath }) => {
+	return async ({ cwd, sessionId, statePath, agent = "claude_code" }) => {
 		const result = await run(
 			cwd,
 			[
 				"allow",
 				"--agent",
-				"claude_code",
+				agent,
 				"--session-id",
 				sessionId,
 				"--work-state",
@@ -384,11 +418,11 @@ export function createNoticeShownReporter(
 	options: ReaderOptions,
 ): (report: UnauthorizedReport) => Promise<void> {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--notice-shown",
@@ -433,3 +467,18 @@ export const execHf: ExecHf = (file, args, options) =>
 				}),
 		);
 	});
+
+// agent-coverage.md「Claude Codeのcloud」: hookがCLIを見つけられるか。起動はしない。
+export function createCliFinder(
+	options: ReaderOptions,
+): (cwd: string) => Promise<boolean> {
+	const { platform, env, homeDir, processCwd, fs } = options;
+	return async (cwd) =>
+		(await findCommand("harnessforce", {
+			platform,
+			env,
+			bases: [processCwd, cwd],
+			...(fs ? { fs } : {}),
+		})) !== undefined ||
+		(await readFixedEntry({ platform, env, homeDir })) !== undefined;
+}

@@ -11,6 +11,54 @@ const SessionId = Type.String({
 });
 const Instant = Type.String({ format: "date-time" });
 
+// 指標の名前と区間の開始、値。型と単位は、点が無ければnullになる。
+const MetricSeriesList = Type.Array(
+	Type.Object(
+		{
+			name: Type.String(),
+			type: Type.Union([Type.String(), Type.Null()]),
+			unit: Type.Union([Type.String(), Type.Null()]),
+			series: Type.Array(
+				Type.Object(
+					{
+						group: Type.Union([Type.String(), Type.Null()]),
+						points: Type.Array(
+							Type.Object({ start: Instant, value: Type.Number() }, closed),
+						),
+					},
+					closed,
+				),
+			),
+		},
+		closed,
+	),
+);
+
+// `reverted`は`fact.item.state`ではなく`fact.revert.state`に入る。
+const PullRequestRow = Type.Object(
+	{
+		fact: Type.Object(
+			{
+				item: Type.Object(
+					{
+						title: Type.String(),
+						number: Type.Integer(),
+						repository: Type.String(),
+						state: Type.String(),
+						merge_duration_ms: Type.Union([Type.Number(), Type.Null()]),
+						opened_at: Instant,
+					},
+					closed,
+				),
+				revert: Type.Object({ state: Type.String() }, closed),
+				cost_usd: Type.Union([Type.Number(), Type.Null()]),
+			},
+			closed,
+		),
+	},
+	closed,
+);
+
 const IssueSummary = Type.Object(
 	{ identifier: Type.String(), title: Type.String() },
 	closed,
@@ -122,6 +170,104 @@ export const MCP_AGENT_TOOLS = {
 		input: TimeRange,
 		inputExamples: [TIME_RANGE_EXAMPLE],
 		result: Type.Object({}, closed),
+		errorCodes: [],
+	},
+	search_artifacts: {
+		input: Type.Object(
+			{
+				q: Type.Optional(Type.String()),
+				sort: Type.Optional(
+					Type.Union([
+						Type.Literal("opened"),
+						Type.Literal("merged"),
+						Type.Literal("cost"),
+						Type.Literal("sessions"),
+					]),
+				),
+				from: Instant,
+				to: Instant,
+				limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+			},
+			closed,
+		),
+		inputExamples: [
+			{ ...TIME_RANGE_EXAMPLE, q: "state:merged", sort: "merged", limit: 20 },
+		],
+		result: Type.Object(
+			{
+				items: Type.Array(PullRequestRow),
+				total: Type.Integer(),
+				total_capped: Type.Boolean(),
+			},
+			closed,
+		),
+		errorCodes: [],
+	},
+	get_metric_catalog: {
+		input: Type.Object({}, closed),
+		inputExamples: [{}],
+		result: Type.Object(
+			{
+				items: Type.Array(
+					Type.Object(
+						{
+							name: Type.String(),
+							type: Type.String(),
+							unit: Type.String(),
+							last_received_at: Instant,
+						},
+						closed,
+					),
+				),
+			},
+			closed,
+		),
+		errorCodes: [],
+	},
+	get_metric_series: {
+		input: Type.Object(
+			{
+				metrics: Type.Array(Type.String(), { minItems: 1, maxItems: 4 }),
+				from: Instant,
+				to: Instant,
+				granularity: Type.Optional(
+					Type.Union([
+						Type.Literal("1m"),
+						Type.Literal("15m"),
+						Type.Literal("1h"),
+						Type.Literal("1d"),
+					]),
+				),
+				group_by: Type.Optional(
+					Type.Union([
+						Type.Literal("agent"),
+						Type.Literal("model"),
+						Type.Literal("project"),
+						Type.Literal("repository"),
+					]),
+				),
+				compare: Type.Optional(Type.Literal("previous_period")),
+			},
+			closed,
+		),
+		inputExamples: [
+			{ ...TIME_RANGE_EXAMPLE, metrics: ["claude_code.cost.usage"] },
+		],
+		// `baseline`は`compare`を送らなければnull。保持期間より前を含めば`beyond_retention`で、系列を持たない。
+		result: Type.Object(
+			{
+				metrics: MetricSeriesList,
+				baseline: Type.Union([
+					Type.Null(),
+					Type.Object(
+						{ status: Type.Literal("ok"), metrics: MetricSeriesList },
+						closed,
+					),
+					Type.Object({ status: Type.Literal("beyond_retention") }, closed),
+				]),
+			},
+			closed,
+		),
 		errorCodes: [],
 	},
 } as const;

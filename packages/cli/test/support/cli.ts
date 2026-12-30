@@ -171,6 +171,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		top: fakeTty({ isTty: false }).io,
 		agentVersion: async () => undefined,
 		agentRun: async () => undefined,
+		codexHooks: async () => undefined,
 		lookupFetch: fakeLookup(),
 		isPortFree: async () => true,
 		ask: undefined,
@@ -178,10 +179,16 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		readProcess: async () => undefined,
 		peerLookup: async () => undefined,
 		spawnBackground: () => {},
+		runRulesAgent: async () => {
+			throw new Error("the agent must not be launched");
+		},
 		pid: 4242,
 		isAlive: () => false,
 		execGit: async () => ({ ok: true, stdout: "" }),
 		spawnWatcher: () => {},
+		runStatusLine: async () => {
+			throw new Error("the status line must not be run");
+		},
 		agentProcess: async () => undefined,
 		isMcpNotReady: async () => false,
 		hookCli: async () => ({

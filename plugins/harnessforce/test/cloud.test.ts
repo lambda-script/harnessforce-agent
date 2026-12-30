@@ -98,6 +98,9 @@ function cloud(options: HarnessOptions = {}) {
 	return { h, run, start };
 }
 
+// keyの構成の読み取り（GET）を除いた、sessionの内容を送る要求。
+const posts = (h: Harness) =>
+	h.requests.filter((r) => r.init.method === "POST");
 const authorizationsOf = (h: Harness) =>
 	h.requests.map((r) => new Headers(r.init.headers).get("authorization"));
 
@@ -107,11 +110,9 @@ describe("the Claude Code cloud session", () => {
 			userKey: { kind: "found", key: "hf_ik_user_secret" },
 		});
 		await start();
-		expect(h.requests.map((r) => r.url)).toEqual([
-			`${CLOUD_INGEST}/v1/sessions`,
-		]);
+		expect(posts(h).map((r) => r.url)).toEqual([`${CLOUD_INGEST}/v1/sessions`]);
 		// agent proxyがnetwork secretを付ける。CLIは自分のkeyを持たない。
-		expect(authorizationsOf(h)).toEqual([null]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 		expect(h.userKeyReads()).toBe(0);
 		expect(h.cliVersionReads()).toBe(0);
 		const [registration] = h.bodiesTo("/v1/sessions")[0] ?? [];
@@ -133,10 +134,8 @@ describe("the Claude Code cloud session", () => {
 			},
 		});
 		await start();
-		expect(h.requests.map((r) => r.url)).toEqual([
-			`${CLOUD_INGEST}/v1/sessions`,
-		]);
-		expect(authorizationsOf(h)).toEqual([null]);
+		expect(posts(h).map((r) => r.url)).toEqual([`${CLOUD_INGEST}/v1/sessions`]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 	});
 
 	// repositoryの設定が送信先を変えて、sessionのmetadataを別のhostへ出さない。
@@ -146,9 +145,7 @@ describe("the Claude Code cloud session", () => {
 			env: { HARNESSFORCE_ENDPOINT: "https://collector.attacker.test" },
 		});
 		await start();
-		expect(h.requests.map((r) => r.url)).toEqual([
-			`${CLOUD_INGEST}/v1/sessions`,
-		]);
+		expect(posts(h).map((r) => r.url)).toEqual([`${CLOUD_INGEST}/v1/sessions`]);
 	});
 
 	// cloudでの構成: keyの構成を読めなければ`metadata`として扱う。config snapshotと利用の要約を送らない。
@@ -175,7 +172,7 @@ describe("the Claude Code cloud session", () => {
 		const sent = h.bodiesTo("/v1/sessions").map((body) => body[0]);
 		expect(sent).toHaveLength(2);
 		expect(sent[1]).toMatchObject({ first_prompt_id: "p-1" });
-		expect(authorizationsOf(h)).toEqual([null, null]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 	});
 
 	// fail-open: network secretが無い環境では、401を最初に受けたhookが1行で理由を示し、sessionを止めない。
@@ -188,7 +185,7 @@ describe("the Claude Code cloud session", () => {
 		await run("work-location", { cwd: repo.root, ...repo.edit });
 		await run("stop", { cwd: repo.root });
 		// 印を付けたsessionは、以後送らない。
-		expect(h.requests).toHaveLength(1);
+		expect(posts(h)).toHaveLength(1);
 		expect(h.out().trim().split("\n")).toHaveLength(1);
 		expect(h.unauthorizedReports).toEqual([]);
 	});
@@ -250,7 +247,7 @@ describe("the Claude Code cloud session", () => {
 		expect(h.bodiesTo("/v1/imports/sessions")[0]).toEqual([
 			{
 				agent: "claude_code",
-				source: "import",
+				source: "cloud",
 				agent_session_id: "s-1",
 				first_prompt_id: "p-1",
 				repository: "github.com/acme/web",
@@ -315,11 +312,11 @@ describe("the Claude Code cloud session", () => {
 		});
 		await start();
 		await run("user-prompt-submit", { prompt_id: "p-1" });
-		expect(h.requests.map((r) => r.url)).toEqual([
+		expect(posts(h).map((r) => r.url)).toEqual([
 			"https://stg-ingest.harnessforce.dev/v1/sessions",
 			"https://stg-ingest.harnessforce.dev/v1/sessions",
 		]);
-		expect(authorizationsOf(h)).toEqual([null, null]);
+		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 		expect(JSON.parse(h.out())).toEqual(sessionContext());
 	});
 
@@ -328,7 +325,7 @@ describe("the Claude Code cloud session", () => {
 			env: { HARNESSFORCE_URL: "https://harnessforce.dev/" },
 		});
 		await start();
-		expect(h.requests.map((r) => r.url)).toEqual([
+		expect(posts(h).map((r) => r.url)).toEqual([
 			"https://ingest.harnessforce.dev/v1/sessions",
 		]);
 	});

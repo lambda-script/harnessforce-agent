@@ -16,7 +16,7 @@ import { build } from "tsdown";
 const pluginDir = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = join(pluginDir, "../..");
 const HOOK_ENTRY = "scripts/harnessforce-hook.cjs";
-// Claude Codeがexec形式のargsで展開するplaceholder。
+// Claude CodeとGrok Buildが`command`の中で展開するplaceholder。
 // biome-ignore lint/suspicious/noTemplateCurlyInString: JSのtemplateではなくClaude Codeのplaceholderである。
 const PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}";
 // scriptが止まった場合の保険（秒）。本体はgit 1秒、送信2秒で打ち切る。async hookにはtimeoutが強制されない。
@@ -25,51 +25,143 @@ const HOOK_TIMEOUT_SECONDS = 10;
 const buildConfig = buildConfigFrom(process.env);
 const isDevBuild = !buildConfig.isDefault;
 // correlation.md「数えるhook」: Skill、Agent（旧名Task）とMCPのtoolだけを数える。src/usage/count.tsが数えるtoolと揃える。
-const COUNTED_TOOLS = "^(Skill|Agent|Task)$|^mcp__";
+// Grok BuildのMCPのtool名は`<server>__<tool>`で`mcp__`が付かないため、`__`で当てる。
+const COUNTED_TOOLS = "^(Skill|Agent|Task)$|__";
 // correlation.md「sessionの作業位置」: 作業位置を観測するtool。数えるhookとは別のgroupにする。Bashは先頭で移ったpathだけを
 // 読み、失敗したcommand（PostToolUseFailure）は観測しない。
 const WORK_LOCATION_TOOLS = "^(Write|Edit|Bash)$";
-// eventごとのgroupの配列。
+// correlation.md「agentの待ち」: 許可の確認を知らせるNotificationの種類。
+const PERMISSION_PROMPT = "^permission_prompt$";
+// eventごとのgroupの配列。Claude Codeのもの。
 const EVENTS = {
 	SessionStart: [{ arg: "session-start" }],
 	// 過去の仕事を自前で数えるBashのcommandを拒む。拒否はstdoutで返すため、agentを待たせる同期のhookとする。
 	PreToolUse: [{ arg: "pre-tool-use", matcher: "^Bash$" }],
-	UserPromptSubmit: [{ arg: "user-prompt-submit" }],
+	UserPromptSubmit: [
+		{ arg: "user-prompt-submit" },
+		{ arg: "session-wait", async: true },
+	],
 	SessionEnd: [{ arg: "session-end" }],
 	// 数えるhookと作業位置のhookはagentを待たせない。
 	PostToolUse: [
 		{ arg: "post-tool-use", matcher: COUNTED_TOOLS, async: true },
 		{ arg: "work-location", matcher: WORK_LOCATION_TOOLS, async: true },
+		// correlation.md「agentの待ち」: 許可の確認はどのtoolにも出るため、matcherを付けない。
+		{ arg: "session-wait", async: true },
 	],
 	PostToolUseFailure: [
 		{ arg: "post-tool-use-failure", matcher: COUNTED_TOOLS, async: true },
+		{ arg: "session-wait", async: true },
 	],
 	UserPromptExpansion: [{ arg: "user-prompt-expansion", async: true }],
-	PermissionRequest: [{ arg: "permission-request", async: true }],
+	// directoryはPermissionRequestのhookを受け付けないため、許可の確認はNotificationで観測する。
+	Notification: [
+		{ arg: "permission-request", matcher: PERMISSION_PROMPT, async: true },
+		{ arg: "session-wait", matcher: PERMISSION_PROMPT, async: true },
+	],
 	PostCompact: [{ arg: "post-compact", async: true }],
+	// catch-layers.md「Weekly limit」: 上限に当たった回数。他の失敗では起動しない。画面の無い実行は
+	// このhookを待たずに終わるため、未計測にする（src/hook.ts）。
+	StopFailure: [{ arg: "stop-failure", matcher: "rate_limit", async: true }],
 	CwdChanged: [{ arg: "cwd-changed", async: true }],
-	Stop: [{ arg: "stop", async: true }],
+	Stop: [
+		{ arg: "stop", async: true },
+		{ arg: "session-wait", async: true },
+	],
 };
 
-const hooksJson = () => ({
-	description:
-		"Register Claude Code sessions with Harnessforce and send their usage summaries and work locations",
+// agent-coverage.md「Grok Build」: Terminal UIのevent。Grok BuildはClaude Codeの`Notification`の入力を持たないため、
+// `PermissionRequest`のままにする。
+const { Notification, ...SHARED_EVENTS } = EVENTS;
+const TERMINAL_UI_EVENTS = {
+	...SHARED_EVENTS,
+	PermissionRequest: [
+		{ arg: "permission-request", async: true },
+		{ arg: "session-wait", async: true },
+	],
+};
+const TERMINAL_UI_HOOKS = "grok/terminal-hooks.json";
+
+// agent-coverage.md「Grok Build」: Agents Windowのeventと、起動するhookの引数。
+const AGENTS_WINDOW_EVENTS = {
+	sessionStart: ["session-start"],
+	beforeSubmitPrompt: ["user-prompt-submit"],
+	postToolUse: ["post-tool-use", "work-location"],
+	postToolUseFailure: ["post-tool-use-failure"],
+	subagentStop: ["subagent-stop"],
+	stop: ["stop"],
+};
+// `Stop`は利用の要約と作業位置を送るため、他のhookより長くする。
+const AGENTS_WINDOW_STOP_TIMEOUT_SECONDS = 30;
+
+const agentsWindowHooksJson = () => ({
+	version: 1,
 	hooks: Object.fromEntries(
-		Object.entries(EVENTS).map(([event, groups]) => [
+		Object.entries(AGENTS_WINDOW_EVENTS).map(([event, args]) => [
+			event,
+			args.map((arg) => ({
+				command: `node "${PLUGIN_ROOT}/${HOOK_ENTRY}" ${arg} grok_build`,
+				timeout:
+					event === "stop"
+						? AGENTS_WINDOW_STOP_TIMEOUT_SECONDS
+						: HOOK_TIMEOUT_SECONDS,
+			})),
+		]),
+	),
+});
+
+// agent-coverage.md「Antigravity」: pluginの根の`hooks.json`（native形式）。commandは、pluginの根をcwdにして動く。
+// `Stop`は利用の要約と作業位置を送るため、他のhookより長くする。
+const antigravityHook = (arg, timeout = HOOK_TIMEOUT_SECONDS) => ({
+	type: "command",
+	command: `node ./${HOOK_ENTRY} ${arg} antigravity`,
+	timeout,
+});
+const antigravityHooksJson = () => ({
+	harnessforce: {
+		SessionStart: [antigravityHook("session-start")],
+		PreInvocation: [antigravityHook("pre-invocation")],
+		PostToolUse: [
+			{
+				matcher: "invoke_subagent|call_mcp_tool|mcp_.*",
+				hooks: [antigravityHook("post-tool-use")],
+			},
+			{
+				matcher: "run_command|write_file|edit_file",
+				hooks: [antigravityHook("work-location")],
+			},
+		],
+		Stop: [antigravityHook("stop", AGENTS_WINDOW_STOP_TIMEOUT_SECONDS)],
+	},
+});
+
+const hooksJson = (events, commandOf) => ({
+	description:
+		"Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
+	hooks: Object.fromEntries(
+		Object.entries(events).map(([event, groups]) => [
 			event,
 			groups.map(({ arg, matcher, async }) => ({
 				...(matcher ? { matcher } : {}),
 				hooks: [
 					{
 						type: "command",
-						command: "node",
-						args: [`${PLUGIN_ROOT}/${HOOK_ENTRY}`, arg],
+						...commandOf(arg),
 						...(async ? { async } : { timeout: HOOK_TIMEOUT_SECONDS }),
 					},
 				],
 			})),
 		]),
 	),
+});
+// Claude Codeはshellを通さず起動するexec形式とする。pathは引用符で守らなくてよい。
+const execForm = (arg) => ({
+	command: "node",
+	args: [`${PLUGIN_ROOT}/${HOOK_ENTRY}`, arg],
+});
+// Grok Buildはexec形式の`args`を読まないため、shell形式にする。pathの空白は引用符で保つ。
+const shellForm = (arg) => ({
+	command: `node "${PLUGIN_ROOT}/${HOOK_ENTRY}" ${arg}`,
 });
 
 /**
@@ -181,6 +273,41 @@ function writeCodexManifest(plugin, version) {
 }
 
 /**
+ * AntigravityとGrok BuildのAgents Windowは、`.antigravity-plugin/plugin.json`と`.cursor-plugin/plugin.json`を読む。
+ * buildはmanifestに版を足し、manifestが指すlogoのあるassetsを写す。
+ */
+function writeLogoManifest(plugin, manifest, version) {
+	cpSync(join(pluginDir, "assets"), join(plugin, "assets"), {
+		recursive: true,
+	});
+	mkdirSync(dirname(join(plugin, manifest)), { recursive: true });
+	writeFileSync(
+		join(plugin, manifest),
+		`${JSON.stringify({ ...readJson(join(pluginDir, manifest)), version }, null, 2)}\n`,
+	);
+}
+
+/**
+ * agent-coverage.md「Grok Build」: Terminal UIは`.grok-plugin/plugin.json`を`.claude-plugin/plugin.json`より先に読み、
+ * `hooks`の指定で`hooks/hooks.json`を置き換える。skillとcommandは指定が無ければ同じ場所から読む。
+ */
+function writeGrokManifest(plugin, version) {
+	const { name, description } = readJson(
+		join(pluginDir, ".claude-plugin/plugin.json"),
+	);
+	mkdirSync(join(plugin, ".grok-plugin"), { recursive: true });
+	writeFileSync(
+		join(plugin, ".grok-plugin/plugin.json"),
+		`${JSON.stringify({ name, version, description, hooks: `./${TERMINAL_UI_HOOKS}` }, null, 2)}\n`,
+	);
+	mkdirSync(join(plugin, "grok"), { recursive: true });
+	writeFileSync(
+		join(plugin, TERMINAL_UI_HOOKS),
+		`${JSON.stringify(hooksJson(TERMINAL_UI_EVENTS, shellForm), null, 2)}\n`,
+	);
+}
+
+/**
  * pluginの本体（plugin.json、skill、command、hook）を`plugin`に書く。MCP serverは`harnessforce-mcp`のpluginが持つ。
  * npmへpublishするpackageのroot（dist/npm）と、localのmarketplaceの中のplugin（dist/marketplace）は、この内容を共有する。
  * repositoryのhooks/hooks.jsonは空のままにし、scriptを持つこの出力にだけhookを配線する。
@@ -199,7 +326,23 @@ async function writePlugin(
 		join(plugin, ".claude-plugin/plugin.json"),
 		`${JSON.stringify({ ...readJson(join(pluginDir, ".claude-plugin/plugin.json")), version }, null, 2)}\n`,
 	);
+	copy(
+		join(pluginDir, ".claude-plugin/icon.png"),
+		join(plugin, ".claude-plugin/icon.png"),
+	);
 	writeCodexManifest(plugin, version);
+	writeLogoManifest(plugin, ".antigravity-plugin/plugin.json", version);
+	writeLogoManifest(plugin, ".cursor-plugin/plugin.json", version);
+	mkdirSync(join(plugin, "grok"), { recursive: true });
+	writeFileSync(
+		join(plugin, "grok/hooks.json"),
+		`${JSON.stringify(agentsWindowHooksJson(), null, 2)}\n`,
+	);
+	writeFileSync(
+		join(plugin, "hooks.json"),
+		`${JSON.stringify(antigravityHooksJson(), null, 2)}\n`,
+	);
+	writeGrokManifest(plugin, version);
 	copy(join(repoRoot, "LICENSE"), join(plugin, "LICENSE"));
 	cpSync(join(pluginDir, "skills"), join(plugin, "skills"), {
 		recursive: true,
@@ -210,7 +353,7 @@ async function writePlugin(
 	mkdirSync(join(plugin, "hooks"), { recursive: true });
 	writeFileSync(
 		join(plugin, "hooks/hooks.json"),
-		`${JSON.stringify(hooksJson(), null, 2)}\n`,
+		`${JSON.stringify(hooksJson(EVENTS, execForm), null, 2)}\n`,
 	);
 	copy(join(pluginDir, "src/entry.cjs"), join(plugin, HOOK_ENTRY));
 	await build({

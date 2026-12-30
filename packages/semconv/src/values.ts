@@ -68,3 +68,7 @@ export function isInstant(value: string): boolean {
 		secondMs > MAX_INSTANT_MS || (secondMs === MAX_INSTANT_MS && nanos > 0);
 	return secondMs >= MIN_INSTANT_MS && !isAfterMax;
 }
+
+// semantic-conventions.md「Config snapshot」: repository_rulesを直列化したUTF-8の上限。JSON Schemaでは
+// byte数を表せないため、受け取る側が別に確かめ、超えた要素をinvalid_elementで拒否する。
+export const REPOSITORY_RULES_MAX_BYTES = 64 * 1024;

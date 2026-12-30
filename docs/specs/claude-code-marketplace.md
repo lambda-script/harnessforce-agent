@@ -18,6 +18,20 @@ computer, claude.ai's sync, and Claude Code cloud sessions (which install what c
   the marketplace at a release tag installs that release, and pinning a device to a tag keeps working.
   `scripts/write-marketplace-versions.mjs` writes versions only into `npm` sources (the Codex marketplace).
 
+- **Each plugin carries its listing icon**, the Harnessforce mark, as a square PNG of 512 to 2048 px under
+  2 MB: `assets/icon.png`, named by the manifest's `icon` field, in `harnessforce-mcp`, and
+  `.claude-plugin/icon.png` in `harnessforce`.
+  - Why: the directory does not accept SVG, and it takes the icon only the first time a plugin is saved or
+    submitted in the developer portal, so the icon has to be in the plugin before that.
+- **`distribution/harnessforce-mcp` holds only what Claude Code or the directory reads**:
+  `.claude-plugin/plugin.json`, `.mcp.json`, `assets/icon.png`, `README.md` and `LICENSE`. The manifest names
+  `.mcp.json` in `mcpServers`, and has only fields of the
+  [plugin manifest reference](https://code.claude.com/docs/en/plugins-reference). The Codex files are only in
+  the npm package, which is what Codex installs.
+  - Why: the directory's validation of this folder at commit `cd957bf6` blocked the submission over files
+    and fields it does not expect. Its two messages are not in the public documentation, so the folder keeps
+    nothing whose reader is not documented.
+
 ## What this gives up
 
 With `git-subdir` and the tag as `ref`, the marketplace on `main` installed the last release. With a relative

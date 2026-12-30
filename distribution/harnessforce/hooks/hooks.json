@@ -1,5 +1,5 @@
 {
-  "description": "Register Claude Code sessions with Harnessforce and send their usage summaries and work locations",
+  "description": "Register Claude Code sessions with Harnessforce and send their usage summaries, work locations and waits",
   "hooks": {
     "SessionStart": [
       {
@@ -45,6 +45,19 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
+            "async": true
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -64,7 +77,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Skill|Agent|Task)$|^mcp__",
+        "matcher": "^(Skill|Agent|Task)$|__",
         "hooks": [
           {
             "type": "command",
@@ -90,11 +103,24 @@
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
+            "async": true
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "^(Skill|Agent|Task)$|^mcp__",
+        "matcher": "^(Skill|Agent|Task)$|__",
         "hooks": [
           {
             "type": "command",
@@ -102,6 +128,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "post-tool-use-failure"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }
@@ -123,8 +162,9 @@
         ]
       }
     ],
-    "PermissionRequest": [
+    "Notification": [
       {
+        "matcher": "^permission_prompt$",
         "hooks": [
           {
             "type": "command",
@@ -132,6 +172,20 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "permission-request"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^permission_prompt$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }
@@ -147,6 +201,22 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "post-compact"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "stop-failure"
             ],
             "async": true
           }
@@ -177,6 +247,19 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
               "stop"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
             ],
             "async": true
           }

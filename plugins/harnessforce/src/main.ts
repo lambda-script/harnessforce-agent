@@ -23,6 +23,7 @@ import {
 	relaunchWithoutRuntimeVariables,
 	spawnSelf,
 } from "@harnessforce/agent-core/process/runtime-env";
+import { organizationFileFor } from "@harnessforce/agent-core/repository-rules/switch";
 import {
 	CLAUDE_MCP_SERVER,
 	isClaudeMcpNotReady,
@@ -31,15 +32,21 @@ import {
 	isTelemetryConfigured,
 	otelHeadersHelperState,
 } from "@harnessforce/agent-core/telemetry-settings";
+import { createCliInstaller } from "./cloud-cli.js";
+import { grokHookEnv } from "./grok.js";
 import { runHook } from "./hook.js";
+import { NAMED_AGENTS, parseHookInput } from "./input.js";
 import { REQUIRED_CLI_VERSION } from "./required-cli-version.js";
 import {
 	createAllowReader,
+	createCliFinder,
 	createCliVersionReader,
 	createNoticeShownReporter,
+	createRulesBuildStarter,
 	createUnauthorizedReporter,
 	createWorkDeliverer,
 	execHf,
+	startDetached,
 } from "./user-key.js";
 
 // buildがpackage.jsonの版と、接続先を与えたbuildかと、接続先を埋め込む（build.mjs）。
@@ -97,25 +104,35 @@ async function main(): Promise<void> {
 	if (relaunch.kind !== "not-needed") return;
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
+	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
+	const userSettingsPath = join(
+		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
+		"settings.json",
+	);
+	// Grok BuildとAntigravityのhookは、agentを引数で名乗る（agent-coverage.md「Grok Build」「Antigravity」）。
+	const namedAgent = NAMED_AGENTS.find((agent) => agent === process.argv[3]);
+	const agent = parseHookInput(raw, process.env, namedAgent)?.agent;
+	// この2つはuser settingsの`env`をhookへ渡さないため、送信先を読み足す。
+	const env =
+		agent !== undefined && agent !== "claude_code"
+			? await grokHookEnv(process.env, { userSettingsPath, managedDir })
+			: process.env;
 	const hfOptions = {
 		platform: process.platform,
-		env: process.env,
+		env,
 		exec: execHf,
 		processCwd: process.cwd(),
 		homeDir: homedir(),
 		execPath: process.execPath,
 		pluginVersion: __HF_PLUGIN_VERSION__,
 	};
-	// `harnessforce login`が書くuser settingsと同じfile（correlation.md「CLIの宛先の決め方」）。
-	const userSettingsPath = join(
-		absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? join(homedir(), ".claude"),
-		"settings.json",
-	);
 	await runHook(process.argv[2] ?? "", raw, {
-		env: process.env,
+		namedAgent,
+		env,
 		now: () => new Date(),
 		// 実行時の変数を除くため起動し直した場合は、このprocessの開始から数える。差は予算の残りの0.5秒に収まる。
 		processStartMs: performance.timeOrigin,
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		cloudIngest: cloudIngestBaseFor(__HF_BUILD_URL__),
 		git: createGitRunner({
 			platform: process.platform,
@@ -128,6 +145,11 @@ async function main(): Promise<void> {
 		stderr: (text) => process.stderr.write(text),
 		homeDir: homedir(),
 		managedDir,
+		organizationFile: organizationFileFor(process.platform),
+		startRulesBuild: createRulesBuildStarter({
+			...hfOptions,
+			exec: startDetached,
+		}),
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
 		reportNoticeShown: createNoticeShownReporter(hfOptions),
@@ -135,6 +157,14 @@ async function main(): Promise<void> {
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		nodeVersion: process.versions.node,
+		hasCli: createCliFinder(hfOptions),
+		startCliInstall: createCliInstaller({
+			platform: process.platform,
+			env: process.env,
+			processCwd: process.cwd(),
+			homeDir: homedir(),
+			execPath: process.execPath,
+		}),
 		isMcpNotReady: readClaudeMcpNotReady,
 		isTelemetryConfigured: () =>
 			isTelemetryConfigured({ userSettingsPath, managedDir }),

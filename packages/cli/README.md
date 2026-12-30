@@ -33,7 +33,7 @@ harnessforce login
 | Command | What it does |
 | --- | --- |
 | `harnessforce login [--port <port>] [--plugin-version <version>] [--no-plugin-auto-update]` | Logs in with the browser, stores a user ingest key and an API token in the keychain, and configures Claude Code and Codex. Ends with the next command to run |
-| `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content setting and managed settings |
+| `harnessforce logout` | Revokes this machine's user ingest key and login in each Workspace, then removes them from the keychain and removes the settings `harnessforce login` wrote. Keeps the send-content and usage-limit choices and managed settings |
 | `harnessforce config get plugin-auto-update` / `harnessforce config set plugin-auto-update on\|off` | Prints / applies at once whether Claude Code and Codex update the Harnessforce plugin. `off` pins it to the release of the installed version; `on` removes the pin |
 | `harnessforce config get send-content` / `harnessforce config set send-content on\|off` | Prints / saves whether this machine sends prompts, responses and tool input and output. `get` prints one line, `on` or `off`, and `off` on a machine that sends nothing because no preset is chosen. The choice stays when you log in again; `off` takes effect without the network |
 | `harnessforce config get mcp` / `harnessforce config set mcp on\|off` | Prints / applies at once whether Claude Code and Codex have the Harnessforce MCP server. Needs no new login and does not change the ingest key. See [The MCP server](#the-mcp-server) |
@@ -41,7 +41,7 @@ harnessforce login
 | `harnessforce run --issue <identifier> -- <agent> [args]` | Launches an agent with its session linked to an Issue |
 | `harnessforce import` | Sends the metadata of past Claude Code and Codex sessions in repositories assigned to a project |
 | `harnessforce collect setup codex` / `harnessforce collect [--watch]` | Records a Codex cloud task from inside its VM. Does nothing on any other machine. See [Codex cloud tasks](#codex-cloud-tasks-harnessforce-collect). Always exits 0, except 2 for bad arguments |
-| `harnessforce status [--json]` | Says in one line (`Sent from here`) what this machine sends from the repository of the current directory, where, and why: the preset it chose, an excluded repository, managed settings. Then shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read. On a machine that is not logged in, or where it cannot read the keychain, it prints that one line, says why the rest is missing on stderr, and exits 0; `--json` exits 1 there |
+| `harnessforce status [--json]` | Says in one line (`Sent from here`) what this machine sends from the repository of the current directory, where, and why: the preset it chose, an excluded repository, managed settings. Then shows the connected Workspace, your role, the setup steps that remain with their URLs, whether the `origin` repository of the current directory is assigned to a project, whether the MCP server is on in each agent and how to check its login and Project, each of `claude` and `codex` that is older than the oldest version Harnessforce supports, each Harnessforce hook that Codex does not run because you have not trusted it or it changed since you did (`codex_hooks`; it asks `codex app-server`, and only on a machine whose Codex `config.toml` has the hooks), and which CLI and version the plugin hooks run (`hook_cli`) and whether Claude Code can run `otelHeadersHelper` (`otel_headers_helper`). Reads only from Harnessforce; on this machine it only rewrites an `otelHeadersHelper` of `harnessforce otel-headers` to the launcher. The remote URL and the agent versions stay on this machine. Exits 0 whenever the status was read. On a machine that is not logged in, or where it cannot read the keychain, it prints that one line, says why the rest is missing on stderr, and exits 0; `--json` exits 1 there |
 | `harnessforce insights [--all] [--no-send] [--show-report] [--json]` | Analyzes past sessions on this machine by public rules and sends the counts (analysis reports) |
 | `harnessforce insights --quiet [--all]` | Analyzes and sends like `harnessforce insights`, but writes nothing to stdout. Meant for your OS scheduler |
 | `harnessforce insights schedule` | Prints one cron line that runs `harnessforce insights --quiet` every Monday at 9:00 local time. Changes nothing and makes no network request |
@@ -84,8 +84,9 @@ no context percentage.
 Harnessforce holds the sessions, costs, failures and merges of your team. When an agent counts them itself, the numbers
 differ from what Harnessforce shows and the agent never learns which values Harnessforce lacks. A `PreToolUse` hook for
 `Bash` (the Claude Code plugin's `pre-tool-use`, and `harnessforce hook pre-tool-use` in Codex) blocks these commands and tells
-the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs` and `list_evaluations`, to ask you to connect
-the MCP server when the tools are missing, and to report a value Harnessforce does not return instead of counting it:
+the agent to use the MCP tools `aggregate_sessions`, `list_sessions`, `search_logs`, `list_evaluations`,
+`search_artifacts`, `get_metric_catalog` and `get_metric_series`, to ask you to connect the MCP server when the tools are
+missing, and to report a value Harnessforce does not return instead of counting it:
 
 - `gh pr list` or `gh search prs` that takes 100 or more pull requests including merged ones (`--state merged` or `all`,
   `--merged`, or a search for `is:merged`; `gh search prs` without `--state open`) with `mergedAt`, `createdAt` or `closedAt`
@@ -122,6 +123,33 @@ trust them in `/hooks`. A machine whose `PostToolUse` matcher is `^apply_patch$`
 until `harnessforce login` replaces the matcher and you trust the hook again in `/hooks`; until then Codex runs
 neither `apply_patch` nor `Bash` through it.
 
+`stop` also reads the turn from the Codex rollout (`transcript_path` and `turn_id` of its input) and sends
+its numbers to `/v1/sessions/turns`: the tokens in the context and the window's size, the tokens before and
+after each compaction, and the size of each image attached to the prompt. It sends no prompt, response,
+file name or path, so it sends them also after `harnessforce config set send-content off`. A turn that could
+not be sent is kept in `codex-<session_id>.turns.json` in the same directory and sent with the next one;
+after a `401` the session stops sending.
+
+Each turn also carries how much of your usage limits you have used (for Codex, the percentage of each window of
+`rate_limits` in the rollout, and when it resets; Claude Code turns get the same from
+[`harnessforce status-line`](#claude-code-status-line-harnessforce-status-line), and the plugin's hook sends
+them). The limits belong to your own plan and include use outside work. They are sent unless you run `harnessforce login --usage-limits off`; `--usage-limits on` sends them again.
+With them off, a turn is sent without them, including a turn that was still waiting to be sent. They are not
+sent either when `~/.harnessforce/config.json` cannot be read.
+
+## Claude Code status line (`harnessforce status-line`)
+
+Claude Code gives its usage limits only to the status line command. `harnessforce login` therefore sets
+`statusLine.command` in the user settings to `<launcher> status-line`, keeping the other keys of `statusLine`, and
+records the status line it replaced in `~/.harnessforce/status-line.json`. The command keeps the used percentage and
+reset time of each window in `~/.harnessforce/claude-rate-limits/`, then runs your own status line with the same
+input, so what you see stays the same. It makes no network request. `harnessforce logout` puts your status line
+back.
+
+If something else replaces the status line afterwards, a later login leaves it, and `login` and `status` say that
+Claude Code usage limits are not collected. `harnessforce login --usage-limits on` wraps the new one. A status line
+set in a project's or managed settings takes the place of the user's, and no limits are collected there.
+
 ## Codex `SessionStart` hook (`harnessforce hook session-start`)
 
 Codex runs this command through the `[[hooks.SessionStart]]` entry that `harnessforce login` writes into Codex's
@@ -153,12 +181,20 @@ The settings a preset decides, and the value each shows with `harnessforce confi
 | Setting | No preset chosen | `metadata` preset | `team` preset |
 | --- | --- | --- | --- |
 | `send-content` | off | off | on |
+| `send-recordings` | off | off | on |
 | `mcp` | off | off | on |
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |
 | `omit-config-and-usage` | on | off | off |
+| `repository-rules` | on | off | on |
 | `plugin-auto-update` | on | off | on |
 <!-- defaults-table:end -->
+
+On a machine that sends the config snapshot, `repository-rules` lets the SessionStart hooks run `harnessforce rules build` when the rules or tool settings of a
+repository change. It starts your own agent once, with your login and usage allowance and with no tool that runs commands or reads files, gives it those
+tracked files (so their content reaches your agent's model provider, not Harnessforce), and sends only the globs,
+regular expressions, counts and identifiers it returns, with the config snapshot.
+`harnessforce config set repository-rules off` stops it.
 
 `harnessforce run` never turns on prompt or body logging. `harnessforce login` sets `OTEL_LOG_USER_PROMPTS`,
 `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT` in the Claude Code user
@@ -248,8 +284,11 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      the send-content setting turns on and the Workspace stores, `0` otherwise. It also sets
      `OTEL_LOGS_EXPORT_INTERVAL`, `OTEL_TRACES_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_INTERVAL` to `60000`,
      replacing values you set there, so Claude Code sends each signal once a minute instead of logs and traces
-     every 5 seconds. Events therefore reach Harnessforce up to a minute later. What Claude Code has not sent
-     within its exit wait (`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`, 2 seconds by default) can be lost, and so can the
+     every 5 seconds. Events therefore reach Harnessforce up to a minute later. It also sets
+     `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` to `6000` (a larger value of yours is kept), the time Claude Code gives
+     all `SessionEnd` hooks together, your own included, instead of 1.5 seconds (`harnessforce logout` leaves it), so that the plugin can make
+     `claude -p` wait at exit until its telemetry is sent; that run ends about 5 seconds later than without the
+     plugin. What Claude Code has not sent by then can be lost, and so can the
      last minute when it stops without exiting normally. Codex's `config.toml` has no key for this; see
      `harnessforce run` below.
    - `otelHeadersHelper`: `<launcher> otel-headers`, where `<launcher>` is the launcher in the fixed location
@@ -276,6 +315,8 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      status line and the record are left as they are so that the next run can retry. Every successful
      run that leaves no such status line also deletes the leftover `~/.harnessforce/usage-limits.json`
      and `usage-limits-state.json`.
+   - `statusLine`, unless this machine does not send the usage limits: see
+     [`harnessforce status-line`](#claude-code-status-line-harnessforce-status-line)
 6. It updates the Codex `config.toml` (`$CODEX_HOME` when it is an absolute path, otherwise `~/.codex`),
    changing only these items and keeping every other key and comment:
    - `[otel].exporter` and `[otel].trace_exporter`: OTLP/HTTP (`protocol = "binary"`) to the ingest endpoint's
@@ -294,12 +335,17 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      `harnessforce hook post-tool-use` asynchronously. An earlier `matcher = "^apply_patch$"` is replaced; a
      matcher you changed is kept
    - `[[hooks.Stop]]`: a handler that runs `harnessforce hook stop` asynchronously
+   - `[[hooks.PermissionRequest]]`, `[[hooks.PostToolUse]]`, `[[hooks.UserPromptSubmit]]`, `[[hooks.Stop]]` and
+     `[[hooks.SessionEnd]]`: a handler that runs `harnessforce hook session-wait`, asynchronously except at
+     `SessionEnd`. It sends when the agent starts and stops waiting for you (a permission prompt, or the end of a
+     turn) to `/v1/sessions/waits`: the agent, session ID, kind, start or end, time, and for a permission the name
+     of the tool. A wait that could not be sent is not sent again
    - `[mcp_servers.harnessforce]`: `url = "<base URL>/mcp"`, written only while the device's `mcp` choice is on
      (`harnessforce config set mcp on`); when it is off, an existing entry is removed
 
    The file is written through a temporary file in the same directory and renamed into place, with mode
    `0600`. Running `harnessforce login` again replaces only these items. Restart Codex afterwards,
-   trust the five hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
+   trust the hooks with `/hooks` (Codex runs an untrusted hook only after you review it), and run
    `codex mcp login harnessforce` when the MCP server is on. It also shows the two commands that install the plugin's
    skills in Codex: `codex plugin marketplace add lambda-script/harnessforce-agent` and
    `codex plugin add harnessforce@harnessforce-agent`, followed by how to pin the plugin: remove the marketplace with

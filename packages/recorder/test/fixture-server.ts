@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 
 export type Fixture = { origin: string; close: () => Promise<void> };
 
-type Route = {
+export type Route = {
 	body: string;
 	csp?: string;
 	status?: number;

@@ -6,6 +6,9 @@ let node_crypto = require("node:crypto");
 let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
 let node_readline = require("node:readline");
+let node_timers_promises = require("node:timers/promises");
+// ../../packages/agent-core/src/object.ts
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // ../../packages/agent-core/src/url.ts
 const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"localhost",
@@ -41,6 +44,33 @@ function cloudIngestBaseFor(webUrl) {
 	if (url.hostname === PRODUCTION_HOST) return new URL(`https://ingest.${PRODUCTION_HOST}`);
 	const environment = url.hostname.slice(0, -`.${PRODUCTION_HOST}`.length);
 	return url.hostname.endsWith(`.${PRODUCTION_HOST}`) && /^[a-z0-9-]+$/.test(environment) ? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`) : void 0;
+}
+const KEY_CONFIGURATION_TIMEOUT_MS = 2e3;
+/**
+* cli-collection.md「cloudでの構成」: proxyが付けるkeyの構成をingestから読む。読めなければundefinedで、呼び出し側は
+* `metadata`として扱う。`Authorization`は付けず、redirectは追わない。
+*/
+async function readKeyConfiguration(ingestBase, fetchImpl) {
+	try {
+		const response = await fetchImpl(underBase(ingestBase, "v1/key-configuration"), {
+			method: "GET",
+			redirect: "error",
+			signal: AbortSignal.timeout(KEY_CONFIGURATION_TIMEOUT_MS)
+		});
+		if (!response.ok) {
+			await response.body?.cancel();
+			return;
+		}
+		const body = await response.json();
+		if (!isObject(body)) return void 0;
+		const { preset, send_content } = body;
+		return preset === "metadata" || preset === "team" ? {
+			preset,
+			sendContent: send_content === true
+		} : void 0;
+	} catch {
+		return;
+	}
 }
 const NO_WHITE_SPACE = new RegExp(`^[^\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$`);
 const isToken$1 = (value, maxLength = 256) => {
@@ -101,8 +131,6 @@ function normalizeRepository(remoteUrl) {
 	const [owner, name] = host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
 	return `${host}/${owner}/${name}`;
 }
-// ../../packages/agent-core/src/object.ts
-const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // ../../packages/agent-core/src/config/canonical.ts
 const byCodeUnit$1 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function canonicalJson(value) {
@@ -121,13 +149,13 @@ function sortComponents(components) {
 }
 // ../../packages/agent-core/src/config/files.ts
 const MAX_DEPTH = 8;
-const MAX_FILE_BYTES = 1048576;
+const MAX_FILE_BYTES$1 = 1048576;
 var CollectionExpired = class extends Error {};
 async function readFileIfExists(path, guard) {
 	guard();
 	const info = await (0, node_fs_promises.stat)(path).catch(() => void 0);
-	if (!info?.isFile() || info.size > MAX_FILE_BYTES) return void 0;
-	return readAtMost(path, MAX_FILE_BYTES).catch(() => void 0);
+	if (!info?.isFile() || info.size > MAX_FILE_BYTES$1) return void 0;
+	return readAtMost(path, MAX_FILE_BYTES$1).catch(() => void 0);
 }
 async function readAtMost(path, maxBytes) {
 	const handle = await (0, node_fs_promises.open)(path, "r");
@@ -748,6 +776,32 @@ function relaunchThroughEnvProxy({ env, spawnSelf: start }) {
 		NODE_USE_ENV_PROXY: "1"
 	}, start);
 }
+// ../../packages/agent-core/src/repository-rules/switch.ts
+const organizationFileFor = (platform) => platform === "win32" ? void 0 : "/etc/harnessforce/managed.json";
+async function readObject(path) {
+	if (path === void 0) return {};
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) ? value : void 0;
+	} catch (error) {
+		return error.code === "ENOENT" ? {} : void 0;
+	}
+}
+/**
+* catch-layers.md「規則を作る処理」の止め方。組織の値が端末の設定に勝つ。設定が無ければ、`metadata`の構成と
+* config snapshotを送らない端末では動かさない。読めないfileは、利用者の利用枠を使わない側の`off`と読む。
+*/
+async function isRepositoryRulesOn({ homeDir, organizationFile, configDir }) {
+	const [organization, device] = await Promise.all([readObject(organizationFile), readObject((0, node_path.join)(homeDir, ".harnessforce", "config.json"))]);
+	if (!organization || !device) return false;
+	if ("repository_rules" in organization) return organization.repository_rules === true;
+	const scopes = isObject(device.scopes) ? device.scopes : {};
+	const scope = configDir === void 0 ? void 0 : scopes[configDir];
+	if (isObject(scope) && (scope.preset === "metadata" || scope.omit_config_and_usage === true)) return false;
+	if (device.omit_config_and_usage === true) return false;
+	if ("repository_rules" in device) return device.repository_rules === true;
+	return device.preset !== "metadata";
+}
 // ../../packages/agent-core/src/self-count-guard.ts
 /** `off`にすると、この守りだけを止める。他の値と未設定は、守る。 */
 const SELF_COUNT_GUARD_ENV = "HARNESSFORCE_SELF_COUNT_GUARD";
@@ -757,7 +811,7 @@ const CONNECT = {
 	codex: "run `codex mcp login harnessforce` in a terminal"
 };
 /** Harnessforceの道具を示す。接続の操作は、接続の状態を読めないagentのために、拒む文言と開始の1行の両方に載せる。 */
-const TOOLS = "aggregate_sessions (cost and token totals), list_sessions (sessions), search_logs (failures and stops), list_evaluations (quality)";
+const TOOLS = "aggregate_sessions (cost and token totals), list_sessions (sessions), search_logs (failures and stops), list_evaluations (quality), search_artifacts (merged pull requests, how long they take, and their cost), get_metric_catalog and get_metric_series (trends; take metric names from the catalog)";
 function selfCountDenial(agent, reason) {
 	return [
 		`Do not count past work yourself (${reason}).`,
@@ -923,7 +977,7 @@ async function isFile(path) {
 		return false;
 	}
 }
-async function readText(path) {
+async function readText$1(path) {
 	try {
 		return await (0, node_fs_promises.readFile)(path, "utf8");
 	} catch {
@@ -932,7 +986,7 @@ async function readText(path) {
 }
 async function readCliJsonEntry(context) {
 	try {
-		const text = await readText(cliJsonPath(context));
+		const text = await readText$1(cliJsonPath(context));
 		if (text === void 0) return void 0;
 		const value = JSON.parse(text);
 		if (!isObject(value) || typeof value.entry !== "string") return void 0;
@@ -955,7 +1009,7 @@ async function isFixedLauncherRunnable(context) {
 	const entry = await readFixedEntry(context);
 	if (entry === void 0) return false;
 	const script = launcherScript(entry, context.platform);
-	return script !== void 0 && await isFile(launcherPath(context)) && await readText(launcherPath(context)) === script;
+	return script !== void 0 && await isFile(launcherPath(context)) && await readText$1(launcherPath(context)) === script;
 }
 // ../../packages/agent-core/src/telemetry-settings.ts
 const EXPECTED = {
@@ -982,13 +1036,147 @@ async function otelHeadersHelperState(options) {
 	if (form === void 0) return void 0;
 	return (form === "fixed" ? await isFixedLauncherRunnable(options.context) : await findCommand("harnessforce", options.lookup) !== void 0) ? form : "unresolved";
 }
+// src/cloud-cli.ts
+const CLI_PACKAGE = "@harnessforce/cli";
+const REGISTRY = "https://registry.npmjs.org/";
+const withoutNpmSettings = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)));
+const INSTALL_DEADLINE_MS = 3e5;
+const RECORD_EXIT = `const { spawnSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const [result, verbatim, file, ...args] = process.argv.slice(1);
+const run = spawnSync(file, args, { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: verbatim === "true" });
+writeFileSync(result, String(run.status ?? 1));`;
+function createCliInstaller({ platform, env, processCwd, homeDir, execPath }) {
+	return async ({ cwd, version, resultFile }) => {
+		const context = {
+			platform,
+			env,
+			bases: [processCwd, cwd]
+		};
+		const npm = await findCommand("npm", context);
+		const command = npm === void 0 ? void 0 : await commandLineFor(npm, [
+			"install",
+			"--global",
+			`--registry=${REGISTRY}`,
+			`--@harnessforce:registry=${REGISTRY}`,
+			`--userconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-user-npmrc")}`,
+			`--globalconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-global-npmrc")}`,
+			`${CLI_PACKAGE}@>=${version}`
+		], context, { quoteArgs: true });
+		if (!command) {
+			await (0, node_fs_promises.writeFile)(resultFile, "1");
+			return;
+		}
+		(0, node_child_process.spawn)(execPath, [
+			"-e",
+			RECORD_EXIT,
+			resultFile,
+			String(command.verbatim),
+			command.file,
+			...command.args
+		], {
+			cwd: homeDir,
+			env: withoutNpmSettings(env),
+			detached: true,
+			stdio: "ignore",
+			windowsHide: true
+		}).on("error", () => {}).unref();
+	};
+}
+const startedFile = (pad) => (0, node_path.join)(pad.dir, `cli-install-${pad.sessionId}.json`);
+const installResultFile = (pad) => (0, node_path.join)(pad.dir, `cli-install-${pad.sessionId}.exit`);
+const toldMark = (pad) => (0, node_path.join)(pad.dir, `cli-install-told-${pad.sessionId}`);
+const readText = (path) => (0, node_fs_promises.readFile)(path, "utf8").catch(() => void 0);
+const claimInstall = (pad, now) => (0, node_fs_promises.writeFile)(startedFile(pad), JSON.stringify({ startedAt: now.toISOString() }), { flag: "wx" }).then(() => true, () => false);
+async function isInstallFailed(pad, now) {
+	const started = await readText(startedFile(pad));
+	if (started === void 0) return false;
+	if (await readText(installResultFile(pad)) !== void 0) return true;
+	let value;
+	try {
+		value = JSON.parse(started);
+	} catch {
+		return false;
+	}
+	const startedAt = isObject(value) && typeof value.startedAt === "string" ? Date.parse(value.startedAt) : NaN;
+	return now.getTime() - startedAt > INSTALL_DEADLINE_MS;
+}
+const claimInstallNotice = (pad) => (0, node_fs_promises.writeFile)(toldMark(pad), "", { flag: "wx" }).then(() => true, () => false);
+// src/grok.ts
+/**
+* Grok BuildのTerminal UIのhookか。`GROK_SESSION_ID`はGrok Buildのshellの中で起動したClaude Codeにも引き継がれうるため、
+* 入力がGrok Buildの形（`hookEventName`）であることも確かめる。
+*/
+const isGrokHook = (fields, env) => Boolean(env.GROK_SESSION_ID) && typeof fields.hookEventName === "string";
+/**
+* Claude Codeは`settings.json`の`env`をhookへ渡すが、Grok Buildはtoolのshellにだけ渡す。`harnessforce login`が書く送信先を
+* ここで読み、hookとCLIの両方の環境にする。CLIは、環境の送信先がkeyを発行した送信先と同じことを確かめてkeyを返すためである。
+* repositoryの`.claude/settings.json`は読まない。repositoryが送信先を変えられないようにする。
+* Antigravityのhookも、Claude Codeの`env`を受け取らないため同じに読む。
+*/
+async function grokHookEnv(env, { userSettingsPath, managedDir }) {
+	const name = "HARNESSFORCE_ENDPOINT";
+	const managed = await readManagedEnv(managedDir, [name]);
+	const settings = await readJsonObjectFile(userSettingsPath, () => {}).catch(() => void 0);
+	const user = isObject(settings?.env) ? settings.env[name] : void 0;
+	const endpoint = managed[name] ?? (typeof user === "string" ? user : void 0);
+	return endpoint ? {
+		...env,
+		[name]: endpoint
+	} : env;
+}
+const TOOL_NAMES$1 = {
+	run_terminal_command: "Bash",
+	search_replace: "Edit",
+	hashline_edit: "Edit",
+	write: "Write",
+	spawn_subagent: "Agent"
+};
+function toolNameOf$1(name) {
+	if (typeof name !== "string") return void 0;
+	return (Object.hasOwn(TOOL_NAMES$1, name) ? TOOL_NAMES$1[name] : void 0) ?? (name.includes("__") ? `mcp__${name}` : name);
+}
+const sourceOf = (source) => source === "load" ? "resume" : source === "new" ? "startup" : source;
+/**
+* Claude Codeの形の入力。作業位置と数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文は
+* 持ち込まない。fileの相対pathは`cwd`を基点にする（Grok Buildの`file_path`は相対でもよい）。
+*/
+function claudeFieldsOfGrok(fields) {
+	const input = isObject(fields.toolInput) ? fields.toolInput : {};
+	const { cwd } = fields;
+	const filePath = typeof input.file_path === "string" && typeof cwd === "string" ? (0, node_path.resolve)(cwd, input.file_path) : void 0;
+	return {
+		session_id: fields.sessionId,
+		cwd,
+		prompt_id: fields.promptId,
+		source: sourceOf(fields.source),
+		trigger: fields.trigger,
+		tool_name: toolNameOf$1(fields.toolName),
+		tool_input: {
+			command: input.command,
+			file_path: filePath,
+			subagent_type: input.subagent_type
+		}
+	};
+}
+// ../../packages/agent-core/src/claude-rate-limits.ts
+const SESSION_ID = /^[A-Za-z0-9_-]+$/;
+const directory = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "claude-rate-limits");
+const isFileName = (sessionId) => typeof sessionId === "string" && SESSION_ID.test(sessionId) && isToken$1(sessionId);
+const isAhead = (limit, now) => Date.parse(limit.resets_at) > now.getTime();
+/** sessionの、まだresetしていない窓。保存が無い、読めない場合は空。 */
+async function readClaudeRateLimits(homeDir, sessionId, now) {
+	if (!isFileName(sessionId)) return [];
+	try {
+		return JSON.parse(await (0, node_fs_promises.readFile)((0, node_path.join)(directory(homeDir), `${sessionId}.json`), "utf8")).filter((limit) => isAhead(limit, now));
+	} catch {
+		return [];
+	}
+}
 // ../../packages/agent-core/src/client-update.ts
 const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
-const UPDATE_COMMANDS = {
-	cli: "npm install -g @harnessforce/cli@latest",
-	"claude-code-plugin": "claude plugin update harnessforce@harnessforce-agent"
-};
 const pinnedPluginUpdateCommand = (latest) => `harnessforce login --plugin-version ${latest ?? "<version>"}`;
+const pluginUpdateStep = (latest, isPinned) => `Update it: \`${isPinned ? pinnedPluginUpdateCommand(latest) : "claude plugin update harnessforce@harnessforce-agent"}\``;
 const DISPLAY_NAMES = {
 	cli: "CLI",
 	"claude-code-plugin": "plugin"
@@ -1090,17 +1278,16 @@ const utcDate = (instant) => new Intl.DateTimeFormat("en-CA", {
 	month: "2-digit",
 	day: "2-digit"
 }).format(new Date(instant));
-const unsupportedLine = (component, command = UPDATE_COMMANDS[component]) => `This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. Update it: \`${command}\``;
-function updateLine(component, update, isPinned = false) {
+const unsupportedLine = (component, step) => `This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. ${step}`;
+function updateLine(component, update, step) {
 	const name = DISPLAY_NAMES[component];
-	const command = isPinned && component === "claude-code-plugin" ? pinnedPluginUpdateCommand(update.latest) : UPDATE_COMMANDS[component];
 	switch (update.status) {
-		case "unsupported": return unsupportedLine(component, command);
+		case "unsupported": return unsupportedLine(component, step);
 		case "deprecated": {
 			const stops = `stops sending on ${utcDate(update.deadline ?? "")} (00:00 UTC)`;
-			return update.reason === "security" ? `A security update for Harnessforce ${name} is available. This version ${stops}. Update it: \`${command}\`` : `This Harnessforce ${name} version ${stops}. Update it: \`${command}\``;
+			return update.reason === "security" ? `A security update for Harnessforce ${name} is available. This version ${stops}. ${step}` : `This Harnessforce ${name} version ${stops}. ${step}`;
 		}
-		case "outdated": return `Harnessforce ${name} ${update.latest} is available. Update it: \`${command}\``;
+		case "outdated": return `Harnessforce ${name} ${update.latest} is available. ${step}`;
 		default: return;
 	}
 }
@@ -1110,13 +1297,13 @@ const versionParts = (version) => MAJOR_MINOR_PATCH.exec(version)?.slice(1).map(
 * client-updates.md「pluginが必要とするCLIの版」: 導入済みのCLIが必要な版より古いときの1行。出力が読めなければ判定しない。
 * 送信の可否はserverの判定だけで決まるため、この1行は送信を止めない。
 */
-function cliBelowRequiredLine(versionOutput, required) {
+function cliBelowRequiredLine(versionOutput, required, step) {
 	const installed = versionParts(versionOutput);
 	const needed = versionParts(required);
 	if (!installed || !needed) return void 0;
 	const differing = installed.findIndex((part, i) => part !== needed[i]);
 	if (differing < 0 || (installed[differing] ?? 0) > (needed[differing] ?? 0)) return void 0;
-	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. Update it: \`${UPDATE_COMMANDS.cli}\``;
+	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. ${step}`;
 }
 function shouldShowOutdated(state, now, env) {
 	if (state.status !== "outdated" || env.NO_UPDATE_NOTIFIER || env.CI) return false;
@@ -1136,7 +1323,7 @@ async function noticeLine(component, statePath, state, options) {
 		if (!shouldShowOutdated(state, options.now, options.env) || await options.isSuppressed?.()) return void 0;
 		await markOutdatedShown(statePath, state, options.now).catch(() => {});
 	}
-	return updateLine(component, state, options.isPinned);
+	return updateLine(component, state, options.step);
 }
 /**
 * unsupportedを受けてから24時間以上経っていれば、資格情報を送らずに`GET /v1/client-status`で確かめ直す
@@ -1165,36 +1352,66 @@ const NON_MARKETPLACE_ORIGINS = /* @__PURE__ */ new Set([
 const PLUGIN_ID = /^([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+)$/;
 const isPathSegment = (name) => name !== "." && name !== "..";
 const ORPHANED_MARK = ".orphaned_at";
-function enabledPluginIds(sources) {
+function pluginIdsSetTo(sources, wanted) {
 	const merged = /* @__PURE__ */ new Map();
 	for (const settings of sources) {
 		const enabled = settings?.enabledPlugins;
 		if (isObject(enabled)) for (const [id, value] of Object.entries(enabled)) merged.set(id, value);
 	}
-	return [...merged].filter(([, value]) => value === true).map(([id]) => id);
+	return [...merged].filter(([, value]) => value === wanted).map(([id]) => id);
 }
+const enabledPluginIds = (sources) => pluginIdsSetTo(sources, true);
+const disabledPluginIds = (sources) => pluginIdsSetTo(sources, false);
 async function liveVersion(pluginDir, guard) {
 	const live = [];
 	for (const version of await listDirectories(pluginDir, guard)) if (!await exists((0, node_path.join)(pluginDir, version, ORPHANED_MARK), guard)) live.push(version);
 	return live.length === 1 ? live[0] : void 0;
 }
 async function collectPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
+	const collected = /* @__PURE__ */ new Set();
 	for (const id of enabledPluginIds(settingsByPrecedence)) {
 		const [, name, marketplace] = PLUGIN_ID.exec(id) ?? [];
 		if (!name || !marketplace || !isPathSegment(name) || !isPathSegment(marketplace) || NON_MARKETPLACE_ORIGINS.has(marketplace)) continue;
 		const pluginDir = (0, node_path.join)(pluginsRoot, "cache", marketplace, name);
 		const version = await liveVersion(pluginDir, guard);
 		if (version === void 0) continue;
-		const root = (0, node_path.join)(pluginDir, version);
-		const s = scope("plugin", `${id}:`, isToken$1(version, 64) ? version : void 0);
-		await collectLayout(s, {
-			skills: (0, node_path.join)(root, "skills"),
-			agents: (0, node_path.join)(root, "agents"),
-			commands: (0, node_path.join)(root, "commands"),
-			workflows: (0, node_path.join)(root, "workflows")
-		});
-		collectHooks(s, (await readJsonObjectFile((0, node_path.join)(root, "hooks/hooks.json"), guard))?.hooks);
-		collectMcpServers(s, (await readJsonObjectFile((0, node_path.join)(root, ".mcp.json"), guard))?.mcpServers);
+		await collectPlugin((0, node_path.join)(pluginDir, version), id, version, scope, guard);
+		collected.add(id);
+	}
+	return collected;
+}
+async function collectPlugin(root, id, version, scope, guard) {
+	const s = scope("plugin", `${id}:`, version !== void 0 && isToken$1(version, 64) ? version : void 0);
+	await collectLayout(s, {
+		skills: (0, node_path.join)(root, "skills"),
+		agents: (0, node_path.join)(root, "agents"),
+		commands: (0, node_path.join)(root, "commands"),
+		workflows: (0, node_path.join)(root, "workflows")
+	});
+	collectHooks(s, (await readJsonObjectFile((0, node_path.join)(root, "hooks/hooks.json"), guard))?.hooks);
+	collectMcpServers(s, (await readJsonObjectFile((0, node_path.join)(root, ".mcp.json"), guard))?.mcpServers);
+}
+const isSegment = (value) => typeof value === "string" && /^[A-Za-z0-9._-]+$/.test(value) && isPathSegment(value);
+/**
+* agent-coverage.md「Claude Codeのcloud」: cloudのVMは、claude.aiのaccountに足したpluginを
+* `plugins/synced/<account>/<directory>/`に置き、`enabledPlugins`に載せない。配置はdocsに無く、実物で確かめた。
+* marketplaceの名前はdirectoryの隣の`<directory>.meta.json`にあり、端末と同じ`<name>@<marketplace>`の識別子にする。
+*/
+async function collectSyncedPlugins(pluginsRoot, settingsByPrecedence, scope, guard, installed) {
+	const disabled = new Set(disabledPluginIds(settingsByPrecedence).filter((id) => PLUGIN_ID.test(id)));
+	const collected = new Set(installed);
+	const synced = (0, node_path.join)(pluginsRoot, "synced");
+	for (const account of await listDirectories(synced, guard)) for (const directory of await listDirectories((0, node_path.join)(synced, account), guard)) {
+		const root = (0, node_path.join)(synced, account, directory);
+		const manifest = await readJsonObjectFile((0, node_path.join)(root, ".claude-plugin/plugin.json"), guard);
+		const name = manifest?.name;
+		if (!isSegment(name)) continue;
+		const meta = await readJsonObjectFile(`${root}.meta.json`, guard);
+		const id = `${name}@${isSegment(meta?.marketplace_name) ? meta.marketplace_name : "synced"}`;
+		if (collected.has(id) || disabled.has(id) || disabled.has(`${name}@synced`)) continue;
+		collected.add(id);
+		const version = manifest?.version;
+		await collectPlugin(root, id, typeof version === "string" ? version : void 0, scope, guard);
 	}
 }
 // ../../packages/agent-core/src/config/collect.ts
@@ -1296,12 +1513,15 @@ async function collectAll(options, scope, guard) {
 	collectSettings(scopes.repository, settings.repository);
 	collectSettings(scopes.local, settings.local);
 	await collectAllMcpServers(at, scopes, settings, guard);
-	await collectPlugins(absoluteEnv(options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR) ?? (0, node_path.join)(at.config, "plugins"), [
+	const pluginsRoot = absoluteEnv(options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR) ?? (0, node_path.join)(at.config, "plugins");
+	const byPrecedence = [
 		settings.user,
 		settings.repository,
 		settings.local,
 		settings.managed
-	], scope, guard);
+	];
+	const installed = await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
+	if (isClaudeCodeCloud(options.env)) await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard, installed);
 }
 async function collectConfig(options) {
 	const guard = () => {
@@ -1335,13 +1555,21 @@ async function collectConfig(options) {
 const SEND_TIMEOUT_MS = 2e3;
 const INGEST_KEY_WORKSPACE = /^hf_ik_([A-Za-z0-9-]{1,128})_/;
 const workspaceIdOf = (key) => INGEST_KEY_WORKSPACE.exec(key)?.[1];
-const workspaceIdOfDestination = (destination) => destination.keyKind === "cloud" ? void 0 : workspaceIdOf(destination.key);
+const workspaceIdOfDestination = (destination) => destination.keyKind === "cloud" ? "cloud" : workspaceIdOf(destination.key);
 function ingestBaseFrom(endpoint) {
 	const base = parseAllowedUrl(endpoint);
 	if (!base) return void 0;
 	const ingestBase = new URL(base.origin);
 	ingestBase.pathname = base.pathname.replace(/\/+$/, "");
 	return ingestBase;
+}
+async function rejectedFieldsOf(response) {
+	const body = await response.json().catch(() => void 0);
+	if (!isObject(body) || !Array.isArray(body.rejected)) return [];
+	return body.rejected.flatMap((entry) => isObject(entry) && typeof entry.index === "number" && typeof entry.field === "string" ? [{
+		index: entry.index,
+		field: entry.field
+	}] : []);
 }
 async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_TIMEOUT_MS) {
 	try {
@@ -1355,12 +1583,18 @@ async function postItems(destination, path, items, fetchImpl, timeoutMs = SEND_T
 			redirect: "error",
 			signal: AbortSignal.timeout(timeoutMs)
 		});
-		await response.body?.cancel();
-		if (response.status === 401) return { kind: "unauthorized" };
-		return response.ok ? { kind: "accepted" } : {
-			kind: "failed",
-			reason: `HTTP ${response.status}`
-		};
+		if (!response.ok) {
+			await response.body?.cancel();
+			return response.status === 401 ? { kind: "unauthorized" } : {
+				kind: "failed",
+				reason: `HTTP ${response.status}`
+			};
+		}
+		const rejected = await rejectedFieldsOf(response);
+		return rejected.length ? {
+			kind: "accepted",
+			rejected
+		} : { kind: "accepted" };
 	} catch (error) {
 		return {
 			kind: "failed",
@@ -1411,10 +1645,227 @@ function vulnerableNodeLine(nodeVersion) {
 	const target = nodeUpgradeTarget(nodeVersion);
 	return target === void 0 ? void 0 : `Node.js ${nodeVersion} has unfixed security issues. Update Node.js to ${target} or later`;
 }
+// ../../packages/agent-core/src/vcs.ts
+async function selectRemote(cwd, git) {
+	if (await git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return void 0;
+	const remotes = (await git(cwd, ["remote"]))?.split("\n") ?? [];
+	return remotes.includes("origin") ? "origin" : remotes[0];
+}
+async function resolveVcs(cwd, git) {
+	const remote = await selectRemote(cwd, git);
+	if (!remote) return void 0;
+	const [url, branch, commit] = await Promise.all([
+		git(cwd, [
+			"remote",
+			"get-url",
+			remote
+		]),
+		git(cwd, [
+			"symbolic-ref",
+			"--quiet",
+			"--short",
+			"HEAD"
+		]),
+		git(cwd, [
+			"rev-parse",
+			"--verify",
+			"--quiet",
+			"HEAD"
+		])
+	]);
+	const repository = url === void 0 ? void 0 : normalizeRepository(url);
+	return {
+		...repository === void 0 ? {} : { repository },
+		...branch === void 0 ? {} : { branch },
+		...commit === void 0 ? {} : { commit }
+	};
+}
+/** directoryを含むworking treeの最上位のpath。gitの外や求められない場合はundefined。 */
+async function resolveWorkTree(directory, git) {
+	const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
+	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : void 0;
+}
+const COMMIT_OPERATION = /^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
+const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
+const MAX_REFLOG_ENTRIES = 200;
+/**
+* working treeのHEADのreflogから、sinceSec（unix秒）以降にcommitを作った操作の新しいSHAを、古い順に返す。reflogは秒の単位で
+* 時刻を持つため、同じ秒の操作も含める。呼び出し側がSHAで重ねないようにする。gitが失敗すれば空の配列を返す。
+*/
+async function readCommitsSince(workTree, sinceSec, git) {
+	const output = await git(workTree, [
+		"reflog",
+		"show",
+		"--date=unix",
+		"--format=%H%x09%gd%x09%gs",
+		`--max-count=${MAX_REFLOG_ENTRIES}`,
+		"HEAD"
+	]);
+	const shas = [];
+	for (const line of output?.split("\n") ?? []) {
+		const match = REFLOG_LINE.exec(line);
+		if (!match) continue;
+		const [, sha = "", at = "", operation = ""] = match;
+		if (Number(at) < sinceSec) break;
+		if (COMMIT_OPERATION.test(operation) && !shas.includes(sha)) shas.push(sha);
+	}
+	return shas.reverse();
+}
+async function resolveProjectRoot(cwd, git) {
+	const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
+	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : cwd;
+}
+// ../../packages/agent-core/src/repository-rules/inputs.ts
+const PATTERNS = [
+	[".claude/harness.json"],
+	[
+		"**/CLAUDE.md",
+		"**/AGENTS.md",
+		"**/AGENTS.override.md"
+	],
+	[".claude/rules/**/*.md"],
+	[
+		"**/package.json",
+		"pnpm-workspace.yaml",
+		"**/turbo.json",
+		"**/Makefile",
+		"lefthook.yml"
+	],
+	[".github/workflows/*.yml", ".github/workflows/*.yaml"],
+	[
+		".gitlab-ci.yml",
+		".circleci/config.yml",
+		"**/vercel.json"
+	],
+	["**/wrangler.toml", "**/wrangler.jsonc"],
+	[
+		"**/biome.json",
+		"**/biome.jsonc",
+		"**/eslint.config.*",
+		"**/.eslintrc*",
+		"**/.eslintignore",
+		"**/tsconfig*.json",
+		"**/vitest.config.*",
+		"**/vitest.workspace.*",
+		"**/jest.config.*",
+		"**/playwright.config.*",
+		"**/pyproject.toml",
+		"**/pytest.ini",
+		"**/setup.cfg",
+		"**/tox.ini",
+		"**/mypy.ini",
+		"**/ruff.toml",
+		"**/.ruff.toml",
+		"**/go.mod",
+		"**/.golangci.yml",
+		"**/.golangci.yaml",
+		"**/.golangci.toml",
+		"**/Cargo.toml",
+		"**/clippy.toml",
+		"**/.rubocop.yml"
+	],
+	[".claude/skills/**/SKILL.md", ".agents/skills/**/SKILL.md"]
+];
+const MAX_FILE_BYTES = 65536;
+const MAX_TOTAL_BYTES = 524288;
+const MAX_HASHED_BYTES = 1048576;
+async function readInside(root, path, git) {
+	try {
+		const joined = (0, node_path.join)(root, path);
+		const real = await (0, node_fs_promises.realpath)(joined);
+		if (!real.startsWith(`${root}${node_path.sep}`)) return void 0;
+		if (real !== joined) {
+			if (!await git(root, [
+				"ls-files",
+				"-z",
+				"--",
+				`:(top,literal)${(0, node_path.relative)(root, real).split(node_path.sep).join("/")}`
+			])) return void 0;
+		}
+		const stats = await (0, node_fs_promises.lstat)(real);
+		if (!stats.isFile() || stats.size > MAX_HASHED_BYTES) return void 0;
+		return await (0, node_fs_promises.readFile)(real);
+	} catch {
+		return;
+	}
+}
+/**
+* gitが追跡するfileだけを読む（`.env`や`settings.local.json`のような端末だけのfileを渡さない）。
+* gitのrepositoryの外、gitの失敗、入力が1件も無い場合はundefined。
+*/
+async function collectRuleInputs(projectRoot, git) {
+	const listed = await Promise.all(PATTERNS.map((group) => git(projectRoot, [
+		"ls-files",
+		"-z",
+		"--",
+		...group.map((pattern) => `:(top,glob)${pattern}`)
+	])));
+	const paths = [...new Set(listed.flatMap((output) => output?.split("\0").filter(Boolean) ?? []))];
+	if (paths.length === 0) return void 0;
+	const root = await (0, node_fs_promises.realpath)(projectRoot).catch(() => projectRoot);
+	const hash = (0, node_crypto.createHash)("sha256");
+	const files = [];
+	let total = 0;
+	for (const path of paths) {
+		const content = await readInside(root, path, git);
+		if (content === void 0) continue;
+		const digest = (0, node_crypto.createHash)("sha256").update(content).digest("hex");
+		hash.update(`${path}\0${digest}\0`);
+		if (content.length > MAX_FILE_BYTES || total + content.length > MAX_TOTAL_BYTES) continue;
+		total += content.length;
+		files.push({
+			path,
+			text: content.toString("utf8")
+		});
+	}
+	return {
+		hash: hash.digest("hex"),
+		files
+	};
+}
+// ../../packages/agent-core/src/repository-rules/store.ts
+const rulesStatePath = (homeDir, projectRoot) => (0, node_path.join)(homeDir, ".harnessforce", "rules", `${(0, node_crypto.createHash)("sha256").update(projectRoot).digest("hex")}.json`);
+async function readRulesState(path) {
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) && typeof value.attempted_hash === "string" ? value : void 0;
+	} catch {
+		return;
+	}
+}
+// ../../packages/agent-core/src/repository-rules/snapshot.ts
+/** sessionの開始で、送る規則と、作り直すかを決める。止めた端末とgitのrepositoryの外ではundefined。 */
+async function readSessionRules({ cwd, homeDir, organizationFile, configDir, git }) {
+	if (!await isRepositoryRulesOn({
+		homeDir,
+		organizationFile,
+		configDir
+	})) return void 0;
+	const workTree = await resolveWorkTree(cwd, git);
+	if (!workTree) return void 0;
+	const [state, inputs] = await Promise.all([readRulesState(rulesStatePath(homeDir, workTree)), collectRuleInputs(workTree, git)]);
+	return {
+		...state?.rules === void 0 ? {} : { rules: state.rules },
+		isStale: inputs !== void 0 && inputs.hash !== state?.attempted_hash
+	};
+}
+/**
+* config snapshotに載せる規則。検出器を持つruleは、そのsnapshotのruleの識別子だけを残す。上限を超える規則は
+* serverが拒否するため載せない（semantic-conventions.md「Config snapshot」）。
+*/
+function snapshotRules(rules, components) {
+	if (!rules) return {};
+	const ids = new Set(components.filter((c) => c.kind === "rule").map((c) => c.id));
+	const sent = {
+		...rules,
+		detector_rules: rules.detector_rules.filter((id) => ids.has(id))
+	};
+	return Buffer.byteLength(JSON.stringify(sent)) > 65536 ? {} : { repository_rules: sent };
+}
 // skills/using-harnessforce/linking.md?raw
 var linking_default = "Harnessforce links work to Issues. Use the `record-session` skill; an agent that cannot load skills runs the `harnessforce session` commands (`start`, `candidates`, `complete`; see `harnessforce session --help`) with the session ID above:\n- The user names an Issue (such as `ENG-42`) or `HARNESSFORCE_ISSUE` is set: run `harnessforce session start` then, even mid-session.\n- The work commits changes and no Issue is named: run `harnessforce session start` with the Issue in the branch name if it resolves; otherwise run `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue.\nWhichever way a Session started, run `harnessforce session complete` with its `session_id` when the work ends. Otherwise record nothing. A delegated subagent does not record; its parent does. Never pass prompts, code, or secrets to these commands.\n";
 // skills/using-harnessforce/SKILL.md?raw
-var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, and the compactions. Names and counts only |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
+var SKILL_default = "---\nname: using-harnessforce\ndescription: Use when starting a session in an environment with the Harnessforce hook, when starting work on an Issue, or when asked what is recorded or collected. The hook injects this text into the context at session start.\n---\n\n# Using Harnessforce\n\nThis session has the Harnessforce hook installed. Harnessforce links the work of people and AI to Issues and records it. These rules hold for the whole session, after the user's instructions.\n\n## The rule\n\nWhen a request matches a row below, follow that row before you start the work. When no row matches, do not record anything on your own. An agent that cannot load skills runs the `harnessforce session` commands a row names, in the same order (see `harnessforce session --help`); a row that names no command does not apply to it.\n\n| When | Use |\n| --- | --- |\n| The user names a Harnessforce Issue (such as `ENG-42`), or `HARNESSFORCE_ISSUE` is set | `record-session`: `harnessforce session start` then, even mid-session, and `harnessforce session complete` at the end |\n| The work commits changes and no Issue is named | \"When no Issue is specified\" in `record-session`: `harnessforce session start` with the Issue in the branch name if it resolves; otherwise `harnessforce session candidates` and ask the user once per session ID whether to link an existing Issue |\n| The user asks about past work of people or agents: who did what, what it cost, what failed, why it stopped, how good it was. This includes how the work of the team and its agents runs (how many pull requests merge and how fast, token and CI cost, failure rates, their trend), in any language, and when it comes as a hunch or as a goal to reach | The Harnessforce MCP tools, before you count with `gh`, Git, or files and before you answer from memory or a guess: `list_sessions` to find the work, `aggregate_sessions` for cost by person, agent, or Issue, `search_logs` for failures and stops, `list_evaluations` for quality, then `get_session` for one Session; `search_artifacts` for how many pull requests merge, how long they take, and what they cost; `get_metric_catalog`, then `get_metric_series` with names from the catalog, for the trend of cost and other metrics. Name the values Harnessforce does not return before you count them another way. Git history and the code answer what a commit changed |\n| The user asks to look back on how they work with the agent, or what to improve in it | Claude Code: the `harnessforce:insights` command, started with the Skill tool. Codex: ask the user to run `$harnessforce:propose-improvements`. Do not start either when the user has not asked, or asks to improve code or a document |\n| `/harnessforce:insights` has printed its targets for suggestions | `propose-improvements` |\n| The user asks for a diagram of a repository or a system (architecture, CI/CD, state, ER, sequence, Gantt) | `diagram` (Experimental) |\n| The user asks what Harnessforce records | \"What is sent, and when\" and \"What is not collected\" below |\n\nWhen a row needs the MCP tools and the session has none, or has only the tool that signs in to Harnessforce (look for them with tool search first), say so once per session instead of passing over it: \"The Harnessforce MCP server is not connected, so I cannot read past Sessions. Run `harnessforce login --mcp on` in a terminal, then restart the agent. If it is already on, sign in: `/mcp` in Claude Code, `codex mcp login harnessforce` in Codex.\" Then answer from what you can read, and say what that is.\n\nWhichever row started a Session, run `harnessforce session complete` with its `session_id` when the work ends.\n\nA subagent that the parent delegated a specific task to neither registers nor closes a Session. The parent does.\n\n## Session ID\n\n- Pass the value of the last `harnessforce agent_session_id:` line in the context to `harnessforce session start` and `harnessforce session candidates` as `--agent-session-id`.\n- When the line is missing, the hook did not run. Do not guess an ID, and do not run `harnessforce session start` or `harnessforce session complete`. `record-session` says what to tell the user.\n\n## What is sent, and when\n\n| Hook | What it does |\n| --- | --- |\n| SessionStart | Sends the session registration: agent, session ID, repository, branch, commit, start time. Also sends the config snapshot (the structure of the configuration in use). Claude Code also sends the usage summaries other sessions have not sent yet. Adds this text to the context |\n| UserPromptSubmit | On the first prompt, resends the registration when SessionStart could not send it, or registers the session when SessionStart saved nothing. Claude Code adds the first prompt ID |\n| PreToolUse | Reads the command of each `Bash` call on this machine and sends nothing. Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, or a bulk read of the Claude Code and Codex session files) and points to the MCP tools. `HARNESSFORCE_SELF_COUNT_GUARD=off` turns it off |\n| SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |\n| PostToolUse, PostToolUseFailure, UserPromptExpansion, Notification, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission prompts left unanswered for about 6 seconds, the compactions, and the turns a rate limit ended. Names and counts only |\n| PermissionRequest, Notification, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. A permission prompt is seen by `PermissionRequest` in Codex and by `Notification` in Claude Code, where the tool name and the start time are read from the end of the transcript on this machine. Never the prompt or the command. At SessionEnd, the open waits are ended |\n| PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |\n| Stop | Sends the repository and branch of each working tree noted, and the SHAs of the commits the session made there, to the Workspace each repository is sent to, when they were not sent yet. Paths and commit messages are not sent. Also sends the turn's numbers: the context used and its window, compactions, and the kind and size of attachments, without their contents or names |\n| SessionEnd | Claude Code only: with a Workspace key, sends the counts as the session usage summary. With a user key, or when that fails, a SessionStart at least 10 minutes later sends them |\n\nOTel telemetry carries what the user chose with `harnessforce login` or what managed settings set. For work on an Issue, `record-session` registers and closes a Session linked to the Issue. A failing hook never stops the session. When the registration or the setup has a problem, SessionStart shows a one-line warning: tell the user.\n\n## What is not collected\n\n- Prompts, responses, tool input and output, and the body of code diffs arrive only when this machine sends them (the team preset does, the metadata preset does not, and a machine with no preset sends nothing unless it was set up before presets existed or managed settings ship a Workspace key; `harnessforce config set send-content off` stops it, and managed settings override this machine's setting) and the Workspace stores that category. The members the Workspace chooses can read them. `harnessforce import` never sends them. Codex emits tool arguments and output whatever the user chose; the local forwarder removes them before sending after `harnessforce config set send-content off`.\n- Never put these contents, secrets, or environment variable values in a command, MCP tool input, or a record.\n\n## Red Flags\n\nStop when one of these thoughts comes up.\n\n| Thought | Reality |\n| --- | --- |\n| An Issue was specified, but the work is small, so recording is unnecessary | Work on a specified Issue is recorded whatever its size |\n| The session ID line is missing, so I will guess it and run `harnessforce session start` | Do not guess. A guessed ID links the Session to no agent session |\n| This work looks like it belongs to an Issue, so I will start a Session | Start one only for an Issue the user names, the current branch names, or the user picks when asked |\n| I already asked about linking an Issue, but I will ask again | Ask once per session ID. After the user declines, do not ask again |\n| The Issue was named after the work began, so it is too late to record | Run `harnessforce session start` when the Issue is named. The Session covers the earlier work too |\n| I am a subagent working on the Issue, so I register my own Session | The parent registers and closes the Session |\n| Summarizing the content before recording would help | Never pass prompts, code, or secrets to the commands. It goes beyond what is collected |\n| A warning appeared, but I can ignore it | Sending is not working. Tell the user |\n| `harnessforce session start` answered `conflict`, so I will run it again or try another session ID | This session belongs to another user. Do not run it again or guess an ID. Tell the user why it cannot be linked |\n\n## Priority\n\n1. The user's instructions (CLAUDE.md, AGENTS.md, direct requests). If the user tells you to stop recording, stop recording the Session.\n2. This introduction and the Harnessforce skills.\n3. Default behavior.\n";
 // ../../packages/agent-core/src/using-harnessforce.ts
 const normalized = (text) => text.replace(/\r\n/g, "\n");
 const usingHarnessforceBody = normalized(SKILL_default).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd();
@@ -1434,6 +1885,316 @@ function sessionContext(sessionId, level = "full", statusLine, mcpLine) {
 		hookEventName: "SessionStart",
 		additionalContext: level === "full" ? `${head}\n\n${usingHarnessforceBody}` : `${[head, ...statusLine ? [statusLine] : []].join("\n")}\n\n${linkingGuide}`
 	} };
+}
+// ../../packages/agent-core/src/session-turn.ts
+const objectOf$1 = (value) => isObject(value) ? value : {};
+const count$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+const instantOf = (value) => typeof value === "string" && isInstant(value) ? value : void 0;
+const isAfter = (instant, since) => Date.parse(instant) > Date.parse(since);
+const blocksOf = (content) => Array.isArray(content) ? content.filter(isObject) : [];
+const base64Bytes = (data) => Buffer.byteLength(data, "base64");
+async function eachRow(path, visit) {
+	try {
+		const lines = (0, node_readline.createInterface)({
+			input: (0, node_fs.createReadStream)(path, { encoding: "utf8" }),
+			crlfDelay: Number.POSITIVE_INFINITY
+		});
+		for await (const line of lines) {
+			let row;
+			try {
+				row = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (isObject(row)) visit(row);
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+const turnOf = (agent, source, { context, compactions, attachments, usageLimits = [] }) => ({
+	agent,
+	agent_session_id: source.sessionId,
+	turn_id: source.turnId,
+	ended_at: source.endedAt,
+	...context ? { context } : {},
+	compactions: compactions.slice(-20),
+	attachments: attachments.slice(0, 100),
+	usage_limits: usageLimits.slice(0, 4)
+});
+const PASTED = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g;
+function promptAttachments(content) {
+	const texts = typeof content === "string" ? [content] : [];
+	const attachments = [];
+	for (const block of blocksOf(content)) {
+		if (block.type === "text" && typeof block.text === "string") {
+			texts.push(block.text);
+			continue;
+		}
+		const source = objectOf$1(block.source);
+		if (typeof source.data !== "string") continue;
+		if (block.type !== "image" && block.type !== "document") continue;
+		attachments.push({
+			kind: block.type === "image" ? "image" : "file",
+			size_bytes: source.type === "base64" ? base64Bytes(source.data) : Buffer.byteLength(source.data)
+		});
+	}
+	return [...texts.flatMap((text) => [...text.matchAll(PASTED)].map((match) => ({
+		kind: "pasted_text",
+		size_bytes: Buffer.byteLength(match[2] ?? "")
+	}))), ...attachments];
+}
+function fileAttachment(attachment) {
+	if (attachment.type !== "file") return void 0;
+	const content = objectOf$1(attachment.content);
+	const file = objectOf$1(content.file);
+	const size = count$1(file.originalSize) ?? (typeof file.content === "string" ? Buffer.byteLength(file.content) : void 0);
+	return size === void 0 ? void 0 : {
+		kind: content.type === "image" ? "image" : "file",
+		size_bytes: size
+	};
+}
+function claudeCompaction(row) {
+	const metadata = objectOf$1(row.compactMetadata);
+	const occurredAt = instantOf(row.timestamp);
+	const pre = count$1(metadata.preTokens);
+	const post = count$1(metadata.postTokens);
+	const { trigger } = metadata;
+	if (!occurredAt || pre === void 0 || post === void 0) return void 0;
+	return {
+		occurred_at: occurredAt,
+		pre_tokens: pre,
+		post_tokens: post,
+		...trigger === "auto" || trigger === "manual" ? { trigger } : {}
+	};
+}
+function claudeUsedTokens(message) {
+	const usage = objectOf$1(message.usage);
+	const input = count$1(usage.input_tokens);
+	if (input === void 0 || message.model === "<synthetic>") return void 0;
+	return input + (count$1(usage.cache_read_input_tokens) ?? 0) + (count$1(usage.cache_creation_input_tokens) ?? 0);
+}
+const WRITE_WAIT_MS = 2e3;
+const WRITE_POLL_MS = 100;
+/**
+* Claude Codeのtranscriptから、`turnId`（prompt ID）のturnを読む。窓の大きさはtranscriptに無いため、`Stop`の入力の
+* `context_window.context_window_size`を受け取る。`finalText`（`Stop`の入力の`last_assistant_message`）を渡すと、
+* その応答が書かれるまで待ち、書かれなければある分を読む。記録を読めない、turnが無い場合はundefinedを返す。
+*/
+async function readClaudeTurn(path, source, windowTokens, finalText, usageLimits) {
+	const deadline = Date.now() + WRITE_WAIT_MS;
+	for (;;) {
+		const read = await scanClaudeTurn(path, source, windowTokens, finalText);
+		if (!finalText || read.isFinalWritten || Date.now() >= deadline) return read.turn && {
+			...read.turn,
+			usage_limits: (usageLimits ?? []).slice(0, 4)
+		};
+		await (0, node_timers_promises.setTimeout)(WRITE_POLL_MS);
+	}
+}
+async function scanClaudeTurn(path, source, windowTokens, finalText) {
+	const { since } = source;
+	const expected = finalText?.trim();
+	let isFinalWritten = false;
+	let isStarted = false;
+	let isAnswered = false;
+	let used;
+	let compactions = [];
+	const attachments = [];
+	if (!await eachRow(path, (row) => {
+		if (row.isSidechain === true) return;
+		const message = objectOf$1(row.message);
+		if (row.type === "system" && row.subtype === "compact_boundary") {
+			const compaction = claudeCompaction(row);
+			if (compaction && (!since || isAfter(compaction.occurred_at, since))) compactions.push(compaction);
+		} else if (row.type === "assistant") {
+			if (isStarted) {
+				isAnswered = true;
+				used = claudeUsedTokens(message) ?? used;
+				isFinalWritten ||= blocksOf(message.content).some((b) => typeof b.text === "string" && b.text.trim() === expected);
+			} else if (!since) compactions = [];
+		} else if (row.type === "user" && row.promptId === source.turnId) {
+			isStarted = true;
+			if (row.isMeta === true || row.isCompactSummary === true) return;
+			if (blocksOf(message.content).some((b) => b.type === "tool_result")) return;
+			attachments.push(...promptAttachments(message.content));
+		} else if (row.type === "attachment" && isStarted && !isAnswered) {
+			const attachment = fileAttachment(objectOf$1(row.attachment));
+			if (attachment) attachments.push(attachment);
+		}
+	}) || !isStarted) return {
+		turn: void 0,
+		isFinalWritten
+	};
+	return {
+		turn: turnOf("claude_code", source, {
+			context: used === void 0 || windowTokens === void 0 ? void 0 : {
+				used_tokens: used,
+				window_tokens: windowTokens
+			},
+			compactions,
+			attachments
+		}),
+		isFinalWritten
+	};
+}
+async function readState$1(path) {
+	try {
+		const value = JSON.parse(await (0, node_fs_promises.readFile)(path, "utf8"));
+		return isObject(value) && typeof value.turnId === "string" && isToken$1(value.turnId) && typeof value.endedAt === "string" && Array.isArray(value.pending) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+const writeState = (path, state) => (0, node_fs_promises.writeFile)(path, JSON.stringify(state), { mode: 384 });
+/**
+* turnを読み、送っていないturnの列へ足す。同じturnの`Stop`がもう一度来た場合は、同じ起点から読み直して置き換える。
+*/
+async function queueTurn(statePath, source, read) {
+	const before = await readState$1(statePath);
+	const since = before?.turnId === source.turnId ? before.since : before?.endedAt;
+	const turn = await read({
+		...source,
+		since
+	});
+	if (!turn) return;
+	const others = ((await readState$1(statePath))?.pending ?? []).filter((pending) => pending.turn_id !== turn.turn_id);
+	await writeState(statePath, {
+		turnId: source.turnId,
+		since,
+		endedAt: source.endedAt,
+		pending: [...others, turn].slice(-100)
+	});
+}
+/** 利用枠の消費率を送らない端末のturn。 */
+const withoutUsageLimits = (turn) => ({
+	...turn,
+	usage_limits: []
+});
+/** 送っていないturnをまとめて送る。受け付けられなければ残し、次の`Stop`が送る。 */
+async function sendPendingTurns(statePath, destination, fetchImpl, { isSendingUsageLimits = true } = {}) {
+	const state = await readState$1(statePath);
+	if (!state || state.pending.length === 0) return void 0;
+	const outcome = await postItems(destination, "v1/sessions/turns", isSendingUsageLimits ? state.pending : state.pending.map(withoutUsageLimits), fetchImpl);
+	if (outcome.kind !== "accepted") return outcome;
+	const sent = new Set(state.pending.map((turn) => JSON.stringify(turn)));
+	const latest = await readState$1(statePath) ?? state;
+	await writeState(statePath, {
+		...latest,
+		pending: latest.pending.filter((turn) => !sent.has(JSON.stringify(turn)))
+	});
+	return outcome;
+}
+// ../../packages/agent-core/src/session-wait.ts
+const WAIT_CHANGES = /* @__PURE__ */ new Map([
+	["PermissionRequest", {
+		ends: [],
+		starts: "permission"
+	}],
+	["Notification", {
+		ends: [],
+		starts: "permission"
+	}],
+	["PostToolUse", { ends: ["permission"] }],
+	["PostToolUseFailure", { ends: ["permission"] }],
+	["UserPromptSubmit", { ends: ["permission", "turn"] }],
+	["Stop", {
+		ends: ["permission"],
+		starts: "turn"
+	}],
+	["SessionEnd", { ends: ["permission", "turn"] }]
+]);
+const take = (mark) => (0, node_fs_promises.unlink)(mark).then(() => true, () => false);
+const put = (mark) => (0, node_fs_promises.mkdir)((0, node_path.dirname)(mark), { recursive: true }).then(() => (0, node_fs_promises.writeFile)(mark, "", { mode: 384 })).then(() => true, () => false);
+/**
+* eventで終わる待ちと始まる待ちを、送る要素にする。開いている待ちは端末の印で覚え、終わりは開いている待ちにだけ返す。
+* 印は送る前に作る。送れなくても再送せず、後のhookが終わりを送る。
+*/
+async function recordWaits(event, { agent, sessionId, toolName, markOf, now }) {
+	const change = WAIT_CHANGES.get(event);
+	if (!change) return [];
+	const common = {
+		agent,
+		agent_session_id: sessionId,
+		occurred_at: now.toISOString()
+	};
+	const waits = [];
+	for (const kind of change.ends) if (await take(markOf(kind))) waits.push({
+		...common,
+		kind,
+		edge: "end"
+	});
+	const { starts } = change;
+	if (starts && await put(markOf(starts))) waits.push(starts === "permission" && typeof toolName === "string" && isToken$1(toolName) ? {
+		...common,
+		kind: starts,
+		edge: "start",
+		tool_name: toolName
+	} : {
+		...common,
+		kind: starts,
+		edge: "start"
+	});
+	return waits;
+}
+const TAIL_BYTES = 1048576;
+const SUBAGENT_TOOLS = /* @__PURE__ */ new Set([
+	"Agent",
+	"Task",
+	"Skill"
+]);
+async function readTail(path) {
+	const file = await (0, node_fs_promises.open)(path, "r");
+	try {
+		const { size } = await file.stat();
+		const length = Math.min(size, TAIL_BYTES);
+		const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, size - length);
+		return buffer.toString("utf8", 0, bytesRead);
+	} finally {
+		await file.close();
+	}
+}
+/**
+* correlation.md「agentの待ち」: Claude Codeの`Notification`は、tool名を持たず、許可の確認を出してから数秒後に発火する。
+* transcriptの結果の無い最初の呼び出しを、確認を出した呼び出しとする。確認を出した時刻は、その呼び出しと、直前に
+* 終わった呼び出しの結果の遅い方である。tool名と時刻の他は読まない。決められなければundefined。
+*/
+async function pendingToolCall(transcriptPath) {
+	const text = await readTail(transcriptPath).catch(() => "");
+	const pending = /* @__PURE__ */ new Map();
+	let lastResultAt = 0;
+	for (const line of text.split("\n")) {
+		let row;
+		try {
+			row = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (!isObject(row) || row.isSidechain === true) continue;
+		const at = Date.parse(String(row.timestamp));
+		const content = isObject(row.message) ? row.message.content : void 0;
+		if (Number.isNaN(at)) continue;
+		if (row.type === "user" && typeof content === "string" && !row.isMeta) pending.clear();
+		if (!Array.isArray(content)) continue;
+		for (const block of content) {
+			if (!isObject(block)) continue;
+			if (block.type === "tool_use" && typeof block.name === "string") pending.set(block.id, {
+				name: block.name,
+				at
+			});
+			if (block.type === "tool_result") {
+				pending.delete(block.tool_use_id);
+				lastResultAt = at;
+			}
+		}
+	}
+	const [first] = pending.values();
+	if (!first || [...pending.values()].some((c) => SUBAGENT_TOOLS.has(c.name))) return void 0;
+	return {
+		toolName: first.name,
+		askedAt: new Date(Math.max(first.at, lastResultAt))
+	};
 }
 // ../../packages/agent-core/src/transcript-evidence.ts
 const SUMMARY = /^\[(detached HEAD|[^\s\]]+)(?: \(root-commit\))? ([0-9a-f]{7,64})\](?: |$)/;
@@ -1782,14 +2543,15 @@ const claudeModels = (session) => session.models.length > 0 && session.models.le
 	cache_write_tokens: m.cacheCreationTokens
 })) : void 0;
 /**
-* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。repositoryとbranchは呼び出し側が
-* 決める（`harnessforce import`は帰属先、cloudのsessionのhookは登録と同じ値）。
+* correlation.md「session import」: 会話の記録から読んだsessionの、session importの要素。`source`、repository、branchは
+* 呼び出し側が決める。`harnessforce import`は`import`と帰属先、cloudのsessionのhookは`cloud`と登録の値とする。serverは
+* Workspace用のkeyで届いた要素のうち`cloud`だけを受け付ける（agent-coverage.md「Claude Codeのcloud」）。
 */
-function transcriptSessionImport(session, repository, branch) {
+function transcriptSessionImport(session, source, repository, branch) {
 	const models = claudeModels(session);
 	return {
 		agent: "claude_code",
-		source: "import",
+		source,
 		agent_session_id: session.sessionId,
 		...session.firstPromptId ? { first_prompt_id: session.firstPromptId } : {},
 		repository,
@@ -1806,75 +2568,17 @@ function transcriptSessionImport(session, repository, branch) {
 		parser_version: PARSER_VERSION
 	};
 }
-// ../../packages/agent-core/src/vcs.ts
-async function selectRemote(cwd, git) {
-	if (await git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return void 0;
-	const remotes = (await git(cwd, ["remote"]))?.split("\n") ?? [];
-	return remotes.includes("origin") ? "origin" : remotes[0];
-}
-async function resolveVcs(cwd, git) {
-	const remote = await selectRemote(cwd, git);
-	if (!remote) return void 0;
-	const [url, branch, commit] = await Promise.all([
-		git(cwd, [
-			"remote",
-			"get-url",
-			remote
-		]),
-		git(cwd, [
-			"symbolic-ref",
-			"--quiet",
-			"--short",
-			"HEAD"
-		]),
-		git(cwd, [
-			"rev-parse",
-			"--verify",
-			"--quiet",
-			"HEAD"
-		])
-	]);
-	const repository = url === void 0 ? void 0 : normalizeRepository(url);
-	return {
-		...repository === void 0 ? {} : { repository },
-		...branch === void 0 ? {} : { branch },
-		...commit === void 0 ? {} : { commit }
-	};
-}
-/** directoryを含むworking treeの最上位のpath。gitの外や求められない場合はundefined。 */
-async function resolveWorkTree(directory, git) {
-	const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
-	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : void 0;
-}
-const COMMIT_OPERATION = /^(?:commit(?: \((?:amend|merge|initial|cherry-pick)\))?|cherry-pick|(?:pull --rebase|rebase(?: -i)?) \(finish\)): /;
-const REFLOG_LINE = /^([0-9a-f]{40})\tHEAD@\{(\d+)\}\t(.*)$/;
-const MAX_REFLOG_ENTRIES = 200;
-/**
-* working treeのHEADのreflogから、sinceSec（unix秒）以降にcommitを作った操作の新しいSHAを、古い順に返す。reflogは秒の単位で
-* 時刻を持つため、同じ秒の操作も含める。呼び出し側がSHAで重ねないようにする。gitが失敗すれば空の配列を返す。
-*/
-async function readCommitsSince(workTree, sinceSec, git) {
-	const output = await git(workTree, [
-		"reflog",
-		"show",
-		"--date=unix",
-		"--format=%H%x09%gd%x09%gs",
-		`--max-count=${MAX_REFLOG_ENTRIES}`,
-		"HEAD"
-	]);
-	const shas = [];
-	for (const line of output?.split("\n") ?? []) {
-		const match = REFLOG_LINE.exec(line);
-		if (!match) continue;
-		const [, sha = "", at = "", operation = ""] = match;
-		if (Number(at) < sinceSec) break;
-		if (COMMIT_OPERATION.test(operation) && !shas.includes(sha)) shas.push(sha);
+// ../../packages/agent-core/src/usage-limits-choice.ts
+async function readSendUsageLimits(homeDir) {
+	let settings;
+	try {
+		settings = JSON.parse(await (0, node_fs_promises.readFile)((0, node_path.join)(homeDir, ".harnessforce", "config.json"), "utf8"));
+	} catch (error) {
+		return error.code === "ENOENT";
 	}
-	return shas.reverse();
-}
-async function resolveProjectRoot(cwd, git) {
-	const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
-	return topLevel && (0, node_path.isAbsolute)(topLevel) ? topLevel : cwd;
+	if (!isObject(settings)) return false;
+	if (!("send_usage_limits" in settings)) return true;
+	return settings.send_usage_limits === true;
 }
 // ../../packages/agent-core/src/work-location.ts
 const absolute = (value) => typeof value === "string" && (0, node_path.isAbsolute)(value) ? value : void 0;
@@ -2165,6 +2869,156 @@ async function sendAllWork(statePath, state, item, destination, fetchImpl) {
 		outcome
 	};
 }
+// src/agents-window.ts
+const agentsWindowDataDir = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "agents-window");
+const isAgentsWindowInput = (fields) => typeof fields.cursor_version === "string";
+const TOOL_NAMES = {
+	Shell: "Bash",
+	StrReplace: "Edit"
+};
+function toolNameOf(name) {
+	if (typeof name !== "string" || name === "Task") return void 0;
+	if (name.startsWith("MCP:")) return `mcp__${name.slice(4)}`;
+	return Object.hasOwn(TOOL_NAMES, name) ? TOOL_NAMES[name] : name;
+}
+const stringOf$2 = (value) => typeof value === "string" ? value : void 0;
+/**
+* Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`user_email`、prompt、toolの引数と結果の本文、
+* `transcript_path`は持ち込まない。subagentのhookは`parent_conversation_id`で親と同じSessionにする。
+* fileの相対pathは、eventの`cwd`、無ければ最初のworkspaceを基点にする。
+*/
+function claudeFieldsOfAgentsWindow(fields) {
+	const input = isObject(fields.tool_input) ? fields.tool_input : {};
+	const root = Array.isArray(fields.workspace_roots) ? stringOf$2(fields.workspace_roots[0]) : void 0;
+	const path = stringOf$2(input.file_path) ?? stringOf$2(input.path);
+	const base = stringOf$2(fields.cwd) || root;
+	return {
+		session_id: fields.parent_conversation_id ?? fields.conversation_id,
+		cwd: root,
+		prompt_id: fields.generation_id,
+		status: fields.status,
+		tool_name: toolNameOf(fields.tool_name),
+		tool_input: {
+			command: input.command,
+			file_path: path && base ? (0, node_path.resolve)(base, path) : void 0,
+			subagent_type: fields.subagent_type
+		}
+	};
+}
+// src/usage/names.ts
+const PLUGIN_COMPONENT = /^([A-Za-z0-9._-]+)@[A-Za-z0-9._-]+:(.+)$/;
+function pluginPartsOf(identifier) {
+	const parts = identifier.plugin ? PLUGIN_COMPONENT.exec(identifier.id) : null;
+	return parts ? {
+		plugin: parts[1],
+		name: parts[2]
+	} : void 0;
+}
+function onlyOne(candidates) {
+	const ids = new Set(candidates.map((c) => c.id));
+	return ids.size === 1 ? [...ids][0] : void 0;
+}
+function identifierOfName(name, candidates) {
+	const colon = name.indexOf(":");
+	if (colon >= 0) {
+		const plugin = name.slice(0, colon);
+		const rest = name.slice(colon + 1);
+		return onlyOne(candidates.filter((c) => {
+			const parts = pluginPartsOf(c);
+			return parts?.plugin === plugin && parts.name === rest;
+		}));
+	}
+	const direct = candidates.filter((c) => !c.plugin && c.id === name);
+	return onlyOne(direct.length > 0 ? direct : candidates.filter((c) => pluginPartsOf(c)?.name === name));
+}
+const toToolName = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+function toolPrefixOf(server) {
+	if (!server.plugin) return `mcp__${toToolName(server.id)}__`;
+	const parts = pluginPartsOf(server);
+	return parts && `mcp__plugin_${toToolName(parts.plugin)}_${toToolName(parts.name)}__`;
+}
+const mcpServerOfTool = (toolName, servers) => onlyOne(servers.filter((server) => {
+	const prefix = toolPrefixOf(server);
+	return prefix !== void 0 && toolName.startsWith(prefix);
+}));
+// src/antigravity.ts
+const antigravityDataDir = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "antigravity");
+const stringOf$1 = (value) => typeof value === "string" && value !== "" ? value : void 0;
+const objectOf = (value) => isObject(value) ? value : {};
+function toolOf(toolCall, base) {
+	const { name, args } = objectOf(toolCall);
+	const tool = stringOf$1(name);
+	const input = objectOf(args);
+	if (tool === "run_command") return {
+		tool_name: "Bash",
+		tool_input: { command: input.CommandLine }
+	};
+	if (tool === "write_file" || tool === "edit_file") {
+		const path = stringOf$1(input.Path);
+		return {
+			tool_name: tool === "write_file" ? "Write" : "Edit",
+			tool_input: { file_path: path && base ? (0, node_path.resolve)(base, path) : void 0 }
+		};
+	}
+	if (tool === "call_mcp_tool") {
+		const server = stringOf$1(input.ServerName);
+		const called = stringOf$1(input.ToolName);
+		return server && called ? { tool_name: `mcp__${toToolName(server)}__${toToolName(called)}` } : {};
+	}
+	return { tool_name: tool };
+}
+function subagentTypesOf(toolCall) {
+	const { name, args } = objectOf(toolCall);
+	if (name !== "invoke_subagent") return void 0;
+	const { Subagents: subagents } = objectOf(args);
+	return Array.isArray(subagents) ? subagents.map((subagent) => stringOf$1(objectOf(subagent).TypeName)) : [];
+}
+/**
+* Claude Codeの形の入力。登録、作業位置、数えるhookが読む項目だけを写し、`lastUserInput`、toolの本文と結果、
+* `transcriptPath`は持ち込まない。session IDは`rootConversationId`で、これを送らない版では何もしない。
+* subagentを別のSessionにしないためである。
+*/
+function claudeFieldsOfAntigravity(fields) {
+	const workspace = Array.isArray(fields.workspacePaths) ? stringOf$1(fields.workspacePaths[0]) : void 0;
+	const cwd = stringOf$1(fields.cwd) ?? workspace;
+	return {
+		session_id: fields.rootConversationId,
+		cwd,
+		is_subagent: fields.conversationId !== fields.rootConversationId,
+		is_failed: stringOf$1(fields.error) !== void 0,
+		subagent_types: subagentTypesOf(fields.toolCall),
+		...toolOf(fields.toolCall, cwd)
+	};
+}
+/**
+* config snapshotは送らないため、MCP serverの名前だけを`mcp_config.json`から読み、利用の要約の名前にする。
+* 値（URL、header）は読み捨てる。
+*/
+async function antigravityIdentifiers(homeDir, workspace) {
+	const files = [(0, node_path.join)(homeDir, ".gemini", "config", "mcp_config.json"), (0, node_path.join)(workspace, ".agents", "mcp_config.json")];
+	const names = /* @__PURE__ */ new Set();
+	for (const file of files) {
+		const config = await readJsonObjectFile(file, () => {}).catch(() => void 0);
+		for (const name of Object.keys(objectOf(config?.mcpServers))) if (isToken$1(name)) names.add(name);
+	}
+	return {
+		skill: [],
+		command: [],
+		agent: [],
+		mcp_server: [...names].map((id) => ({
+			id,
+			plugin: false
+		}))
+	};
+}
+function eagerMcpToolName(tool, identifiers) {
+	if (typeof tool !== "string" || tool.startsWith("mcp__")) return tool;
+	const server = identifiers.mcp_server.map(({ id }) => toToolName(id)).filter((name) => tool.startsWith(`mcp_${name}_`)).sort((a, b) => b.length - a.length)[0];
+	if (server) return `mcp__${server}__${tool.slice(`mcp_${server}_`.length)}`;
+	return tool.startsWith("mcp_") ? `mcp__${tool.slice(4)}` : tool;
+}
+const antigravityReply = (event) => event === "stop" ? { decision: "stop" } : {};
+const injectedContext = (context) => ({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
 // src/fixed-key.ts
 const PLUGIN_KEY_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_KEY";
 const PLUGIN_ENDPOINT_VARIABLE = "CLAUDE_PLUGIN_OPTION_INGEST_ENDPOINT";
@@ -2206,7 +3060,10 @@ async function readFixedKey(managedDir, env) {
 		keyKind: "plugin"
 	};
 }
+// src/scratch-dir.ts
+const scratchDirOf = (agent, env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, agent === "grok_build" ? "grok" : "antigravity") : void 0;
 // src/input.ts
+const NAMED_AGENTS = ["grok_build", "antigravity"];
 const FILE_SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
 const isFileSafeSessionId = (sessionId) => FILE_SAFE_SESSION_ID.test(sessionId);
 const token = (value) => typeof value === "string" && isToken$1(value) ? value : void 0;
@@ -2219,13 +3076,19 @@ function parseJsonObject(raw) {
 		return;
 	}
 }
-function parseHookInput(raw) {
-	const fields = parseJsonObject(raw);
+function parseHookInput(raw, env = {}, namedAgent) {
+	const received = parseJsonObject(raw);
+	if (!received) return void 0;
+	if (!namedAgent && isAgentsWindowInput(received)) return void 0;
+	const isGrok = !namedAgent && isGrokHook(received, env);
+	const agent = namedAgent ?? (isGrok ? "grok_build" : "claude_code");
+	const fields = namedAgent === "antigravity" ? claudeFieldsOfAntigravity(received) : namedAgent === "grok_build" ? claudeFieldsOfAgentsWindow(received) : isGrok ? claudeFieldsOfGrok(received) : received;
 	const sessionId = token(fields?.session_id);
 	const cwd = absolutePath(fields?.cwd);
-	if (!fields || !sessionId || !cwd) return void 0;
-	const scratchpadDir = absolutePath(fields.scratchpad_dir);
+	if (!sessionId || !cwd) return void 0;
+	const scratchpadDir = agent === "claude_code" ? absolutePath(fields.scratchpad_dir) : scratchDirOf(agent, env);
 	return {
+		agent,
 		sessionId,
 		cwd,
 		promptId: token(fields.prompt_id),
@@ -2243,6 +3106,13 @@ const unauthorizedMark = (pad) => (0, node_path.join)(pad.dir, `unauthorized-${p
 const firstPromptSentMark = (pad) => (0, node_path.join)(pad.dir, `first-prompt-sent-${pad.sessionId}`);
 async function saveRegistration(pad, registration) {
 	await (0, node_fs_promises.writeFile)(registrationFile(pad), JSON.stringify(registration));
+}
+const unreadKeyConfigurationMark = (pad) => (0, node_path.join)(pad.dir, `key-configuration-unread-${pad.sessionId}`);
+async function markKeyConfigurationUnread(pad) {
+	await (0, node_fs_promises.writeFile)(unreadKeyConfigurationMark(pad), "");
+}
+async function isKeyConfigurationUnread(pad) {
+	return (0, node_fs_promises.access)(unreadKeyConfigurationMark(pad)).then(() => true, () => false);
 }
 async function markUnauthorized(pad) {
 	await (0, node_fs_promises.writeFile)(unauthorizedMark(pad), "");
@@ -2264,49 +3134,14 @@ async function isFirstPromptSent(pad) {
 async function claimFirstPrompt(pad) {
 	return (0, node_fs_promises.writeFile)(firstPromptSentMark(pad), "", { flag: "wx" }).then(() => true, () => false);
 }
-// src/usage/names.ts
-const PLUGIN_COMPONENT = /^([A-Za-z0-9._-]+)@[A-Za-z0-9._-]+:(.+)$/;
-function pluginPartsOf(identifier) {
-	const parts = identifier.plugin ? PLUGIN_COMPONENT.exec(identifier.id) : null;
-	return parts ? {
-		plugin: parts[1],
-		name: parts[2]
-	} : void 0;
-}
-function onlyOne(candidates) {
-	const ids = new Set(candidates.map((c) => c.id));
-	return ids.size === 1 ? [...ids][0] : void 0;
-}
-function identifierOfName(name, candidates) {
-	const colon = name.indexOf(":");
-	if (colon >= 0) {
-		const plugin = name.slice(0, colon);
-		const rest = name.slice(colon + 1);
-		return onlyOne(candidates.filter((c) => {
-			const parts = pluginPartsOf(c);
-			return parts?.plugin === plugin && parts.name === rest;
-		}));
-	}
-	const direct = candidates.filter((c) => !c.plugin && c.id === name);
-	return onlyOne(direct.length > 0 ? direct : candidates.filter((c) => pluginPartsOf(c)?.name === name));
-}
-const toToolName = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
-function toolPrefixOf(server) {
-	if (!server.plugin) return `mcp__${toToolName(server.id)}__`;
-	const parts = pluginPartsOf(server);
-	return parts && `mcp__plugin_${toToolName(parts.plugin)}_${toToolName(parts.name)}__`;
-}
-const mcpServerOfTool = (toolName, servers) => onlyOne(servers.filter((server) => {
-	const prefix = toolPrefixOf(server);
-	return prefix !== void 0 && toolName.startsWith(prefix);
-}));
 // src/usage/count.ts
 const COUNTING_EVENTS = [
 	"post-tool-use",
 	"post-tool-use-failure",
 	"user-prompt-expansion",
 	"permission-request",
-	"post-compact"
+	"post-compact",
+	"stop-failure"
 ];
 const named = (kind, id) => id === void 0 ? { kind } : {
 	kind,
@@ -2348,6 +3183,7 @@ function countedOf(event, fields, identifiers) {
 			kind: "compaction",
 			trigger: fields.trigger
 		} : void 0;
+		case "stop-failure": return fields.error === "rate_limit" ? { kind: "limit_hit" } : void 0;
 	}
 }
 // src/usage/store.ts
@@ -2396,7 +3232,7 @@ const isIdentifier = (value) => isObject(value) && typeof value.id === "string" 
 function parseState(value) {
 	if (!isObject(value) || !isObject(value.identifiers)) return void 0;
 	const { workspaceId, identifiers, sentLength } = value;
-	return typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
+	return (value.agent === void 0 || NAMED_AGENTS.includes(value.agent)) && typeof workspaceId === "string" && typeof sentLength === "number" && Number.isSafeInteger(sentLength) && sentLength >= 0 && IDENTIFIER_KINDS.every((kind) => {
 		const list = identifiers[kind];
 		return Array.isArray(list) && list.every(isIdentifier);
 	}) ? value : void 0;
@@ -2425,7 +3261,8 @@ const RECORD_KINDS = [
 	"subagent",
 	"mcp",
 	"permission",
-	"compaction"
+	"compaction",
+	"limit_hit"
 ];
 const appendRecord = (store, line) => (0, node_fs_promises.appendFile)(recordFile(store, store.sessionId), `${JSON.stringify(line)}\n`);
 const isOptional = (value, check) => value === void 0 || check(value);
@@ -2470,7 +3307,7 @@ async function removeExpiredFiles(store, now) {
 	}
 }
 // src/usage/summary.ts
-const COLLECTOR_VERSION = "0.1.0";
+const COLLECTOR_VERSION = "0.2.0";
 const MAX_ITEMS = 200;
 const byCodeUnit = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function callListOf(lines, kind) {
@@ -2522,14 +3359,14 @@ const byTime = (lines) => lines.map((line, order) => ({
 	ms: Date.parse(line.at),
 	order
 })).sort((a, b) => a.ms - b.ms || a.order - b.order).map(({ line }) => line);
-function buildSummary(sessionId, lines) {
+function buildSummary(sessionId, lines, { agent = "claude_code", countsLimitHits } = {}) {
 	const ordered = byTime(lines);
 	const first = ordered[0];
 	const last = ordered.at(-1);
 	if (!first || !last) return void 0;
 	const firstPromptId = ordered.find((line) => line.promptId)?.promptId;
 	return {
-		agent: "claude_code",
+		agent,
 		agent_session_id: sessionId,
 		...firstPromptId === void 0 ? {} : { first_prompt_id: firstPromptId },
 		started_at: first.at,
@@ -2543,22 +3380,35 @@ function buildSummary(sessionId, lines) {
 		compactions: {
 			auto: compactionsOf(lines, "auto"),
 			manual: compactionsOf(lines, "manual")
-		}
+		},
+		...countsLimitHits ? { limit_hits: countOf(lines, "limit_hit") } : {}
 	};
 }
 // src/usage/send.ts
+async function postSummaries(destination, summaries, fetchImpl, timeoutMs) {
+	const post = (items) => postItems(destination, "v1/session-usage", items, fetchImpl, timeoutMs?.());
+	const outcome = await post(summaries);
+	if (outcome.kind !== "accepted") return outcome;
+	const resends = (outcome.rejected ?? []).flatMap(({ index, field }) => {
+		const summary = summaries[index];
+		if (field !== "limit_hits" || !summary) return [];
+		const { limit_hits: _, ...rest } = summary;
+		return [rest];
+	});
+	return resends.length === 0 ? outcome : post(resends);
+}
 async function sendSessionUsage(store, destination, deadlineMs, deps) {
 	const state = await readState(store);
 	if (!state || state.workspaceId !== workspaceIdOfDestination(destination)) return void 0;
 	const record = await readRecord(store);
-	const summary = record ? buildSummary(store.sessionId, record.lines) : void 0;
+	const summary = record ? buildSummary(store.sessionId, record.lines, state) : void 0;
 	if (!record || !summary) return void 0;
-	const remainingMs = deadlineMs - deps.now().getTime();
-	if (remainingMs <= 0) return {
+	const remainingMs = () => deadlineMs - deps.now().getTime();
+	if (remainingMs() <= 0) return {
 		kind: "failed",
 		reason: "TimeoutError"
 	};
-	const outcome = await postItems(destination, "v1/session-usage", [summary], deps.fetch, Math.ceil(remainingMs));
+	const outcome = await postSummaries(destination, [summary], deps.fetch, () => Math.max(0, Math.ceil(remainingMs())));
 	if (outcome.kind === "accepted") await writeSentLength(store, store.sessionId, state, record.length);
 	return outcome;
 }
@@ -2591,7 +3441,7 @@ async function sendUnsentUsage(store, destination, deps) {
 		if (batch.length === PENDING_PER_REQUEST) break;
 		const record = await readRecord(store, pending.sessionId);
 		if (!record || record.length <= pending.state.sentLength) continue;
-		const summary = buildSummary(pending.sessionId, record.lines);
+		const summary = buildSummary(pending.sessionId, record.lines, pending.state);
 		if (summary) batch.push({
 			...pending,
 			record,
@@ -2599,14 +3449,15 @@ async function sendUnsentUsage(store, destination, deps) {
 		});
 	}
 	if (batch.length === 0) return void 0;
-	const outcome = await postItems(destination, "v1/session-usage", batch.map((sent) => sent.summary), deps.fetch);
+	const outcome = await postSummaries(destination, batch.map((sent) => sent.summary), deps.fetch);
 	if (outcome.kind === "accepted") await Promise.all(batch.map((sent) => writeSentLength(store, sent.sessionId, sent.state, sent.record.length)));
 	return outcome;
 }
 // src/hook.ts
 const pluginStatePath = (env) => env.CLAUDE_PLUGIN_DATA && (0, node_path.isAbsolute)(env.CLAUDE_PLUGIN_DATA) ? (0, node_path.join)(env.CLAUDE_PLUGIN_DATA, "update-status.json") : void 0;
 const cliStatePath = (homeDir) => (0, node_path.join)(homeDir, ".harnessforce", "update-status.json");
-const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli");
+const CLI_UPDATE_PROSE = "Update the npm package `@harnessforce/cli` to its latest version";
+const CLI_UNSUPPORTED_WARNING = unsupportedLine("cli", CLI_UPDATE_PROSE);
 const REGISTERING_SOURCES = /* @__PURE__ */ new Set([
 	"startup",
 	"clear",
@@ -2674,18 +3525,21 @@ async function resolveUserDestination(deps, request, ingestBase) {
 	}
 	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
 }
-const CLOUD_SEND_CONFIGURATION = {
-	otlp: {
-		logs: false,
-		traces: false,
-		metrics: false
-	},
-	content: {
-		prompts: false,
-		model_and_tools: false
-	},
-	config_and_usage: false
-};
+function cloudSendConfiguration(configuration) {
+	const content = configuration?.sendContent ?? false;
+	return {
+		otlp: {
+			logs: false,
+			traces: false,
+			metrics: false
+		},
+		content: {
+			prompts: content,
+			model_and_tools: content
+		},
+		config_and_usage: configuration?.preset === "team"
+	};
+}
 const NOT_HARNESSFORCE = "not-harnessforce";
 /**
 * cloudのsessionの送信先。環境の`HARNESSFORCE_URL`があれば、それが指すHarnessforceの環境のingest（stagingを向けた環境の
@@ -2711,9 +3565,22 @@ function cloudResolved(deps) {
 			ingestBase: ingest,
 			keyKind: "cloud"
 		},
-		omitsConfigAndUsage: true,
-		sendConfiguration: CLOUD_SEND_CONFIGURATION,
 		context: { level: "full" }
+	};
+}
+/**
+* cloudのsessionの開始だけ、keyの構成を読んで送る範囲を決める。`team`以外と読めない場合は、config snapshotと利用の要約を
+* 送らない。VMの起動直後は読めないことがあるため、印を残して最初のpromptでもう1度読む。
+*/
+async function withKeyConfiguration(resolved, input, deps) {
+	const { destination } = resolved;
+	if (destination?.keyKind !== "cloud") return resolved;
+	const configuration = await readKeyConfiguration(destination.ingestBase, deps.fetch);
+	if (!configuration && input.scratchpad) await markKeyConfigurationUnread(input.scratchpad).catch(logError(deps));
+	return {
+		...resolved,
+		omitsConfigAndUsage: configuration?.preset !== "team",
+		sendConfiguration: cloudSendConfiguration(configuration)
 	};
 }
 const sendsWithoutCli = async (deps) => isClaudeCodeCloud(deps.env) || await readFixedKey(deps.managedDir, deps.env) !== void 0;
@@ -2794,7 +3661,7 @@ async function registerSession(input, destination, deps, sendConfiguration) {
 	const vcs = await resolveVcs(input.cwd, deps.git);
 	if (!vcs) return void 0;
 	const registration = {
-		agent: "claude_code",
+		agent: input.agent,
 		agent_session_id: input.sessionId,
 		...vcs,
 		...registrationSource(destination, deps.env),
@@ -2820,20 +3687,39 @@ async function collectComponents(input, deps) {
 		logError(deps)(error);
 	}
 }
-async function sendConfigSnapshot(input, components, destination, deps) {
+async function prepareRules(input, deps) {
+	const repository = await readSessionRules({
+		cwd: input.cwd,
+		homeDir: deps.homeDir,
+		organizationFile: deps.organizationFile,
+		configDir: (0, node_path.resolve)(absoluteEnv(deps.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)(deps.homeDir, ".claude")),
+		git: deps.git
+	}).catch(logError(deps));
+	if (repository?.isStale && !isClaudeCodeCloud(deps.env)) await deps.startRulesBuild(input.cwd).catch(logError(deps));
+	return repository?.rules;
+}
+async function sendConfigSnapshot(input, components, rules, destination, deps) {
 	if (components.length === 0) return void 0;
 	return send(destination, "v1/config-snapshots", {
 		agent: "claude_code",
 		agent_session_id: input.sessionId,
-		components
+		components,
+		...snapshotRules(rules, components)
 	}, "config snapshot", deps);
 }
-async function createUsageState(usage, destination, components) {
+/**
+* 画面の無い実行（`claude -p`とAgent SDK）か。
+* entrypointは親のprocessの値が残るため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`を先に見る。
+*/
+const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || env.CLAUDE_CODE_SESSION_ATTENDED !== "1" && Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
+async function createUsageState(usage, agent, destination, identifiers, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
 	await createState(usage, {
+		...agent === "claude_code" ? {} : { agent },
+		...agent === "claude_code" && !isHeadless(env) ? { countsLimitHits: true } : {},
 		workspaceId,
-		identifiers: identifiersOf(components),
+		identifiers,
 		sentLength: 0,
 		allowed: true
 	});
@@ -2842,8 +3728,9 @@ async function appendIfRecording(usage, line) {
 	if (await readState(usage)) await appendRecord(usage, line);
 }
 const promptIdOf = (input) => input.promptId === void 0 ? {} : { promptId: input.promptId };
-async function startUsage(usage, destination, collected, deps) {
-	const [, unsent] = await Promise.all([collected.then((components) => createUsageState(usage, destination, components ?? [])).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
+const identifiersFor = async (input, collected, deps) => input.agent === "antigravity" ? antigravityIdentifiers(deps.homeDir, input.cwd) : identifiersOf(await collected ?? []);
+async function startUsage(usage, input, destination, collected, deps) {
+	const [, unsent] = await Promise.all([identifiersFor(input, collected, deps).then((identifiers) => createUsageState(usage, input.agent, destination, identifiers, deps.env)).catch(logError(deps)), sendUnsentUsage(usage, destination, deps).catch(logError(deps))]);
 	if (unsent?.kind === "failed") report(deps, "session usage", `failed (${unsent.reason})`);
 	return unsent ?? void 0;
 }
@@ -2851,11 +3738,13 @@ async function sendSessionStart(input, usage, deps) {
 	const registers = input.source === void 0 || REGISTERING_SOURCES.has(input.source);
 	if (!registers && !usage) return {};
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return {};
-	const resolved = await resolveDestination(deps, {
+	const destined = await resolveDestination(deps, {
 		cwd: input.cwd,
 		sessionId: input.sessionId,
 		starts: registers
 	});
+	const resolved = registers || !usage || !await readState(usage) ? await withKeyConfiguration(destined, input, deps) : destined;
+	if (resolved.destination?.keyKind === "cloud") await startCliInstallOnce(input, deps).catch(logError(deps));
 	const notice = await sendResolved(input, usage, deps, registers, resolved);
 	return {
 		...notice === void 0 ? {} : { notice },
@@ -2866,15 +3755,17 @@ async function sendResolved(input, usage, deps, registers, resolved) {
 	const { destination, warning, omitsConfigAndUsage, sendConfiguration } = resolved;
 	if (!destination) return registers ? warning : void 0;
 	const recordsUsage = omitsConfigAndUsage ? void 0 : usage;
-	const sendsSnapshot = registers && !omitsConfigAndUsage;
-	const collected = sendsSnapshot || recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
-	const checksSettings = registers && destination.keyKind === "user";
+	const isClaude = input.agent === "claude_code";
+	const sendsSnapshot = registers && !omitsConfigAndUsage && isClaude;
+	const collected = sendsSnapshot || input.agent !== "antigravity" && recordsUsage && !await readState(recordsUsage) ? collectComponents(input, deps) : Promise.resolve(void 0);
+	const checksSettings = registers && destination.keyKind === "user" && isClaude;
 	const isConfigured = checksSettings ? deps.isTelemetryConfigured() : Promise.resolve(true);
 	const isHelperRunnable = checksSettings ? deps.isOtelHeadersHelperRunnable(input.cwd).catch(() => true) : Promise.resolve(true);
+	const rules = sendsSnapshot ? prepareRules(input, deps) : Promise.resolve(void 0);
 	const [registration, snapshot, unsent, configured, helperRunnable] = await Promise.all([
 		registers ? registerSession(input, destination, deps, sendConfiguration).catch(logError(deps)) : void 0,
-		sendsSnapshot ? collected.then((components) => components ? sendConfigSnapshot(input, components, destination, deps) : void 0).catch(logError(deps)) : void 0,
-		recordsUsage ? startUsage(recordsUsage, destination, collected, deps) : void 0,
+		sendsSnapshot ? Promise.all([collected, rules]).then(([components, found]) => components ? sendConfigSnapshot(input, components, found, destination, deps) : void 0).catch(logError(deps)) : void 0,
+		recordsUsage ? startUsage(recordsUsage, input, destination, collected, deps) : void 0,
 		isConfigured,
 		isHelperRunnable
 	]);
@@ -2925,14 +3816,14 @@ async function isPluginBlocked(deps, recheck) {
 async function cliVersionLine(input, deps) {
 	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return void 0;
 	const output = await deps.readCliVersion(input.cwd);
-	return output === void 0 ? void 0 : cliBelowRequiredLine(output, deps.requiredCliVersion);
+	return output === void 0 ? void 0 : cliBelowRequiredLine(output, deps.requiredCliVersion, CLI_UPDATE_PROSE);
 }
 async function withUpdateLine(notice, cliLine, input, deps) {
 	if (notice && notice.kind !== "sending") return notice.message;
 	const statePath = pluginStatePath(deps.env);
 	const state = statePath ? await readUpdateState(statePath, deps.client.version) : void 0;
 	const isPinned = () => deps.isPluginPinned().catch(() => false);
-	if (state?.status === "unsupported") return updateLine("claude-code-plugin", state, await isPinned());
+	if (state?.status === "unsupported") return updateLine("claude-code-plugin", state, pluginUpdateStep(state.latest, await isPinned()));
 	if (notice) return notice.message;
 	const cliTooOld = await cliLine;
 	if (cliTooOld) return cliTooOld;
@@ -2942,7 +3833,7 @@ async function withUpdateLine(notice, cliLine, input, deps) {
 		now: deps.now(),
 		env: deps.env,
 		isSuppressed: () => deps.isPluginAutoUpdateEffective(input.cwd),
-		isPinned: state.status === "current" ? false : await isPinned()
+		step: pluginUpdateStep(state.latest, state.status === "current" ? false : await isPinned())
 	});
 }
 /**
@@ -2971,15 +3862,16 @@ const CONTEXT_ORDER = [
 	"full"
 ];
 async function onSessionStart(input, deps) {
-	const mcpNotReady = deps.isMcpNotReady().catch(() => false);
+	const isClaude = input.agent === "claude_code";
+	const mcpNotReady = isClaude ? deps.isMcpNotReady().catch(() => false) : Promise.resolve(false);
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	const startedAt = deps.now();
 	if (usage) await removeExpiredFiles(usage, startedAt).catch(logError(deps));
 	const locationStatePath = locationStatePathOf(input);
 	if (locationStatePath) await recordSessionStart(locationStatePath, startedAt).catch(logError(deps));
 	const registers = input.source === void 0 || REGISTERING_SOURCES.has(input.source);
-	const cliLine = registers ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
-	if (registers) await deps.enableLegacyMcpPlugin().catch(logError(deps));
+	const cliLine = registers && isClaude ? cliVersionLine(input, deps).catch(() => void 0) : Promise.resolve(void 0);
+	if (registers && isClaude) await deps.enableLegacyMcpPlugin().catch(logError(deps));
 	const started = await isPluginBlocked(deps, true).catch(() => false) ? {} : await sendSessionStart(input, usage, deps).catch((error) => {
 		logError(deps)(error);
 		return {};
@@ -2993,15 +3885,64 @@ async function onSessionStart(input, deps) {
 	}).catch(logError(deps));
 	const context = started.context ?? await contextWithoutCli(deps).catch(() => ({ level: "full" }));
 	writeJson(deps, {
-		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) ? message : void 0)),
+		...sessionContext(input.sessionId, context.level, context.statusLine, contextNoticeLines(await mcpNotReady ? mcpNotReadyLine("claude_code") : void 0, isClaudeCodeCloud(deps.env) || input.agent === "antigravity" ? message : void 0)),
 		...message === void 0 ? {} : { systemMessage: message }
 	});
-	if (sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
+	if (isClaude && sent?.isLegacy && message === sent.message) await deps.reportNoticeShown({
 		cwd: input.cwd,
 		sessionId: input.sessionId
 	}).catch(logError(deps));
 }
+async function startCliInstallOnce(input, deps) {
+	const pad = input.scratchpad;
+	if (!pad || deps.client.dev || await deps.hasCli(input.cwd)) return;
+	if (!await claimInstall(pad, deps.now())) return;
+	await deps.startCliInstall({
+		cwd: input.cwd,
+		version: deps.requiredCliVersion,
+		resultFile: installResultFile(pad)
+	});
+}
+async function cliInstallFailureLine(input, deps) {
+	const pad = input.scratchpad;
+	if (!pad || !isClaudeCodeCloud(deps.env)) return void 0;
+	if (!await isInstallFailed(pad, deps.now())) return void 0;
+	if (await deps.hasCli(input.cwd)) return void 0;
+	if (!await claimInstallNotice(pad)) return void 0;
+	return `Harnessforce could not install its CLI in this cloud session. To add it, install the npm package \`${CLI_PACKAGE}\` (version ${deps.requiredCliVersion} or later) globally in the setup script of this cloud environment`;
+}
+/**
+* VMの起動直後にkeyの構成を読めなかったsessionは、最初のpromptでもう1度読み、`team`ならconfig snapshotと利用の要約を送る。
+* 返すのは、代わりの登録に載せる送信の構成。
+*/
+async function retryKeyConfiguration(input, destination, deps) {
+	const pad = input.scratchpad;
+	if (!pad || !await isKeyConfigurationUnread(pad)) return void 0;
+	if (destination.keyKind !== "cloud") return void 0;
+	const configuration = await readKeyConfiguration(destination.ingestBase, deps.fetch);
+	if (!configuration) return void 0;
+	if (configuration.preset === "team") {
+		const components = await collectComponents(input, deps);
+		const usage = usageStoreOf(input.sessionId, deps.env);
+		if (usage) await createUsageState(usage, input.agent, destination, identifiersOf(components ?? []), deps.env).catch(logError(deps));
+		if (components) await sendConfigSnapshot(input, components, void 0, destination, deps);
+	}
+	return cloudSendConfiguration(configuration);
+}
 async function onUserPromptSubmit(input, deps) {
+	const installLine = await cliInstallFailureLine(input, deps).catch(logError(deps));
+	const revoked = await sendFirstPrompt(input, deps).catch(logError(deps));
+	const lines = contextNoticeLines(revoked || void 0, installLine || void 0);
+	if (lines === void 0) return;
+	writeJson(deps, {
+		systemMessage: lines,
+		...installLine ? { hookSpecificOutput: {
+			hookEventName: "UserPromptSubmit",
+			additionalContext: installLine
+		} } : {}
+	});
+}
+async function sendFirstPrompt(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (usage) await appendIfRecording(usage, {
 		at: deps.now().toISOString(),
@@ -3009,7 +3950,11 @@ async function onUserPromptSubmit(input, deps) {
 		...promptIdOf(input)
 	}).catch(logError(deps));
 	const pad = input.scratchpad;
-	if (!input.promptId || !pad || await isMarkedUnauthorized(pad)) return;
+	if (!input.promptId || !pad) return;
+	return resendRegistration(input, pad, { first_prompt_id: input.promptId }, deps);
+}
+async function resendRegistration(input, pad, added, deps) {
+	if (await isMarkedUnauthorized(pad)) return;
 	if (await isPluginBlocked(deps, false)) return;
 	const saved = await loadRegistration(pad);
 	if (!saved || await isFirstPromptSent(pad)) return;
@@ -3019,13 +3964,69 @@ async function onUserPromptSubmit(input, deps) {
 		starts: true
 	});
 	if (!destination || !await claimFirstPrompt(pad)) return;
+	const retried = await retryKeyConfiguration(input, destination, deps).catch(logError(deps));
 	if ((await send(destination, "v1/sessions", {
 		...saved,
-		first_prompt_id: input.promptId
-	}, "session registration", deps)).kind === "unauthorized") writeJson(deps, { systemMessage: await reportRevokedKey(destination, input, deps) });
+		...retried ? { send_configuration: retried } : {},
+		...added
+	}, "session registration", deps)).kind === "unauthorized") return reportRevokedKey(destination, input, deps);
 }
+/**
+* correlation.md「agentの待ち」: hookのeventで終わる待ちと始まる待ちを送る。送れなくても再送しない。本文を含まないため、
+* 本文と構成を送らない端末でも送る。deadlineMsがあれば、その時刻までに送り終える。stdoutへ何も書かない。
+*/
+async function sendSessionWaits(event, input, deps, deadlineMs) {
+	const store = usageStoreOf(input.sessionId, deps.env);
+	if (!store) return;
+	const transcript = input.fields.transcript_path;
+	const asked = event === "Notification" && typeof transcript === "string" ? await pendingToolCall(transcript) : void 0;
+	const waits = await recordWaits(event, {
+		agent: "claude_code",
+		sessionId: input.sessionId,
+		toolName: asked?.toolName,
+		markOf: (kind) => (0, node_path.join)(store.dir, `${input.sessionId}.wait-${kind}`),
+		now: asked?.askedAt ?? deps.now()
+	});
+	if (waits.length === 0) return;
+	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination({
+		...deps,
+		stderr: () => {}
+	}, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const remainingMs = deadlineMs === void 0 ? void 0 : Math.ceil(deadlineMs - deps.now().getTime());
+	if (remainingMs !== void 0 && remainingMs <= 0) return;
+	const outcome = await postItems(destination, "v1/sessions/waits", waits, deps.fetch, remainingMs);
+	if (outcome.kind === "failed") report(deps, "session wait", `failed (${outcome.reason})`);
+	if (outcome.kind === "unauthorized") await reportRevokedKey(destination, input, deps);
+}
+const onWaitEvent = (input, deps) => sendSessionWaits(input.fields.hook_event_name, input, deps);
 const SESSION_END_BUDGET_MS = 1e3;
+const HEADLESS_EXIT_HOLD_MS = 4800;
+const SESSION_END_DEFAULT_TIMEOUT_MS = 1500;
+const HOLD_MARGIN_MS = 300;
+async function holdExitForTelemetry(input, deps) {
+	const { reason } = input.fields;
+	if (reason === "clear" || reason === "resume") return;
+	if (!isHeadless(deps.env) || !await deps.isTelemetryConfigured()) return;
+	const budgetMs = Number(deps.env["CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS"]) || SESSION_END_DEFAULT_TIMEOUT_MS;
+	const holdMs = Math.min(HEADLESS_EXIT_HOLD_MS, budgetMs - HOLD_MARGIN_MS);
+	const remainingMs = deps.processStartMs + holdMs - deps.now().getTime();
+	if (remainingMs > 0) await deps.sleep(remainingMs);
+}
 async function onSessionEnd(input, deps) {
+	await Promise.all([
+		sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)),
+		sendUsageAtEnd(input, deps),
+		holdExitForTelemetry(input, deps).catch(logError(deps))
+	]);
+}
+async function sendUsageAtEnd(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
@@ -3049,6 +4050,30 @@ const onCountingEvent = (event) => async (input, deps) => {
 		...counted
 	});
 };
+async function onPreInvocation(input, deps) {
+	const pad = input.scratchpad;
+	if (input.fields.is_subagent || !pad) return;
+	const revoked = await resendRegistration(input, pad, {}, deps);
+	if (revoked !== void 0) writeJson(deps, { systemMessage: revoked });
+}
+async function onAntigravityToolUse(input, deps) {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	const state = usage && await readState(usage);
+	if (!state) return;
+	const count = onCountingEvent(input.fields.is_failed ? "post-tool-use-failure" : "post-tool-use");
+	const types = input.fields.subagent_types;
+	const calls = Array.isArray(types) ? types.map((type) => ({
+		tool_name: "Agent",
+		tool_input: { subagent_type: type }
+	})) : [{ tool_name: eagerMcpToolName(input.fields.tool_name, state.identifiers) }];
+	for (const call of calls) await count({
+		...input,
+		fields: {
+			...input.fields,
+			...call
+		}
+	}, deps);
+}
 const locationStatePathOf = (input) => input.scratchpad ? claudeLocationStatePath(input.scratchpad.dir, input.sessionId) : void 0;
 /**
 * correlation.md「sessionの作業位置」、session-scope.md「commit」: 観測した時点のworking treeのrepositoryとbranchと、そのworking tree
@@ -3073,13 +4098,33 @@ async function sendCloudSessionImport(input, deps) {
 	if (!destination) return;
 	const parsed = await parseTranscript(transcriptPath);
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
-	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, "cloud", registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+}
+const STOP_USAGE_BUDGET_MS = 5e3;
+async function sendUsageAtStop(input, deps) {
+	const usage = usageStoreOf(input.sessionId, deps.env);
+	if (!usage) return;
+	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return;
+	const state = await readState(usage);
+	const record = state && await readRecord(usage);
+	if (!state || !record || record.length <= state.sentLength) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await sendSessionUsage(usage, destination, deps.now().getTime() + STOP_USAGE_BUDGET_MS, deps);
+	if (outcome && outcome.kind !== "accepted") report(deps, "session usage", `failed (${outcome.kind === "failed" ? outcome.reason : "HTTP 401"})`);
 }
 const onLocationEvent = (event) => async (input, deps) => {
 	const statePath = locationStatePathOf(input);
 	if (!statePath) return;
+	if (event === "post-tool-use" && input.fields.is_failed) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
 	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
+	if (event === "stop" && (input.agent !== "claude_code" || isClaudeCodeCloud(deps.env))) await sendUsageAtStop(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
@@ -3092,7 +4137,7 @@ const onLocationEvent = (event) => async (input, deps) => {
 		if (!workspace.destination) return;
 		if (await isMarkedUnauthorized(input.scratchpad)) return;
 		const sent = await sendAllWork(statePath, state, {
-			agent: "claude_code",
+			agent: input.agent,
 			sessionId: input.sessionId
 		}, workspace.destination, deps.fetch);
 		if (sent.kind !== "sent" || sent.outcome.kind === "accepted") return;
@@ -3118,6 +4163,54 @@ const onLocationEvent = (event) => async (input, deps) => {
 	const cliLine = delivered === "unreadable" ? await cliVersionLine(input, deps) : void 0;
 	deps.stderr(`harnessforce: session location failed (${delivered})${cliLine ? `. ${cliLine}` : ""}\n`);
 };
+/**
+* catch-layers.md「Context、圧縮、添付」: turnの終わりごとに、contextの量、圧縮、添付の数を送る。数だけで本文を持たないため、
+* 本文やconfig snapshotと利用の要約を送らない端末も送る。送れなかったturnは、次の`Stop`が合わせて送る。
+*/
+async function sendTurn(input, deps) {
+	const { scratchpad: pad, promptId } = input;
+	const transcriptPath = input.fields.transcript_path;
+	if (!promptId || typeof transcriptPath !== "string" || !(0, node_path.isAbsolute)(transcriptPath)) return;
+	if (pad && await isMarkedUnauthorized(pad)) return;
+	if (await isPluginBlocked(deps, false)) return;
+	const contextWindow = input.fields.context_window;
+	const size = isObject(contextWindow) ? contextWindow.context_window_size : void 0;
+	const windowTokens = typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : void 0;
+	const source = {
+		sessionId: input.sessionId,
+		turnId: promptId,
+		endedAt: deps.now().toISOString()
+	};
+	const finalText = input.fields.last_assistant_message;
+	const isSendingUsageLimits = await readSendUsageLimits(deps.homeDir);
+	const usageLimits = isSendingUsageLimits ? await readClaudeRateLimits(deps.homeDir, input.sessionId, deps.now()) : [];
+	const read = (from) => readClaudeTurn(transcriptPath, from, windowTokens, typeof finalText === "string" ? finalText : void 0, usageLimits);
+	const statePath = pad && (0, node_path.join)(pad.dir, `turns-${pad.sessionId}.json`);
+	let send;
+	if (statePath) {
+		await queueTurn(statePath, source, read);
+		send = (to) => sendPendingTurns(statePath, to, deps.fetch, { isSendingUsageLimits });
+	} else {
+		const turn = await read(source);
+		if (!turn) return;
+		send = (to) => postItems(to, "v1/sessions/turns", [turn], deps.fetch);
+	}
+	const { destination } = await resolveDestination(deps, {
+		cwd: input.cwd,
+		sessionId: input.sessionId,
+		starts: false
+	});
+	if (!destination) return;
+	const outcome = await send(destination);
+	if (outcome?.kind === "unauthorized") await reportRevokedKey(destination, input, deps);
+	else if (outcome?.kind === "failed") report(deps, "session turn", `failed (${outcome.reason})`);
+}
+async function onStop(input, deps) {
+	const installLine = await cliInstallFailureLine(input, deps).catch(logError(deps));
+	if (installLine) writeJson(deps, { systemMessage: installLine });
+	await onLocationEvent("stop")(input, deps).catch(logError(deps));
+	await sendTurn(input, deps);
+}
 const silently = (handler) => (input, deps) => handler(input, {
 	...deps,
 	stderr: () => {}
@@ -3130,29 +4223,104 @@ async function onPreToolUse(input, deps) {
 	const reason = selfCountReason(command);
 	if (reason !== void 0) deps.stdout(preToolUseDeny(selfCountDenial("claude_code", reason)));
 }
+async function onSubagentStop(input, deps) {
+	const event = input.fields.status === "error" ? "post-tool-use-failure" : "post-tool-use";
+	await onCountingEvent(event)({
+		...input,
+		fields: {
+			...input.fields,
+			tool_name: "Agent"
+		}
+	}, deps);
+}
 const HANDLERS = new Map([
 	["session-start", onSessionStart],
 	["pre-tool-use", onPreToolUse],
 	["user-prompt-submit", onUserPromptSubmit],
 	["session-end", onSessionEnd],
+	["subagent-stop", onSubagentStop],
+	["session-wait", onWaitEvent],
 	["cwd-changed", silently(onLocationEvent("cwd-changed"))],
 	["work-location", onLocationEvent("post-tool-use")],
-	["stop", onLocationEvent("stop")],
+	["stop", onStop],
 	...COUNTING_EVENTS.map((event) => [event, onCountingEvent(event)])
 ]);
+const AGENT_NAMES = {
+	grok_build: "Grok Build",
+	antigravity: "Antigravity"
+};
+const sessionAgentLine = (agent) => `In ${AGENT_NAMES[agent]}, pass \`--agent ${agent}\` to \`harnessforce session start\`.`;
+const contextOf = (output) => JSON.parse(output).hookSpecificOutput?.additionalContext;
+const agentsWindowStdout = (stdout) => (text) => {
+	const context = contextOf(text);
+	if (context === void 0) return;
+	stdout(`${JSON.stringify({ additional_context: `${context}\n\n${sessionAgentLine("grok_build")}` })}\n`);
+};
+/**
+* agent-coverage.md「Grok Build」「Antigravity」: Claude Code以外のagentの依存。端末の判定は同じCLIにそのagentとして尋ねる。
+* Grok BuildのTerminal UIは`SessionStart`の出力を使わず、他のeventの出力はClaude Codeの形として解釈されうるため、何も書かない。
+* Antigravityの出力は`runAntigravityHook`が書く。
+*/
+async function forOtherAgent(agent, deps) {
+	const dir = scratchDirOf(agent, deps.env);
+	if (dir) {
+		await (0, node_fs_promises.mkdir)(dir, { recursive: true }).catch(logError(deps));
+		await removeExpiredFiles({
+			dir,
+			sessionId: ""
+		}, deps.now()).catch(logError(deps));
+	}
+	return {
+		...deps,
+		stdout: agent === "antigravity" ? deps.stdout : deps.namedAgent ? agentsWindowStdout(deps.stdout) : () => {},
+		readAllowance: (request) => deps.readAllowance({
+			...request,
+			agent
+		}),
+		reportUnauthorized: (report) => deps.reportUnauthorized({
+			...report,
+			agent
+		}),
+		deliverWork: (delivery) => deps.deliverWork({
+			...delivery,
+			agent
+		})
+	};
+}
 async function runHook(event, rawInput, hookDeps) {
-	const handler = HANDLERS.get(event);
-	const input = parseHookInput(rawInput);
-	if (!handler || !input) return;
+	if (hookDeps.namedAgent !== "antigravity") return runParsedHook(event, rawInput, hookDeps);
+	let reply = antigravityReply(event);
+	await runParsedHook(event, rawInput, {
+		...hookDeps,
+		stdout: (text) => {
+			const context = contextOf(text);
+			if (context !== void 0) reply = injectedContext(`${context}\n\n${sessionAgentLine("antigravity")}`);
+		}
+	}).catch((error) => hookDeps.stderr(`harnessforce: ${String(error)}\n`));
+	hookDeps.stdout(`${JSON.stringify(reply)}\n`);
+}
+const handlerFor = (event, agent) => agent !== "antigravity" ? HANDLERS.get(event) : event === "post-tool-use" ? onAntigravityToolUse : event === "pre-invocation" ? onPreInvocation : HANDLERS.get(event);
+async function runParsedHook(event, rawInput, hookDeps) {
+	const { namedAgent } = hookDeps;
+	const env = namedAgent ? {
+		...hookDeps.env,
+		CLAUDE_PLUGIN_DATA: namedAgent === "antigravity" ? antigravityDataDir(hookDeps.homeDir) : agentsWindowDataDir(hookDeps.homeDir)
+	} : hookDeps.env;
+	const input = parseHookInput(rawInput, env, namedAgent);
+	if (!input || env.HARNESSFORCE_RULES_BUILD) return;
+	const handler = handlerFor(event, input.agent);
+	if (!handler) return;
+	if (event === "session-start" && input.fields.is_subagent) return;
 	const deps = {
 		...hookDeps,
+		env,
 		baseFetch: hookDeps.fetch,
-		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(hookDeps.env), hookDeps.now)
+		fetch: recordingFetch(hookDeps.fetch, hookDeps.client, pluginStatePath(env), hookDeps.now)
 	};
-	await handler(input, deps).catch(logError(deps));
+	await (input.agent === "claude_code" ? Promise.resolve(deps) : forOtherAgent(input.agent, deps)).then((own) => handler(input, own)).catch(logError(deps));
 }
 // src/required-cli-version.ts
-const REQUIRED_CLI_VERSION = "0.13.0";
+const REQUIRED_CLI_VERSION = "0.18.0";
 // src/user-key.ts
 const EXIT_KEY_MISSING = 3;
 const EXIT_NOT_ALLOWED = 6;
@@ -3272,12 +4440,12 @@ function createHfRunner({ platform, env, exec, processCwd, fs, homeDir, execPath
 function createAllowReader(options) {
 	const run = createHfRunner(options);
 	return async (request) => {
-		const { cwd, sessionId } = request;
+		const { cwd, sessionId, agent = "claude_code" } = request;
 		const repositories = (request.repositories ?? []).flatMap((repository) => ["--repository", repository]);
 		const result = request.starts ? await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-start",
 			"--session-id",
 			sessionId,
@@ -3286,7 +4454,7 @@ function createAllowReader(options) {
 		], SESSION_START_TIMEOUT_MS) : await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			...repositories
@@ -3298,13 +4466,39 @@ function createAllowReader(options) {
 		return exitCode !== void 0 && (parseRefusal(exitCode, result.stdout) ?? FAILURES[exitCode]) || { kind: "unreadable" };
 	};
 }
+function createRulesBuildStarter(options) {
+	const run = createHfRunner(options);
+	return async (cwd) => {
+		await run(cwd, [
+			"rules",
+			"build",
+			"--agent",
+			"claude_code",
+			"--cwd",
+			cwd
+		]);
+	};
+}
+const startDetached = async (file, args, options) => {
+	(0, node_child_process.spawn)(file, [...args], {
+		env: options.env,
+		detached: true,
+		stdio: "ignore",
+		windowsHide: true,
+		windowsVerbatimArguments: options.windowsVerbatimArguments
+	}).on("error", () => {}).unref();
+	return {
+		ok: true,
+		stdout: ""
+	};
+};
 function createUnauthorizedReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--unauthorized"
@@ -3321,11 +4515,11 @@ const WORK_RESULTS = [
 const isWorkResult = (value) => WORK_RESULTS.some((result) => result === value);
 function createWorkDeliverer(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId, statePath }) => {
+	return async ({ cwd, sessionId, statePath, agent = "claude_code" }) => {
 		const result = await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--work-state",
@@ -3344,11 +4538,11 @@ function createWorkDeliverer(options) {
 }
 function createNoticeShownReporter(options) {
 	const run = createHfRunner(options);
-	return async ({ cwd, sessionId }) => {
+	return async ({ cwd, sessionId, agent = "claude_code" }) => {
 		await run(cwd, [
 			"allow",
 			"--agent",
-			"claude_code",
+			agent,
 			"--session-id",
 			sessionId,
 			"--notice-shown"
@@ -3378,6 +4572,19 @@ const execHf = (file, args, options) => new Promise((resolve) => {
 		...error?.killed ? { timedOut: true } : {}
 	}));
 });
+function createCliFinder(options) {
+	const { platform, env, homeDir, processCwd, fs } = options;
+	return async (cwd) => await findCommand("harnessforce", {
+		platform,
+		env,
+		bases: [processCwd, cwd],
+		...fs ? { fs } : {}
+	}) !== void 0 || await readFixedEntry({
+		platform,
+		env,
+		homeDir
+	}) !== void 0;
+}
 // src/main.ts
 delete process.env.HARNESSFORCE_RUNTIME_ENV;
 async function readStdin() {
@@ -3416,20 +4623,28 @@ async function main() {
 	if (relaunch.kind !== "not-needed") return;
 	const raw = await readStdin().catch(() => "");
 	const managedDir = managedDirFor(process.platform);
+	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
+	const namedAgent = NAMED_AGENTS.find((agent) => agent === process.argv[3]);
+	const agent = parseHookInput(raw, process.env, namedAgent)?.agent;
+	const env = agent !== void 0 && agent !== "claude_code" ? await grokHookEnv(process.env, {
+		userSettingsPath,
+		managedDir
+	}) : process.env;
 	const hfOptions = {
 		platform: process.platform,
-		env: process.env,
+		env,
 		exec: execHf,
 		processCwd: process.cwd(),
 		homeDir: (0, node_os.homedir)(),
 		execPath: process.execPath,
 		pluginVersion: "0.16.0"
 	};
-	const userSettingsPath = (0, node_path.join)(absoluteEnv(process.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)((0, node_os.homedir)(), ".claude"), "settings.json");
 	await runHook(process.argv[2] ?? "", raw, {
-		env: process.env,
+		namedAgent,
+		env,
 		now: () => /* @__PURE__ */ new Date(),
 		processStartMs: node_perf_hooks.performance.timeOrigin,
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		cloudIngest: cloudIngestBaseFor("https://harnessforce.dev"),
 		git: createGitRunner({
 			platform: process.platform,
@@ -3442,6 +4657,11 @@ async function main() {
 		stderr: (text) => process.stderr.write(text),
 		homeDir: (0, node_os.homedir)(),
 		managedDir,
+		organizationFile: organizationFileFor(process.platform),
+		startRulesBuild: createRulesBuildStarter({
+			...hfOptions,
+			exec: startDetached
+		}),
 		readAllowance: createAllowReader(hfOptions),
 		reportUnauthorized: createUnauthorizedReporter(hfOptions),
 		reportNoticeShown: createNoticeShownReporter(hfOptions),
@@ -3449,6 +4669,14 @@ async function main() {
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		nodeVersion: process.versions.node,
+		hasCli: createCliFinder(hfOptions),
+		startCliInstall: createCliInstaller({
+			platform: process.platform,
+			env: process.env,
+			processCwd: process.cwd(),
+			homeDir: (0, node_os.homedir)(),
+			execPath: process.execPath
+		}),
 		isMcpNotReady: readClaudeMcpNotReady,
 		isTelemetryConfigured: () => isTelemetryConfigured({
 			userSettingsPath,

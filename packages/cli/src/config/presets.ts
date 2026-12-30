@@ -9,6 +9,7 @@ export type PresetName = (typeof PRESET_NAMES)[number];
 
 type PresetValues = {
 	send_content: boolean;
+	send_recordings: boolean;
 	mcp: boolean;
 	session_context: SessionContextLevel;
 };
@@ -32,8 +33,13 @@ type Preset = {
 
 export const PRESETS: Readonly<Record<PresetName, Preset>> = {
 	metadata: {
-		version: 1,
-		values: { send_content: false, mcp: false, session_context: "minimal" },
+		version: 2,
+		values: {
+			send_content: false,
+			send_recordings: false,
+			mcp: false,
+			session_context: "minimal",
+		},
 		// 何も送らない状態から始め、この端末で`harnessforce link`したrepositoryだけを送る。pluginは確かめた版に留める。
 		firstChoice: {
 			require_link: true,
@@ -43,8 +49,13 @@ export const PRESETS: Readonly<Record<PresetName, Preset>> = {
 		isImporting: false,
 	},
 	team: {
-		version: 1,
-		values: { send_content: true, mcp: true, session_context: "full" },
+		version: 2,
+		values: {
+			send_content: true,
+			send_recordings: true,
+			mcp: true,
+			session_context: "full",
+		},
 		firstChoice: {
 			require_link: false,
 			omit_config_and_usage: false,
@@ -74,6 +85,7 @@ export function presetAdditions(
 // `config.json`の鍵と、commandの名前。
 const OPTION_NAMES = {
 	send_content: "send-content",
+	send_recordings: "send-recordings",
 	mcp: "mcp",
 	session_context: "session-context",
 } as const satisfies Record<keyof PresetValues, string>;

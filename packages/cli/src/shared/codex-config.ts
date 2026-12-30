@@ -494,7 +494,7 @@ function withHandler(
 		type: "command",
 		command: hookCommand(heads.command, spec),
 		commandWindows: hookCommand(heads.commandWindows, spec),
-		timeout: HOOK_TIMEOUT_SECONDS,
+		timeout: spec.timeoutSeconds ?? HOOK_TIMEOUT_SECONDS,
 		...(spec.isAsync ? { async: true } : {}),
 	};
 	const matcher = spec.matcher === undefined ? {} : { matcher: spec.matcher };

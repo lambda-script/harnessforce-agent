@@ -29,10 +29,13 @@ import { openBrowser } from "./login/browser.js";
 import { startLoopback } from "./login/loopback.js";
 import { run } from "./main.js";
 import { relaunchHf } from "./relaunch.js";
+import { createRulesAgentRunner } from "./rules/process.js";
 import { launchAgent } from "./run/process.js";
 import { createAgentRun } from "./shared/agent-plugins.js";
 import { createAgentVersionReader } from "./status/agent-versions.js";
+import { createCodexHooksReader } from "./status/codex-hooks.js";
 import { createHookCliReader } from "./status/hook-cli.js";
+import { createStatusLineRunner } from "./status-line/process.js";
 import { createProcessIo } from "./top/process-io.js";
 
 // buildが書く既定の接続先（scripts/build-config.mjs）。distのbin.jsと同じdirectoryにある。
@@ -200,6 +203,11 @@ export async function main(
 					// 起動できなくても、次の実行がもう一度試みる。
 				}
 			},
+			runRulesAgent: createRulesAgentRunner(
+				process.platform,
+				process.env,
+				process.cwd(),
+			),
 			agentProcess: () =>
 				findAgentProcess(
 					process.ppid,
@@ -252,6 +260,7 @@ export async function main(
 			},
 			codexManagedDir: codexManagedDirFor(process.platform, process.env),
 			sleep: (ms) => delay(ms),
+			runStatusLine: createStatusLineRunner(process.platform, process.env),
 			top: createProcessIo(),
 			// 版を読むだけなので、agentを動かすためのrestoredEnv（NODE_OPTIONSなど）は戻さない。
 			hookCli: createHookCliReader({
@@ -260,6 +269,11 @@ export async function main(
 				execPath: process.execPath,
 			}),
 			agentVersion: createAgentVersionReader({
+				platform: process.platform,
+				env: process.env,
+				cwd: process.cwd(),
+			}),
+			codexHooks: createCodexHooksReader({
 				platform: process.platform,
 				env: process.env,
 				cwd: process.cwd(),

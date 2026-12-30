@@ -19,7 +19,7 @@ const CONNECT: Record<GuardAgent, string> = {
 
 /** Harnessforceの道具を示す。接続の操作は、接続の状態を読めないagentのために、拒む文言と開始の1行の両方に載せる。 */
 const TOOLS =
-	"aggregate_sessions (cost and token totals), list_sessions (sessions), search_logs (failures and stops), list_evaluations (quality)";
+	"aggregate_sessions (cost and token totals), list_sessions (sessions), search_logs (failures and stops), list_evaluations (quality), search_artifacts (merged pull requests, how long they take, and their cost), get_metric_catalog and get_metric_series (trends; take metric names from the catalog)";
 
 export function selfCountDenial(agent: GuardAgent, reason: string): string {
 	return [

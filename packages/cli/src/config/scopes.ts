@@ -3,7 +3,7 @@ import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import { isObject } from "@harnessforce/agent-core/object";
 import { sessionContextLevelOf } from "@harnessforce/agent-core/session-context";
 import type { Env } from "@harnessforce/agent-core/types";
-import type { Agent } from "../allow/choices.js";
+import type { SessionAgent } from "../allow/choices.js";
 import { codexHomeOf } from "../shared/codex-config.js";
 import { type DeviceSettings, readDeviceSettings } from "./device-settings.js";
 import { PRESETS, type PresetName } from "./presets.js";
@@ -24,6 +24,7 @@ export function scopeOfPreset(
 		preset: name,
 		preset_version: version,
 		send_content: values.send_content,
+		send_recordings: values.send_recordings,
 		session_context: values.session_context,
 		require_link: firstChoice.require_link,
 		omit_config_and_usage: firstChoice.omit_config_and_usage,
@@ -31,7 +32,11 @@ export function scopeOfPreset(
 }
 
 /** agentが使うconfig directory。Codexは`CODEX_HOME`、Claude Codeは`CLAUDE_CONFIG_DIR`。絶対pathでなければ既定の場所。 */
-export function configDirOf(agent: Agent, env: Env, homeDir: string): string {
+export function configDirOf(
+	agent: SessionAgent,
+	env: Env,
+	homeDir: string,
+): string {
 	// `login --config-dir`と同じく、末尾の`/`や`..`を除いた形をscopeの鍵にする。
 	return resolve(
 		agent === "codex"
@@ -51,6 +56,8 @@ function narrow(
 	const value: Record<string, unknown> = { ...device };
 	if ("send_content" in scope && scope.send_content !== true)
 		value.send_content = false;
+	if ("send_recordings" in scope && scope.send_recordings !== true)
+		value.send_recordings = false;
 	for (const key of ["require_link", "omit_config_and_usage"] as const)
 		if (key in scope && scope[key] !== false) value[key] = true;
 	if ("session_context" in scope) {
@@ -94,7 +101,7 @@ export function sendContentOf(
 /** agentのconfig directoryのscopeで狭めた端末の設定を読む。envはagentのprocessから受け継いだ環境変数。 */
 export async function readScopedSettings(
 	homeDir: string,
-	agent: Agent,
+	agent: SessionAgent,
 	env: Env,
 ): Promise<DeviceSettings> {
 	return scopedDeviceSettings(

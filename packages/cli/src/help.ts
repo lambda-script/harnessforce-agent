@@ -14,6 +14,7 @@ const COMMANDS = {
 		summary: "Log in and connect this machine to a Workspace",
 		text: `Usage: harnessforce login [--preset metadata|team] [--projects <key,...>]
                           [--send-content on|off] [--mcp on|off] [--dry-run]
+                          [--usage-limits on|off]
                           [--port <port>] [--plugin-version <version>]
                           [--no-plugin-auto-update]
        harnessforce login --agent claude_code|codex [--config-dir <path>]
@@ -52,6 +53,14 @@ Options:
   --send-content on|off
                     Send prompts, responses, and tool input and output from
                     this machine (only the categories the Workspace stores).
+  --usage-limits on|off
+                    Send how much of your Claude Code and Codex usage limits you
+                    have used and when each resets (on unless you turn it off).
+                    The limits belong to your own plan and include use outside
+                    work. To read them from Claude Code, login wraps the status
+                    line in your user settings with "harnessforce status-line";
+                    what your status line shows stays the same. "on" also wraps
+                    a status line that something else put there since.
   --mcp on|off      Turn on the Harnessforce MCP server for Claude Code and
                     Codex. On a machine that is logged in, use "harnessforce
                     config set mcp on|off" instead: it changes the same choice
@@ -69,8 +78,8 @@ Options:
   --agent claude_code|codex
                     Configure only this agent. This machine must have chosen
                     its preset already. It cannot be used with --projects,
-                    --send-content, --mcp or --connect-only, which change
-                    this machine's choices.
+                    --send-content, --mcp, --usage-limits or --connect-only,
+                    which change this machine's choices.
   --config-dir <path>
                     With --agent: write that agent's settings into this
                     directory (the agent's CLAUDE_CONFIG_DIR or CODEX_HOME),
@@ -84,6 +93,8 @@ Options:
 Sends:
   The login exchange with the Workspace. After login, the agents you run send
   telemetry (token counts, tool names, timings) with that key.
+  Each Claude Code and Codex turn also carries how much of your usage limits
+  you have used (--usage-limits off leaves it out).
 
 Does not send:
   Prompt text, model responses and tool input or output (unless send-content is
@@ -146,9 +157,11 @@ Examples:
 		text: `Usage: harnessforce config preset [metadata|team]
        harnessforce config get send-content
        harnessforce config set send-content on|off
+       harnessforce config get|set send-recordings [on|off]
        harnessforce config get|set agents [claude_code,codex]
        harnessforce config get|set mcp [on|off]
        harnessforce config get|set require-link|omit-config-and-usage [on|off]
+       harnessforce config get|set repository-rules [on|off]
        harnessforce config get|set session-context [none|minimal|full]
        harnessforce config get|set plugin-auto-update [on|off]
        harnessforce config add|remove include-project <project key> [--workspace <id>]
@@ -158,8 +171,8 @@ When to use:
   To choose what this machine sends. The choices stay when you log in again.
 
 Settings:
-  preset                 metadata or team: sets send-content, mcp and
-                         session-context together. Changing one of them
+  preset                 metadata or team: sets send-content,
+                         send-recordings, mcp and session-context together. Changing one of them
                          afterwards keeps the preset name, and
                          "harnessforce status" shows the difference. The
                          first preset chosen also sets require-link (on for
@@ -169,8 +182,17 @@ Settings:
   mcp                    The Harnessforce MCP server for Claude Code and Codex.
   send-content           Send the prompts you type, model responses and tool
                          input and output.
+  send-recordings        Send the recordings of the verification browser with
+                         "harnessforce recordings upload". Independent of
+                         send-content. "on" needs a login and shows whether the
+                         Workspace stores them, who can read them and for how
+                         long.
   require-link           Send only repositories linked on this machine.
   omit-config-and-usage  Do not send the config snapshot and the usage summary.
+  repository-rules       Let the hooks run "harnessforce rules build", which
+                         starts your agent once when the rules or tool
+                         settings of a repository change. On by default,
+                         off with the metadata preset.
   plugin-auto-update     Let Claude Code and Codex update the Harnessforce
                          plugin (on), or pin it to the version installed now
                          (off).
@@ -220,7 +242,7 @@ What it does:
 
 Sends:
   "set send-content on" on a logged-in machine reads the content settings of the
-  Workspace. "set plugin-auto-update off" looks up the commit of the release
+  Workspace, and so does "set send-recordings on". "set plugin-auto-update off" looks up the commit of the release
   tag on GitHub and, when the plugin is not installed, the latest version on
   npm. "set mcp on" has Claude Code download the harnessforce-mcp plugin from
   GitHub and npm when it is not installed. Nothing else is sent.
@@ -359,7 +381,7 @@ Examples:
 	session: {
 		summary:
 			"Link this agent session to an Issue (used by the record-session skill)",
-		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex>
+		text: `Usage: harnessforce session start --issue <identifier> --agent <claude_code|codex|grok_build|antigravity>
                                   --agent-session-id <ID> [--json]
        harnessforce session candidates --agent-session-id <ID> <word>... [--json]
        harnessforce session complete --session-id <session_id> [--json]
@@ -409,6 +431,52 @@ Examples:
   harnessforce session start --issue ENG-42 --agent claude_code --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d
   harnessforce session candidates --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d login timeout
   harnessforce session complete --session-id 01990000-0000-7000-8000-000000000005
+`,
+	},
+	recordings: {
+		summary: "Send a recording of the verification browser",
+		text: `Usage: harnessforce recordings upload <file.rrweb.ndjson.gz> --agent <claude_code|codex>
+                                      --agent-session-id <ID> --result <passed|failed>
+
+When to use:
+  After a runtime verification, once per recorded journey. Run it in the
+  repository that was verified, on the machine you logged in on (not inside a
+  container).
+
+What it does:
+  Reads the recording and the <name>.rrweb.json file next to it, and, when
+  send-recordings is on and this repository is sent, uploads the recording
+  with the current commit. A recording larger than 10 MiB gzipped is not sent.
+
+Options:
+  --agent             The agent that ran the verification.
+  --agent-session-id  Its session ID.
+  --result            The result of the verification.
+  --help              Show this help.
+
+Sends:
+  The recording as it is (the DOM, the text on the pages and the actions of the
+  verification browser, the console output (including uncaught errors) and the
+  URLs of requests), the repository, the commit, the agent session ID, the
+  journey name, the result, the start and end times, the event count, and the
+  names of what was not recorded. Only the values in input fields and the page
+  text matched by recording.mask in .claude/verification.json are masked;
+  nothing in the console output is masked.
+
+Does not send:
+  Anything when send-recordings is off, when this repository is not sent, or
+  when the recording is larger than 10 MiB.
+
+Exit codes:
+  0  Uploaded, or not sent because send-recordings is off or the recording is
+     too large. The reason is printed.
+  6  This repository is not sent. The reason is printed.
+  1  The recording could not be read, the login is missing, or Harnessforce
+     did not accept it.
+  2  Bad arguments.
+
+Examples:
+  harnessforce recordings upload evidence/sign-in.rrweb.ndjson.gz --agent claude_code --agent-session-id 3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d --result passed
 `,
 	},
 	import: {
@@ -640,13 +708,47 @@ Examples:
   harnessforce forward
 `,
 	},
+	rules: {
+		summary: "Build the rules of a repository (used by the plugin hooks)",
+		text: `Usage: harnessforce rules build --agent <claude_code|codex> [--cwd <dir>]
+
+When to use:
+  You normally never run it. The SessionStart hooks start it in the background
+  when the rules, skills, tool settings, package scripts or CI workflows of a
+  repository changed since the last build.
+
+What it does:
+  Starts your own agent once (claude -p or codex exec, with your login and your
+  usage allowance) with no tool that runs commands or reads files, gives it those
+  tracked files, and keeps the globs, regular expressions and counts it returns
+  in ~/.harnessforce/rules/. Values that the schema cannot hold are left out, and
+  an answer that still does not match it is discarded.
+  The next session start sends the rules with the config snapshot.
+  "harnessforce config set repository-rules off" stops it.
+
+Sends:
+  The content of those files to the model provider of your agent.
+
+Does not send:
+  Anything to Harnessforce.
+
+Exit codes:
+  0  Built, or nothing to do (turned off, not a git repository, no change, or
+     already running).
+  1  The agent did not answer, or its answer was discarded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce rules build --agent claude_code --cwd "$PWD"
+`,
+	},
 	allow: {
 		summary: "Decide whether a session is sent (used by the plugin hooks)",
-		text: `Usage: harnessforce allow --agent <claude_code|codex> --session-start --session-id <id> --cwd <dir>
-       harnessforce allow --agent <claude_code|codex> --session-id <id> [--repository <host/owner/name>]...
-       harnessforce allow --agent <claude_code|codex> --session-id <id> --unauthorized
-       harnessforce allow --agent <claude_code|codex> --session-id <id> --notice-shown
-       harnessforce allow --agent <claude_code|codex> --session-id <id> --work-state <file>
+		text: `Usage: harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-start --session-id <id> --cwd <dir>
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> [--repository <host/owner/name>]...
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --unauthorized
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --notice-shown
+       harnessforce allow --agent <claude_code|codex|grok_build|antigravity> --session-id <id> --work-state <file>
        harnessforce allow --refresh
 
 When to use:
@@ -654,6 +756,9 @@ When to use:
   anything. "harnessforce check" shows the same decision for people.
 
 What it does:
+  --agent grok_build is a Grok Build session and --agent antigravity is an
+  Antigravity session: both follow what you chose for claude_code.
+
   --session-start decides whether the session that starts in <dir> is sent,
   with the same decision as "harnessforce check", and records the result for
   that session ID. Without --session-start it reads that record for the later
@@ -837,14 +942,15 @@ Examples:
 	},
 	hook: {
 		summary: "Session hooks (used by Codex)",
-		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|pre-tool-use|post-tool-use|stop
+		text: `Usage: harnessforce hook session-start|user-prompt-submit|subagent-start|pre-tool-use|post-tool-use|stop|session-wait
 
 When to use:
   You normally never run it. Codex runs session-start when a session starts,
   user-prompt-submit when you send a prompt, subagent-start when it starts a
   subagent, pre-tool-use before it runs a Bash command,
   post-tool-use after it edits files with apply_patch or runs a Bash command,
-  and stop at the end of each turn.
+  stop at the end of each turn, and session-wait when it asks for a permission,
+  finishes a tool, gets your prompt, ends a turn, or ends the session.
 
 What it does:
   session-start reads the hook input from stdin, registers the session with the
@@ -863,12 +969,16 @@ What it does:
   repository, branch, and commit of the working directory.
   post-tool-use and stop record the repository and branch of the Git working
   trees the session worked in, and stop sends them when they changed.
+  session-wait sends when the agent starts and stops waiting for you, once,
+  without resending a failed one.
 
 Sends:
   Session registration: agent, session ID, repository, branch, commit, and
   start time.
   Work locations: agent, session ID, and the repository and branch of each
   working tree. Paths, commits, and file names are not sent.
+  Session waits: agent, session ID, the kind of wait (permission or turn), its
+  start or end, the time, and for a permission the name of the tool.
 
 Does not send:
   Prompt text, model responses, tool input or output, and code diffs.
@@ -880,6 +990,33 @@ Exit codes:
 
 Examples:
   harnessforce hook session-start < hook-input.json
+`,
+	},
+	"status-line": {
+		summary: "Claude Code status line that keeps usage limits",
+		text: `Usage: harnessforce status-line
+
+When to use:
+  You normally never run it. Claude Code runs it as its status line command.
+
+What it does:
+  Reads the status line input from stdin, keeps the used percentage and reset
+  time of each usage limit window in ~/.harnessforce/claude-rate-limits/, then
+  runs the status line command recorded in ~/.harnessforce/status-line.json
+  with the same input and shows its output.
+
+Sends:
+  Nothing. It makes no network request.
+
+Does not send:
+  Anything.
+
+Exit codes:
+  The exit code of your status line command, or 0 when none is recorded.
+  2  Bad arguments.
+
+Examples:
+  harnessforce status-line < status-line-input.json
 `,
 	},
 } as const satisfies Record<string, CommandHelp>;
@@ -911,9 +1048,11 @@ const AGENT_COMMANDS: readonly OverviewRow[] = [
 	row("otel-headers"),
 	row("forward"),
 	row("allow"),
+	row("rules"),
 	row("hook"),
 	row("session"),
 	row("collect"),
+	row("status-line"),
 	{
 		name: "insights record",
 		summary: "Store one suggestion (used by /harnessforce:insights)",

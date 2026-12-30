@@ -104,6 +104,12 @@ describe("session import", () => {
 		expect(check({ ...sessionImport, models })).toBe(false),
 	);
 
+	// 登録の`model`は任意だが、importはtoken数と組で送るため必須。
+	it("requires model", () => {
+		const { model, ...rest } = sessionImport;
+		expect(check(rest)).toBe(false);
+	});
+
 	it("requires parser_version", () => {
 		const { parser_version, ...rest } = sessionImport;
 		expect(check(rest)).toBe(false);

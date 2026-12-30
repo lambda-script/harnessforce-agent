@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
 	createAllowReader,
 	createCliVersionReader,
+	createRulesBuildStarter,
 	createWorkDeliverer,
 	type ExecHf,
 	execHf,
@@ -100,6 +101,25 @@ const reader = (
 		...NO_FIXED_CLI,
 		...options,
 	});
+
+// catch-layers.md「規則を作る処理」
+describe("starting the rules build", () => {
+	it("passes the agent and the repository of the session to the CLI", async () => {
+		const { exec, calls } = fakeExec({ ok: true, stdout: "" });
+		await createRulesBuildStarter({
+			...NO_FIXED_CLI,
+			processCwd: "/claude-cwd",
+			pluginVersion: PLUGIN_VERSION,
+			platform: "linux",
+			env: { PATH: "/usr/local/bin" },
+			fs: memoryFs({ "/usr/local/bin/harnessforce": "" }),
+			exec,
+		})("/work/web");
+		expect(calls.map((call) => call.args)).toEqual([
+			["rules", "build", "--agent", "claude_code", "--cwd", "/work/web"],
+		]);
+	});
+});
 
 describe("resolving harnessforce on PATH", () => {
 	it("starts npm's harnessforce with the hook's node instead of env searching PATH", async () => {

@@ -29,7 +29,13 @@ import {
 	collectionConfig,
 	parseCollectionConfigArgs,
 } from "./config/collection.js";
-import { configGet, configSet, parseConfigArgs } from "./config/command.js";
+import {
+	configGet,
+	configGetRecordings,
+	configSet,
+	configSetRecordings,
+	parseConfigArgs,
+} from "./config/command.js";
 import {
 	parsePluginAutoUpdateArgs,
 	pluginAutoUpdateCommand,
@@ -52,6 +58,7 @@ import {
 } from "./help.js";
 import { preToolUseHook } from "./hook/pre-tool-use.js";
 import { sessionStart } from "./hook/session-start.js";
+import { sessionWaitHook } from "./hook/session-wait.js";
 import { subagentStart } from "./hook/subagent-start.js";
 import { userPromptSubmit } from "./hook/user-prompt-submit.js";
 import { workLocationHook } from "./hook/work-location.js";
@@ -65,6 +72,9 @@ import { linkCommand, parseLinkArgs } from "./link/command.js";
 import { type LoginArgs, type LoginDeps, login } from "./login/login.js";
 import { logoutCommand } from "./logout/command.js";
 import { otelHeaders } from "./otel-headers.js";
+import { parseRecordingsArgs, recordingsUpload } from "./recordings/command.js";
+import { RULES_BUILD_ENV, type RunRulesAgent } from "./rules/agents.js";
+import { parseRulesArgs, rulesBuild } from "./rules/build.js";
 import {
 	type RunArgs,
 	type RunDeps,
@@ -76,8 +86,13 @@ import type { AgentRun } from "./shared/agent-plugins.js";
 import { fixedCliContext } from "./shared/fixed-cli.js";
 import { CONFIG_MESSAGES, LOGIN_MESSAGES } from "./shared/messages.js";
 import type { AgentVersionReader } from "./status/agent-versions.js";
+import type { CodexHooksReader } from "./status/codex-hooks.js";
 import { parseStatusArgs, statusCommand } from "./status/command.js";
 import type { HookCliReader } from "./status/hook-cli.js";
+import {
+	type StatusLineDeps,
+	statusLineCommand,
+} from "./status-line/command.js";
 import { topCommand } from "./top/command.js";
 import type { TopIo } from "./top/io.js";
 
@@ -106,12 +121,16 @@ export type CliDeps = LoginDeps &
 		devBuild: boolean;
 		// `harnessforce status`が端末のclaudeとcodexの版を読む。
 		agentVersion: AgentVersionReader;
+		// `harnessforce status`が、Codexの信頼していないhookを尋ねる。
+		codexHooks: CodexHooksReader;
 		// `claude plugin`と`codex plugin`を起動する（loginのMCP serverのplugin、pluginの版の固定）。
 		agentRun: AgentRun;
 		// `harnessforce status`が、pluginのhookと同じ規則でCLIを探して版を読む。
 		hookCli: HookCliReader;
 		// 自身を、端末から切り離した背景のprocessとして起動する（許可の写しの取得）。
 		spawnBackground: (args: readonly string[]) => void;
+		// `harnessforce rules build`が利用者のagentを起動する。
+		runRulesAgent: RunRulesAgent;
 		// 自身の祖先のagentのprocess。`harnessforce otel-headers`が判定を再利用する単位。
 		agentProcess: () => Promise<AgentProcess | undefined>;
 		// CodexにHarnessforceのMCP serverが設定されているのに、ログインしていないか。読めない、設定が無い、ログイン済みならfalse。
@@ -124,6 +143,7 @@ export type CliDeps = LoginDeps &
 		isAlive: (pid: number) => boolean;
 		execGit: ExecGit;
 		spawnWatcher: () => void;
+		runStatusLine: StatusLineDeps["runStatusLine"];
 	};
 
 // src（test）とdist（公開物）のどちらから読んでも、1つ上がpackage.jsonになる。
@@ -208,7 +228,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 	let agent: Agent | undefined;
 	let configDir: string | undefined;
 	const choices: LoginArgs["choices"] = {};
-	const onOff = { "--send-content": "send_content", "--mcp": "mcp" } as const;
+	const onOff = {
+		"--send-content": "send_content",
+		"--mcp": "mcp",
+		"--usage-limits": "send_usage_limits",
+	} as const;
 	for (let i = 0; i < args.length; ) {
 		const arg = args[i] as string;
 		const value = args[i + 1];
@@ -294,7 +318,11 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 			i += 2;
 			continue;
 		}
-		if (arg === "--send-content" || arg === "--mcp") {
+		if (
+			arg === "--send-content" ||
+			arg === "--mcp" ||
+			arg === "--usage-limits"
+		) {
 			const choice = onOff[arg];
 			if (choices[choice] !== undefined) return twice(arg);
 			if (value === undefined) return needsValue(arg);
@@ -312,6 +340,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 		...(pluginVersion === undefined ? [] : ["--plugin-version"]),
 		...(isDryRun ? ["--dry-run"] : []),
 	][0];
@@ -327,6 +356,7 @@ function parseLoginArgs(args: readonly string[]): LoginArgs | ArgError {
 		...(projects === undefined ? [] : ["--projects"]),
 		...(choices.send_content === undefined ? [] : ["--send-content"]),
 		...(choices.mcp === undefined ? [] : ["--mcp"]),
+		...(choices.send_usage_limits === undefined ? [] : ["--usage-limits"]),
 	][0];
 	if (agent !== undefined && deviceFlag !== undefined)
 		return { error: `"--agent" cannot be used with "${deviceFlag}"` };
@@ -464,6 +494,13 @@ export async function run(
 			isUnsupported: unsupported,
 		});
 	}
+	// Claude Codeが表示の更新のたびに起動するため、端末の設定の移行も通信もせずに終える。
+	if (command === "status-line") {
+		const [extra] = rest;
+		if (extra !== undefined)
+			return fail(usageError(command, unexpectedArgument(extra)));
+		return statusLineCommand(cli);
+	}
 	// この仕様より前の端末の`config.json`を、どのcommandでも最初の実行で今の形へ移す
 	// （client-collection-control.md「既存の端末の更新」）。失敗しても、commandの結果を変えない。
 	await migrateDeviceSettings(deps.env, deps.homeDir).catch(() => undefined);
@@ -565,6 +602,16 @@ export async function run(
 			}),
 		);
 	}
+	if (command === "recordings") {
+		const recordingsArgs = parseRecordingsArgs(rest);
+		if ("error" in recordingsArgs)
+			return fail(usageError(command, recordingsArgs.error));
+		// `send-recordings`がoffの端末は更新の状態の確かめも通信しないため、`guarded`を通さない。
+		return recordingsUpload(recordingsArgs, {
+			...(await allowDeps()),
+			git: cli.git,
+		});
+	}
 	if (command === "link") {
 		const linkArgs = parseLinkArgs(rest);
 		if ("error" in linkArgs) return fail(usageError(command, linkArgs.error));
@@ -609,8 +656,10 @@ export async function run(
 		if (collectionArgs) return collectionConfig(collectionArgs, cli);
 		if (!configArgs) return fail(`${CONFIG_MESSAGES.usage}\n`);
 		if (configArgs.kind === "get") return configGet(cli);
+		if (configArgs.kind === "get-recordings") return configGetRecordings(cli);
+		const set = configArgs.kind === "set" ? configSet : configSetRecordings;
 		return noticed(() =>
-			configSet(configArgs.value, {
+			set(configArgs.value, {
 				...cli,
 				fetch: gatedFetch,
 				now: () => cli.now().getTime(),
@@ -631,6 +680,14 @@ export async function run(
 			}),
 		);
 	}
+	if (command === "rules") {
+		const rulesArgs = parseRulesArgs(rest);
+		if (!rulesArgs)
+			return fail(
+				usageError(command, "expected build --agent claude_code|codex"),
+			);
+		return rulesBuild(rulesArgs, cli);
+	}
 	if (command === "insights")
 		return guarded(() =>
 			insightsCommand(rest, {
@@ -640,6 +697,8 @@ export async function run(
 			}),
 		);
 	if (command === "hook") {
+		// catch-layers.md「自身のtelemetryを数えない」: 規則を作るagentのsessionは、何も送らず何も出力しない。
+		if (cli.env[RULES_BUILD_ENV]) return 0;
 		const [event, ...hookExtra] = rest;
 		const hookDeps = {
 			env: cli.env,
@@ -672,12 +731,15 @@ export async function run(
 			event !== "subagent-start" &&
 			event !== "pre-tool-use" &&
 			event !== "post-tool-use" &&
-			event !== "stop"
+			event !== "stop" &&
+			event !== "session-wait"
 		)
 			return hookUsage(`unknown hook event "${event}"`);
 		const [unexpected] = hookExtra;
 		if (unexpected !== undefined)
 			return hookUsage(unexpectedArgument(unexpected));
+		// 待ちのhookはtoolのたびに起動するため、転送口を確かめない。同じeventの他のhookが起動する。
+		if (event === "session-wait") return sessionWaitHook(hookDeps);
 		// Windowsでは、Codexのhookが転送口を起動する。helperは起動できないためである（client-collection-control.md「転送口の起動」）。
 		// 何も出力せず、処理の始めに行う。
 		await ensureForwarderOnWindows(

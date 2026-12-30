@@ -91,6 +91,51 @@
 			"status": "active"
 		},
 		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.PermissionRequest.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.PostToolUse.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.UserPromptSubmit.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.Stop.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce hook session-wait",
+			"location": "codex-config:hooks.SessionEnd.hooks.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
+			},
+			"status": "active"
+		},
+		{
 			"command": "harnessforce usage-limits statusline",
 			"location": "claude-code-user-settings:statusLine.command",
 			"versions": {
@@ -142,6 +187,15 @@
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
 				"first": "0.11.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce rules build --agent --cwd",
+			"location": "plugin:hooks",
+			"versions": {
+				"package": "@harnessforce/claude-code-plugin",
+				"first": "0.18.0"
 			},
 			"status": "active"
 		},
@@ -618,6 +672,15 @@
 			"versions": {
 				"package": "@harnessforce/claude-code-plugin",
 				"first": "0.13.0"
+			},
+			"status": "active"
+		},
+		{
+			"command": "harnessforce status-line",
+			"location": "claude-code-user-settings:statusLine.command",
+			"versions": {
+				"package": "@harnessforce/cli",
+				"first": "0.18.0"
 			},
 			"status": "active"
 		}

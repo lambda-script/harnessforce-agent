@@ -33,13 +33,18 @@ export type UpdateState = ClientUpdate & {
 
 export const CLIENT_UPDATE_HEADER = "harnessforce-client-update";
 
-const UPDATE_COMMANDS: Record<ClientComponent, string> = {
-	cli: "npm install -g @harnessforce/cli@latest",
-	"claude-code-plugin": "claude plugin update harnessforce@harnessforce-agent",
-};
+// 表示に続ける、更新の手順の文。CLIの手順は呼ぶ側が渡す。pluginのhookは、directoryがpackageを取ってくるshellの形の
+// 文字列を指摘するため、commandを書かない。
+export const CLI_UPDATE_STEP =
+	"Update it: `npm install -g @harnessforce/cli@latest`";
 // client-updates.md「更新の手順」: 固定した端末のpluginの1行。最新版を知らない状態（deprecated、unsupported）は版を置き換えて示す。
 export const pinnedPluginUpdateCommand = (latest: string | undefined) =>
 	`harnessforce login --plugin-version ${latest ?? "<version>"}`;
+export const pluginUpdateStep = (
+	latest: string | undefined,
+	isPinned: boolean,
+): string =>
+	`Update it: \`${isPinned ? pinnedPluginUpdateCommand(latest) : "claude plugin update harnessforce@harnessforce-agent"}\``;
 
 const DISPLAY_NAMES: Record<ClientComponent, string> = {
 	cli: "CLI",
@@ -189,32 +194,28 @@ const utcDate = (instant: string) =>
 
 export const unsupportedLine = (
 	component: ClientComponent,
-	command = UPDATE_COMMANDS[component],
+	step: string,
 ): string =>
-	`This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. Update it: \`${command}\``;
+	`This Harnessforce ${DISPLAY_NAMES[component]} version is no longer supported, so nothing is being sent to Harnessforce. ${step}`;
 
-// client-updates.md「表示」の文言。currentでは何も表示しない。isPinnedは、pluginを版に固定した端末。
+// client-updates.md「表示」の文言。currentでは何も表示しない。
 export function updateLine(
 	component: ClientComponent,
 	update: ClientUpdate,
-	isPinned = false,
+	step: string,
 ): string | undefined {
 	const name = DISPLAY_NAMES[component];
-	const command =
-		isPinned && component === "claude-code-plugin"
-			? pinnedPluginUpdateCommand(update.latest)
-			: UPDATE_COMMANDS[component];
 	switch (update.status) {
 		case "unsupported":
-			return unsupportedLine(component, command);
+			return unsupportedLine(component, step);
 		case "deprecated": {
 			const stops = `stops sending on ${utcDate(update.deadline ?? "")} (00:00 UTC)`;
 			return update.reason === "security"
-				? `A security update for Harnessforce ${name} is available. This version ${stops}. Update it: \`${command}\``
-				: `This Harnessforce ${name} version ${stops}. Update it: \`${command}\``;
+				? `A security update for Harnessforce ${name} is available. This version ${stops}. ${step}`
+				: `This Harnessforce ${name} version ${stops}. ${step}`;
 		}
 		case "outdated":
-			return `Harnessforce ${name} ${update.latest} is available. Update it: \`${command}\``;
+			return `Harnessforce ${name} ${update.latest} is available. ${step}`;
 		default:
 			return undefined;
 	}
@@ -233,6 +234,7 @@ const versionParts = (version: string) =>
 export function cliBelowRequiredLine(
 	versionOutput: string,
 	required: string,
+	step: string,
 ): string | undefined {
 	const installed = versionParts(versionOutput);
 	const needed = versionParts(required);
@@ -240,7 +242,7 @@ export function cliBelowRequiredLine(
 	const differing = installed.findIndex((part, i) => part !== needed[i]);
 	if (differing < 0 || (installed[differing] ?? 0) > (needed[differing] ?? 0))
 		return undefined;
-	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. Update it: \`${UPDATE_COMMANDS.cli}\``;
+	return `Harnessforce plugin needs CLI ${required} or later, but CLI ${installed.join(".")} is installed. ${step}`;
 }
 
 // outdatedは24時間に1回まで。update-notifierと同じく、NO_UPDATE_NOTIFIERとCIの中では示さない。
@@ -276,7 +278,7 @@ export async function noticeLine(
 		now: Date;
 		env: Env;
 		isSuppressed?: () => Promise<boolean>;
-		isPinned?: boolean;
+		step: string;
 	},
 ): Promise<string | undefined> {
 	if (state.status === "outdated") {
@@ -287,7 +289,7 @@ export async function noticeLine(
 			return undefined;
 		await markOutdatedShown(statePath, state, options.now).catch(() => {});
 	}
-	return updateLine(component, state, options.isPinned);
+	return updateLine(component, state, options.step);
 }
 
 type RecheckOptions = {

@@ -42,9 +42,10 @@
 		"docs:defaults": "node scripts/sync-defaults-docs.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
-		"@decimalturn/toml-patch": "3.3.6",
+		"@biomejs/biome": "2.6.12",
+		"@decimalturn/toml-patch": "3.3.7",
 		"@harnessforce/agent-core": "workspace:*",
+		"@harnessforce/recorder": "workspace:*",
 		"@harnessforce/test-support": "workspace:*",
 		"@napi-rs/keyring": "^2.1.0",
 		"@types/node": "^26.0.0",
@@ -53,6 +54,7 @@
 		"vitest": "^5.0.0"
 	},
 	"dependencies": {
-		"@harnessforce/semconv": "workspace:*"
+		"@harnessforce/semconv": "workspace:*",
+		"@sinclair/typebox": "^0.34.52"
 	}
 }

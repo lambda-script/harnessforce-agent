@@ -32,6 +32,7 @@ const NO_CALLS = {
 	mcp_servers: { items: [], other: { calls: 0, failures: 0 } },
 	permission_requests: 0,
 	compactions: { auto: 0, manual: 0 },
+	limit_hits: 0,
 };
 
 // managed settingsのfileのWorkspace用のkeyで始めたsession。
@@ -90,7 +91,7 @@ describe("session usage summary at SessionEnd", () => {
 			first_prompt_id: "p-1",
 			started_at: "2026-09-26T00:00:00.000Z",
 			last_event_at: "2026-09-26T00:01:00.000Z",
-			collector_version: "0.1.0",
+			collector_version: "0.2.0",
 			...NO_CALLS,
 		};
 		expect(end.bodies()).toEqual([[summary]]);
@@ -114,7 +115,7 @@ describe("session usage summary at SessionEnd", () => {
 					agent_session_id: "s-1",
 					started_at: "2026-09-26T00:00:00.000Z",
 					last_event_at: "2026-09-26T00:00:00.000Z",
-					collector_version: "0.1.0",
+					collector_version: "0.2.0",
 					...NO_CALLS,
 				},
 			],
@@ -308,9 +309,171 @@ describe("session usage summary at SessionEnd", () => {
 		);
 	});
 
+	// 公開済みの契約にlimit_hitsが無い受け口は、200の`rejected`で要約ごと拒む。
+	const rejecting = (field: string) => (items: Record<string, unknown>[]) => {
+		const rejected = items.flatMap((item, index) =>
+			field in item ? [{ index, reason: "invalid_element", field }] : [],
+		);
+		return { accepted: items.length - rejected.length, rejected };
+	};
+	const { limit_hits: _, ...WITHOUT_LIMIT_HITS } = NO_CALLS;
+
+	it("sends a summary again without limit_hits when the receiver refuses that field", async () => {
+		const data = await startedSession();
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		const sent = end.bodiesTo("/v1/session-usage");
+		expect(sent).toHaveLength(2);
+		expect(sent[0]).toEqual([expect.objectContaining({ limit_hits: 0 })]);
+		expect(sent[1]).toEqual([
+			{
+				agent: "claude_code",
+				agent_session_id: "s-1",
+				started_at: "2026-09-26T00:00:00.000Z",
+				last_event_at: "2026-09-26T00:00:00.000Z",
+				collector_version: "0.2.0",
+				...WITHOUT_LIMIT_HITS,
+			},
+		]);
+		expect(end.err()).toBe("");
+		const next = await nextSessionStart(data);
+		expect(next.bodiesTo("/v1/session-usage")).toEqual([]);
+	});
+
+	it("sends again only the refused summaries of the next session start", async () => {
+		const data = await startedSession();
+		const idle = Date.parse("2026-09-26T00:05:00Z") / 1000;
+		utimesSync(join(data, "usage/s-1.jsonl"), idle, idle);
+		const next = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:16:00Z",
+		);
+		await run(next, "session-start", { session_id: "s-2", source: "startup" });
+		const sent = next.bodiesTo("/v1/session-usage");
+		expect(sent).toHaveLength(2);
+		expect(sent[1]).toEqual([
+			expect.not.objectContaining({ limit_hits: expect.anything() }),
+		]);
+	});
+
+	it("does not send again a summary refused for another field", async () => {
+		const data = await startedSession();
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				replyFor: rejecting("started_at"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		expect(end.bodiesTo("/v1/session-usage")).toHaveLength(1);
+	});
+
+	it("keeps the summary for the next session start when sending it again fails", async () => {
+		const data = await startedSession();
+		let requests = 0;
+		const end = at(
+			harness({
+				env: { CLAUDE_PLUGIN_DATA: data },
+				statusFor: () => (requests++ === 0 ? 200 : 503),
+				replyFor: rejecting("limit_hits"),
+			}),
+			"2026-09-26T00:05:00Z",
+		);
+		await run(end, "session-end");
+		expect(end.err()).toBe("harnessforce: session usage failed (HTTP 503)\n");
+		const next = await nextSessionStart(data);
+		expect(next.bodiesTo("/v1/session-usage")).toHaveLength(1);
+	});
+
 	it("keeps the record under CLAUDE_PLUGIN_DATA/usage", async () => {
 		const data = await startedSession();
 		expect(existsSync(`${data}/usage/s-1.jsonl`)).toBe(true);
 		expect(existsSync(`${data}/usage/s-1.json`)).toBe(true);
+	});
+});
+
+// 画面の無い実行は、Claude Codeが終了時の送信を約2秒で打ち切る。SessionEndのhookが終わるまでprocessは残る。
+describe("SessionEnd of a session without a screen", () => {
+	const end = async (h: Harness) => {
+		await run(h, "session-end", { reason: "other" });
+		return h.sleeps;
+	};
+
+	it.each([
+		["claude -p", { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }],
+		["the Agent SDK", { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }],
+		[
+			"claude -p started inside a session",
+			{ CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "0" },
+		],
+	])("stays for Claude Code's telemetry after %s", async (_, env) => {
+		expect(await end(harness({ env }))).toEqual([1200]);
+	});
+
+	it("counts the time the hook's process has already used", async () => {
+		const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } });
+		h.deps.processStartMs -= 500;
+		expect(await end(h)).toEqual([700]);
+	});
+
+	it("does not stay when the time is already used up", async () => {
+		const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } });
+		h.deps.processStartMs -= 1200;
+		expect(await end(h)).toEqual([]);
+	});
+
+	// `harnessforce login`が予算を延ばした端末。送信の経路が遅くても届くまで待つ。
+	it.each([
+		["6000", 4800],
+		["20000", 4800],
+		["3000", 2700],
+		["not a number", 1200],
+	])("stays within a SessionEnd budget of %s ms", async (budget, ms) => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: budget,
+		};
+		expect(await end(harness({ env }))).toEqual([ms]);
+	});
+
+	it.each(["clear", "resume"])(
+		"does not stay when the process goes on after %s",
+		async (reason) => {
+			const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" } });
+			await run(h, "session-end", { reason });
+			expect(h.sleeps).toEqual([]);
+		},
+	);
+
+	it("does not delay an interactive session", async () => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "cli",
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "6000",
+		};
+		expect(await end(harness({ env }))).toEqual([]);
+	});
+
+	// entrypointは親のprocessの値が残る。`CLAUDE_CODE_SESSION_ATTENDED`はClaude Codeが起動ごとに上書きする。
+	it("does not delay an interactive session started by the Agent SDK", async () => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+			CLAUDE_CODE_SESSION_ATTENDED: "1",
+		};
+		expect(await end(harness({ env }))).toEqual([]);
+	});
+
+	it("does not delay a machine without the telemetry settings", async () => {
+		const env = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" };
+		expect(await end(harness({ env, telemetryConfigured: false }))).toEqual([]);
 	});
 });

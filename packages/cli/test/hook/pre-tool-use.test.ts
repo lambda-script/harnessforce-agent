@@ -36,6 +36,9 @@ describe("harnessforce hook pre-tool-use", () => {
 			"list_sessions",
 			"search_logs",
 			"list_evaluations",
+			"search_artifacts",
+			"get_metric_catalog",
+			"get_metric_series",
 			"codex mcp login harnessforce",
 		])
 			expect(hookSpecificOutput.permissionDecisionReason).toContain(word);

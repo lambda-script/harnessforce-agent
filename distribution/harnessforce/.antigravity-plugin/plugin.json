@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "harnessforce",
+  "displayName": "Harnessforce Observability",
+  "description": "Records your Antigravity sessions in Harnessforce, links them to Issues, and draws Mermaid diagrams of your project from its sources.",
+  "author": {
+    "name": "Lambda Script"
+  },
+  "logo": "assets/logo.svg",
+  "homepage": "https://harnessforce.dev",
+  "repository": "https://github.com/lambda-script/harnessforce-agent",
+  "license": "Apache-2.0",
+  "version": "0.16.0"
+}

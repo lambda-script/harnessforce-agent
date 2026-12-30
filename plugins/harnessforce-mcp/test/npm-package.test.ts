@@ -51,6 +51,7 @@ describe("@harnessforce/claude-code-mcp-plugin", () => {
 			.sort();
 		expect(listed).toEqual([
 			".claude-plugin",
+			".claude-plugin/icon.png",
 			".claude-plugin/plugin.json",
 			".codex-plugin",
 			".codex-plugin/plugin.json",
@@ -122,6 +123,7 @@ describe("@harnessforce/claude-code-mcp-plugin", () => {
 		);
 		expect(files.map((file: { path: string }) => file.path)).toEqual(
 			expect.arrayContaining([
+				".claude-plugin/icon.png",
 				".claude-plugin/plugin.json",
 				".codex-plugin/plugin.json",
 				".mcp.json",

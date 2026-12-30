@@ -27,6 +27,22 @@ describe("session registration", () => {
 			check({ ...sessionRegistration, issue_identifier: "x".repeat(300) }),
 		).toBe(true));
 
+	// agent-coverage.md「Antigravity」: OTLPを送らないagentのSessionは、登録でmodelを知らせる。
+	it.each(["gemini-3.6-flash-medium", "x".repeat(128)])(
+		"accepts the model %s",
+		(model) => expect(check({ ...sessionRegistration, model })).toBe(true),
+	);
+
+	it.each([
+		["an empty model", ""],
+		["a 129-character model", "x".repeat(129)],
+		["a model with spaces", "Gemini 3 Flash"],
+		["a model that is not a string", 3],
+		["a null model", null],
+	])("rejects %s", (_, model) =>
+		expect(check({ ...sessionRegistration, model })).toBe(false),
+	);
+
 	// client-collection-control.md「metadataだけの構成」: 送信の構成。
 	const sendConfiguration = {
 		otlp: { logs: true, traces: true, metrics: true },

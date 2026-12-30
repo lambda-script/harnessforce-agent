@@ -18,7 +18,7 @@ const NOW = new Date("2026-09-26T00:00:00Z");
 const PLUGIN_UNSUPPORTED =
 	"This Harnessforce plugin version is no longer supported, so nothing is being sent to Harnessforce. Update it: `claude plugin update harnessforce@harnessforce-agent`";
 const CLI_UNSUPPORTED =
-	"This Harnessforce CLI version is no longer supported, so nothing is being sent to Harnessforce. Update it: `npm install -g @harnessforce/cli@latest`";
+	"This Harnessforce CLI version is no longer supported, so nothing is being sent to Harnessforce. Update the npm package `@harnessforce/cli` to its latest version";
 const PLUGIN_OUTDATED =
 	"Harnessforce plugin 9.9.9 is available. Update it: `claude plugin update harnessforce@harnessforce-agent`";
 const USER_ENV = {
@@ -275,7 +275,7 @@ describe("while the CLI version is unsupported", () => {
 // client-updates.md「pluginが必要とするCLIの版」、correlation.md「hookの警告」の順。
 describe("when the CLI is older than the plugin needs", () => {
 	const CLI_TOO_OLD =
-		"Harnessforce plugin needs CLI 0.7.0 or later, but CLI 0.3.0 is installed. Update it: `npm install -g @harnessforce/cli@latest`";
+		"Harnessforce plugin needs CLI 0.7.0 or later, but CLI 0.3.0 is installed. Update the npm package `@harnessforce/cli` to its latest version";
 
 	it("shows the line at every start, even with NO_UPDATE_NOTIFIER and CI, and keeps sending", async () => {
 		// 2回の起動で同じdata directoryを使い、1回目の表示が2回目を抑えないことを確かめる。

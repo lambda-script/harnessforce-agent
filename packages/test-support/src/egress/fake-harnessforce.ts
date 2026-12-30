@@ -2,6 +2,7 @@ import {
 	type CapturedRequest,
 	type Receiver,
 	type Reply,
+	type Responder,
 	startReceiver,
 } from "./receiver.js";
 
@@ -124,6 +125,8 @@ function readApiReply(
 
 export async function startFakeHarnessforce(
 	initial: readonly FakeWorkspace[],
+	// 有効なkeyの付いたingestへの要求に答える。省けば、既定の応答（200の空のJSON object）で答える。
+	options: { ingest?: Responder } = {},
 ): Promise<FakeHarnessforce> {
 	const receiver = await startReceiver();
 	const workspaces = new Map(initial.map((item) => [item.id, item]));
@@ -136,7 +139,7 @@ export async function startFakeHarnessforce(
 			const workspace = byToken(keyOf, bearerOf(request));
 			return !workspace || workspace.isRevoked
 				? json(401, { code: "unauthorized" })
-				: undefined;
+				: options.ingest?.(request);
 		}
 		// `harnessforce login`が最初に読むauthorization server metadata（RFC 8414）。
 		if (request.path === "/.well-known/oauth-authorization-server")

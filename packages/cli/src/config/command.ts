@@ -29,6 +29,7 @@ import {
 	DEVICE_SETTINGS_BUSY,
 	LOGIN_MESSAGES,
 	NOT_LOGGED_IN_MESSAGE,
+	recordingsEnabledMessage,
 	settingsWriteFailedMessage,
 } from "../shared/messages.js";
 import {
@@ -38,7 +39,11 @@ import {
 	writeUserSettings,
 } from "../shared/settings.js";
 import { runUntilStop, stopMessage, stopWith } from "../shared/stop.js";
-import { writeSendContent } from "./device-settings.js";
+import {
+	readDeviceSettings,
+	writeSendContent,
+	writeSendRecordings,
+} from "./device-settings.js";
 import { readShownSendContent } from "./send-content.js";
 
 export type ConfigDeps = AccessDeps & {
@@ -51,17 +56,24 @@ export type ConfigDeps = AccessDeps & {
 };
 
 type SendContent = "on" | "off";
-export type ConfigArgs = { kind: "get" } | { kind: "set"; value: SendContent };
+export type ConfigArgs =
+	| { kind: "get" }
+	| { kind: "set"; value: SendContent }
+	| { kind: "get-recordings" }
+	| { kind: "set-recordings"; value: SendContent };
 
-// correlation.md「端末の本文の送信の設定」: 扱う鍵は`send-content`だけ。違う引数はundefined。
+// correlation.md「端末の本文の送信の設定」とruntime-verification-recording.md「送信の選択」の2つの鍵。違う引数はundefined。
 export function parseConfigArgs(
 	args: readonly string[],
 ): ConfigArgs | undefined {
 	const [action, key, value, ...extra] = args;
-	if (key !== "send-content" || extra.length > 0) return undefined;
-	if (action === "get" && value === undefined) return { kind: "get" };
+	const isRecordings = key === "send-recordings";
+	if ((!isRecordings && key !== "send-content") || extra.length > 0)
+		return undefined;
+	if (action === "get" && value === undefined)
+		return { kind: isRecordings ? "get-recordings" : "get" };
 	if (action === "set" && (value === "on" || value === "off"))
-		return { kind: "set", value };
+		return { kind: isRecordings ? "set-recordings" : "set", value };
 	return undefined;
 }
 
@@ -82,6 +94,41 @@ export async function configGet(
 	if (sendContent.isSavedOnWithoutPreset)
 		deps.stderr(`${CONFIG_MESSAGES.onWithoutPreset}\n`);
 	return 0;
+}
+
+// `harnessforce config get send-recordings`。値の無い端末は送らない。
+export async function configGetRecordings(
+	deps: Pick<ConfigDeps, "homeDir" | "stdout" | "stderr">,
+): Promise<number> {
+	const settings = await readDeviceSettings(deps.homeDir);
+	if (settings.kind === "unreadable") {
+		deps.stderr(`${LOGIN_MESSAGES.deviceSettingsUnreadable}\n`);
+		return 1;
+	}
+	deps.stdout(`${settings.value.send_recordings === true ? "on" : "off"}\n`);
+	return 0;
+}
+
+// `harnessforce config set send-recordings on|off`。`on`は、Workspaceが保存するか、読める人、保持期間を示せるときだけ保存する
+// （runtime-verification-recording.md「送信の選択」）。`off`は通信しない。
+export function configSetRecordings(
+	value: SendContent,
+	deps: ConfigDeps,
+): Promise<number> {
+	return runUntilStop(async () => {
+		const content =
+			value === "on" ? await readWorkspaceContent(deps) : undefined;
+		if (value === "on" && !content)
+			return stopWith(CONFIG_MESSAGES.recordingsNotRead);
+		const saved = await writeSendRecordings(deps.homeDir, value === "on");
+		if (saved === "unreadable") stopWith(CONFIG_MESSAGES.notChanged);
+		if (saved === "writeFailed") stopWith(CONFIG_MESSAGES.saveFailed);
+		if (saved === "busy") stopWith(DEVICE_SETTINGS_BUSY);
+		deps.stdout(
+			`${content ? recordingsEnabledMessage(content) : CONFIG_MESSAGES.recordingsOff}\n`,
+		);
+		return 0;
+	}, deps.stderr);
 }
 
 // `harnessforce config set send-content on|off`。端末の設定を先に書き、後の失敗でも利用者の選択を残す。

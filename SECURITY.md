@@ -53,9 +53,17 @@ presets existed):
 | Setting | No preset chosen | `metadata` preset | `team` preset |
 | --- | --- | --- | --- |
 | `send-content` | off | off | on |
+| `send-recordings` | off | off | on |
 | `mcp` | off | off | on |
 | `session-context` | full | minimal | full |
 | `require-link` | on | on | off |
 | `omit-config-and-usage` | on | off | off |
+| `repository-rules` | on | off | on |
 | `plugin-auto-update` | on | off | on |
 <!-- defaults-table:end -->
+
+On a machine that sends the config snapshot, `repository-rules` lets the SessionStart hooks run `harnessforce rules build` when the rules or tool settings of a
+repository change. It starts your own agent once, with your login and usage allowance and with no tool that runs commands or reads files, gives it those
+tracked files (so their content reaches your agent's model provider, not Harnessforce), and sends only the globs,
+regular expressions, counts and identifiers it returns, with the config snapshot.
+`harnessforce config set repository-rules off` stops it.

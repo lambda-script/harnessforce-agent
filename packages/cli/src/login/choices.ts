@@ -22,6 +22,8 @@ type PresetChoice = (typeof PRESET_CHOICES)[number];
 // flagで渡された値。undefinedは渡されていない。
 export type ChoiceFlags = Partial<Record<PresetChoice, boolean>> & {
 	preset?: PresetName;
+	// 構成によらない選択（`--usage-limits`）。構成は展開せず、選んでいない端末は送る。
+	send_usage_limits?: boolean;
 };
 
 export type LoginChoices = {

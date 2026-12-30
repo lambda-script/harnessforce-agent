@@ -192,3 +192,12 @@ export const writeSendContent = (
 		...current,
 		send_content: sendContent,
 	}));
+
+export const writeSendRecordings = (
+	homeDir: string,
+	sendRecordings: boolean,
+): Promise<DeviceSettingsWrite> =>
+	updateDeviceSettings(homeDir, (current) => ({
+		...current,
+		send_recordings: sendRecordings,
+	}));

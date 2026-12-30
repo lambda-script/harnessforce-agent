@@ -10,10 +10,12 @@ type PresetValue = boolean | string;
 // （`send-content`の`off`はその表示であり、保存された値ではない）。`defaults-table.test.ts`が実際のcommandの出力と照合する。
 const NO_PRESET: Readonly<Record<string, PresetValue>> = {
 	"send-content": false,
+	"send-recordings": false,
 	mcp: false,
 	"session-context": "full",
 	"require-link": true,
 	"omit-config-and-usage": true,
+	"repository-rules": true,
 	"plugin-auto-update": true,
 };
 
@@ -46,10 +48,13 @@ export function defaultsOf(presets: Presets): DefaultsTable {
 		versions: { metadata: metadata.version, team: team.version },
 		rows: [
 			row("send-content", (p) => p.values.send_content),
+			row("send-recordings", (p) => p.values.send_recordings),
 			row("mcp", (p) => p.values.mcp),
 			row("session-context", (p) => p.values.session_context),
 			row("require-link", (p) => p.firstChoice.require_link),
 			row("omit-config-and-usage", (p) => p.firstChoice.omit_config_and_usage),
+			// 鍵を展開せず、構成の名前で決まる（catch-layers.md「規則を作る処理」の止め方）。
+			row("repository-rules", (p) => p === team),
 			row("plugin-auto-update", (p) => p.firstChoice.plugin_auto_update),
 		],
 	};

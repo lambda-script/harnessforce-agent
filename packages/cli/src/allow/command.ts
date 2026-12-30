@@ -6,7 +6,11 @@ import { ensureDir, readJsonFile, writeJsonFile } from "../insights/store.js";
 import { resolveIssue } from "../run/issues.js";
 import { localeOf } from "../shared/locale.js";
 import { printable } from "../shared/terminal.js";
-import { AGENTS, type Agent, parseDeviceChoices } from "./choices.js";
+import {
+	parseDeviceChoices,
+	SESSION_AGENTS,
+	type SessionAgent,
+} from "./choices.js";
 import { allowDir, rejectCopy } from "./copy.js";
 import type { Decision } from "./decide.js";
 import { deliverWork } from "./deliver.js";
@@ -204,22 +208,27 @@ function checkText(decision: Decision): string {
 
 export type AllowArgs =
 	| { kind: "refresh" }
-	| { kind: "session-start"; agent: Agent; sessionId: string; cwd: string }
+	| {
+			kind: "session-start";
+			agent: SessionAgent;
+			sessionId: string;
+			cwd: string;
+	  }
 	| {
 			kind: "session";
-			agent: Agent;
+			agent: SessionAgent;
 			sessionId: string;
 			repositories: string[];
 	  }
 	// hookが、このsessionの送信でingestから401を受けたことを渡す。
-	| { kind: "unauthorized"; agent: Agent; sessionId: string }
+	| { kind: "unauthorized"; agent: SessionAgent; sessionId: string }
 	// pluginが、sessionの開始で返した選び直す手順の1行を、利用者へ示したことを渡す。
-	| { kind: "notice-shown"; agent: Agent; sessionId: string }
+	| { kind: "notice-shown"; agent: SessionAgent; sessionId: string }
 	// pluginの`Stop`が、作業位置とcommitの記録のfileを渡し、送らせる（session-scope.md「作業の証拠」）。
-	| { kind: "work"; agent: Agent; sessionId: string; statePath: string };
+	| { kind: "work"; agent: SessionAgent; sessionId: string; statePath: string };
 
-const isAgent = (value: string | undefined): value is Agent =>
-	(AGENTS as readonly string[]).includes(value ?? "");
+const isAgent = (value: string | undefined): value is SessionAgent =>
+	(SESSION_AGENTS as readonly string[]).includes(value ?? "");
 
 export function parseAllowArgs(
 	args: readonly string[],
@@ -401,7 +410,7 @@ async function recordPluginVersion(deps: AllowCommandDeps): Promise<void> {
 async function contextFields(
 	decision: Decision,
 	deps: { homeDir: string; env: Env },
-	agent: Agent,
+	agent: SessionAgent,
 ): Promise<{ session_context: string; status_line?: string }> {
 	const settings = await readScopedSettings(deps.homeDir, agent, deps.env);
 	const level = parseDeviceChoices(settings).sessionContext;
@@ -444,7 +453,7 @@ async function permit(
 	decision: Decision,
 	repositories: readonly string[],
 	deps: AllowCommandDeps,
-	agent: Agent,
+	agent: SessionAgent,
 	isSessionStart = false,
 ): Promise<number> {
 	const workspaceId = decision.workspaceId as string;

@@ -35,6 +35,19 @@ describe("scopedDeviceSettings", () => {
 		expect(sendContentOf(scoped)).toBe(false);
 	});
 
+	it("narrows send-recordings and never widens it", () => {
+		const recordingsOf = (device: boolean, name: "metadata" | "team") => {
+			const scoped = scopedDeviceSettings(
+				ok({ send_recordings: device, scopes: { [DIR]: scopeOfPreset(name) } }),
+				DIR,
+			);
+			return scoped.kind === "ok" && scoped.value.send_recordings;
+		};
+		expect(recordingsOf(true, "team")).toBe(true);
+		expect(recordingsOf(true, "metadata")).toBe(false);
+		expect(recordingsOf(false, "team")).toBe(false);
+	});
+
 	it("never widens the device settings", () => {
 		const device = {
 			preset: "metadata",

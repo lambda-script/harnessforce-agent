@@ -42,6 +42,20 @@ describe("the preset screen", () => {
 		]);
 	});
 
+	// 利用枠は個人の契約なので、送ることと止め方を、どの構成でも画面に示す。
+	it("says that Codex usage limits are sent and how to leave them out", () => {
+		expect(presetScreen({ projects, content })).toContain(
+			"`--usage-limits off`",
+		);
+		expect(
+			presetScreen({
+				projects,
+				content,
+				device: { send_usage_limits: false },
+			}),
+		).toContain("This machine does not send the usage limits");
+	});
+
 	it("puts no default on the screen and says who reads the content", () => {
 		const screen = presetScreen({ projects, content });
 		expect(screen).toContain(

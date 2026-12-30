@@ -35,7 +35,7 @@ export function mergeDeviceConfig(
 /** 構成を選び、両方のagentを対象にした端末。 */
 export const SELECTED = {
 	preset: "team",
-	preset_version: 1,
+	preset_version: 2,
 	agents: ["claude_code", "codex"],
 	require_link: false,
 	omit_config_and_usage: false,
@@ -108,7 +108,7 @@ export const fakeGit =
 /** 開始時に`send`と判定したsessionの記録を書く。後続のhookは、この記録だけを読む。 */
 export const recordSentSession = (
 	home: string,
-	agent: "claude_code" | "codex",
+	agent: "claude_code" | "codex" | "grok_build",
 	sessionId: string,
 	workspaceId: string,
 	repository: string,

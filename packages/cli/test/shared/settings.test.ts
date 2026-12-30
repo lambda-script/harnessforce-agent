@@ -9,10 +9,12 @@ import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
+	hasLoginSettings,
 	mergeUserSettings,
 	readUserSettings,
 	userSettingsPath,
 	withoutHarnessforceSettings,
+	withoutLoginSettings,
 	writeUserSettings,
 } from "../../src/shared/settings.js";
 
@@ -133,6 +135,39 @@ describe("user settings", () => {
 		).toEqual({
 			OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base",
 		}));
+
+	// SessionEndの予算は、利用者の自分のhookのために大きくした値を小さくしない。
+	it.each([
+		[undefined, "6000"],
+		["3000", "6000"],
+		["not a number", "6000"],
+		["20000", "20000"],
+	])("raises a SessionEnd budget of %s to at least 6000", (current, budget) => {
+		const name = "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS";
+		expect(
+			mergeUserSettings(
+				{ env: current === undefined ? {} : { [name]: current } },
+				{ [name]: "6000" },
+				HELPER,
+				merge,
+				false,
+			).settings.env,
+		).toEqual({ [name]: budget });
+	});
+
+	// loginが書いた値と利用者の値は見分けられず、利用者の自分のhookにも使う上限なので、logoutは残す。
+	it.each(["6000", "3000"])(
+		"leaves a SessionEnd budget of %s at logout",
+		(value) => {
+			const settings = {
+				env: { CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: value },
+			};
+			expect(hasLoginSettings(settings, merge.isLoginHelper)).toBe(false);
+			expect(withoutLoginSettings(settings, merge.isLoginHelper).env).toEqual(
+				settings.env,
+			);
+		},
+	);
 
 	it("does not turn the plugin back on after the user turned it off", () =>
 		expect(

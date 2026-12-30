@@ -13,7 +13,9 @@
 			"entry": [
 				"tsdown.egress.config.ts",
 				"test/egress/real/bin.ts",
-				"test/egress/real/*.real.ts"
+				"test/egress/real/*.real.ts",
+				"vitest.staging.config.ts",
+				"test/egress/real/*.staging.ts"
 			],
 			"project": ["src/**", "scripts/**", "test/**", "*.ts"]
 		},

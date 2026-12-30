@@ -103,6 +103,18 @@ function firstChoiceLines(
 	];
 }
 
+// catch-layers.md「Weekly limit」: 利用枠は個人の契約で、仕事以外の使用量も含むため、送ることと止め方を画面で示す。
+const usageLimitsLines = (device: Readonly<Record<string, unknown>>) =>
+	device.send_usage_limits === undefined || device.send_usage_limits === true
+		? [
+				"Either preset also sends how much of your Claude Code and Codex usage limits you have used,",
+				"including use outside work, and when each limit resets. To read them from Claude Code, login",
+				"wraps your status line; what it shows stays the same. `--usage-limits off` leaves them out.",
+			]
+		: [
+				"This machine does not send the usage limits. `--usage-limits on` sends them.",
+			];
+
 /** 構成の画面。最後の行は答え方。 */
 export function presetScreen({
 	projects,
@@ -129,8 +141,8 @@ export function presetScreen({
 		],
 		team: [
 			managedPreset === "team"
-				? "  2) team      Sessions, tokens, cost, tool names and counts, the configuration structure, skill usage counts, plus content."
-				: "  2) team      All of metadata, plus content.",
+				? "  2) team      Sessions, tokens, cost, tool names and counts, the configuration structure, skill usage counts, plus content and recordings of the verification browser."
+				: "  2) team      All of metadata, plus content and recordings of the verification browser.",
 			`               ${contentReaders}.`,
 			"               Imports past sessions (without content), and turns on the MCP server",
 			`               tools that look up Issues and Sessions, and the full guidance (about ${contextKb(team)} KB).`,
@@ -147,6 +159,8 @@ export function presetScreen({
 		"",
 		...offered.flatMap((name) => options[name]),
 		"  0) Not now: nothing is sent",
+		"",
+		...usageLimitsLines(device),
 		"",
 		...(limits === undefined ? [] : [...limitLines(limits), ""]),
 		...(offered.includes("team") ? [...MCP_CONNECTION_LINES, ""] : []),

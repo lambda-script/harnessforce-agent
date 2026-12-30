@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	parseClientUpdateHeader,
+	pluginUpdateStep,
 	updateLine,
 } from "@harnessforce/agent-core/client-update";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
@@ -133,7 +134,7 @@ describe("a machine that turned automatic updates off", () => {
 					deadline: "2027-01-01T00:00:00.000Z",
 					latest: "1.2.3",
 				},
-				true,
+				pluginUpdateStep("1.2.3", true),
 			),
 		).toBe(
 			"This Harnessforce plugin version stops sending on 2027-01-01 (00:00 UTC). Update it: `harnessforce login --plugin-version 1.2.3`",
