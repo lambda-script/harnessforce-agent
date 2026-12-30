@@ -284,8 +284,11 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      the send-content setting turns on and the Workspace stores, `0` otherwise. It also sets
      `OTEL_LOGS_EXPORT_INTERVAL`, `OTEL_TRACES_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_INTERVAL` to `60000`,
      replacing values you set there, so Claude Code sends each signal once a minute instead of logs and traces
-     every 5 seconds. Events therefore reach Harnessforce up to a minute later. What Claude Code has not sent
-     within its exit wait (about 2 seconds; the plugin adds about 1 second to `claude -p`) can be lost, and so can the
+     every 5 seconds. Events therefore reach Harnessforce up to a minute later. It also sets
+     `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` to `6000` (a larger value of yours is kept), the time Claude Code gives
+     all `SessionEnd` hooks together, your own included, instead of 1.5 seconds, so that the plugin can make
+     `claude -p` wait at exit until its telemetry is sent; that run ends about 5 seconds later than without the
+     plugin. What Claude Code has not sent by then can be lost, and so can the
      last minute when it stops without exiting normally. Codex's `config.toml` has no key for this; see
      `harnessforce run` below.
    - `otelHeadersHelper`: `<launcher> otel-headers`, where `<launcher>` is the launcher in the fixed location

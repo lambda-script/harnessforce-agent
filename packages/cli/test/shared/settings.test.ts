@@ -155,13 +155,13 @@ describe("user settings", () => {
 	});
 
 	it("removes on logout only the SessionEnd budget login wrote", () => {
-		const after = (value: string) =>
+		const envAfter = (value: string) =>
 			withoutLoginSettings(
 				{ env: { CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: value } },
 				merge.isLoginHelper,
 			).env;
-		expect(after("6000")).toEqual({});
-		expect(after("20000")).toEqual({
+		expect(envAfter("6000")).toEqual({});
+		expect(envAfter("20000")).toEqual({
 			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "20000",
 		});
 	});
