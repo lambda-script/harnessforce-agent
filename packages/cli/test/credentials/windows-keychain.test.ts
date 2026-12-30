@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { powershellPath } from "../../src/allow/agent-process.js";
 import {
@@ -126,62 +125,36 @@ describe("Windows Credential Manager through PowerShell", () => {
 	});
 });
 
-// issue #385の計測用。原因が分かったら消す。runCommandと同じ起動を、区間ごとの時刻を残しながら行う。
-const stamp = (name: string) =>
-	`[Console]::Error.WriteLine('@${name} ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())`;
-let diagCount = 0;
-let diagLast = Date.now();
-const diagRun: RunCommand = (file, args, options) =>
-	new Promise((resolve, reject) => {
-		const at = args.indexOf("-EncodedCommand") + 1;
-		const script = encodedScript(args)
-			.replace("$Dll = ", `${stamp("script")}\n$Dll = `)
-			.replace("CreateType()\n", `CreateType()\n${stamp("types")}\n`)
-			.replace(/exit 0\n$/, `${stamp("done")}\nexit 0\n`);
-		const n = diagCount++;
-		const spawned = Date.now();
-		const marks = [`gap=${spawned - diagLast}`];
-		const mark = (name: string) =>
-			marks.push(`${name}=${Date.now() - spawned}`);
-		// 親のevent loopが止まると上限の判定がずれるので、最大の遅れも残す。
-		let tick = spawned;
-		let lag = 0;
-		const beat = setInterval(() => {
-			lag = Math.max(lag, Date.now() - tick - 50);
-			tick = Date.now();
-		}, 50);
-		const child = spawn(
-			file,
-			args.map((arg, i) =>
-				i === at ? Buffer.from(script, "utf16le").toString("base64") : arg,
-			),
-			{ stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-		);
-		mark("spawnReturned");
-		const stdout: Buffer[] = [];
-		let stderr = "";
-		child.on("spawn", () => mark("spawnEvent"));
-		child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString("utf8");
+// 1回の操作を数秒以内に収める。上限を超えたらrunCommandが失敗にする。
+const OPERATION_LIMIT_MS = 5_000;
+
+// 起動した直後のWindowsでは、最初のpowershell.exeがscriptの実行と終了に数秒以上かかる。CIの新しいrunner 40台で
+// 測ると、最初の操作は最大16秒で2台が5秒を超え、2回目からは1.1秒以内だった（issue #385）。
+// 最初の1回は呼び出し側の上限のままにし、2回目からを数秒の上限にする。
+const limitAfterFirstStart = (run: RunCommand): RunCommand => {
+	let isStarted = false;
+	return (file, args, options) => {
+		const timeoutMs = isStarted ? OPERATION_LIMIT_MS : options.timeoutMs;
+		isStarted = true;
+		return run(file, args, { ...options, timeoutMs });
+	};
+};
+
+describe("the time limit on the real Credential Manager operations", () => {
+	it("waits for a cold first start, and keeps the limit for every later one", async () => {
+		// 測った中で最も遅い最初の操作。上限がこれより短ければ、runCommandと同じく失敗にする。
+		const coldStartMs = 15_936;
+		const limits: number[] = [];
+		const run = limitAfterFirstStart(async (file, _args, { timeoutMs }) => {
+			if (limits.push(timeoutMs) === 1 && timeoutMs < coldStartMs)
+				throw new Error(`${file} timed out`);
+			return { code: 0, stdout: Buffer.alloc(0), stderr: "" };
 		});
-		child.on("exit", () => mark("exit"));
-		child.on("error", reject);
-		const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
-		child.on("close", (code) => {
-			clearTimeout(timer);
-			clearInterval(beat);
-			mark("close");
-			for (const m of stderr.matchAll(/@(\w+) (\d+)/g))
-				marks.push(`ps.${m[1]}=${Number(m[2]) - spawned}`);
-			diagLast = Date.now();
-			console.log(`DIAG #${n} lag=${lag} code=${code} ${marks.join(" ")}`);
-			if (code === null) return reject(new Error("diag timed out"));
-			resolve({ code, stdout: Buffer.concat(stdout), stderr });
-		});
-		child.stdin.on("error", () => {});
-		child.stdin.end(options.input ?? "");
+		for (let i = 0; i < 3; i++)
+			await run("powershell.exe", [], { timeoutMs: 30_000 });
+		expect(limits).toEqual([30_000, OPERATION_LIMIT_MS, OPERATION_LIMIT_MS]);
 	});
+});
 
 // この端末のCredential Managerで、前の版が書いた項目と往復する。Windowsでだけ動かす。
 const legacy = loadLegacyKeyring();
@@ -191,7 +164,7 @@ describe.runIf(process.platform === "win32" && legacy !== undefined)(
 	() => {
 		const store = createWindowsStore({
 			powershell: async () => powershellPath(process.env),
-			run: diagRun,
+			run: limitAfterFirstStart(runCommand),
 		});
 		const legacyEntry = (account: string) =>
 			new (legacy as NonNullable<typeof legacy>).Entry("harnessforce", account);
