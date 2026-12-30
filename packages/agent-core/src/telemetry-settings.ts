@@ -25,6 +25,13 @@ const includesOtlp = (value: string) =>
 
 const noGuard = () => {};
 
+// Claude CodeがSessionEndのhook全体に与える時間（ms）の変数。既定は1500で、pluginのhookの`timeout`は延ばさないため、
+// `harnessforce login`がuser settingsの`env`へ書き、pluginのhookはこの範囲で終了を待たせる。
+export const SESSION_END_TIMEOUT_ENV =
+	"CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS";
+// `harnessforce login`が書く値。hookが4.8秒まで待ち、起動と終了の余裕を残せる長さである。
+export const SESSION_END_TIMEOUT_MS = "6000";
+
 // correlation.md「送信の健全性」のテレメトリの設定。managed settingsのfileの値を、無ければuser settingsの値を使う。
 // repositoryのsettingsが止める値は、一覧が記載されておらず判定しない。
 export async function isTelemetryConfigured(options: {

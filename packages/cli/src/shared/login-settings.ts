@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { readManagedEnv } from "@harnessforce/agent-core/managed";
 import { isObject } from "@harnessforce/agent-core/object";
 import {
+	SESSION_END_TIMEOUT_ENV,
+	SESSION_END_TIMEOUT_MS,
+} from "@harnessforce/agent-core/telemetry-settings";
+import {
 	CONTENT_RETENTION_DAYS,
 	CONTENT_VISIBILITIES,
 	type WorkspaceResponse,
@@ -113,6 +117,7 @@ export const LOGIN_ENV_NAMES = [
 	"OTEL_LOGS_EXPORT_INTERVAL",
 	"OTEL_TRACES_EXPORT_INTERVAL",
 	"OTEL_METRIC_EXPORT_INTERVAL",
+	SESSION_END_TIMEOUT_ENV,
 ] as const;
 type LoginEnvName = (typeof LOGIN_ENV_NAMES)[number];
 
@@ -139,6 +144,8 @@ export function loginEnv(values: {
 		OTEL_LOGS_EXPORT_INTERVAL: "60000",
 		OTEL_TRACES_EXPORT_INTERVAL: "60000",
 		OTEL_METRIC_EXPORT_INTERVAL: "60000",
+		// 短い`claude -p`の終了時に、pluginのhookがテレメトリの送信を待てる長さにする。
+		[SESSION_END_TIMEOUT_ENV]: SESSION_END_TIMEOUT_MS,
 	};
 }
 
