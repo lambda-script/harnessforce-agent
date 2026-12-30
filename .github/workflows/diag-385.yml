@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -24,12 +24,11 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # CIと同じturboの起動で、strictな環境を記録する。
+      # 1回目はCIと同じ起動。続けて新しいtaskとして繰り返す。
       - shell: bash
-        run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin -- --shard=1/2
-      - shell: bash
-        run: pnpm turbo run test --force --filter=@harnessforce/cli -- diag385
-      - shell: bash
-        env:
-          DIAG385: "10"
-        run: pnpm --filter @harnessforce/cli exec vitest run diag385
+        run: |
+          for i in 1 2 3; do
+            echo "::group::round $i"
+            pnpm turbo run test --force --continue --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin -- --shard=1/2 || true
+            echo "::endgroup::"
+          done

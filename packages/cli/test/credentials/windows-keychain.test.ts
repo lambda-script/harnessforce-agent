@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { powershellPath } from "../../src/allow/agent-process.js";
 import {
@@ -125,18 +126,72 @@ describe("Windows Credential Manager through PowerShell", () => {
 	});
 });
 
+// issue #385の計測用。原因が分かったら消す。runCommandと同じ起動を、区間ごとの時刻を残しながら行う。
+const stamp = (name: string) =>
+	`[Console]::Error.WriteLine('@${name} ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())`;
+let diagCount = 0;
+let diagLast = Date.now();
+const diagRun: RunCommand = (file, args, options) =>
+	new Promise((resolve, reject) => {
+		const at = args.indexOf("-EncodedCommand") + 1;
+		const script = encodedScript(args)
+			.replace("$Dll = ", `${stamp("script")}\n$Dll = `)
+			.replace("CreateType()\n", `CreateType()\n${stamp("types")}\n`)
+			.replace(/exit 0\n$/, `${stamp("done")}\nexit 0\n`);
+		const n = diagCount++;
+		const spawned = Date.now();
+		const marks = [`gap=${spawned - diagLast}`];
+		const mark = (name: string) =>
+			marks.push(`${name}=${Date.now() - spawned}`);
+		// 親のevent loopが止まると上限の判定がずれるので、最大の遅れも残す。
+		let tick = spawned;
+		let lag = 0;
+		const beat = setInterval(() => {
+			lag = Math.max(lag, Date.now() - tick - 50);
+			tick = Date.now();
+		}, 50);
+		const child = spawn(
+			file,
+			args.map((arg, i) =>
+				i === at ? Buffer.from(script, "utf16le").toString("base64") : arg,
+			),
+			{ stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+		);
+		mark("spawnReturned");
+		const stdout: Buffer[] = [];
+		let stderr = "";
+		child.on("spawn", () => mark("spawnEvent"));
+		child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		});
+		child.on("exit", () => mark("exit"));
+		child.on("error", reject);
+		const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			clearInterval(beat);
+			mark("close");
+			for (const m of stderr.matchAll(/@(\w+) (\d+)/g))
+				marks.push(`ps.${m[1]}=${Number(m[2]) - spawned}`);
+			diagLast = Date.now();
+			console.log(`DIAG #${n} lag=${lag} code=${code} ${marks.join(" ")}`);
+			if (code === null) return reject(new Error("diag timed out"));
+			resolve({ code, stdout: Buffer.concat(stdout), stderr });
+		});
+		child.stdin.on("error", () => {});
+		child.stdin.end(options.input ?? "");
+	});
+
 // この端末のCredential Managerで、前の版が書いた項目と往復する。Windowsでだけ動かす。
 const legacy = loadLegacyKeyring();
 
 describe.runIf(process.platform === "win32" && legacy !== undefined)(
 	"Credential Manager shared with the previous version",
 	() => {
-		// 1回の操作を数秒以内に収める。上限を超えたらrunCommandが失敗にする。
-		const OPERATION_LIMIT_MS = 5_000;
 		const store = createWindowsStore({
 			powershell: async () => powershellPath(process.env),
-			run: (file, args, options) =>
-				runCommand(file, args, { ...options, timeoutMs: OPERATION_LIMIT_MS }),
+			run: diagRun,
 		});
 		const legacyEntry = (account: string) =>
 			new (legacy as NonNullable<typeof legacy>).Entry("harnessforce", account);
