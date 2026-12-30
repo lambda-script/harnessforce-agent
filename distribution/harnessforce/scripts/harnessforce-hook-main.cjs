@@ -3560,9 +3560,9 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 }
 /**
 * 画面の無い実行（`claude -p`とAgent SDK）か。
-* entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+* entrypointは親のprocessの値が残るため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`を先に見る。
 */
-const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
+const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || env.CLAUDE_CODE_SESSION_ATTENDED !== "1" && Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 async function createUsageState(usage, agent, destination, identifiers, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;

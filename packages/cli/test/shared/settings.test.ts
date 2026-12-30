@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
 import { describe, expect, it } from "vitest";
 import {
+	hasLoginSettings,
 	mergeUserSettings,
 	readUserSettings,
 	userSettingsPath,
@@ -154,17 +155,19 @@ describe("user settings", () => {
 		).toEqual({ [name]: budget });
 	});
 
-	it("removes on logout only the SessionEnd budget login wrote", () => {
-		const envAfter = (value: string) =>
-			withoutLoginSettings(
-				{ env: { CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: value } },
-				merge.isLoginHelper,
-			).env;
-		expect(envAfter("6000")).toEqual({});
-		expect(envAfter("20000")).toEqual({
-			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "20000",
-		});
-	});
+	// loginが書いた値と利用者の値は見分けられず、利用者の自分のhookにも使う上限なので、logoutは残す。
+	it.each(["6000", "3000"])(
+		"leaves a SessionEnd budget of %s at logout",
+		(value) => {
+			const settings = {
+				env: { CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: value },
+			};
+			expect(hasLoginSettings(settings, merge.isLoginHelper)).toBe(false);
+			expect(withoutLoginSettings(settings, merge.isLoginHelper).env).toEqual(
+				settings.env,
+			);
+		},
+	);
 
 	it("does not turn the plugin back on after the user turned it off", () =>
 		expect(

@@ -286,7 +286,7 @@ settings, then this key (see [The ingest key](https://github.com/lambda-script/h
      replacing values you set there, so Claude Code sends each signal once a minute instead of logs and traces
      every 5 seconds. Events therefore reach Harnessforce up to a minute later. It also sets
      `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` to `6000` (a larger value of yours is kept), the time Claude Code gives
-     all `SessionEnd` hooks together, your own included, instead of 1.5 seconds, so that the plugin can make
+     all `SessionEnd` hooks together, your own included, instead of 1.5 seconds (`harnessforce logout` leaves it), so that the plugin can make
      `claude -p` wait at exit until its telemetry is sent; that run ends about 5 seconds later than without the
      plugin. What Claude Code has not sent by then can be lost, and so can the
      last minute when it stops without exiting normally. Codex's `config.toml` has no key for this; see

@@ -13,10 +13,7 @@ import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import { MCP_PLUGIN_ID, PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import { MARKETPLACE_NAME } from "@harnessforce/agent-core/plugin-auto-update";
-import {
-	SESSION_END_TIMEOUT_ENV,
-	SESSION_END_TIMEOUT_MS,
-} from "@harnessforce/agent-core/telemetry-settings";
+import { SESSION_END_TIMEOUT_ENV } from "@harnessforce/agent-core/telemetry-settings";
 import type { Env } from "@harnessforce/agent-core/types";
 import { CONTENT_ENV_NAMES, LOGIN_ENV_NAMES } from "./login-settings.js";
 
@@ -328,11 +325,10 @@ const HARNESSFORCE_ENV_NAMES: readonly string[] = [
 	...LOGIN_ENV_NAMES,
 	...CONTENT_ENV_NAMES,
 ];
-const LOGOUT_ENV_NAMES = HARNESSFORCE_ENV_NAMES;
-// SessionEndの予算は、利用者が別の値にしていれば残す。
-const isRemovedAtLogout = (name: string, value: unknown) =>
-	LOGOUT_ENV_NAMES.includes(name) &&
-	(name !== SESSION_END_TIMEOUT_ENV || value === SESSION_END_TIMEOUT_MS);
+// SessionEndの予算は、loginが書いた値と利用者の値を見分けられず、利用者の自分のhookにも使う上限なので残す。
+const LOGOUT_ENV_NAMES = HARNESSFORCE_ENV_NAMES.filter(
+	(name) => name !== SESSION_END_TIMEOUT_ENV,
+);
 
 // `harnessforce login`が書いた項目のうち、logoutが消すものがあるか。
 // isLoginHelperは`otelHeadersHelper`の値が`harnessforce login`の書く形か（名前の形と、CLIの固定の場所の形）。
@@ -342,9 +338,8 @@ export function hasLoginSettings(
 ): boolean {
 	const env = (settings.env as Settings | undefined) ?? {};
 	return (
-		Object.entries(env).some(([name, value]) =>
-			isRemovedAtLogout(name, value),
-		) || isLoginHelper(settings.otelHeadersHelper)
+		LOGOUT_ENV_NAMES.some((name) => Object.hasOwn(env, name)) ||
+		isLoginHelper(settings.otelHeadersHelper)
 	);
 }
 
@@ -364,7 +359,7 @@ export function withoutLoginSettings(
 		...(env !== undefined && {
 			env: Object.fromEntries(
 				Object.entries(env as Settings).filter(
-					([name, value]) => !isRemovedAtLogout(name, value),
+					([name]) => !LOGOUT_ENV_NAMES.includes(name),
 				),
 			),
 		}),

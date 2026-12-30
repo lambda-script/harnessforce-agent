@@ -463,6 +463,15 @@ describe("SessionEnd of a session without a screen", () => {
 		expect(await end(harness({ env }))).toEqual([]);
 	});
 
+	// entrypointは親のprocessの値が残る。`CLAUDE_CODE_SESSION_ATTENDED`はClaude Codeが起動ごとに上書きする。
+	it("does not delay an interactive session started by the Agent SDK", async () => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+			CLAUDE_CODE_SESSION_ATTENDED: "1",
+		};
+		expect(await end(harness({ env }))).toEqual([]);
+	});
+
 	it("does not delay a machine without the telemetry settings", async () => {
 		const env = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" };
 		expect(await end(harness({ env, telemetryConfigured: false }))).toEqual([]);

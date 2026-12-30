@@ -584,11 +584,12 @@ async function sendConfigSnapshot(
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
 /**
  * 画面の無い実行（`claude -p`とAgent SDK）か。
- * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+ * entrypointは親のprocessの値が残るため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`を先に見る。
  */
 const isHeadless = (env: Env) =>
 	env.CLAUDE_CODE_SESSION_ATTENDED === "0" ||
-	Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
+	(env.CLAUDE_CODE_SESSION_ATTENDED !== "1" &&
+		Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-")));
 
 async function createUsageState(
 	usage: UsageStore,
