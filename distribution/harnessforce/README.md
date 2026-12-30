@@ -17,7 +17,7 @@ connection URL and committed to this repository; Codex installs the same build f
 | Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
 | Session wait: agent, session ID, the kind of wait (`permission` or `turn`), its start or end, the time, and for a permission the tool name | `POST <ingest>/v1/sessions/waits` | When the agent starts or stops waiting for you |
 | Session turn: the tokens in the context and the size of the context window, the tokens before and after each compaction, and the kind and size of each attachment (numbers only, no contents, file names or paths) | `POST <ingest>/v1/sessions/turns` | `Stop` |
-| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests, compactions and the turns a rate limit ended | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
+| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests, compactions and the turns a rate limit ended | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart`; in a cloud session also `Stop` |
 
 `<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
 destination. The hooks send only to it, with the ingest key described in
@@ -35,7 +35,8 @@ The plugin declares every host it reaches in `network.hosts` of its `plugin.json
 `claude plugin validate` and a marketplace review list them. The field is information only: it does not
 allow or block a host. The hosts are `ingest.harnessforce.dev` (the hooks), `harnessforce.dev` (the CLI
 and the `harnessforce-mcp` plugin), and the hosts the experimental [`diagram` skill](#diagram-skill)
-uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` and
+uses when you ask for a diagram: `registry.npmjs.org` (also where a
+[cloud session](#claude-code-cloud-sessions) installs the CLI from), `storage.googleapis.com` and
 `googlechromelabs.github.io` (mermaid-cli and Chromium), `api.svgl.app`, `svgl.app`, `cdn.jsdelivr.net` and
 `raw.githubusercontent.com` (logos), and `aws.amazon.com`, `*.awsstatic.com`, `services.google.com`,
 `learn.microsoft.com` and `arch-center.azureedge.net` (the cloud providers' icon packages).
@@ -221,7 +222,8 @@ passes such a variable to the hook when the option is not set.
 
 Cloud sessions (`claude --cloud`, claude.ai/code and routines) run in a new VM for every session, where
 neither `harnessforce login` nor the CLI is present. The plugin's hooks record them by themselves, so you
-set up two things once and do nothing per session:
+set up two things once and do nothing per session (the hooks also install the CLI in the background, see
+below):
 
 1. Add the plugin to your claude.ai account. At [claude.ai/customize/plugins](https://claude.ai/customize/plugins),
    add the marketplace `lambda-script/harnessforce-agent` and install `harnessforce`. On Team and Enterprise
@@ -252,11 +254,19 @@ In a cloud session they:
   [session turn](#session-turn), and at the end of
   each turn read the session's conversation record and send its tokens and models since the start of the
   session, the same items `harnessforce import` sends. Harnessforce lists a session from these, not from the
-  registration, and takes the latest. Harnessforce accepts them only with a user ingest key, so an
-  environment whose network secret is a Workspace ingest key gets the registration and work locations
-  but no tokens or models. Until Harnessforce
-  can tell the hooks the configuration of the key, they send what the metadata preset sends: no config
-  snapshot, no session usage summary, no content.
+  registration, and takes the latest.
+- read the configuration of the key from `GET /v1/key-configuration` at the session start, and send what it
+  allows. With `team` they also send the config snapshot, which includes the plugins the cloud session
+  takes from your claude.ai account, and, at the end of each turn, the session usage summary. With
+  `metadata`, or when the configuration cannot be read, they send neither. When the session start cannot
+  read it, the first prompt reads it again. Harnessforce answers `metadata` for every key that was not
+  issued as a cloud key, a Workspace ingest key included. They never send content, and do not build
+  repository rules, because the VM does not last until another session could send them.
+- when the CLI is missing, start installing `@harnessforce/cli` from `registry.npmjs.org` in the background
+  and do not wait for it: the records above do not need the CLI. If it cannot be installed (for example
+  with the network level `None`), the next prompt or the end of the turn shows one line saying so. Install
+  that package globally in the environment's setup script instead; an environment with the CLI installs
+  nothing.
 - never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it
   shows one line saying the environment has no network secret; nothing more is sent in that session. When
   the environment has no network secret for the host at all, the agent proxy refuses the request before it

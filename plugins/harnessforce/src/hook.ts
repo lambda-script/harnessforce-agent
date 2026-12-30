@@ -16,6 +16,8 @@ import {
 import {
 	cloudIngestBaseFor,
 	isClaudeCodeCloud,
+	type KeyConfiguration,
+	readKeyConfiguration,
 } from "@harnessforce/agent-core/cloud";
 import {
 	COLLECT_BUDGET_MS,
@@ -107,14 +109,24 @@ import {
 	eagerMcpToolName,
 	injectedContext,
 } from "./antigravity.js";
+import {
+	CLI_PACKAGE,
+	claimInstall,
+	claimInstallNotice,
+	type InstallRequest,
+	installResultFile,
+	isInstallFailed,
+} from "./cloud-cli.js";
 import { readFixedKey } from "./fixed-key.js";
 import { type HookInput, type NamedAgent, parseHookInput } from "./input.js";
 import { scratchDirOf } from "./scratch-dir.js";
 import {
 	claimFirstPrompt,
 	isFirstPromptSent,
+	isKeyConfigurationUnread,
 	isMarkedUnauthorized,
 	loadRegistration,
+	markKeyConfigurationUnread,
 	markUnauthorized,
 	type Scratchpad,
 	saveRegistration,
@@ -184,6 +196,9 @@ export type HookDeps = {
 	requiredCliVersion: string;
 	// `harnessforce --version`の出力。起動できない、上限時間を超えた、0以外で終わった場合はundefined。
 	readCliVersion: (cwd: string) => Promise<string | undefined>;
+	// agent-coverage.md「Claude Codeのcloud」: CLIを見つけられるかと、背後の導入の起動。
+	hasCli: (cwd: string) => Promise<boolean>;
+	startCliInstall: (request: InstallRequest) => Promise<void>;
 	// このhookを起動したNode.jsの版。修正前の版なら、更新の案内の1行を示す。
 	nodeVersion: string;
 	// HarnessforceのMCP serverが設定されているのに、接続できないか認証が要るか。読めない、設定が無い、接続済みならfalse。
@@ -325,13 +340,18 @@ async function resolveUserDestination(
 	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
 }
 
-// agent-coverage.md「cloudの動作」、cli-collection.md「cloudでの構成」: keyの構成を読む経路がまだ無いため、`metadata`として扱う。
-// OTLPと本文は送らず、config snapshotと利用の要約も送らない。
-const CLOUD_SEND_CONFIGURATION: SendConfiguration = {
-	otlp: { logs: false, traces: false, metrics: false },
-	content: { prompts: false, model_and_tools: false },
-	config_and_usage: false,
-};
+// agent-coverage.md「cloudの動作」、cli-collection.md「cloudでの構成」: registrationには、keyの構成をそのまま示す。
+// 構成を読めなければ`metadata`として扱う。cloudのhookはOTLPを送らない。
+function cloudSendConfiguration(
+	configuration: KeyConfiguration | undefined,
+): SendConfiguration {
+	const content = configuration?.sendContent ?? false;
+	return {
+		otlp: { logs: false, traces: false, metrics: false },
+		content: { prompts: content, model_and_tools: content },
+		config_and_usage: configuration?.preset === "team",
+	};
+}
 
 const NOT_HARNESSFORCE = "not-harnessforce";
 
@@ -358,9 +378,31 @@ function cloudResolved(deps: Deps): Resolved {
 	if (!ingest) return {};
 	return {
 		destination: { ingestBase: ingest, keyKind: "cloud" },
-		omitsConfigAndUsage: true,
-		sendConfiguration: CLOUD_SEND_CONFIGURATION,
 		context: { level: "full" },
+	};
+}
+
+/**
+ * cloudのsessionの開始だけ、keyの構成を読んで送る範囲を決める。`team`以外と読めない場合は、config snapshotと利用の要約を
+ * 送らない。VMの起動直後は読めないことがあるため、印を残して最初のpromptでもう1度読む。
+ */
+async function withKeyConfiguration(
+	resolved: Resolved,
+	input: HookInput,
+	deps: Deps,
+): Promise<Resolved> {
+	const { destination } = resolved;
+	if (destination?.keyKind !== "cloud") return resolved;
+	const configuration = await readKeyConfiguration(
+		destination.ingestBase,
+		deps.fetch,
+	);
+	if (!configuration && input.scratchpad)
+		await markKeyConfigurationUnread(input.scratchpad).catch(logError(deps));
+	return {
+		...resolved,
+		omitsConfigAndUsage: configuration?.preset !== "team",
+		sendConfiguration: cloudSendConfiguration(configuration),
 	};
 }
 
@@ -552,7 +594,8 @@ async function prepareRules(
 		),
 		git: deps.git,
 	}).catch(logError(deps));
-	if (repository?.isStale)
+	// cloudのVMはsessionの後に残らず、作り直した規則を送る次のsessionが無い。agentのtokenを使わせない。
+	if (repository?.isStale && !isClaudeCodeCloud(deps.env))
 		await deps.startRulesBuild(input.cwd).catch(logError(deps));
 	return repository?.rules;
 }
@@ -675,11 +718,18 @@ async function sendSessionStart(
 	if (!registers && !usage) return {};
 	if (input.scratchpad && (await isMarkedUnauthorized(input.scratchpad)))
 		return {};
-	const resolved = await resolveDestination(deps, {
+	const destined = await resolveDestination(deps, {
 		cwd: input.cwd,
 		sessionId: input.sessionId,
 		starts: registers,
 	});
+	// 状態のfileがある再開は、構成を読み直さない。
+	const resolved =
+		registers || !usage || !(await readState(usage))
+			? await withKeyConfiguration(destined, input, deps)
+			: destined;
+	if (resolved.destination?.keyKind === "cloud")
+		await startCliInstallOnce(input, deps).catch(logError(deps));
 	const notice = await sendResolved(input, usage, deps, registers, resolved);
 	return {
 		...(notice === undefined ? {} : { notice }),
@@ -822,7 +872,7 @@ async function cliVersionLine(
 	input: HookInput,
 	deps: Deps,
 ): Promise<string | undefined> {
-	// cloudのsessionはCLIを使わない。
+	// cloudのsessionのCLIはpluginが版を指定して入れるため、古い版を知らせない。
 	if (deps.client.dev || isClaudeCodeCloud(deps.env)) return undefined;
 	const output = await deps.readCliVersion(input.cwd);
 	return output === undefined
@@ -976,8 +1026,99 @@ async function onSessionStart(input: HookInput, deps: Deps): Promise<void> {
 			.catch(logError(deps));
 }
 
+// 導入を待たない。CLIがあれば何もしない（setup scriptで入れた環境はcacheに残る）。
+async function startCliInstallOnce(
+	input: HookInput,
+	deps: Deps,
+): Promise<void> {
+	const pad = input.scratchpad;
+	// 接続先を与えたbuildは、同じbuildのCLIと組で使うため、公開の版を入れない。
+	if (!pad || deps.client.dev || (await deps.hasCli(input.cwd))) return;
+	if (!(await claimInstall(pad, deps.now()))) return;
+	await deps.startCliInstall({
+		cwd: input.cwd,
+		version: deps.requiredCliVersion,
+		resultFile: installResultFile(pad),
+	});
+}
+
+// 導入に失敗したことを最初に知ったhookが示す1行。directoryの指摘を避けるため、commandの形で書かない。
+async function cliInstallFailureLine(
+	input: HookInput,
+	deps: Deps,
+): Promise<string | undefined> {
+	const pad = input.scratchpad;
+	if (!pad || !isClaudeCodeCloud(deps.env)) return undefined;
+	if (!(await isInstallFailed(pad, deps.now()))) return undefined;
+	if (await deps.hasCli(input.cwd)) return undefined;
+	if (!(await claimInstallNotice(pad))) return undefined;
+	return `Harnessforce could not install its CLI in this cloud session. To add it, install the npm package \`${CLI_PACKAGE}\` (version ${deps.requiredCliVersion} or later) globally in the setup script of this cloud environment`;
+}
+
+/**
+ * VMの起動直後にkeyの構成を読めなかったsessionは、最初のpromptでもう1度読み、`team`ならconfig snapshotと利用の要約を送る。
+ * 返すのは、代わりの登録に載せる送信の構成。
+ */
+async function retryKeyConfiguration(
+	input: HookInput,
+	destination: Destination,
+	deps: Deps,
+): Promise<SendConfiguration | undefined> {
+	const pad = input.scratchpad;
+	if (!pad || !(await isKeyConfigurationUnread(pad))) return undefined;
+	if (destination.keyKind !== "cloud") return undefined;
+	const configuration = await readKeyConfiguration(
+		destination.ingestBase,
+		deps.fetch,
+	);
+	if (!configuration) return undefined;
+	if (configuration.preset === "team") {
+		const components = await collectComponents(input, deps);
+		const usage = usageStoreOf(input.sessionId, deps.env);
+		if (usage)
+			await createUsageState(
+				usage,
+				input.agent,
+				destination,
+				identifiersOf(components ?? []),
+				deps.env,
+			).catch(logError(deps));
+		if (components)
+			await sendConfigSnapshot(input, components, undefined, destination, deps);
+	}
+	return cloudSendConfiguration(configuration);
+}
+
 // sessionの最初のpromptだけ、SessionStartが保存した登録にprompt_idを加えて送る。SessionStartの送信の再送を兼ねる。
 async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
+	const installLine = await cliInstallFailureLine(input, deps).catch(
+		logError(deps),
+	);
+	const revoked = await sendFirstPrompt(input, deps).catch(logError(deps));
+	const lines = contextNoticeLines(
+		revoked || undefined,
+		installLine || undefined,
+	);
+	if (lines === undefined) return;
+	writeJson(deps, {
+		systemMessage: lines,
+		// cloudのsessionの画面は`systemMessage`を示さないことがあるため、agentにも伝える。
+		...(installLine
+			? {
+					hookSpecificOutput: {
+						hookEventName: "UserPromptSubmit",
+						additionalContext: installLine,
+					},
+				}
+			: {}),
+	});
+}
+
+// 401を受けた場合は、利用者へ示す1行を返す。
+async function sendFirstPrompt(
+	input: HookInput,
+	deps: Deps,
+): Promise<string | undefined> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (usage)
 		await appendIfRecording(usage, {
@@ -987,7 +1128,7 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 		}).catch(logError(deps));
 	const pad = input.scratchpad;
 	if (!input.promptId || !pad) return;
-	await resendRegistration(
+	return resendRegistration(
 		input,
 		pad,
 		{ first_prompt_id: input.promptId },
@@ -995,13 +1136,13 @@ async function onUserPromptSubmit(input: HookInput, deps: Deps): Promise<void> {
 	);
 }
 
-// SessionStartが保存した登録を、sessionで1回だけ送り直す。
+// SessionStartが保存した登録を、sessionで1回だけ送り直す。401を受けた場合は、利用者へ示す1行を返す。
 async function resendRegistration(
 	input: HookInput,
 	pad: Scratchpad,
 	added: Partial<SessionRegistration>,
 	deps: Deps,
-): Promise<void> {
+): Promise<string | undefined> {
 	if (await isMarkedUnauthorized(pad)) return;
 	if (await isPluginBlocked(deps, false)) return;
 	const saved = await loadRegistration(pad);
@@ -1014,17 +1155,23 @@ async function resendRegistration(
 		starts: true,
 	});
 	if (!destination || !(await claimFirstPrompt(pad))) return;
+	const retried = await retryKeyConfiguration(input, destination, deps).catch(
+		logError(deps),
+	);
 	const outcome = await send(
 		destination,
 		"v1/sessions",
-		{ ...saved, ...added },
+		{
+			...saved,
+			...(retried ? { send_configuration: retried } : {}),
+			...added,
+		},
 		"session registration",
 		deps,
 	);
 	if (outcome.kind === "unauthorized")
-		writeJson(deps, {
-			systemMessage: await reportRevokedKey(destination, input, deps),
-		});
+		return reportRevokedKey(destination, input, deps);
+	return undefined;
 }
 
 /**
@@ -1169,7 +1316,8 @@ const onCountingEvent =
 async function onPreInvocation(input: HookInput, deps: Deps): Promise<void> {
 	const pad = input.scratchpad;
 	if (input.fields.is_subagent || !pad) return;
-	await resendRegistration(input, pad, {}, deps);
+	const revoked = await resendRegistration(input, pad, {}, deps);
+	if (revoked !== undefined) writeJson(deps, { systemMessage: revoked });
 }
 
 // Antigravityは失敗もPostToolUseで伝える。eagerなMCPのtool名は設定のserver名で分け、subagentは1つずつ数える。
@@ -1251,7 +1399,8 @@ async function sendCloudSessionImport(
 // correlation.md「送る契機」のStop: 1回の送信を待つ上限。
 const STOP_USAGE_BUDGET_MS = 5000;
 
-// agent-coverage.md「Grok Build」「Antigravity」: `SessionEnd`に送信を頼らず、利用の要約を`Stop`ごとに累積で送る。
+// agent-coverage.md「Grok Build」「Antigravity」「Claude Codeのcloud」: `SessionEnd`に送信を頼らず（cloudはVMの停止で
+// 発火する記載が無い）、利用の要約を`Stop`ごとに累積で送る。
 async function sendUsageAtStop(input: HookInput, deps: Deps): Promise<void> {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (!usage) return;
@@ -1301,7 +1450,10 @@ const onLocationEvent =
 		});
 		if (event === "stop" && isClaudeCodeCloud(deps.env))
 			await sendCloudSessionImport(input, deps).catch(logError(deps));
-		if (event === "stop" && input.agent !== "claude_code")
+		if (
+			event === "stop" &&
+			(input.agent !== "claude_code" || isClaudeCodeCloud(deps.env))
+		)
 			await sendUsageAtStop(input, deps).catch(logError(deps));
 		if (event !== "stop" || !input.scratchpad) return;
 		// 送るものが無いturnでは、`harnessforce allow`を起動しない。
@@ -1426,6 +1578,11 @@ async function sendTurn(input: HookInput, deps: Deps): Promise<void> {
 
 // 作業位置の送信とturnの送信は、一方の失敗で他方を止めない。
 async function onStop(input: HookInput, deps: Deps): Promise<void> {
+	// 最初のpromptより後に導入が失敗したsessionは、turnの終わりに示す。
+	const installLine = await cliInstallFailureLine(input, deps).catch(
+		logError(deps),
+	);
+	if (installLine) writeJson(deps, { systemMessage: installLine });
 	await onLocationEvent("stop")(input, deps).catch(logError(deps));
 	await sendTurn(input, deps);
 }

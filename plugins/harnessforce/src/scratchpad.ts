@@ -19,6 +19,24 @@ export async function saveRegistration(
 	await writeFile(registrationFile(pad), JSON.stringify(registration));
 }
 
+const unreadKeyConfigurationMark = (pad: Scratchpad) =>
+	join(pad.dir, `key-configuration-unread-${pad.sessionId}`);
+
+export async function markKeyConfigurationUnread(
+	pad: Scratchpad,
+): Promise<void> {
+	await writeFile(unreadKeyConfigurationMark(pad), "");
+}
+
+export async function isKeyConfigurationUnread(
+	pad: Scratchpad,
+): Promise<boolean> {
+	return access(unreadKeyConfigurationMark(pad)).then(
+		() => true,
+		() => false,
+	);
+}
+
 export async function markUnauthorized(pad: Scratchpad): Promise<void> {
 	await writeFile(unauthorizedMark(pad), "");
 }

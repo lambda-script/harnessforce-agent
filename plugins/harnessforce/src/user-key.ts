@@ -467,3 +467,18 @@ export const execHf: ExecHf = (file, args, options) =>
 				}),
 		);
 	});
+
+// agent-coverage.md「Claude Codeのcloud」: hookがCLIを見つけられるか。起動はしない。
+export function createCliFinder(
+	options: ReaderOptions,
+): (cwd: string) => Promise<boolean> {
+	const { platform, env, homeDir, processCwd, fs } = options;
+	return async (cwd) =>
+		(await findCommand("harnessforce", {
+			platform,
+			env,
+			bases: [processCwd, cwd],
+			...(fs ? { fs } : {}),
+		})) !== undefined ||
+		(await readFixedEntry({ platform, env, homeDir })) !== undefined;
+}

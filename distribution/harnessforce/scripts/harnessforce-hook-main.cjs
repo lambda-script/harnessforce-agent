@@ -7,6 +7,8 @@ let node_fs_promises = require("node:fs/promises");
 let node_fs = require("node:fs");
 let node_readline = require("node:readline");
 let node_timers_promises = require("node:timers/promises");
+// ../../packages/agent-core/src/object.ts
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // ../../packages/agent-core/src/url.ts
 const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"localhost",
@@ -42,6 +44,33 @@ function cloudIngestBaseFor(webUrl) {
 	if (url.hostname === PRODUCTION_HOST) return new URL(`https://ingest.${PRODUCTION_HOST}`);
 	const environment = url.hostname.slice(0, -`.${PRODUCTION_HOST}`.length);
 	return url.hostname.endsWith(`.${PRODUCTION_HOST}`) && /^[a-z0-9-]+$/.test(environment) ? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`) : void 0;
+}
+const KEY_CONFIGURATION_TIMEOUT_MS = 2e3;
+/**
+* cli-collection.md「cloudでの構成」: proxyが付けるkeyの構成をingestから読む。読めなければundefinedで、呼び出し側は
+* `metadata`として扱う。`Authorization`は付けず、redirectは追わない。
+*/
+async function readKeyConfiguration(ingestBase, fetchImpl) {
+	try {
+		const response = await fetchImpl(underBase(ingestBase, "v1/key-configuration"), {
+			method: "GET",
+			redirect: "error",
+			signal: AbortSignal.timeout(KEY_CONFIGURATION_TIMEOUT_MS)
+		});
+		if (!response.ok) {
+			await response.body?.cancel();
+			return;
+		}
+		const body = await response.json();
+		if (!isObject(body)) return void 0;
+		const { preset, send_content } = body;
+		return preset === "metadata" || preset === "team" ? {
+			preset,
+			sendContent: send_content === true
+		} : void 0;
+	} catch {
+		return;
+	}
 }
 const NO_WHITE_SPACE = new RegExp(`^[^\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$`);
 const isToken$1 = (value, maxLength = 256) => {
@@ -102,8 +131,6 @@ function normalizeRepository(remoteUrl) {
 	const [owner, name] = host === "github.com" ? segments.map((segment) => segment.toLowerCase()) : segments;
 	return `${host}/${owner}/${name}`;
 }
-// ../../packages/agent-core/src/object.ts
-const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 // ../../packages/agent-core/src/config/canonical.ts
 const byCodeUnit$1 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function canonicalJson(value) {
@@ -950,7 +977,7 @@ async function isFile(path) {
 		return false;
 	}
 }
-async function readText(path) {
+async function readText$1(path) {
 	try {
 		return await (0, node_fs_promises.readFile)(path, "utf8");
 	} catch {
@@ -959,7 +986,7 @@ async function readText(path) {
 }
 async function readCliJsonEntry(context) {
 	try {
-		const text = await readText(cliJsonPath(context));
+		const text = await readText$1(cliJsonPath(context));
 		if (text === void 0) return void 0;
 		const value = JSON.parse(text);
 		if (!isObject(value) || typeof value.entry !== "string") return void 0;
@@ -982,7 +1009,7 @@ async function isFixedLauncherRunnable(context) {
 	const entry = await readFixedEntry(context);
 	if (entry === void 0) return false;
 	const script = launcherScript(entry, context.platform);
-	return script !== void 0 && await isFile(launcherPath(context)) && await readText(launcherPath(context)) === script;
+	return script !== void 0 && await isFile(launcherPath(context)) && await readText$1(launcherPath(context)) === script;
 }
 // ../../packages/agent-core/src/telemetry-settings.ts
 const EXPECTED = {
@@ -1009,6 +1036,72 @@ async function otelHeadersHelperState(options) {
 	if (form === void 0) return void 0;
 	return (form === "fixed" ? await isFixedLauncherRunnable(options.context) : await findCommand("harnessforce", options.lookup) !== void 0) ? form : "unresolved";
 }
+// src/cloud-cli.ts
+const CLI_PACKAGE = "@harnessforce/cli";
+const REGISTRY = "https://registry.npmjs.org/";
+const withoutNpmSettings = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !/^npm_config_/i.test(name)));
+const INSTALL_DEADLINE_MS = 3e5;
+const RECORD_EXIT = `const { spawnSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const [result, verbatim, file, ...args] = process.argv.slice(1);
+const run = spawnSync(file, args, { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: verbatim === "true" });
+writeFileSync(result, String(run.status ?? 1));`;
+function createCliInstaller({ platform, env, processCwd, homeDir, execPath }) {
+	return async ({ cwd, version, resultFile }) => {
+		const context = {
+			platform,
+			env,
+			bases: [processCwd, cwd]
+		};
+		const npm = await findCommand("npm", context);
+		const command = npm === void 0 ? void 0 : await commandLineFor(npm, [
+			"install",
+			"--global",
+			`--registry=${REGISTRY}`,
+			`--@harnessforce:registry=${REGISTRY}`,
+			`--userconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-user-npmrc")}`,
+			`--globalconfig=${(0, node_path.join)((0, node_path.dirname)(resultFile), "no-global-npmrc")}`,
+			`${CLI_PACKAGE}@>=${version}`
+		], context, { quoteArgs: true });
+		if (!command) {
+			await (0, node_fs_promises.writeFile)(resultFile, "1");
+			return;
+		}
+		(0, node_child_process.spawn)(execPath, [
+			"-e",
+			RECORD_EXIT,
+			resultFile,
+			String(command.verbatim),
+			command.file,
+			...command.args
+		], {
+			cwd: homeDir,
+			env: withoutNpmSettings(env),
+			detached: true,
+			stdio: "ignore",
+			windowsHide: true
+		}).on("error", () => {}).unref();
+	};
+}
+const startedFile = (pad) => (0, node_path.join)(pad.dir, `cli-install-${pad.sessionId}.json`);
+const installResultFile = (pad) => (0, node_path.join)(pad.dir, `cli-install-${pad.sessionId}.exit`);
+const toldMark = (pad) => (0, node_path.join)(pad.dir, `cli-install-told-${pad.sessionId}`);
+const readText = (path) => (0, node_fs_promises.readFile)(path, "utf8").catch(() => void 0);
+const claimInstall = (pad, now) => (0, node_fs_promises.writeFile)(startedFile(pad), JSON.stringify({ startedAt: now.toISOString() }), { flag: "wx" }).then(() => true, () => false);
+async function isInstallFailed(pad, now) {
+	const started = await readText(startedFile(pad));
+	if (started === void 0) return false;
+	if (await readText(installResultFile(pad)) !== void 0) return true;
+	let value;
+	try {
+		value = JSON.parse(started);
+	} catch {
+		return false;
+	}
+	const startedAt = isObject(value) && typeof value.startedAt === "string" ? Date.parse(value.startedAt) : NaN;
+	return now.getTime() - startedAt > INSTALL_DEADLINE_MS;
+}
+const claimInstallNotice = (pad) => (0, node_fs_promises.writeFile)(toldMark(pad), "", { flag: "wx" }).then(() => true, () => false);
 // src/grok.ts
 /**
 * Grok BuildのTerminal UIのhookか。`GROK_SESSION_ID`はGrok Buildのshellの中で起動したClaude Codeにも引き継がれうるため、
@@ -1259,36 +1352,66 @@ const NON_MARKETPLACE_ORIGINS = /* @__PURE__ */ new Set([
 const PLUGIN_ID = /^([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+)$/;
 const isPathSegment = (name) => name !== "." && name !== "..";
 const ORPHANED_MARK = ".orphaned_at";
-function enabledPluginIds(sources) {
+function pluginIdsSetTo(sources, wanted) {
 	const merged = /* @__PURE__ */ new Map();
 	for (const settings of sources) {
 		const enabled = settings?.enabledPlugins;
 		if (isObject(enabled)) for (const [id, value] of Object.entries(enabled)) merged.set(id, value);
 	}
-	return [...merged].filter(([, value]) => value === true).map(([id]) => id);
+	return [...merged].filter(([, value]) => value === wanted).map(([id]) => id);
 }
+const enabledPluginIds = (sources) => pluginIdsSetTo(sources, true);
+const disabledPluginIds = (sources) => pluginIdsSetTo(sources, false);
 async function liveVersion(pluginDir, guard) {
 	const live = [];
 	for (const version of await listDirectories(pluginDir, guard)) if (!await exists((0, node_path.join)(pluginDir, version, ORPHANED_MARK), guard)) live.push(version);
 	return live.length === 1 ? live[0] : void 0;
 }
 async function collectPlugins(pluginsRoot, settingsByPrecedence, scope, guard) {
+	const collected = /* @__PURE__ */ new Set();
 	for (const id of enabledPluginIds(settingsByPrecedence)) {
 		const [, name, marketplace] = PLUGIN_ID.exec(id) ?? [];
 		if (!name || !marketplace || !isPathSegment(name) || !isPathSegment(marketplace) || NON_MARKETPLACE_ORIGINS.has(marketplace)) continue;
 		const pluginDir = (0, node_path.join)(pluginsRoot, "cache", marketplace, name);
 		const version = await liveVersion(pluginDir, guard);
 		if (version === void 0) continue;
-		const root = (0, node_path.join)(pluginDir, version);
-		const s = scope("plugin", `${id}:`, isToken$1(version, 64) ? version : void 0);
-		await collectLayout(s, {
-			skills: (0, node_path.join)(root, "skills"),
-			agents: (0, node_path.join)(root, "agents"),
-			commands: (0, node_path.join)(root, "commands"),
-			workflows: (0, node_path.join)(root, "workflows")
-		});
-		collectHooks(s, (await readJsonObjectFile((0, node_path.join)(root, "hooks/hooks.json"), guard))?.hooks);
-		collectMcpServers(s, (await readJsonObjectFile((0, node_path.join)(root, ".mcp.json"), guard))?.mcpServers);
+		await collectPlugin((0, node_path.join)(pluginDir, version), id, version, scope, guard);
+		collected.add(id);
+	}
+	return collected;
+}
+async function collectPlugin(root, id, version, scope, guard) {
+	const s = scope("plugin", `${id}:`, version !== void 0 && isToken$1(version, 64) ? version : void 0);
+	await collectLayout(s, {
+		skills: (0, node_path.join)(root, "skills"),
+		agents: (0, node_path.join)(root, "agents"),
+		commands: (0, node_path.join)(root, "commands"),
+		workflows: (0, node_path.join)(root, "workflows")
+	});
+	collectHooks(s, (await readJsonObjectFile((0, node_path.join)(root, "hooks/hooks.json"), guard))?.hooks);
+	collectMcpServers(s, (await readJsonObjectFile((0, node_path.join)(root, ".mcp.json"), guard))?.mcpServers);
+}
+const isSegment = (value) => typeof value === "string" && /^[A-Za-z0-9._-]+$/.test(value) && isPathSegment(value);
+/**
+* agent-coverage.md「Claude Codeのcloud」: cloudのVMは、claude.aiのaccountに足したpluginを
+* `plugins/synced/<account>/<directory>/`に置き、`enabledPlugins`に載せない。配置はdocsに無く、実物で確かめた。
+* marketplaceの名前はdirectoryの隣の`<directory>.meta.json`にあり、端末と同じ`<name>@<marketplace>`の識別子にする。
+*/
+async function collectSyncedPlugins(pluginsRoot, settingsByPrecedence, scope, guard, installed) {
+	const disabled = new Set(disabledPluginIds(settingsByPrecedence).filter((id) => PLUGIN_ID.test(id)));
+	const collected = new Set(installed);
+	const synced = (0, node_path.join)(pluginsRoot, "synced");
+	for (const account of await listDirectories(synced, guard)) for (const directory of await listDirectories((0, node_path.join)(synced, account), guard)) {
+		const root = (0, node_path.join)(synced, account, directory);
+		const manifest = await readJsonObjectFile((0, node_path.join)(root, ".claude-plugin/plugin.json"), guard);
+		const name = manifest?.name;
+		if (!isSegment(name)) continue;
+		const meta = await readJsonObjectFile(`${root}.meta.json`, guard);
+		const id = `${name}@${isSegment(meta?.marketplace_name) ? meta.marketplace_name : "synced"}`;
+		if (collected.has(id) || disabled.has(id) || disabled.has(`${name}@synced`)) continue;
+		collected.add(id);
+		const version = manifest?.version;
+		await collectPlugin(root, id, typeof version === "string" ? version : void 0, scope, guard);
 	}
 }
 // ../../packages/agent-core/src/config/collect.ts
@@ -1390,12 +1513,15 @@ async function collectAll(options, scope, guard) {
 	collectSettings(scopes.repository, settings.repository);
 	collectSettings(scopes.local, settings.local);
 	await collectAllMcpServers(at, scopes, settings, guard);
-	await collectPlugins(absoluteEnv(options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR) ?? (0, node_path.join)(at.config, "plugins"), [
+	const pluginsRoot = absoluteEnv(options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR) ?? (0, node_path.join)(at.config, "plugins");
+	const byPrecedence = [
 		settings.user,
 		settings.repository,
 		settings.local,
 		settings.managed
-	], scope, guard);
+	];
+	const installed = await collectPlugins(pluginsRoot, byPrecedence, scope, guard);
+	if (isClaudeCodeCloud(options.env)) await collectSyncedPlugins(pluginsRoot, byPrecedence, scope, guard, installed);
 }
 async function collectConfig(options) {
 	const guard = () => {
@@ -1429,7 +1555,7 @@ async function collectConfig(options) {
 const SEND_TIMEOUT_MS = 2e3;
 const INGEST_KEY_WORKSPACE = /^hf_ik_([A-Za-z0-9-]{1,128})_/;
 const workspaceIdOf = (key) => INGEST_KEY_WORKSPACE.exec(key)?.[1];
-const workspaceIdOfDestination = (destination) => destination.keyKind === "cloud" ? void 0 : workspaceIdOf(destination.key);
+const workspaceIdOfDestination = (destination) => destination.keyKind === "cloud" ? "cloud" : workspaceIdOf(destination.key);
 function ingestBaseFrom(endpoint) {
 	const base = parseAllowedUrl(endpoint);
 	if (!base) return void 0;
@@ -2981,6 +3107,13 @@ const firstPromptSentMark = (pad) => (0, node_path.join)(pad.dir, `first-prompt-
 async function saveRegistration(pad, registration) {
 	await (0, node_fs_promises.writeFile)(registrationFile(pad), JSON.stringify(registration));
 }
+const unreadKeyConfigurationMark = (pad) => (0, node_path.join)(pad.dir, `key-configuration-unread-${pad.sessionId}`);
+async function markKeyConfigurationUnread(pad) {
+	await (0, node_fs_promises.writeFile)(unreadKeyConfigurationMark(pad), "");
+}
+async function isKeyConfigurationUnread(pad) {
+	return (0, node_fs_promises.access)(unreadKeyConfigurationMark(pad)).then(() => true, () => false);
+}
 async function markUnauthorized(pad) {
 	await (0, node_fs_promises.writeFile)(unauthorizedMark(pad), "");
 }
@@ -3392,18 +3525,21 @@ async function resolveUserDestination(deps, request, ingestBase) {
 	}
 	return { warning: sendingNotice(KEY_WARNINGS[read.kind]) };
 }
-const CLOUD_SEND_CONFIGURATION = {
-	otlp: {
-		logs: false,
-		traces: false,
-		metrics: false
-	},
-	content: {
-		prompts: false,
-		model_and_tools: false
-	},
-	config_and_usage: false
-};
+function cloudSendConfiguration(configuration) {
+	const content = configuration?.sendContent ?? false;
+	return {
+		otlp: {
+			logs: false,
+			traces: false,
+			metrics: false
+		},
+		content: {
+			prompts: content,
+			model_and_tools: content
+		},
+		config_and_usage: configuration?.preset === "team"
+	};
+}
 const NOT_HARNESSFORCE = "not-harnessforce";
 /**
 * cloudのsessionの送信先。環境の`HARNESSFORCE_URL`があれば、それが指すHarnessforceの環境のingest（stagingを向けた環境の
@@ -3429,9 +3565,22 @@ function cloudResolved(deps) {
 			ingestBase: ingest,
 			keyKind: "cloud"
 		},
-		omitsConfigAndUsage: true,
-		sendConfiguration: CLOUD_SEND_CONFIGURATION,
 		context: { level: "full" }
+	};
+}
+/**
+* cloudのsessionの開始だけ、keyの構成を読んで送る範囲を決める。`team`以外と読めない場合は、config snapshotと利用の要約を
+* 送らない。VMの起動直後は読めないことがあるため、印を残して最初のpromptでもう1度読む。
+*/
+async function withKeyConfiguration(resolved, input, deps) {
+	const { destination } = resolved;
+	if (destination?.keyKind !== "cloud") return resolved;
+	const configuration = await readKeyConfiguration(destination.ingestBase, deps.fetch);
+	if (!configuration && input.scratchpad) await markKeyConfigurationUnread(input.scratchpad).catch(logError(deps));
+	return {
+		...resolved,
+		omitsConfigAndUsage: configuration?.preset !== "team",
+		sendConfiguration: cloudSendConfiguration(configuration)
 	};
 }
 const sendsWithoutCli = async (deps) => isClaudeCodeCloud(deps.env) || await readFixedKey(deps.managedDir, deps.env) !== void 0;
@@ -3546,7 +3695,7 @@ async function prepareRules(input, deps) {
 		configDir: (0, node_path.resolve)(absoluteEnv(deps.env.CLAUDE_CONFIG_DIR) ?? (0, node_path.join)(deps.homeDir, ".claude")),
 		git: deps.git
 	}).catch(logError(deps));
-	if (repository?.isStale) await deps.startRulesBuild(input.cwd).catch(logError(deps));
+	if (repository?.isStale && !isClaudeCodeCloud(deps.env)) await deps.startRulesBuild(input.cwd).catch(logError(deps));
 	return repository?.rules;
 }
 async function sendConfigSnapshot(input, components, rules, destination, deps) {
@@ -3589,11 +3738,13 @@ async function sendSessionStart(input, usage, deps) {
 	const registers = input.source === void 0 || REGISTERING_SOURCES.has(input.source);
 	if (!registers && !usage) return {};
 	if (input.scratchpad && await isMarkedUnauthorized(input.scratchpad)) return {};
-	const resolved = await resolveDestination(deps, {
+	const destined = await resolveDestination(deps, {
 		cwd: input.cwd,
 		sessionId: input.sessionId,
 		starts: registers
 	});
+	const resolved = registers || !usage || !await readState(usage) ? await withKeyConfiguration(destined, input, deps) : destined;
+	if (resolved.destination?.keyKind === "cloud") await startCliInstallOnce(input, deps).catch(logError(deps));
 	const notice = await sendResolved(input, usage, deps, registers, resolved);
 	return {
 		...notice === void 0 ? {} : { notice },
@@ -3742,7 +3893,56 @@ async function onSessionStart(input, deps) {
 		sessionId: input.sessionId
 	}).catch(logError(deps));
 }
+async function startCliInstallOnce(input, deps) {
+	const pad = input.scratchpad;
+	if (!pad || deps.client.dev || await deps.hasCli(input.cwd)) return;
+	if (!await claimInstall(pad, deps.now())) return;
+	await deps.startCliInstall({
+		cwd: input.cwd,
+		version: deps.requiredCliVersion,
+		resultFile: installResultFile(pad)
+	});
+}
+async function cliInstallFailureLine(input, deps) {
+	const pad = input.scratchpad;
+	if (!pad || !isClaudeCodeCloud(deps.env)) return void 0;
+	if (!await isInstallFailed(pad, deps.now())) return void 0;
+	if (await deps.hasCli(input.cwd)) return void 0;
+	if (!await claimInstallNotice(pad)) return void 0;
+	return `Harnessforce could not install its CLI in this cloud session. To add it, install the npm package \`${CLI_PACKAGE}\` (version ${deps.requiredCliVersion} or later) globally in the setup script of this cloud environment`;
+}
+/**
+* VMの起動直後にkeyの構成を読めなかったsessionは、最初のpromptでもう1度読み、`team`ならconfig snapshotと利用の要約を送る。
+* 返すのは、代わりの登録に載せる送信の構成。
+*/
+async function retryKeyConfiguration(input, destination, deps) {
+	const pad = input.scratchpad;
+	if (!pad || !await isKeyConfigurationUnread(pad)) return void 0;
+	if (destination.keyKind !== "cloud") return void 0;
+	const configuration = await readKeyConfiguration(destination.ingestBase, deps.fetch);
+	if (!configuration) return void 0;
+	if (configuration.preset === "team") {
+		const components = await collectComponents(input, deps);
+		const usage = usageStoreOf(input.sessionId, deps.env);
+		if (usage) await createUsageState(usage, input.agent, destination, identifiersOf(components ?? []), deps.env).catch(logError(deps));
+		if (components) await sendConfigSnapshot(input, components, void 0, destination, deps);
+	}
+	return cloudSendConfiguration(configuration);
+}
 async function onUserPromptSubmit(input, deps) {
+	const installLine = await cliInstallFailureLine(input, deps).catch(logError(deps));
+	const revoked = await sendFirstPrompt(input, deps).catch(logError(deps));
+	const lines = contextNoticeLines(revoked || void 0, installLine || void 0);
+	if (lines === void 0) return;
+	writeJson(deps, {
+		systemMessage: lines,
+		...installLine ? { hookSpecificOutput: {
+			hookEventName: "UserPromptSubmit",
+			additionalContext: installLine
+		} } : {}
+	});
+}
+async function sendFirstPrompt(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
 	if (usage) await appendIfRecording(usage, {
 		at: deps.now().toISOString(),
@@ -3751,7 +3951,7 @@ async function onUserPromptSubmit(input, deps) {
 	}).catch(logError(deps));
 	const pad = input.scratchpad;
 	if (!input.promptId || !pad) return;
-	await resendRegistration(input, pad, { first_prompt_id: input.promptId }, deps);
+	return resendRegistration(input, pad, { first_prompt_id: input.promptId }, deps);
 }
 async function resendRegistration(input, pad, added, deps) {
 	if (await isMarkedUnauthorized(pad)) return;
@@ -3764,10 +3964,12 @@ async function resendRegistration(input, pad, added, deps) {
 		starts: true
 	});
 	if (!destination || !await claimFirstPrompt(pad)) return;
+	const retried = await retryKeyConfiguration(input, destination, deps).catch(logError(deps));
 	if ((await send(destination, "v1/sessions", {
 		...saved,
+		...retried ? { send_configuration: retried } : {},
 		...added
-	}, "session registration", deps)).kind === "unauthorized") writeJson(deps, { systemMessage: await reportRevokedKey(destination, input, deps) });
+	}, "session registration", deps)).kind === "unauthorized") return reportRevokedKey(destination, input, deps);
 }
 /**
 * correlation.md「agentの待ち」: hookのeventで終わる待ちと始まる待ちを送る。送れなくても再送しない。本文を含まないため、
@@ -3851,7 +4053,8 @@ const onCountingEvent = (event) => async (input, deps) => {
 async function onPreInvocation(input, deps) {
 	const pad = input.scratchpad;
 	if (input.fields.is_subagent || !pad) return;
-	await resendRegistration(input, pad, {}, deps);
+	const revoked = await resendRegistration(input, pad, {}, deps);
+	if (revoked !== void 0) writeJson(deps, { systemMessage: revoked });
 }
 async function onAntigravityToolUse(input, deps) {
 	const usage = usageStoreOf(input.sessionId, deps.env);
@@ -3921,7 +4124,7 @@ const onLocationEvent = (event) => async (input, deps) => {
 	if (event === "post-tool-use" && input.fields.is_failed) return;
 	const state = await recordObservedWork(statePath, observedDirectories("claude_code", event, input.fields, input.cwd), deps, { includeAllTrees: event === "stop" });
 	if (event === "stop" && isClaudeCodeCloud(deps.env)) await sendCloudSessionImport(input, deps).catch(logError(deps));
-	if (event === "stop" && input.agent !== "claude_code") await sendUsageAtStop(input, deps).catch(logError(deps));
+	if (event === "stop" && (input.agent !== "claude_code" || isClaudeCodeCloud(deps.env))) await sendUsageAtStop(input, deps).catch(logError(deps));
 	if (event !== "stop" || !input.scratchpad) return;
 	if (!hasPendingWork(state)) return;
 	if (await isPluginBlocked(deps, false)) return;
@@ -4003,6 +4206,8 @@ async function sendTurn(input, deps) {
 	else if (outcome?.kind === "failed") report(deps, "session turn", `failed (${outcome.reason})`);
 }
 async function onStop(input, deps) {
+	const installLine = await cliInstallFailureLine(input, deps).catch(logError(deps));
+	if (installLine) writeJson(deps, { systemMessage: installLine });
 	await onLocationEvent("stop")(input, deps).catch(logError(deps));
 	await sendTurn(input, deps);
 }
@@ -4367,6 +4572,19 @@ const execHf = (file, args, options) => new Promise((resolve) => {
 		...error?.killed ? { timedOut: true } : {}
 	}));
 });
+function createCliFinder(options) {
+	const { platform, env, homeDir, processCwd, fs } = options;
+	return async (cwd) => await findCommand("harnessforce", {
+		platform,
+		env,
+		bases: [processCwd, cwd],
+		...fs ? { fs } : {}
+	}) !== void 0 || await readFixedEntry({
+		platform,
+		env,
+		homeDir
+	}) !== void 0;
+}
 // src/main.ts
 delete process.env.HARNESSFORCE_RUNTIME_ENV;
 async function readStdin() {
@@ -4451,6 +4669,14 @@ async function main() {
 		requiredCliVersion: REQUIRED_CLI_VERSION,
 		readCliVersion: createCliVersionReader(hfOptions),
 		nodeVersion: process.versions.node,
+		hasCli: createCliFinder(hfOptions),
+		startCliInstall: createCliInstaller({
+			platform: process.platform,
+			env: process.env,
+			processCwd: process.cwd(),
+			homeDir: (0, node_os.homedir)(),
+			execPath: process.execPath
+		}),
 		isMcpNotReady: readClaudeMcpNotReady,
 		isTelemetryConfigured: () => isTelemetryConfigured({
 			userSettingsPath,
