@@ -1,4 +1,4 @@
-# issue #385の計測用。原因が分かったら消す。
+# issue #385の確認用。確かめたら消す。
 name: diag-385
 on:
   pull_request:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     runs-on: windows-latest
     timeout-minutes: 30
     env:
