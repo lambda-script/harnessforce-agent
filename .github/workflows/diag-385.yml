@@ -9,12 +9,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4]
+        runner: [1, 2]
     runs-on: windows-latest
     timeout-minutes: 30
     env:
       HARNESSFORCE_BUILD_URL: http://localhost:3000
-      DIAG385: "30"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,11 +24,12 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # CIのshardと同じ負荷の中で測る。
+      # CIと同じturboの起動で、strictな環境を記録する。
       - shell: bash
-        run: |
-          for i in 1 2 3; do
-            echo "::group::round $i"
-            pnpm turbo run test --force --env-mode=loose --continue --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin || true
-            echo "::endgroup::"
-          done
+        run: pnpm turbo run test --filter=@harnessforce/agent-core --filter=@harnessforce/cli --filter=@harnessforce/claude-code-plugin -- --shard=1/2
+      - shell: bash
+        run: pnpm turbo run test --force --filter=@harnessforce/cli -- diag385
+      - shell: bash
+        env:
+          DIAG385: "10"
+        run: pnpm --filter @harnessforce/cli exec vitest run diag385
