@@ -78,6 +78,7 @@ import {
 	pendingToolCall,
 	recordWaits,
 } from "@harnessforce/agent-core/session-wait";
+import { SESSION_END_TIMEOUT_ENV } from "@harnessforce/agent-core/telemetry-settings";
 import {
 	parseTranscript,
 	transcriptSessionImport,
@@ -626,11 +627,12 @@ async function sendConfigSnapshot(
 // correlation.md「状態のfileの作成」: 送信先のWorkspaceのidと、sessionのconfig snapshotの識別子を持つ。
 /**
  * 画面の無い実行（`claude -p`とAgent SDK）か。
- * entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+ * entrypointは親のprocessの値が残るため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`を先に見る。
  */
 const isHeadless = (env: Env) =>
 	env.CLAUDE_CODE_SESSION_ATTENDED === "0" ||
-	Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
+	(env.CLAUDE_CODE_SESSION_ATTENDED !== "1" &&
+		Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-")));
 
 async function createUsageState(
 	usage: UsageStore,
@@ -1232,14 +1234,26 @@ const onWaitEvent = (input: HookInput, deps: Deps) =>
 const SESSION_END_BUDGET_MS = 1000;
 
 // Claude Codeは終了時のテレメトリの送信を約2秒で打ち切り、`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`を大きくしても延びないが、
-// SessionEndのhookが動く間は送信が続く。短い`claude -p`は終了の間際に`otelHeadersHelper`の起動と全ての送信を行うため、
-// このprocessの開始からこの時間まで終わらずに待つ。SessionEndの予算の1.5秒を超えるとhookが打ち切られるため、残りを起動の余裕とする。
-const HEADLESS_EXIT_HOLD_MS = 1200;
+// SessionEndのhookが動く間は送信が続く。短い`claude -p`は終了の間際に`otelHeadersHelper`の起動と全ての送信を行い、
+// 3種類の送信はClaude Codeが1つずつ順に行うため、このprocessの開始からこの時間まで終わらずに待つ。
+// helperが2.3秒、1回の送信が1.5秒でも届き、終了の延びが約3.6秒となる長さである。送り終えたかはhookから分からない。
+const HEADLESS_EXIT_HOLD_MS = 4800;
+// SessionEndの予算を超えるとhookが打ち切られるため、残りを起動の余裕とする。
+const SESSION_END_DEFAULT_TIMEOUT_MS = 1500;
+const HOLD_MARGIN_MS = 300;
 
-async function holdExitForTelemetry(deps: Deps): Promise<void> {
+async function holdExitForTelemetry(
+	input: HookInput,
+	deps: Deps,
+): Promise<void> {
+	// `/clear`と`/resume`のSessionEndの後はprocessが続き、送信も続くため、待たせない。
+	const { reason } = input.fields;
+	if (reason === "clear" || reason === "resume") return;
 	if (!isHeadless(deps.env) || !(await deps.isTelemetryConfigured())) return;
-	const remainingMs =
-		deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	const budgetMs =
+		Number(deps.env[SESSION_END_TIMEOUT_ENV]) || SESSION_END_DEFAULT_TIMEOUT_MS;
+	const holdMs = Math.min(HEADLESS_EXIT_HOLD_MS, budgetMs - HOLD_MARGIN_MS);
+	const remainingMs = deps.processStartMs + holdMs - deps.now().getTime();
 	if (remainingMs > 0) await deps.sleep(remainingMs);
 }
 
@@ -1253,7 +1267,7 @@ async function onSessionEnd(input: HookInput, deps: Deps): Promise<void> {
 			deps.processStartMs + SESSION_END_BUDGET_MS,
 		).catch(logError(deps)),
 		sendUsageAtEnd(input, deps),
-		holdExitForTelemetry(deps).catch(logError(deps)),
+		holdExitForTelemetry(input, deps).catch(logError(deps)),
 	]);
 }
 

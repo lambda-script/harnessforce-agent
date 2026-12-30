@@ -13,6 +13,7 @@ import { absoluteEnv } from "@harnessforce/agent-core/config/scope";
 import { MCP_PLUGIN_ID, PLUGIN_ID } from "@harnessforce/agent-core/mcp-plugin";
 import { isObject } from "@harnessforce/agent-core/object";
 import { MARKETPLACE_NAME } from "@harnessforce/agent-core/plugin-auto-update";
+import { SESSION_END_TIMEOUT_ENV } from "@harnessforce/agent-core/telemetry-settings";
 import type { Env } from "@harnessforce/agent-core/types";
 import { CONTENT_ENV_NAMES, LOGIN_ENV_NAMES } from "./login-settings.js";
 
@@ -247,6 +248,12 @@ export function mergeUserSettings(
 		}
 		// 利用者の送信先へ送る端末では、そのOTLPの設定（protocol、exporter、間隔、本文の区分）も利用者のものとして変えない。
 		if (isUserPipeline && isOtelSetting(name)) continue;
+		// SessionEndの予算は利用者の自分のhookにも使うため、大きくした値は小さくしない。
+		if (
+			name === SESSION_END_TIMEOUT_ENV &&
+			Number(currentEnv[name]) > Number(value)
+		)
+			continue;
 		nextEnv[name] = value;
 	}
 	const keepsHelper = isUserHelper(settings.otelHeadersHelper, merge);
@@ -318,7 +325,10 @@ const HARNESSFORCE_ENV_NAMES: readonly string[] = [
 	...LOGIN_ENV_NAMES,
 	...CONTENT_ENV_NAMES,
 ];
-const LOGOUT_ENV_NAMES = HARNESSFORCE_ENV_NAMES;
+// SessionEndの予算は、loginが書いた値と利用者の値を見分けられず、利用者の自分のhookにも使う上限なので残す。
+const LOGOUT_ENV_NAMES = HARNESSFORCE_ENV_NAMES.filter(
+	(name) => name !== SESSION_END_TIMEOUT_ENV,
+);
 
 // `harnessforce login`が書いた項目のうち、logoutが消すものがあるか。
 // isLoginHelperは`otelHeadersHelper`の値が`harnessforce login`の書く形か（名前の形と、CLIの固定の場所の形）。

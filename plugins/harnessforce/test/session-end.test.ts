@@ -432,8 +432,43 @@ describe("SessionEnd of a session without a screen", () => {
 		expect(await end(h)).toEqual([]);
 	});
 
+	// `harnessforce login`が予算を延ばした端末。送信の経路が遅くても届くまで待つ。
+	it.each([
+		["6000", 4800],
+		["20000", 4800],
+		["3000", 2700],
+		["not a number", 1200],
+	])("stays within a SessionEnd budget of %s ms", async (budget, ms) => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: budget,
+		};
+		expect(await end(harness({ env }))).toEqual([ms]);
+	});
+
+	it.each(["clear", "resume"])(
+		"does not stay when the process goes on after %s",
+		async (reason) => {
+			const h = harness({ env: { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" } });
+			await run(h, "session-end", { reason });
+			expect(h.sleeps).toEqual([]);
+		},
+	);
+
 	it("does not delay an interactive session", async () => {
-		const env = { CLAUDE_CODE_ENTRYPOINT: "cli" };
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "cli",
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "6000",
+		};
+		expect(await end(harness({ env }))).toEqual([]);
+	});
+
+	// entrypointは親のprocessの値が残る。`CLAUDE_CODE_SESSION_ATTENDED`はClaude Codeが起動ごとに上書きする。
+	it("does not delay an interactive session started by the Agent SDK", async () => {
+		const env = {
+			CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+			CLAUDE_CODE_SESSION_ATTENDED: "1",
+		};
 		expect(await end(harness({ env }))).toEqual([]);
 	});
 

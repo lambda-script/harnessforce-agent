@@ -282,6 +282,7 @@ describe("harnessforce login", () => {
 				OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
 				OTEL_TRACES_EXPORT_INTERVAL: "60000",
 				OTEL_METRIC_EXPORT_INTERVAL: "60000",
+				CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "6000",
 			},
 			otelHeadersHelper: "harnessforce otel-headers",
 			// catch-layers.md「Weekly limit」: statusLineの無い利用者にも、消費率を読むcommandを置く。

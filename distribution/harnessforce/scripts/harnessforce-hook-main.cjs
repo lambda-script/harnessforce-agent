@@ -3709,9 +3709,9 @@ async function sendConfigSnapshot(input, components, rules, destination, deps) {
 }
 /**
 * 画面の無い実行（`claude -p`とAgent SDK）か。
-* entrypointは親のprocessの値が残ることがあるため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`も見る。
+* entrypointは親のprocessの値が残るため、Claude Codeが実行ごとに上書きする`CLAUDE_CODE_SESSION_ATTENDED`を先に見る。
 */
-const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
+const isHeadless = (env) => env.CLAUDE_CODE_SESSION_ATTENDED === "0" || env.CLAUDE_CODE_SESSION_ATTENDED !== "1" && Boolean(env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-"));
 async function createUsageState(usage, agent, destination, identifiers, env) {
 	const workspaceId = workspaceIdOfDestination(destination);
 	if (workspaceId === void 0) return;
@@ -4007,17 +4007,23 @@ async function sendSessionWaits(event, input, deps, deadlineMs) {
 }
 const onWaitEvent = (input, deps) => sendSessionWaits(input.fields.hook_event_name, input, deps);
 const SESSION_END_BUDGET_MS = 1e3;
-const HEADLESS_EXIT_HOLD_MS = 1200;
-async function holdExitForTelemetry(deps) {
+const HEADLESS_EXIT_HOLD_MS = 4800;
+const SESSION_END_DEFAULT_TIMEOUT_MS = 1500;
+const HOLD_MARGIN_MS = 300;
+async function holdExitForTelemetry(input, deps) {
+	const { reason } = input.fields;
+	if (reason === "clear" || reason === "resume") return;
 	if (!isHeadless(deps.env) || !await deps.isTelemetryConfigured()) return;
-	const remainingMs = deps.processStartMs + HEADLESS_EXIT_HOLD_MS - deps.now().getTime();
+	const budgetMs = Number(deps.env["CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS"]) || SESSION_END_DEFAULT_TIMEOUT_MS;
+	const holdMs = Math.min(HEADLESS_EXIT_HOLD_MS, budgetMs - HOLD_MARGIN_MS);
+	const remainingMs = deps.processStartMs + holdMs - deps.now().getTime();
 	if (remainingMs > 0) await deps.sleep(remainingMs);
 }
 async function onSessionEnd(input, deps) {
 	await Promise.all([
 		sendSessionWaits("SessionEnd", input, deps, deps.processStartMs + SESSION_END_BUDGET_MS).catch(logError(deps)),
 		sendUsageAtEnd(input, deps),
-		holdExitForTelemetry(deps).catch(logError(deps))
+		holdExitForTelemetry(input, deps).catch(logError(deps))
 	]);
 }
 async function sendUsageAtEnd(input, deps) {

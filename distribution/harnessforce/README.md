@@ -415,9 +415,13 @@ commands and file paths, so the hooks count the names themselves.
   together. With a user key, or when that send fails, the next `SessionStart` sends up to 20 summaries of
   other sessions of the same Workspace whose record has not changed for 10 minutes, oldest first.
 - In `claude -p` and the Agent SDK, when `harnessforce login` set up the telemetry, the `SessionEnd` hook stays
-  until 1.2 seconds after its start. Claude Code stops waiting for its telemetry at exit after about 2 seconds
+  until 4.8 seconds after its start (1.2 seconds on a machine that logged in with an older CLI: run
+  `harnessforce login` again). Claude Code stops waiting for its telemetry at exit after about 2 seconds
   (a larger `CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS` did not extend this on 2.1.300 to 2.1.355), but keeps sending
-  while `SessionEnd` hooks run, so this makes lost tokens and cost of short runs less likely, not impossible.
+  while `SessionEnd` hooks run, so short runs keep their tokens and cost unless sending takes longer than that.
+  Claude Code cuts `SessionEnd` hooks at 1.5 seconds unless `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` raises it, so
+  `harnessforce login` writes `6000`, and the hook waits at most that value minus 300 ms. It does not wait in an
+  interactive session, or after `/clear` or `/resume`.
 - The counting hooks run asynchronously and never delay the agent. Failures are written to stderr as
   `harnessforce: session usage failed (<reason>)`; a `401` at `SessionStart` shows the revoked-key
   notice like the registration does.
