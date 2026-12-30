@@ -479,8 +479,15 @@ async function send(
 	item: IngestItem,
 	subject: Subject,
 	deps: Deps,
+	timeoutMs?: number,
 ): Promise<SendOutcome> {
-	const outcome = await postItems(destination, path, [item], deps.fetch);
+	const outcome = await postItems(
+		destination,
+		path,
+		[item],
+		deps.fetch,
+		timeoutMs,
+	);
 	if (outcome.kind === "failed")
 		report(deps, subject, `failed (${outcome.reason})`);
 	return outcome;
@@ -1393,6 +1400,8 @@ async function sendCloudSessionImport(
 		),
 		"session import",
 		deps,
+		// このimportは一覧のtokenと費用の元で、既定の上限では間に合わないことがある。
+		STOP_USAGE_BUDGET_MS,
 	);
 }
 

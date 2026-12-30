@@ -71,6 +71,8 @@ export type HarnessOptions = {
 	fetchError?: Error;
 	// 応答を返さず、要求のsignalが中断したらその理由で失敗するfetch。
 	hang?: boolean;
+	// URLごとの、応答するまでのミリ秒。その前に要求のsignalが中断したら、その理由で失敗する。
+	answerAfterMs?: (url: string) => number;
 	// `harnessforce allow`の結果。無ければ`harnessforce`がPATHに無い場合とする。`found`で省いた欄は、
 	// config snapshotと利用の要約を送り、尋ねたrepositoryをすべて許可する結果とする。
 	userKey?: UserKeyAnswer | ((request: AllowRequest) => UserKeyAnswer);
@@ -178,6 +180,15 @@ export function harness(options: HarnessOptions = {}) {
 						reject(init.signal?.reason),
 					),
 				);
+			const delayMs = options.answerAfterMs?.(url.href);
+			if (delayMs)
+				await new Promise<void>((resolve, reject) => {
+					const answer = setTimeout(resolve, delayMs);
+					init.signal?.addEventListener("abort", () => {
+						clearTimeout(answer);
+						reject(init.signal?.reason);
+					});
+				});
 			const status = options.statusFor?.(url.href) ?? options.status ?? 200;
 			const reply = options.replyFor?.(JSON.parse(String(init.body)));
 			return new Response(reply === undefined ? null : JSON.stringify(reply), {

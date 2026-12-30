@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { RunGit } from "@harnessforce/agent-core/process/git";
 import { PARSER_VERSION } from "@harnessforce/agent-core/transcript";
 import { tempDir } from "@harnessforce/test-support/temp-dir";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { runHook } from "../src/hook.js";
 import {
 	fakeGit,
@@ -274,6 +274,37 @@ describe("the Claude Code cloud session", () => {
 		]);
 		expect(authorizationsOf(h).every((value) => value === null)).toBe(true);
 	});
+
+	// ingestのsession importは2秒を超えることがある。turnの終わりのhookは非同期のため、Stopの上限まで待つ。
+	it.each([
+		{ answeredAfterMs: 3000, failure: "" },
+		{
+			answeredAfterMs: 6000,
+			failure: "harnessforce: session import failed (TimeoutError)\n",
+		},
+	])(
+		"waits for the session import up to the limit of a turn end (answered after $answeredAfterMs ms)",
+		async ({ answeredAfterMs, failure }) => {
+			const record = join(tempDir("hf-record-"), "s-1.jsonl");
+			writeFileSync(
+				record,
+				`${JSON.stringify({ type: "assistant", sessionId: "s-1", cwd: REPO.cwd, timestamp: "2026-12-21T15:00:05Z", message: { id: "m1", model: "claude-opus-5-5", content: [], usage: { input_tokens: 1, output_tokens: 1 } } })}\n`,
+			);
+			// 時間の上限を100分の1にして、応答の遅れと比べる。
+			const timeout = AbortSignal.timeout.bind(AbortSignal);
+			const spy = vi
+				.spyOn(AbortSignal, "timeout")
+				.mockImplementation((ms) => timeout(ms / 100));
+			onTestFinished(() => spy.mockRestore());
+			const { h, start, run } = cloud({
+				answerAfterMs: (url) =>
+					url.endsWith("/v1/imports/sessions") ? answeredAfterMs / 100 : 0,
+			});
+			await start();
+			await run("stop", { transcript_path: record });
+			expect(h.err()).toBe(failure);
+		},
+	);
 
 	// 会話の記録が別のsessionのものなら送らない。
 	it("does not send the record of another session", async () => {
