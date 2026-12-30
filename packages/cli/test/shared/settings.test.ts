@@ -13,6 +13,7 @@ import {
 	readUserSettings,
 	userSettingsPath,
 	withoutHarnessforceSettings,
+	withoutLoginSettings,
 	writeUserSettings,
 } from "../../src/shared/settings.js";
 
@@ -133,6 +134,37 @@ describe("user settings", () => {
 		).toEqual({
 			OTEL_EXPORTER_OTLP_ENDPOINT: "https://ingest.example.test/base",
 		}));
+
+	// SessionEndの予算は、利用者の自分のhookのために大きくした値を小さくしない。
+	it.each([
+		[undefined, "6000"],
+		["3000", "6000"],
+		["not a number", "6000"],
+		["20000", "20000"],
+	])("raises a SessionEnd budget of %s to at least 6000", (current, budget) => {
+		const name = "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS";
+		expect(
+			mergeUserSettings(
+				{ env: current === undefined ? {} : { [name]: current } },
+				{ [name]: "6000" },
+				HELPER,
+				merge,
+				false,
+			).settings.env,
+		).toEqual({ [name]: budget });
+	});
+
+	it("removes on logout only the SessionEnd budget login wrote", () => {
+		const after = (value: string) =>
+			withoutLoginSettings(
+				{ env: { CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: value } },
+				merge.isLoginHelper,
+			).env;
+		expect(after("6000")).toEqual({});
+		expect(after("20000")).toEqual({
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "20000",
+		});
+	});
 
 	it("does not turn the plugin back on after the user turned it off", () =>
 		expect(
