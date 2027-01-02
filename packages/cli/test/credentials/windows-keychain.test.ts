@@ -125,18 +125,46 @@ describe("Windows Credential Manager through PowerShell", () => {
 	});
 });
 
+// 1回の操作を数秒以内に収める。上限を超えたらrunCommandが失敗にする。
+const OPERATION_LIMIT_MS = 5_000;
+
+// 起動した直後のWindowsでは、最初のpowershell.exeがscriptの実行と終了に数秒以上かかる。CIの新しいrunner 40台で
+// 測ると、最初の操作は最大16秒で2台が5秒を超え、2回目からは1.1秒以内だった（issue #385）。
+// 最初の1回は呼び出し側の上限のままにし、2回目からを数秒の上限にする。
+const limitAfterFirstStart = (run: RunCommand): RunCommand => {
+	let isStarted = false;
+	return (file, args, options) => {
+		const timeoutMs = isStarted ? OPERATION_LIMIT_MS : options.timeoutMs;
+		isStarted = true;
+		return run(file, args, { ...options, timeoutMs });
+	};
+};
+
+describe("the time limit on the real Credential Manager operations", () => {
+	it("waits for a cold first start, and keeps the limit for every later one", async () => {
+		// 測った中で最も遅い最初の操作。上限がこれより短ければ、runCommandと同じく失敗にする。
+		const coldStartMs = 15_936;
+		const limits: number[] = [];
+		const run = limitAfterFirstStart(async (file, _args, { timeoutMs }) => {
+			if (limits.push(timeoutMs) === 1 && timeoutMs < coldStartMs)
+				throw new Error(`${file} timed out`);
+			return { code: 0, stdout: Buffer.alloc(0), stderr: "" };
+		});
+		for (let i = 0; i < 3; i++)
+			await run("powershell.exe", [], { timeoutMs: 30_000 });
+		expect(limits).toEqual([30_000, OPERATION_LIMIT_MS, OPERATION_LIMIT_MS]);
+	});
+});
+
 // この端末のCredential Managerで、前の版が書いた項目と往復する。Windowsでだけ動かす。
 const legacy = loadLegacyKeyring();
 
 describe.runIf(process.platform === "win32" && legacy !== undefined)(
 	"Credential Manager shared with the previous version",
 	() => {
-		// 1回の操作を数秒以内に収める。上限を超えたらrunCommandが失敗にする。
-		const OPERATION_LIMIT_MS = 5_000;
 		const store = createWindowsStore({
 			powershell: async () => powershellPath(process.env),
-			run: (file, args, options) =>
-				runCommand(file, args, { ...options, timeoutMs: OPERATION_LIMIT_MS }),
+			run: limitAfterFirstStart(runCommand),
 		});
 		const legacyEntry = (account: string) =>
 			new (legacy as NonNullable<typeof legacy>).Entry("harnessforce", account);

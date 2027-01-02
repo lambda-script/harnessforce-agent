@@ -6,7 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-start",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-start"
+            ],
             "timeout": 10
           }
         ]
@@ -18,7 +22,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" pre-tool-use",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "pre-tool-use"
+            ],
             "timeout": 10
           }
         ]
@@ -29,7 +37,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" user-prompt-submit",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "user-prompt-submit"
+            ],
             "timeout": 10
           }
         ]
@@ -38,7 +50,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
             "async": true
           }
         ]
@@ -49,7 +65,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-end",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-end"
+            ],
             "timeout": 10
           }
         ]
@@ -61,7 +81,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" post-tool-use",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "post-tool-use"
+            ],
             "async": true
           }
         ]
@@ -71,7 +95,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" work-location",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "work-location"
+            ],
             "async": true
           }
         ]
@@ -80,7 +108,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
             "async": true
           }
         ]
@@ -92,7 +124,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" post-tool-use-failure",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "post-tool-use-failure"
+            ],
             "async": true
           }
         ]
@@ -101,7 +137,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
             "async": true
           }
         ]
@@ -112,27 +152,41 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" user-prompt-expansion",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "user-prompt-expansion"
+            ],
             "async": true
           }
         ]
       }
     ],
-    "PermissionRequest": [
+    "Notification": [
       {
+        "matcher": "^permission_prompt$",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" permission-request",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "permission-request"
+            ],
             "async": true
           }
         ]
       },
       {
+        "matcher": "^permission_prompt$",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
             "async": true
           }
         ]
@@ -143,7 +197,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" post-compact",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "post-compact"
+            ],
             "async": true
           }
         ]
@@ -155,7 +213,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" stop-failure",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "stop-failure"
+            ],
             "async": true
           }
         ]
@@ -166,7 +228,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" cwd-changed",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "cwd-changed"
+            ],
             "async": true
           }
         ]
@@ -177,7 +243,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" stop",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "stop"
+            ],
             "async": true
           }
         ]
@@ -186,7 +256,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs\" session-wait",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/harnessforce-hook.cjs",
+              "session-wait"
+            ],
             "async": true
           }
         ]

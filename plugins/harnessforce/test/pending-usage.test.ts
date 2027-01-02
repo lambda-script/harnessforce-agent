@@ -93,6 +93,14 @@ const sentSessions = (h: Harness) =>
 		);
 
 describe("unsent session usage summaries at SessionStart", () => {
+	it("sends them also when a session that already records is resumed", async () => {
+		const data = pluginData();
+		await unsentSession(data, "current", T0);
+		await unsentSession(data, "s-a", T0);
+		const h = await startAt(data, T0 + 11 * MINUTE, {}, { source: "resume" });
+		expect(sentSessions(h)).toEqual([["s-a"]]);
+	});
+
 	it("sends the summaries of other sessions unchanged for 10 minutes, next to the registration", async () => {
 		const data = pluginData();
 		await unsentSession(data, "s-a", T0);

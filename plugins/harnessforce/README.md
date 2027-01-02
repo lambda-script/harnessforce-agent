@@ -17,7 +17,7 @@ connection URL and committed to this repository; Codex installs the same build f
 | Work locations: repository and branch pairs, and the SHAs of the commits the session made | `POST <ingest>/v1/sessions/locations` | `Stop`, when they changed |
 | Session wait: agent, session ID, the kind of wait (`permission` or `turn`), its start or end, the time, and for a permission the tool name | `POST <ingest>/v1/sessions/waits` | When the agent starts or stops waiting for you |
 | Session turn: the tokens in the context and the size of the context window, the tokens before and after each compaction, and the kind and size of each attachment (numbers only, no contents, file names or paths) | `POST <ingest>/v1/sessions/turns` | `Stop` |
-| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests, compactions and the turns a rate limit ended | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart` |
+| Session usage summary: names and counts of the skills, commands, subagents and MCP servers used, permission requests, compactions and the turns a rate limit ended | `POST <ingest>/v1/session-usage` | `SessionEnd`, or a later `SessionStart`; in a cloud session also `Stop` |
 
 `<ingest>` is `https://ingest.harnessforce.dev` unless you or your organization set another
 destination. The hooks send only to it, with the ingest key described in
@@ -35,7 +35,8 @@ The plugin declares every host it reaches in `network.hosts` of its `plugin.json
 `claude plugin validate` and a marketplace review list them. The field is information only: it does not
 allow or block a host. The hosts are `ingest.harnessforce.dev` (the hooks), `harnessforce.dev` (the CLI
 and the `harnessforce-mcp` plugin), and the hosts the experimental [`diagram` skill](#diagram-skill)
-uses when you ask for a diagram: `registry.npmjs.org`, `storage.googleapis.com` and
+uses when you ask for a diagram: `registry.npmjs.org` (also where a
+[cloud session](#claude-code-cloud-sessions) installs the CLI from), `storage.googleapis.com` and
 `googlechromelabs.github.io` (mermaid-cli and Chromium), `api.svgl.app`, `svgl.app`, `cdn.jsdelivr.net` and
 `raw.githubusercontent.com` (logos), and `aws.amazon.com`, `*.awsstatic.com`, `services.google.com`,
 `learn.microsoft.com` and `arch-center.azureedge.net` (the cloud providers' icon packages).
@@ -65,15 +66,29 @@ session, so the `record-session` skill can link it to an Issue. To read Harnessf
 the MCP server `https://harnessforce.dev/mcp` in its MCP settings. This has not been confirmed in a running
 Agents Window: it follows the published documentation of Grok Build.
 
+## Antigravity
+
+Antigravity (the App, the CLI and the IDE extensions) runs the hooks in `hooks.json` at the root of this plugin:
+add the [`distribution/harnessforce`](../../distribution/harnessforce) folder as an Antigravity plugin, install the
+CLI and run `harnessforce login`. What you chose for Claude Code (the preset, the Projects and `--config-dir`)
+applies to it. Its sessions are recorded as `antigravity` under their `rootConversationId`, with subagents in the
+Session of their parent, the work locations and commits, and the counts of subagents and MCP calls (MCP servers
+by the names in `mcp_config.json`); no model, tokens or cost, and no config snapshot, prompt, response or tool
+content. The last prompt that Antigravity gives every hook is never read. The session context is added at the
+start of a session. It needs Antigravity CLI 1.5.22 or App 2.38.0 or later (older versions send nothing) and a
+CLI that accepts `--agent antigravity`. To read Harnessforce from Antigravity, add the MCP server
+`https://harnessforce.dev/mcp` as a `serverUrl` in `mcp_config.json`. This has not been confirmed in a running
+Antigravity session: it follows the published documentation of Antigravity.
+
 ## What it contains
 
 | Part | Purpose |
 | --- | --- |
 | `SessionStart` and `UserPromptSubmit` hooks | Register each session and its config snapshot with Harnessforce |
 | `PreToolUse` hook (`Bash`) | Blocks a command that counts past work itself (`gh pr list` or `gh search prs` for 100 or more merged pull requests with dates, a bulk read of the session files) and names the Harnessforce MCP tools to use. Sends nothing. `HARNESSFORCE_SELF_COUNT_GUARD=off` in `env` of `settings.json` turns it off. `SessionStart` also says in one line when the MCP server is set up but needs authentication |
-| `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
+| `Notification` (a permission prompt), `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `Stop` and `SessionEnd` hooks | Send when the agent starts and stops waiting for you |
 | `CwdChanged`, `Stop` and `PostToolUse` (`Write`, `Edit` and `Bash`) hooks | Record the repository and branch of the Git working trees a session works in, and send them at the end of a turn in which they changed |
-| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `PermissionRequest`, `PostCompact`, `StopFailure` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses and the turns a rate limit ended, and send the session usage summary |
+| `PostToolUse`, `PostToolUseFailure`, `UserPromptExpansion`, `Notification`, `PostCompact`, `StopFailure` and `SessionEnd` hooks | Count the configured skills, commands, subagents and MCP servers a session uses and the turns a rate limit ended, and send the session usage summary |
 | Skill `using-harnessforce` | Which skill to use for which request, how to pass the session ID, what each hook sends, what is not collected, and the excuses to stop at. The `SessionStart` hook injects its body into the context of every session (the build embeds the same text into the hook and the CLI), and a test keeps its hook table equal to the hooks the plugin and Codex wire |
 | Skill `record-session` | Tells the agent when to start and complete a session |
 | Command `/harnessforce:setup` | Checks Node.js, installs the `harnessforce` CLI, connects with `harnessforce login --connect-only`, asks once for a preset (metadata or team) and, when the Workspace has more than one Project, for the Projects to send, writes the settings with `harnessforce login --preset`, imports past sessions with the team preset, and confirms the first event after a restart |
@@ -143,6 +158,8 @@ To connect to a staging or local `apps/web` instead, install the
 
 ## Requirements
 
+Claude Code 2.1.139 or later: the hooks start `node` with `args`, which older versions do not read.
+
 Node.js 18 or later on `PATH`. Without it, Claude Code shows a non-blocking `hook error` and the session
 continues without sending anything. On a Node.js with unfixed security issues (before 22.24.0, 24.24.0 or 26.15.1)
 the hook still runs and shows one warning line at session start that names the version to update to.
@@ -205,7 +222,8 @@ passes such a variable to the hook when the option is not set.
 
 Cloud sessions (`claude --cloud`, claude.ai/code and routines) run in a new VM for every session, where
 neither `harnessforce login` nor the CLI is present. The plugin's hooks record them by themselves, so you
-set up two things once and do nothing per session:
+set up two things once and do nothing per session (the hooks also install the CLI in the background, see
+below):
 
 1. Add the plugin to your claude.ai account. At [claude.ai/customize/plugins](https://claude.ai/customize/plugins),
    add the marketplace `lambda-script/harnessforce-agent` and install `harnessforce`. On Team and Enterprise
@@ -236,11 +254,19 @@ In a cloud session they:
   [session turn](#session-turn), and at the end of
   each turn read the session's conversation record and send its tokens and models since the start of the
   session, the same items `harnessforce import` sends. Harnessforce lists a session from these, not from the
-  registration, and takes the latest. Harnessforce accepts them only with a user ingest key, so an
-  environment whose network secret is a Workspace ingest key gets the registration and work locations
-  but no tokens or models. Until Harnessforce
-  can tell the hooks the configuration of the key, they send what the metadata preset sends: no config
-  snapshot, no session usage summary, no content.
+  registration, and takes the latest.
+- read the configuration of the key from `GET /v1/key-configuration` at the session start, and send what it
+  allows. With `team` they also send the config snapshot, which includes the plugins the cloud session
+  takes from your claude.ai account, and, at the end of each turn, the session usage summary. With
+  `metadata`, or when the configuration cannot be read, they send neither. When the session start cannot
+  read it, the first prompt reads it again. Harnessforce answers `metadata` for every key that was not
+  issued as a cloud key, a Workspace ingest key included. They never send content, and do not build
+  repository rules, because the VM does not last until another session could send them.
+- when the CLI is missing, start installing `@harnessforce/cli` from `registry.npmjs.org` in the background
+  and do not wait for it: the records above do not need the CLI. If it cannot be installed (for example
+  with the network level `None`), the next prompt or the end of the turn shows one line saying so. Install
+  that package globally in the environment's setup script instead; an environment with the CLI installs
+  nothing.
 - never stop the session. Without the network secret the ingest answers 401, and the first hook that gets it
   shows one line saying the environment has no network secret; nothing more is sent in that session. When
   the environment has no network secret for the host at all, the agent proxy refuses the request before it
@@ -307,12 +333,20 @@ At the end of each turn (`Stop`), when these pairs differ from the pairs sent la
 
 ## Session waits
 
-The plugin tells Harnessforce when the agent waits for you: a permission wait from `PermissionRequest` until the
+The plugin tells Harnessforce when the agent waits for you: a permission wait from a permission prompt until the
 next tool result (`PostToolUse` or `PostToolUseFailure`), prompt, `Stop` or `SessionEnd`, and a turn wait from
 `Stop` until your next prompt or `SessionEnd`. The hooks run asynchronously, except at `SessionEnd`, where the
 send fits in the same one second as the usage summary. A wait that cannot be sent is not sent again. The open
 waits are marked in `CLAUDE_PLUGIN_DATA` (`usage/<session_id>.wait-<kind>`); without it nothing is sent. With
 your own ingest key, `SessionEnd` also runs `harnessforce` to read the key when a wait is open.
+
+Claude Code tells the plugin about a permission prompt with a `Notification` hook, which fires when the prompt has
+had no answer for about 6 seconds. A prompt you answer sooner is neither sent as a wait nor counted. The
+notification does not name the tool, so the hook reads the tool name and the time it was called from the last
+megabyte of the session's transcript on your machine, and reads nothing else from it into the wait. While an
+`Agent` or `Skill` call is open, the wait starts at the time of the notification and has no tool name. A subagent
+running in the background is not seen: if it asks while a call of the session itself is open, the wait takes that
+call's name and time. Of several open calls, the wait takes the first one.
 
 ## Session turn
 
@@ -380,6 +414,14 @@ commands and file paths, so the hooks count the names themselves.
   start, without running `harnessforce otel-headers`, because Claude Code gives all `SessionEnd` hooks 1.5 seconds
   together. With a user key, or when that send fails, the next `SessionStart` sends up to 20 summaries of
   other sessions of the same Workspace whose record has not changed for 10 minutes, oldest first.
+- In `claude -p` and the Agent SDK, when `harnessforce login` set up the telemetry, the `SessionEnd` hook stays
+  until 4.8 seconds after its start (1.2 seconds on a machine that logged in with an older CLI: run
+  `harnessforce login` again). Claude Code stops waiting for its telemetry at exit after about 2 seconds
+  (a larger `CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS` did not extend this on 2.1.300 to 2.1.355), but keeps sending
+  while `SessionEnd` hooks run, so short runs keep their tokens and cost unless sending takes longer than that.
+  Claude Code cuts `SessionEnd` hooks at 1.5 seconds unless `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` raises it, so
+  `harnessforce login` writes `6000`, and the hook waits at most that value minus 300 ms. It does not wait in an
+  interactive session, or after `/clear` or `/resume`.
 - The counting hooks run asynchronously and never delay the agent. Failures are written to stderr as
   `harnessforce: session usage failed (<reason>)`; a `401` at `SessionStart` shows the revoked-key
   notice like the registration does.

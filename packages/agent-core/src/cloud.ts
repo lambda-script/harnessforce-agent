@@ -1,5 +1,6 @@
-import type { Env } from "./types.js";
-import { parseAllowedUrl } from "./url.js";
+import { isObject } from "./object.js";
+import type { Env, Fetch } from "./types.js";
+import { parseAllowedUrl, underBase } from "./url.js";
 
 // agent-coverage.md「cloudの動作」: Claude CodeのcloudのVMは`CLAUDE_CODE_REMOTE`を`true`にし、手元では`true`にならない。
 export const isClaudeCodeCloud = (env: Env): boolean =>
@@ -22,4 +23,43 @@ export function cloudIngestBaseFor(webUrl: string): URL | undefined {
 		/^[a-z0-9-]+$/.test(environment)
 		? new URL(`https://${environment}-ingest.${PRODUCTION_HOST}`)
 		: undefined;
+}
+
+export type KeyConfiguration = {
+	preset: "metadata" | "team";
+	sendContent: boolean;
+};
+
+const KEY_CONFIGURATION_TIMEOUT_MS = 2000;
+
+/**
+ * cli-collection.md「cloudでの構成」: proxyが付けるkeyの構成をingestから読む。読めなければundefinedで、呼び出し側は
+ * `metadata`として扱う。`Authorization`は付けず、redirectは追わない。
+ */
+export async function readKeyConfiguration(
+	ingestBase: URL,
+	fetchImpl: Fetch,
+): Promise<KeyConfiguration | undefined> {
+	try {
+		const response = await fetchImpl(
+			underBase(ingestBase, "v1/key-configuration"),
+			{
+				method: "GET",
+				redirect: "error",
+				signal: AbortSignal.timeout(KEY_CONFIGURATION_TIMEOUT_MS),
+			},
+		);
+		if (!response.ok) {
+			await response.body?.cancel();
+			return undefined;
+		}
+		const body: unknown = await response.json();
+		if (!isObject(body)) return undefined;
+		const { preset, send_content } = body;
+		return preset === "metadata" || preset === "team"
+			? { preset, sendContent: send_content === true }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }

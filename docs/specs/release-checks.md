@@ -14,6 +14,44 @@ The `Egress (real agents)` workflow runs both checks when its caller passes `rel
   merge. A push with a changeset still pending publishes nothing, so it runs only the real-agent egress test;
   otherwise an ordinary merge would fail while the server is still being prepared.
 
+## The test suites
+
+macOS and Windows runners cost several times as much as Linux, and most diffs give the same result on every
+system. So a pull request runs them only when its diff touches code whose result depends on the system, and
+`Release` runs everything before it publishes.
+
+| Changed files | Test suites |
+| --- | --- |
+| Only documents (`docs/`, the Markdown files at the root, the README and CHANGELOG of a package) | None. The checks that read those documents still run |
+| Only files that no shipped code reads at run time (the root `tests/` and `scripts/`, `distribution/`, changesets, plugin evals, marketplace and lint settings) | The Ubuntu `check` job |
+| Anything else, including a file no rule names | All of Linux: `check`, Node.js 24 and the Node.js 18 runtime |
+| Code whose result depends on the system (below) | Linux, macOS and Windows |
+
+Code depends on the system when it matches one of these. `scripts/check-scope.mjs` is where they are applied.
+
+| Changed files | Why |
+| --- | --- |
+| JavaScript or TypeScript under `packages/` or `plugins/`, outside `test/`, that before or after the change contains `process.platform`, `win32`, `darwin`, `child_process`, a signal name, `chmod`, `symlink` or `execPath`, or imports `fs`, `path`, `os` or `net` | It branches on the system, starts a process, or handles paths, files, permissions or sockets, which differ between systems. Read from the content so that no list has to be kept by hand |
+| A test file (`packages/*/test/`, `plugins/*/test/`) with one of those words, `execPath` excepted | It has lines that only one system runs, or behaves differently on it. Its imports of `fs` and `path` do not count: almost every test makes a temporary directory with them, so counting them would run all three systems for most diffs |
+| A shell script (`*.sh`) under `packages/` or `plugins/` | Each system has its own shell |
+| `credentials/` in the CLI, source and tests | Each system has its own keychain |
+| `run/` and `forward/` in the CLI and `process/` in agent-core, source and tests | Processes, signals, ports and file locks |
+| `plugins/*/build.mjs`, `plugins/*/hooks/`, `plugins/*/codex/` | What gets installed, and the commands an agent runs through the system's shell |
+| `.node-version`, `.github/workflows/ci.yml` | They change what runs on every system |
+
+Dependency manifests and the lockfile run Linux only: no published package has a native dependency. A difference
+that these rules miss fails before publishing instead of on the pull request.
+
+Static checks run on every pull request. A push to `main` does not run `CI`: it would repeat the tests of the
+pull request, and nothing reaches npm without the run below.
+
+On a push that can publish to npm (one of the two releases, semconv or the clients, has no pending changeset and
+has a version that npm does not have), `Release` calls the `CI` workflow, which runs every check, including the
+tests on macOS, Windows and Node.js 24. `@harnessforce/semconv`, the CLI and the plugins publish only after it
+passed. When a run of `CI` started by hand already passed on the same commit, `Release` uses that result. Only
+those runs count: a pull request run succeeds although it skipped suites. Start one with
+`gh workflow run ci.yml --ref <branch>`.
+
 ## The path check
 
 `scripts/check-ingest-paths.mjs` runs before the real agents start.
@@ -65,6 +103,7 @@ whatever it contains.
 
 ## Not covered
 
+- A change that two pull requests break only together reaches `main` untested until the next publish or manual run.
 - The Claude Code marketplace installs `distribution/` from `main`, not a release (see
   [the marketplace spec](./claude-code-marketplace.md)). A plugin change merged to `main` reaches those users before
   these checks run.

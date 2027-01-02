@@ -101,7 +101,7 @@ export function toSessionImport(
 ): SessionImport {
 	const branch =
 		attribution && !attribution.isStart ? attribution.branch : session.branch;
-	return transcriptSessionImport(session, repository, branch);
+	return transcriptSessionImport(session, "import", repository, branch);
 }
 
 // 同じ入力からは同じ順で送り、途中で止まった後も同じsessionから続ける。

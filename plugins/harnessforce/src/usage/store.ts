@@ -14,7 +14,11 @@ import type { ConfigComponent } from "@harnessforce/agent-core/config/component"
 import { isObject } from "@harnessforce/agent-core/object";
 import type { Env } from "@harnessforce/agent-core/types";
 import { isInstant, isToken } from "@harnessforce/semconv";
-import { isFileSafeSessionId } from "../input.js";
+import {
+	isFileSafeSessionId,
+	NAMED_AGENTS,
+	type NamedAgent,
+} from "../input.js";
 
 // correlation.md「利用の要約」の記録の場所: CLAUDE_PLUGIN_DATAの`usage/`に、sessionごとの記録のfile（.jsonl）と
 // 状態のfile（.json）を置く。scratchpad_dirはsessionごとの場所であり、送れなかった要約を次のsessionから送れない。
@@ -42,8 +46,8 @@ export type Identifier = { id: string; plugin: boolean };
 export type Identifiers = Record<IdentifierKind, Identifier[]>;
 
 export type UsageState = {
-	// Grok Buildのsessionだけが持つ。無ければ`claude_code`である。
-	agent?: "grok_build";
+	// Grok BuildとAntigravityのsessionだけが持つ。無ければ`claude_code`である。
+	agent?: NamedAgent;
 	workspaceId: string;
 	identifiers: Identifiers;
 	// 送った記録の長さ（byte数）。未送信なら0。
@@ -97,7 +101,8 @@ function parseState(value: unknown): UsageState | undefined {
 	if (!isObject(value) || !isObject(value.identifiers)) return undefined;
 	const { workspaceId, identifiers, sentLength } = value;
 	const isValid =
-		(value.agent === undefined || value.agent === "grok_build") &&
+		(value.agent === undefined ||
+			(NAMED_AGENTS as readonly unknown[]).includes(value.agent)) &&
 		typeof workspaceId === "string" &&
 		typeof sentLength === "number" &&
 		Number.isSafeInteger(sentLength) &&

@@ -1,0 +1,47 @@
+{
+  "harnessforce": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/harnessforce-hook.cjs session-start antigravity",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/harnessforce-hook.cjs pre-invocation antigravity",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "invoke_subagent|call_mcp_tool|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/harnessforce-hook.cjs post-tool-use antigravity",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/harnessforce-hook.cjs work-location antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/harnessforce-hook.cjs stop antigravity",
+        "timeout": 30
+      }
+    ]
+  }
+}

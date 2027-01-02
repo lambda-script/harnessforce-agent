@@ -171,6 +171,7 @@ export async function runCli(argv: string[], deps: Partial<CliDeps> = {}) {
 		top: fakeTty({ isTty: false }).io,
 		agentVersion: async () => undefined,
 		agentRun: async () => undefined,
+		codexHooks: async () => undefined,
 		lookupFetch: fakeLookup(),
 		isPortFree: async () => true,
 		ask: undefined,

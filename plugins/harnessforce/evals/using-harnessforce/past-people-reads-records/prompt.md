@@ -69,9 +69,9 @@ append_system_prompt: "harnessforce agent_session_id: eval-session-1
 
   | SubagentStart | Codex only: registers the subagent's thread as its own session, with the repository, branch, and commit of the working directory, and sends its config snapshot |
 
-  | PostToolUse, PostToolUseFailure, UserPromptExpansion, PermissionRequest, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission requests, the compactions, and the turns a rate limit ended. Names and counts only |
+  | PostToolUse, PostToolUseFailure, UserPromptExpansion, Notification, PostCompact, StopFailure | Claude Code only: counts, on this machine, the calls of each skill, command, subagent, and MCP server, the permission prompts left unanswered for about 6 seconds, the compactions, and the turns a rate limit ended. Names and counts only |
 
-  | PermissionRequest, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. Never the prompt or the command. At SessionEnd, the open waits are ended |
+  | PermissionRequest, Notification, PostToolUse, PostToolUseFailure, UserPromptSubmit, Stop | Sends when the agent starts and stops waiting for you (a permission prompt, or the end of a turn): agent, session ID, kind, start or end, time, and for a permission the tool name. A permission prompt is seen by `PermissionRequest` in Codex and by `Notification` in Claude Code, where the tool name and the start time are read from the end of the transcript on this machine. Never the prompt or the command. At SessionEnd, the open waits are ended |
 
   | PostToolUse, CwdChanged | Notes the Git working tree after a file edit (`Write` and `Edit` in Claude Code, `apply_patch` in Codex), after a `Bash` command (the directory it first moves to), and, in Claude Code only, after a change of directory |
 
