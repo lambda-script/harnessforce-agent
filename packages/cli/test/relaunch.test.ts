@@ -21,6 +21,7 @@ describe("relaunching harnessforce without Node runtime variables", () => {
 		["run"],
 		["import"],
 		["hook"],
+		["recordings", "upload", "a.rrweb.ndjson.gz"],
 		["config", "set", "send-content", "on"],
 		["config", "set", "send-content", "off"],
 	])(
@@ -271,5 +272,47 @@ describe("relaunching harnessforce collect in a Codex cloud VM", () => {
 		});
 		expect(code).toBe(0);
 		expect(err).toEqual([]);
+	});
+});
+
+describe("relaunching harnessforce recordings upload in a Claude Code cloud VM", () => {
+	const argv = ["recordings", "upload", "a.rrweb.ndjson.gz"];
+	const cloud = {
+		CLAUDE_CODE_REMOTE: "true",
+		HTTPS_PROXY: "http://proxy.internal:8080",
+		NODE_EXTRA_CA_CERTS: "/etc/ssl/proxy-ca.crt",
+	};
+
+	// network secretはproxyを通る要求にだけ付くため、proxyとCAの変数を残して起動し直す。
+	it("keeps the proxy and CA variables and turns on NODE_USE_ENV_PROXY", async () => {
+		const seen: Record<string, string>[] = [];
+		const code = await relaunchHf(argv, {
+			platform: "linux",
+			isCodexCloud: () => false,
+			env: cloud,
+			spawnSelf: exitingWith(0, seen),
+			stdout: () => {},
+			stderr: () => {},
+		});
+		expect(code).toBe(0);
+		expect(seen[0]).toMatchObject({ ...cloud, NODE_USE_ENV_PROXY: "1" });
+	});
+
+	it("ends with 0 and says why when the relaunch fails", async () => {
+		const out: string[] = [];
+		const code = await relaunchHf(argv, {
+			platform: "linux",
+			isCodexCloud: () => false,
+			env: cloud,
+			spawnSelf: () => {
+				throw new Error("spawn failed");
+			},
+			stdout: (text) => out.push(text),
+			stderr: () => {},
+		});
+		expect(code).toBe(0);
+		expect(out).toEqual([
+			"Recording not uploaded: could not restart harnessforce\n",
+		]);
 	});
 });

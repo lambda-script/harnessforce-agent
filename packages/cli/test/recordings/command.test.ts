@@ -307,3 +307,173 @@ describe("harnessforce recordings upload", () => {
 		expect(sent).toEqual([]);
 	});
 });
+
+// agent-coverage.md「cloudの動作」、cli-collection.md「cloudでの構成」: cloudのVMには`harnessforce login`の端末が無いため、
+// keyを持たず、cloud用のkeyの構成が許すときだけ、agent proxyにkeyを付けさせて送る。
+describe("harnessforce recordings upload in a Claude Code cloud session", () => {
+	const DEFAULT_URL = "https://harnessforce.dev";
+	const CLOUD_INGEST = "https://ingest.harnessforce.dev";
+	const allowsRecordings = () =>
+		Response.json({
+			preset: "metadata",
+			send_content: false,
+			send_recording: true,
+			send_host_metrics: false,
+		});
+
+	async function cloudUpload(
+		options: {
+			configuration?: () => Response;
+			reply?: () => Response;
+			env?: Record<string, string>;
+			remote?: string;
+		} = {},
+	) {
+		const requests: { url: string; headers: Headers }[] = [];
+		const git = fakeGit({
+			[CWD]: options.remote ?? "git@github.com:acme/app.git",
+		});
+		const result = await runCli(
+			[
+				"recordings",
+				"upload",
+				recording(),
+				"--agent",
+				"claude_code",
+				"--agent-session-id",
+				"session-1",
+				"--result",
+				"passed",
+			],
+			{
+				// loginも端末の選択も無いVM。
+				homeDir: tempDir("hf-cloud-"),
+				cwd: CWD,
+				env: { CLAUDE_CODE_REMOTE: "true", ...options.env },
+				defaultUrl: DEFAULT_URL,
+				git,
+				hookGit: git,
+				keychain: fakeKeychain({ available: false }).keychain,
+				fetch: async (url, init) => {
+					requests.push({ url: url.href, headers: new Headers(init?.headers) });
+					return url.pathname === "/v1/key-configuration"
+						? (options.configuration ?? allowsRecordings)()
+						: (options.reply?.() ?? Response.json({ stored: true }));
+				},
+			},
+		);
+		const uploads = requests.filter((r) => r.url.endsWith("/v1/recordings"));
+		return { ...result, requests, uploads };
+	}
+
+	it("sends without a key when the cloud key allows recordings", async () => {
+		const { code, out, requests, uploads } = await cloudUpload();
+		expect(out).toBe('Uploaded the recording of "sign-in"\n');
+		expect(code).toBe(0);
+		expect(requests.map((r) => r.url)).toEqual([
+			`${CLOUD_INGEST}/v1/key-configuration`,
+			`${CLOUD_INGEST}/v1/recordings`,
+		]);
+		// agent proxyがnetwork secretを付ける。
+		expect(requests.map((r) => r.headers.has("authorization"))).toEqual([
+			false,
+			false,
+		]);
+		expect(
+			JSON.parse(
+				Buffer.from(
+					uploads[0]?.headers.get("harnessforce-recording") ?? "",
+					"base64url",
+				).toString("utf8"),
+			).repository,
+		).toBe("github.com/acme/app");
+	});
+
+	it("sends to the ingest of the Harnessforce environment HARNESSFORCE_URL names", async () => {
+		const { uploads } = await cloudUpload({
+			env: { HARNESSFORCE_URL: "https://stg.harnessforce.dev" },
+		});
+		expect(uploads.map((r) => r.url)).toEqual([
+			"https://stg-ingest.harnessforce.dev/v1/recordings",
+		]);
+	});
+
+	it("sends nothing when HARNESSFORCE_URL is not a Harnessforce address", async () => {
+		const { code, out, requests } = await cloudUpload({
+			env: { HARNESSFORCE_URL: "https://collector.example.test" },
+		});
+		expect(out).toContain("HARNESSFORCE_URL");
+		expect(code).toBe(0);
+		expect(requests).toEqual([]);
+	});
+
+	it.each([
+		[
+			"the key does not allow recordings",
+			() => Response.json({ preset: "team", send_recording: false }),
+			"does not allow recordings",
+		],
+		[
+			"the answer does not say so",
+			() => Response.json({ preset: "team" }),
+			"does not allow recordings",
+		],
+		[
+			"the environment has no network secret",
+			() => new Response("", { status: 401 }),
+			"network secret",
+		],
+		[
+			"the ingest cannot tell the configuration",
+			() => new Response("", { status: 404 }),
+			"HTTP 404",
+		],
+		[
+			"the ingest cannot be reached",
+			() => {
+				throw new Error("offline");
+			},
+			"network secret",
+		],
+	])(
+		"does not send and does not fail when %s",
+		async (_, configuration, message) => {
+			const { code, out, uploads } = await cloudUpload({ configuration });
+			expect(out).toContain("Recording not uploaded: ");
+			expect(out).toContain(message);
+			expect(code).toBe(0);
+			expect(uploads).toEqual([]);
+		},
+	);
+
+	it("says why and does not fail when the recording cannot reach the ingest", async () => {
+		const { code, out, err, uploads } = await cloudUpload({
+			reply: () => {
+				throw new Error("offline");
+			},
+		});
+		expect(uploads).toHaveLength(1);
+		expect(out).toBe(
+			"Recording not uploaded: could not reach ingest.harnessforce.dev\n",
+		);
+		expect(err).toBe("");
+		expect(code).toBe(0);
+	});
+
+	it("sends nothing and does not fail without a repository remote", async () => {
+		const { code, out, uploads } = await cloudUpload({ remote: "" });
+		expect(out).toBe(
+			"Recording not uploaded: this directory has no repository remote\n",
+		);
+		expect(code).toBe(0);
+		expect(uploads).toEqual([]);
+	});
+
+	it("fails when the ingest does not accept the recording", async () => {
+		const { code, err } = await cloudUpload({
+			reply: () => new Response("", { status: 503 }),
+		});
+		expect(err).toContain("HTTP 503");
+		expect(code).toBe(1);
+	});
+});
