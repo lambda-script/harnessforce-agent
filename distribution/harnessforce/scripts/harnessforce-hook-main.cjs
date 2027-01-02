@@ -3636,8 +3636,8 @@ function registrationSource(destination, env) {
 		issue_identifier: issue
 	} : { source: "hook" };
 }
-async function send(destination, path, item, subject, deps) {
-	const outcome = await postItems(destination, path, [item], deps.fetch);
+async function send(destination, path, item, subject, deps, timeoutMs) {
+	const outcome = await postItems(destination, path, [item], deps.fetch, timeoutMs);
 	if (outcome.kind === "failed") report(deps, subject, `failed (${outcome.reason})`);
 	return outcome;
 }
@@ -4098,7 +4098,7 @@ async function sendCloudSessionImport(input, deps) {
 	if (!destination) return;
 	const parsed = await parseTranscript(transcriptPath);
 	if (parsed.kind !== "session" || parsed.session.sessionId !== input.sessionId) return;
-	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, "cloud", registration.repository, registration.branch ?? parsed.session.branch), "session import", deps);
+	await send(destination, "v1/imports/sessions", transcriptSessionImport(parsed.session, "cloud", registration.repository, registration.branch ?? parsed.session.branch), "session import", deps, STOP_USAGE_BUDGET_MS);
 }
 const STOP_USAGE_BUDGET_MS = 5e3;
 async function sendUsageAtStop(input, deps) {

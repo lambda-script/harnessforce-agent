@@ -42,7 +42,8 @@ Ask only once per `harnessforce agent_session_id:` value. When `candidates` answ
 
 ## When the CLI is missing
 
-- If the shell answers that `harnessforce` is not found, do not record the work with other tools, shell commands, or HTTP requests, and do not show Issue candidates. Tell the user once: "The Harnessforce CLI is not installed, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `$harnessforce:setup`". Then continue the work.
+- First run `printenv CLAUDE_CODE_REMOTE`. If it prints `true`, this is a Claude Code cloud session, which has no CLI by design: do not ask the user to set one up. Do the same steps with the Harnessforce MCP tools, as in "When the machine is managed by your organization". If those tools are not available, do not use the message about a managed machine. In your final answer, quote this sentence exactly, including the URL: "This cloud session has no Harnessforce connector, so the Session cannot be recorded. Add the Harnessforce connector at claude.ai/customize/connectors, then start a new session". Then continue the work.
+- Otherwise, if the shell answers that `harnessforce` is not found, do not record the work with other tools, shell commands, or HTTP requests, and do not show Issue candidates. Tell the user once: "The Harnessforce CLI is not installed, so the Session cannot be recorded. In Claude Code, run `/harnessforce:setup`. In Codex, run `$harnessforce:setup`". Then continue the work.
 
 ## When the machine is managed by your organization
 
